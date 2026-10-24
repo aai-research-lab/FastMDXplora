@@ -900,7 +900,9 @@ def _json_mapping_or_yaml(path: Path) -> dict[str, Any]:
 
     try:
         value = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (OSError, yaml.YAMLError):
+    except (OSError, UnicodeDecodeError, RecursionError, yaml.YAMLError):
+        # Not text, or nested past what the parser can follow: none to read,
+        # and the check that follows says which.
         return {}
     return value if isinstance(value, dict) else {}
 
