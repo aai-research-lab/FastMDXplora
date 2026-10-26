@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fastmdxplora.refusals import Refusal, StudyError, refusal_of
+from fastmdxplora.refusals import Refusal, StudyError, StudyFailed, refusal_of
 
 __all__ = ["StagedRun", "particles_after_setup", "run_in_stages"]
 
@@ -316,6 +316,13 @@ def _run_in_stages(
     _signals._THE_LAST_STUDY_HEARD_A_STOP = False
     try:
         ran = runner(config=setup_only, output_dir=str(out), **given)
+        # A phase that fails is recorded in its run, not raised: GroEL's
+        # ADP, refused in setup, was then priced as a setup that "finished
+        # without recording how many particles", and kept for reuse.
+        failure = (StudyFailed.from_results(ran)
+                   if isinstance(ran, list) else None)
+        if failure is not None:
+            raise failure
     except Exception as exc:  # noqa: BLE001 - recorded, not swallowed
         staged.refusal = refusal_of(exc)
         return staged
