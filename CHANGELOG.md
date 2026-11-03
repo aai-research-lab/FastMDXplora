@@ -7,6 +7,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- The Agent's mode is shown by its name alone (Seeker, Ranger) under the
+  composer, in the settings menu, on the Settings page and in the status bar;
+  what it is and does ("built-in, assisted" and its note) is said under the
+  choice, on the Settings page and on hover.
+
 ### Fixed
 
 - The Container workflow runs on Ubuntu 24.04, not `ubuntu-latest`, which is
