@@ -16,6 +16,15 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A test of the refusal to share a copied study no longer fails where a
   temporary folder's name holds the record's concept ("c7"), as macOS's
   `/var/folders/<two characters>/` can.
+- With the folder's defaults file refused, New study no longer says "Checks
+  pass" beside an enabled Run: a start there is refused, so Run is not offered
+  and the status says why until the file is put right.
+- In Settings, This folder: a scroll wheel over a number box no longer
+  changes a lab default; Enter then Tab sends a value once, and one typed
+  while the last is being saved is saved after it; a read of the file that
+  changes nothing keeps a change's Undo and the focus.
+- A one-study setting given as `null` in the defaults file is told one
+  remedy, to take it out of the file.
 
 ## [2.6.1] - 2026-11-16
 
