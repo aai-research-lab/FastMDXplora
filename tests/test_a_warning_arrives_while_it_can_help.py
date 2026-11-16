@@ -227,3 +227,25 @@ class TestTheStructureReportNamesItsIons:
         got = count_structure(path)
         assert got["ion_resnames"] == ["NA", "ZN"]
         assert got["ions"] == 2
+
+
+def test_an_analysis_alone_is_not_told_what_setup_would_want(tmp_path) -> None:
+    """`fastmdx analyze` of a trajectory with a ligand logged setup's advice,
+    to supply the ligand's chemistry as an SDF, for a system it never
+    builds; the GUI's Problems listed it as a warning of the study."""
+    import subprocess
+    import sys
+
+    from tests.test_the_drawing_scripts_run_in_a_browser import _write_study
+
+    study = _write_study(tmp_path / "study")
+    (study / "manifest.json").write_text(
+        '{"system": "simulation/trajectory_topology.pdb", "phases": []}', encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, "-m", "fastmdxplora.cli.main", "analyze", "--output", str(study),
+         "--analyses", "rg", "--no-explain"],
+        capture_output=True, text=True, timeout=600, cwd=study)
+    assert done.returncode == 0, done.stdout + done.stderr
+    log = (study / "fastmdxplora.log").read_text(encoding="utf-8")
+    assert (study / "analysis" / "rg" / "options.json").is_file()
+    assert "looks like a ligand" not in done.stdout + done.stderr + log

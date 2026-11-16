@@ -721,8 +721,11 @@ class FastMDXplora:
         # Before the expensive part, not after. The setup phase says these
         # things too, and by then the person who would have changed
         # something has walked away -- on a cluster, gone home. Said here
-        # they are still choices.
-        self._say_what_is_worth_knowing(merged_options)
+        # they are still choices. Only where this run sets up or simulates:
+        # an analysis or a report alone was told to supply a ligand's
+        # chemistry for a system it would never build.
+        if "setup" in plan or "simulation" in plan:
+            self._say_what_is_worth_knowing(merged_options)
         for phase in plan:
             self._mark_dashboard_phase_start(
                 dashboard_writer, phase, merged_options.get(phase, {})
