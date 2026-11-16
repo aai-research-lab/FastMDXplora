@@ -251,9 +251,9 @@ def _a_ligand_with_no_chemistry(structure: dict[str, Any],
                  else f"{', '.join(ligands)} look like ligands and have no chemistry."),
         detail=(
             "A PDB carries coordinates and element names. Bond orders, "
-            "formal charges and aromaticity -- which a force field needs -- "
-            "are not in it, and the entry that would settle them is "
-            "reachable only for a structure given by identifier."),
+            "formal charges and aromaticity, which a force field needs, "
+            "are not in it, and the entry that says them is reachable "
+            "only for a structure given by identifier."),
         remedy=(
             "Supply the chemistry as an SDF or MOL2. Its coordinates do not "
             "matter: the ligand is placed where this structure has it."),

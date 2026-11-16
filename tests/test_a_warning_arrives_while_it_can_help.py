@@ -249,3 +249,12 @@ def test_an_analysis_alone_is_not_told_what_setup_would_want(tmp_path) -> None:
     log = (study / "fastmdxplora.log").read_text(encoding="utf-8")
     assert (study / "analysis" / "rg" / "options.json").is_file()
     assert "looks like a ligand" not in done.stdout + done.stderr + log
+
+
+def test_the_ligand_advice_is_in_the_words_used_everywhere() -> None:
+    """No "settle" and no "--" for a dash in what the GUI's Problems and
+    the Builder say of a ligand with no chemistry."""
+    said = advise({"ligand_resnames": ["LIG"], "path": "/data/complex.pdb"}, {})
+    (ligand,) = [a for a in said if a.setting == "ligand"]
+    text = " ".join((ligand.summary, ligand.detail, ligand.remedy))
+    assert "settl" not in text.lower() and "--" not in text, text
