@@ -76,7 +76,11 @@
       if (named[name] || said[title.toLowerCase()]) return;
       named[name] = true;
       said[title.toLowerCase()] = true;
-      found.push({ group: "Analysis", label: title,
+      // Found by its own name too, as its folder and files are named:
+      // "rg" listed Energy, temperature and density (eneRGy) and not the
+      // radius of gyration, whose files were listed under it.
+      found.push({ group: "Analysis", label: title, name: name.toLowerCase(),
+                   also: name.toLowerCase().replace(/_/g, " "),
                    run: function () { if (dashboard()) dashboard().showAnalysis(name); } });
     });
     Array.prototype.forEach.call(document.querySelectorAll("#viewer-rail-tools .rail-btn"), function (button) {
@@ -355,7 +359,10 @@
       var all = name + " " + item.group.toLowerCase() + " " + String(item.hint || "").toLowerCase() +
         " " + String(item.also || "");
       if (!words.every(function (w) { return all.indexOf(w) >= 0; })) return;
-      var score = name.indexOf(words[0]) === 0 ? 0 : (" " + name).indexOf(" " + words[0]) >= 0 ? 1 : 2;
+      // An analysis typed by its own name ("rg", "sasa") comes first.
+      var own = item.name && words.length === 1 && item.name === words[0];
+      var score = own ? -1 : name.indexOf(words[0]) === 0 ? 0
+        : (" " + name).indexOf(" " + words[0]) >= 0 ? 1 : 2;
       scored.push({ item: item, score: score, index: index });
     });
     scored.sort(function (a, b) { return a.score - b.score || a.index - b.index; });
