@@ -7,6 +7,31 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- The report's sections and slide titles name each analysis as the GUI's pages
+  do ("Radius of gyration", "Hydrogen bonds"), not by its folder ("RG",
+  "Hbonds", "Order_Parameters"), and a number under "Ligand pose RMSD" or
+  "Protein-ligand hydrogen bonds" is traced to that analysis. A link in the
+  report to another of its parts keeps the Report page's address: it set
+  "#convergence", and reloaded, the GUI opened the Overview.
+- The palette (Cmd+K, Ctrl+K) finds an analysis by its own name, as its files
+  are named: "rg" lists the radius of gyration first, where it listed only
+  "Energy, temperature and density"; a name with underscores ("end_to_end")
+  too.
+- The page head names the study as its card does once its results are read
+  ("TRAJ"), not the name of the first status read ("trajectory_topology").
+- The Viewer's overlay says the stage once ("production 15.3 ps", not
+  "production production 15.3 ps"), and a track under it says a count as a
+  whole number ("34", not "34.000"), two close values with the places that
+  tell them apart, and values closer than a float's rounding as one.
+- New study: "Run on this machine as it is" is quiet until its config file
+  checks, not a faded accent that read as offered in Dark.
+- `fastmdx analyze` and `fastmdx report` alone no longer say setup's advice (a
+  ligand's chemistry to supply as an SDF) of a study they do not set up; the
+  GUI's Problems listed it as a warning. The ligand advice says "the entry
+  that says them", without "--" for dashes.
+
 ## [2.6.1] - 2026-11-16
 
 This release changes the errors a study gives, how umbrella studies are read,
