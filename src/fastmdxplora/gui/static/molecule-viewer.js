@@ -3441,11 +3441,15 @@
       setOverlay(running, {});
       return;
     }
+    const simtimeOf = inProduction ? "production" : (equilibrating ? "equilibration" : "");
+    const stage = status?.stage || "\u2014";
     setOverlay(running, {
-      stage: status?.stage || "\u2014",
+      // Said once: "production production 15.3 ps" named the stage and
+      // then the time's own clock, the same word.
+      stage: String(stage).toLowerCase() === simtimeOf ? "" : stage,
       simtime: inProduction ? times.production_ns
         : (equilibrating ? times.equilibration_ns : status?.simulation_time_completed_ns),
-      simtimeOf: inProduction ? "production" : (equilibrating ? "equilibration" : ""),
+      simtimeOf,
     });
   }
 
