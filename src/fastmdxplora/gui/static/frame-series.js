@@ -77,6 +77,22 @@
     return value.toPrecision(3);
   }
 
+  /* A track's lowest and highest values as its foot and head say them: a
+   * count as the whole number it is ("34", not "34.000"), and two values
+   * close together with the places that tell them apart ("1.103" and
+   * "1.103" were said of a radius moving in its fourth place). */
+  function rangeSaid(low, high) {
+    var said = [format(low), format(high)];
+    if (!isFinite(low) || !isFinite(high)) return said;
+    if (Number.isInteger(low) && Number.isInteger(high)) return [String(low), String(high)];
+    if (said[0] !== said[1] || low === high || /e/.test(said[0] + said[1])) return said;
+    for (var places = 4; places <= 8; places += 1) {
+      said = [low.toFixed(places), high.toFixed(places)];
+      if (said[0] !== said[1]) break;
+    }
+    return said;
+  }
+
   function kept() {
     try {
       var said = JSON.parse(window.localStorage.getItem(KEPT) || "null");
@@ -196,6 +212,8 @@
       yLow = Math.min(yLow, mean.value);
       yHigh = Math.max(yHigh, mean.value);
     }
+    // Said as they are, before the padding: (19 - pad) + pad need not be 19.
+    var range = rangeSaid(yLow, yHigh);
     var pad = (yHigh - yLow) * 0.08 || Math.abs(yHigh) * 0.1 || 1;
     yLow -= pad;
     yHigh += pad;
@@ -216,10 +234,10 @@
       }, svg);
     }
     // The range, at the track's foot and head.
-    [[yLow + pad, area.bottom], [yHigh - pad, area.top + 7]].forEach(function (pair) {
+    [[range[0], area.bottom], [range[1], area.top + 7]].forEach(function (pair) {
       var label = el("text", { x: area.left - 6, y: pair[1], fill: c.axis,
         "font-size": 8, "text-anchor": "end" }, svg);
-      label.textContent = format(pair[0]);
+      label.textContent = pair[0];
     });
     el("path", {
       d: xs.map(function (x, i) {
