@@ -32,11 +32,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   the checks pass (with the file's own advice counted), not "No config checked
   yet.", and the check says "1 system", not "1 system(s)". A start refused or
   not answered is said whole there and under Run, and on the phone's bar,
-  until the file is checked or started again; each Run asks once while a start is asked; a path
-  typed over the one checked, or put back by Undo or a draft, is not offered
-  until it is checked; the form's own check is not said of the file. "Run on
-  this machine as it is" is quiet until its file checks, not a faded accent
-  that read as offered in Dark.
+  until the file is checked or started again; each Run asks once while a start
+  is asked; a path typed over the one checked, or put back by Undo or a draft,
+  is not offered until it is checked; the form's own check is not said of the
+  file. "Run on this machine as it is" is quiet until its file checks, not a
+  faded accent that read as offered in Dark.
 - `fastmdx analyze` and `fastmdx report` alone no longer say setup's advice (a
   ligand's chemistry to supply as an SDF) of a study they do not set up; the
   GUI's Problems listed it as a warning. The ligand advice says "the entry

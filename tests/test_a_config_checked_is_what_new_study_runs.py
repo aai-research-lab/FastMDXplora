@@ -416,3 +416,45 @@ def test_a_run_s_failure_written_under_run_stays(browser, home_gui) -> None:  # 
     page.wait_for_timeout(1000)
     assert page.text_content("#run-note") == "Run failed: X"
     page.context.close()
+
+
+def test_the_file_s_refusal_is_not_left_under_the_form(browser, home_gui) -> None:  # noqa: F811
+    """A config start refused, then the form chosen and its check passing:
+    "Config refused here." stayed under the form's Run beside its "Checks
+    pass"."""
+    from tests.test_the_builder_runs_what_it_shows import _system
+
+    _, studies, url = home_gui
+    path = studies / "a.yml"
+    path.write_text("systems:\n  - system: 1L2Y\n", encoding="utf-8")
+    page = _builder(browser, url)
+    _checked(page, path)
+    page.route("**/api/run-config", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"ok": False, "error": "Config refused here."})))
+    page.click("#run-start-button")
+    page.wait_for_function("() => document.getElementById('run-status').dataset.state === 'refused'")
+    page.evaluate("() => window.FastMDXRun.setStart('structure')")
+    _system(page, "1L2Y")
+    page.wait_for_function("() => /Checks pass/.test(document.getElementById('run-status').textContent)")
+    assert "Config refused" not in page.text_content("#run-note")
+    page.context.close()
+
+
+def test_a_file_started_is_not_offered_again_until_checked(browser, home_gui) -> None:  # noqa: F811
+    _, studies, url = home_gui
+    path = studies / "a.yml"
+    path.write_text("systems:\n  - system: 1L2Y\n", encoding="utf-8")
+    page = _builder(browser, url, system=None)
+    _checked(page, path)
+    page.route("**/api/run-config", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"ok": True, "config_path": str(path), "study_key": ""})))
+    page.evaluate("() => { window.FastMDXDashboard.navigate = () => {}; }")
+    page.click("#run-start-button")
+    page.wait_for_function("() => document.getElementById('run-note').textContent.includes('Running')")
+    page.evaluate("() => { window.FastMDXRun.setStart('structure');"
+                  " window.FastMDXRun.setStart('config'); }")
+    said = page.evaluate(STATE)
+    assert said["run"] is True, said
+    page.context.close()

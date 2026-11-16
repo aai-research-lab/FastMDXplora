@@ -2671,7 +2671,10 @@
       const ofTheFile = id === "run-start-button" || id === "run-phone-start";
       // Off while the file's start is asked: a check made meanwhile turned
       // them on, and a second click asked again.
-      if (button) button.disabled = !can || (fromFile && (!ofTheFile || Boolean(state.configStarting)));
+      if (button) {
+        button.disabled = !can || (fromFile && (!ofTheFile || Boolean(state.configStarting)
+          || (Boolean(state.fileStarted) && state.fileStarted === state.configChecked)));
+      }
     });
     if (!can) setStatus("waiting", why);
     else if (fromFile) sayTheFileChecked(state.configVerdict);
@@ -2860,7 +2863,13 @@
     if (built.ok) {
       setStatus(...checksPass());
       const note = el("run-note");
-      if (note && note.dataset.ok === "") note.textContent = "";
+      // The form's own line, or one the config file left (its refusal,
+      // "Running ... as it stands."), which is not of the form.
+      if (note && (note.dataset.ok === "" || note.dataset.from === "file")) {
+        note.textContent = "";
+        note.dataset.ok = "";
+        delete note.dataset.from;
+      }
     } else {
       setStatus("refused", "Will not run: " + firstSentence(built.error || ""));
       const note = el("run-note");
@@ -3831,6 +3840,9 @@
       return;
     }
     el("run-note").dataset.ok = "true";
+    el("run-note").dataset.from = "file";
+    // Started: its Runs stay off until it is checked again (updateSummary).
+    state.fileStarted = path;
     text(el("run-note"), `Running ${started.config_path} as it stands.`
       + sharedSaid(started));
     if (window.FastMDXDashboard && window.FastMDXDashboard.navigate) {
@@ -3850,6 +3862,7 @@
     const note = el("run-note");
     text(note, why);
     note.dataset.ok = "false";
+    note.dataset.from = "file";
     setStatus("refused", "Will not run: " + String(why).trim());
     // Every Run of the file offered again, the refusal said beside them.
     if (state.start === "config") updateSummary();
@@ -3896,6 +3909,7 @@
     note.dataset.ok = verdict.ok && knowing.length ? "advice" : String(Boolean(verdict.ok));
     state.configVerdict = verdict;
     state.configChecked = path;
+    state.fileStarted = "";
     if (state.startRefused) {
       state.startRefused = "";
       const run = el("run-note");
