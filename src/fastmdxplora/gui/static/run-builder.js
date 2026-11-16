@@ -2695,8 +2695,13 @@
     setStatus("ok", knowing.length
       ? `Checks pass; ${knowing.length === 1 ? "one thing" : knowing.length + " things"} worth knowing`
       : "Checks pass");
+    // A line another start kind left (the form's refusal, "Could not reach
+    // the server.") is not of this file: said beside its "Checks pass".
     const note = el("run-note");
-    if (note && note.dataset.ok === "") note.textContent = "";
+    if (note && note.dataset.ok !== "true") {
+      note.textContent = "";
+      note.dataset.ok = "";
+    }
   }
 
   /* "Checks pass", and how many things are worth knowing where there are:
@@ -3774,7 +3779,8 @@
   let launchesPending = 0;
   async function runAsItStands() {
     const path = el("run-config-path").value.trim();
-    if (!path) return;
+    // Only the file whose check passed is run as it stands.
+    if (!path || path !== state.configChecked || !(state.configVerdict && state.configVerdict.ok)) return;
     const button = el("run-as-is");
     // Every Run of the file off while its start is asked: Run as it is
     // then the summary's Run asked twice.
@@ -3804,7 +3810,9 @@
       // No answer read, as Start says it: the button is offered again.
       window.FastMDXDashboard?.studyChangeAnswered?.(null);
       sayTheStartRefused("Could not reach the server.");
-      button.disabled = false;
+      // Offered again only for the file checked: a path typed since waits
+      // for its own check.
+      button.disabled = !(state.configVerdict && state.configVerdict.ok);
       return;
     } finally { launchesPending -= 1; }
     window.FastMDXDashboard?.studyChangeAnswered?.(started && started.ok ? started.study_key || "" : "");
@@ -3812,7 +3820,7 @@
       // Said where the checks' verdict is, the phone's bar too: the chip
       // stayed "Checks pass" beside a start the server refused.
       sayTheStartRefused(started.error || "Could not start.");
-      button.disabled = false;
+      button.disabled = !(state.configVerdict && state.configVerdict.ok);
       return;
     }
     el("run-note").dataset.ok = "true";
@@ -3937,7 +3945,6 @@
       const phoneRun = el("run-phone-start");
       if (phoneRun) phoneRun.disabled = true;
       await runAsItStands();
-      if (state.startRefused) updateSummary();
       return;
     }
     button.disabled = true;

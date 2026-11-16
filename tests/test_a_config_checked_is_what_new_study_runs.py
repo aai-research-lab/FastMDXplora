@@ -305,3 +305,51 @@ def test_run_as_it_is_then_run_asks_once(browser, home_gui) -> None:  # noqa: F8
     page.wait_for_function("() => document.getElementById('run-status').dataset.state === 'refused'")
     assert len(sent) == 1
     page.context.close()
+
+
+def test_a_path_typed_while_a_start_is_asked_is_not_offered_after_its_refusal(
+        browser, home_gui) -> None:  # noqa: F811
+    _, studies, url = home_gui
+    path = studies / "a.yml"
+    path.write_text("systems:\n  - system: 1L2Y\n", encoding="utf-8")
+    page = _builder(browser, url, system=None)
+    _checked(page, path)
+    held: list = []
+    page.route("**/api/run-config", lambda route: held.append(route))
+    page.click("#run-start-button")
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    page.fill("#run-config-path", str(studies / "other.yml"))
+    held[0].fulfill(status=200, content_type="application/json",
+                    body=json.dumps({"ok": False, "error": "A study is already running."}))
+    page.wait_for_function("() => document.getElementById('run-status').dataset.state !== ''"
+                           " && !document.getElementById('run-note').textContent.includes('Starting')")
+    said = page.evaluate(STATE)
+    assert said["asis"] is True and said["run"] is True, said
+    page.context.close()
+
+
+def test_the_form_s_start_refusal_is_not_left_under_the_file(browser, home_gui) -> None:  # noqa: F811
+    from tests.test_the_builder_runs_what_it_shows import _system
+
+    _, studies, url = home_gui
+    path = studies / "a.yml"
+    path.write_text("systems:\n  - system: 1L2Y\n", encoding="utf-8")
+    page = _builder(browser, url, system=None)
+    _checked(page, path)
+    page.route("**/api/run", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"ok": False, "error": "Form start refused."})))
+    page.evaluate("() => window.FastMDXRun.setStart('structure')")
+    _system(page, "1L2Y")
+    page.wait_for_function("() => !document.getElementById('run-start-button').disabled")
+    page.click("#run-start-button")
+    page.wait_for_function("() => document.getElementById('run-note').textContent"
+                           ".includes('Form start refused')")
+    page.evaluate("() => window.FastMDXRun.setStart('config')")
+    page.wait_for_timeout(500)
+    note = page.text_content("#run-note")
+    assert "Form start refused" not in note and page.evaluate(STATE)["status"] == "Checks pass", note
+    page.context.close()

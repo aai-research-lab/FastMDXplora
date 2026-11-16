@@ -31,8 +31,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   script, of that empty form too, are off. The chip and the line under Run say
   the checks pass (with the file's own advice counted), not "No config checked
   yet.", and the check says "1 system", not "1 system(s)". A start refused or
-  not answered is said whole there and on the phone's bar until the file is
-  checked or started again; each Run asks once while a start is asked; a path
+  not answered is said whole there and under Run, and on the phone's bar,
+  until the file is checked or started again; each Run asks once while a start is asked; a path
   typed over the one checked, or put back by Undo or a draft, is not offered
   until it is checked; the form's own check is not said of the file. "Run on
   this machine as it is" is quiet until its file checks, not a faded accent
