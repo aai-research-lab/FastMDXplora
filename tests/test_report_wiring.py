@@ -3058,12 +3058,18 @@ def _rows(section: str) -> list[str]:
 
 
 def _blocks(section: str) -> dict[str, str]:
-    """Each analysis's part of the results section, by the analysis it is."""
+    """Each analysis's part of the results section, by the analysis it is:
+    headed as the GUI's pages name it ("Radius of gyration" is rg)."""
+    from fastmdxplora.gui.report_dashboard import ANALYSIS_THEMES
+    from fastmdxplora.report.document import analysis_heading
+
+    headed = {analysis_heading(key): key for _theme, pairs in ANALYSIS_THEMES for key, _ in pairs}
     blocks: dict[str, str] = {}
     name = None
     for line in section.splitlines():
         if line.startswith("### "):
-            name = line[4:].strip().split()[0].strip("`").lower()
+            heading = line[4:].strip().replace("\\", "")
+            name = headed.get(heading) or heading.split()[0].strip("`").lower()
             blocks[name] = ""
         elif name is not None:
             blocks[name] += line + "\n"

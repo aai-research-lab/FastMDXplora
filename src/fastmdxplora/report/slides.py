@@ -70,7 +70,14 @@ def _figure_title(analysis: str, fig_path: Path) -> tuple[str, str]:
         "cluster": "Clustering",
         "dimred": "PCA / dimensionality reduction",
     }
-    title = friendly.get(analysis, analysis.replace("_", " ").title())
+    if analysis in friendly:
+        title = friendly[analysis]
+    else:
+        # As the report's sections and the GUI's pages name it: "End To
+        # End" and "Moments Of Inertia" were its folders' names.
+        from fastmdxplora.report.document import analysis_heading
+
+        title = analysis_heading(analysis)
     subtitle = ""
     if fig_path.stem != analysis:
         suffix = fig_path.stem.replace(f"{analysis}_", "", 1)

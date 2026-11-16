@@ -750,9 +750,7 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
         # generic heading-and-figure treatment here could not produce.
         if analysis == "reweighted" and reweighted_record:
             continue
-        # Pretty heading: uppercase short names, title-case longer ones
-        heading = _HEADINGS.get(analysis) or (
-            analysis.upper() if len(analysis) <= 4 else analysis.title())
+        heading = analysis_heading(analysis)
         heading = _md_text(heading)
         lines.append(f"### {heading}")
         # What this analysis measures, in a sentence, before its parameters.
@@ -1304,6 +1302,24 @@ def _what_more_sampling_needs(project_root: Path) -> str:
 
 #: Headings said otherwise than the analysis's name.
 _HEADINGS = {"image_check": "Image check"}
+
+
+def analysis_heading(analysis: str) -> str:
+    """An analysis's section heading, as the GUI's pages name it ("Radius of
+    gyration", "Hydrogen bonds"). The report said its folder's name instead,
+    "RG", "Hbonds", "Order_Parameters", beside pages that never did."""
+    if analysis in _HEADINGS:
+        return _HEADINGS[analysis]
+    try:
+        from fastmdxplora.gui.report_dashboard import ANALYSIS_THEMES
+    except Exception:  # noqa: BLE001 - the folder's name still serves
+        named: dict[str, str] = {}
+    else:
+        named = {key: words for _theme, pairs in ANALYSIS_THEMES for key, words in pairs}
+    if analysis in named:
+        return named[analysis]
+    words = analysis.replace("_", " ").strip()
+    return analysis.upper() if len(analysis) <= 4 else words[:1].upper() + words[1:]
 
 
 def image_note_said(image: Any) -> str | None:
