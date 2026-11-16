@@ -25,8 +25,18 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   "production production 15.3 ps"), and a track under it says a count as a
   whole number ("34", not "34.000"), two close values with the places that
   tell them apart, and values closer than a float's rounding as one.
-- New study: "Run on this machine as it is" is quiet until its config file
-  checks, not a faded accent that read as offered in Dark.
+- New study: with a config file checked, Run in the summary runs that file as
+  it stands. It sent the empty form beside it, and a study of `{}` started and
+  failed at once for want of a system; the summary's download, command and
+  script, of that empty form too, are off. The chip and the line under Run say
+  the checks pass (with the file's own advice counted), not "No config checked
+  yet.", and the check says "1 system", not "1 system(s)". A start refused or
+  not answered is said whole there and on the phone's bar until the file is
+  checked or started again; each Run asks once while a start is asked; a path
+  typed over the one checked, or put back by Undo or a draft, is not offered
+  until it is checked; the form's own check is not said of the file. "Run on
+  this machine as it is" is quiet until its file checks, not a faded accent
+  that read as offered in Dark.
 - `fastmdx analyze` and `fastmdx report` alone no longer say setup's advice (a
   ligand's chemistry to supply as an SDF) of a study they do not set up; the
   GUI's Problems listed it as a warning. The ligand advice says "the entry
