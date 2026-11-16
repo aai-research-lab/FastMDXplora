@@ -5,7 +5,8 @@
 /* Run on this machine, quiet as Send is with nothing written: the accent
  * kept for when there is something to run. */
 .page[data-page="run"] #run-start-button:disabled,
-.page[data-page="run"] #run-phone-start:disabled {
+.page[data-page="run"] #run-phone-start:disabled,
+.page[data-page="run"] #run-as-is:disabled {
     border-color: var(--border-primary); background: transparent; color: var(--text-muted);
     opacity: 1; box-shadow: none; cursor: default;
 }
