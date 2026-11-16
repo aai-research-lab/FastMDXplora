@@ -279,6 +279,10 @@
     if (!window.FastMDXDashboard) return;
     window.FastMDXDashboard.on("app-state", function (s) { app = s; render(); });
     window.FastMDXDashboard.on("status-updated", render);
+    // The study's name is said again once its results are read (the
+    // system named there): the place kept the first poll's name,
+    // "trajectory_topology" beside a card and a tab saying "TRAJ".
+    window.FastMDXDashboard.on("results-updated", render);
     window.FastMDXDashboard.on("navigate", render);
   }
 
