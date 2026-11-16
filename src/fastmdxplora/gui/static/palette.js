@@ -80,7 +80,7 @@
       // "rg" listed Energy, temperature and density (eneRGy) and not the
       // radius of gyration, whose files were listed under it.
       found.push({ group: "Analysis", label: title, name: name.toLowerCase(),
-                   also: name.toLowerCase().replace(/_/g, " "),
+                   also: name.toLowerCase() + " " + name.toLowerCase().replace(/_/g, " "),
                    run: function () { if (dashboard()) dashboard().showAnalysis(name); } });
     });
     Array.prototype.forEach.call(document.querySelectorAll("#viewer-rail-tools .rail-btn"), function (button) {

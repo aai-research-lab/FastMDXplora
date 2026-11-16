@@ -84,9 +84,15 @@
   function rangeSaid(low, high) {
     var said = [format(low), format(high)];
     if (!isFinite(low) || !isFinite(high)) return said;
-    if (Number.isInteger(low) && Number.isInteger(high)) return [String(low), String(high)];
+    if (Number.isInteger(low) && Number.isInteger(high) && !/e/.test(said[0] + said[1])) {
+      return [String(low), String(high)];
+    }
     if (said[0] !== said[1] || low === high || /e/.test(said[0] + said[1])) return said;
-    for (var places = 4; places <= 8; places += 1) {
+    // Closer than a float's own rounding (a millionth of the value): flat,
+    // said as the one number it is, not "1.1028601" and "1.1028603".
+    if (Math.abs(high - low) <= 1e-6 * Math.max(Math.abs(low), Math.abs(high))) return said;
+    var shown = said[0].split(".")[1];
+    for (var places = (shown ? shown.length : 0) + 1; places <= 8; places += 1) {
       said = [low.toFixed(places), high.toFixed(places)];
       if (said[0] !== said[1]) break;
     }

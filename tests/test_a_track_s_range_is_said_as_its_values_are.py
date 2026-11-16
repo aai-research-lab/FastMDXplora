@@ -31,7 +31,10 @@ RANGES = """() => Object.fromEntries([...document.querySelectorAll('.frame-track
 ]))"""
 
 
-def test_a_count_is_whole_and_close_values_are_told_apart(study):
+@pytest.mark.parametrize(("step", "said"), [(0.00041, ["1.1030", "1.1034"]),
+                                            (2e-7, ["1.103", "1.103"])],
+                         ids=["close", "float noise"])
+def test_a_count_is_whole_and_close_values_are_told_apart(study, step, said):
     pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
@@ -50,7 +53,7 @@ def test_a_count_is_whole_and_close_values_are_told_apart(study):
                 # The radius's own series, its values moved to 1.10301 and
                 # 1.10342 in turn.
                 answer = route.fetch().json()
-                answer["y"] = [1.10301 + (i % 2) * 0.00041 for i in range(len(answer["y"]))]
+                answer["y"] = [1.10301 + (i % 2) * step for i in range(len(answer["y"]))]
                 answer["mean"] = None
                 route.fulfill(json=answer)
 
@@ -69,10 +72,11 @@ def test_a_count_is_whole_and_close_values_are_told_apart(study):
                 page.select_option("#frame-series-pick", "hbonds")
             page.wait_for_selector('.frame-track[data-analysis="hbonds"] .frame-series-line', state="attached")
             page.wait_for_selector('.frame-track[data-analysis="rg"] .frame-series-line', state="attached")
-            said = page.evaluate(RANGES)
+            ranges = page.evaluate(RANGES)
             browser.close()
     finally:
         session.server.shutdown()
     assert errors == []
-    assert said["hbonds"] == ["19", "34"], said
-    assert said["rg"] == ["1.1030", "1.1034"], said
+    assert ranges["hbonds"] == ["19", "34"], ranges
+    # Closer than a float's rounding, the radius is flat and said once.
+    assert ranges["rg"] == said, ranges
