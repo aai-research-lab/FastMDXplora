@@ -711,6 +711,12 @@ def traced_html(html: str, root: Path | str, not_read: list[str] | None = None, 
                     words = "".join(heading)
                     said = study.named(words)
                     titled = study.titled(words)
+                    if len(titled) > 1:
+                        # Headed by its whole title: "Ligand pose RMSD" names
+                        # ligand_rmsd, not also the RMSD whose title it holds.
+                        whole = re.sub(r"[^a-z0-9_]+", " ", words.lower()).strip()
+                        titled = [name for name in titled
+                                  if whole in study.titles.get(name, [])] or titled
                     said = said or (titled[0] if len(titled) == 1 else "")
                     section = said if tag == "h3" or said in study.analyses else ""
                     heading = None
