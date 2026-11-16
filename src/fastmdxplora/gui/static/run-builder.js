@@ -2669,7 +2669,9 @@
      "run-elsewhere", "run-phone-start"].forEach((id) => {
       const button = el(id);
       const ofTheFile = id === "run-start-button" || id === "run-phone-start";
-      if (button) button.disabled = !can || (fromFile && !ofTheFile);
+      // Off while the file's start is asked: a check made meanwhile turned
+      // them on, and a second click asked again.
+      if (button) button.disabled = !can || (fromFile && (!ofTheFile || Boolean(state.configStarting)));
     });
     if (!can) setStatus("waiting", why);
     else if (fromFile) sayTheFileChecked(state.configVerdict);
@@ -2679,7 +2681,7 @@
   }
 
   /* A config file the check accepted, said where the form's verdict is:
-   * the chip and the line under Run kept "No config checked yet." beside
+   * the chip and the line under Run stayed "No config checked yet." beside
    * a file that runs. */
   function sayTheFileChecked(verdict) {
     // A start refused since the check is said until the file is checked
@@ -2695,12 +2697,14 @@
     setStatus("ok", knowing.length
       ? `Checks pass; ${knowing.length === 1 ? "one thing" : knowing.length + " things"} worth knowing`
       : "Checks pass");
-    // A line another start kind left (the form's refusal, "Could not reach
-    // the server.") is not of this file: said beside its "Checks pass".
+    // A line the form left (its refusal, "Could not reach the server.") is
+    // not of this file; the file's own "Starting…" and a run's failure the
+    // dashboard writes there stay.
     const note = el("run-note");
-    if (note && note.dataset.ok !== "true") {
+    if (note && !state.configStarting && (note.dataset.ok === "" || note.dataset.from === "form")) {
       note.textContent = "";
       note.dataset.ok = "";
+      delete note.dataset.from;
     }
   }
 
@@ -2863,6 +2867,7 @@
       if (note) {
         note.replaceChildren(withCode(node("span"), built.error || ""));
         note.dataset.ok = "false";
+        note.dataset.from = "form";
         const remedy = built.remedy || null;
         if (remedy && (remedy.settings || []).some((name) => targetOf(name))) {
           const show = node("button", "builder-linkish", "Show the setting");
@@ -3794,6 +3799,8 @@
     }
     text(el("run-note"), "Starting…");
     el("run-note").dataset.ok = "";
+    delete el("run-note").dataset.from;
+    state.configStarting = true;
     launchesPending += 1;
     // The study the run opens is this window's own change, as Start's is.
     window.FastMDXDashboard?.studyChangeAsked?.();
@@ -3814,7 +3821,7 @@
       // for its own check.
       button.disabled = !(state.configVerdict && state.configVerdict.ok);
       return;
-    } finally { launchesPending -= 1; }
+    } finally { launchesPending -= 1; state.configStarting = false; }
     window.FastMDXDashboard?.studyChangeAnswered?.(started && started.ok ? started.study_key || "" : "");
     if (!started.ok) {
       // Said where the checks' verdict is, the phone's bar too: the chip
@@ -3836,11 +3843,15 @@
    * checked again. Run is offered again (start). */
   function sayTheStartRefused(why) {
     state.startRefused = why;
+    state.configStarting = false;
+    // Answered after another start kind was chosen: said when the file is
+    // shown again (sayTheFileChecked), not on that kind's chip.
+    if (state.start !== "config") return;
     const note = el("run-note");
     text(note, why);
     note.dataset.ok = "false";
     setStatus("refused", "Will not run: " + String(why).trim());
-    // Every Run of the file offered again, the refusal kept beside them.
+    // Every Run of the file offered again, the refusal said beside them.
     if (state.start === "config") updateSummary();
   }
 
@@ -3893,7 +3904,7 @@
     // Opening and running are only offered once the file is known to be sound.
     ["run-open-config", "run-as-is", "run-as-is-elsewhere"].forEach((id) => {
       const button = el(id);
-      if (button) button.disabled = !verdict.ok;
+      if (button) button.disabled = !verdict.ok || (id === "run-as-is" && Boolean(state.configStarting));
     });
     updateSummary();
     saveDraft();
@@ -3968,6 +3979,7 @@
       text(el("run-note"), "Could not reach the server.");
       // Kept when the summary's check comes back.
       el("run-note").dataset.ok = "false";
+      el("run-note").dataset.from = "form";
       button.disabled = false;
       if (phone) phone.disabled = false;
       backToTyping();
@@ -3977,6 +3989,7 @@
     if (!started.ok) {
       text(el("run-note"), started.error || "Could not start.");
       el("run-note").dataset.ok = "false";
+      el("run-note").dataset.from = "form";
       sayRefusal(started);
       button.disabled = false;
       if (phone) phone.disabled = false;

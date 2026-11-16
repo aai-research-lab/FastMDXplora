@@ -353,3 +353,66 @@ def test_the_form_s_start_refusal_is_not_left_under_the_file(browser, home_gui) 
     note = page.text_content("#run-note")
     assert "Form start refused" not in note and page.evaluate(STATE)["status"] == "Checks pass", note
     page.context.close()
+
+
+def test_a_check_while_the_start_is_asked_offers_no_second_start(browser, home_gui) -> None:  # noqa: F811
+    _, studies, url = home_gui
+    path = studies / "a.yml"
+    path.write_text("systems:\n  - system: 1L2Y\n", encoding="utf-8")
+    page = _builder(browser, url, system=None)
+    _checked(page, path)
+    held: list = []
+    page.route("**/api/run-config", lambda route: held.append(route))
+    page.click("#run-start-button")
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    page.click("#run-check-config")
+    page.wait_for_timeout(1500)
+    said = page.evaluate(STATE)
+    assert said["run"] is True and said["asis"] is True, said
+    assert "Starting" in page.text_content("#run-note")
+    held[0].fulfill(status=200, content_type="application/json",
+                    body=json.dumps({"ok": False, "error": "held"}))
+    page.wait_for_function("() => !document.getElementById('run-start-button').disabled")
+    assert len(held) == 1
+    page.context.close()
+
+
+def test_a_refusal_answered_after_a_switch_is_said_on_the_file_only(browser, home_gui) -> None:  # noqa: F811
+    _, studies, url = home_gui
+    path = studies / "a.yml"
+    path.write_text("systems:\n  - system: 1L2Y\n", encoding="utf-8")
+    page = _builder(browser, url, system=None)
+    _checked(page, path)
+    held: list = []
+    page.route("**/api/run-config", lambda route: held.append(route))
+    page.click("#run-start-button")
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    page.evaluate("() => window.FastMDXRun.setStart('trajectory')")
+    held[0].fulfill(status=200, content_type="application/json",
+                    body=json.dumps({"ok": False, "error": "Config refused."}))
+    page.wait_for_timeout(800)
+    said = page.evaluate(STATE)
+    assert "Config refused" not in said["status"], said
+    page.evaluate("() => window.FastMDXRun.setStart('config')")
+    assert "Config refused" in page.evaluate(STATE)["status"]
+    page.context.close()
+
+
+def test_a_run_s_failure_written_under_run_stays(browser, home_gui) -> None:  # noqa: F811
+    _, studies, url = home_gui
+    path = studies / "a.yml"
+    path.write_text("systems:\n  - system: 1L2Y\n", encoding="utf-8")
+    page = _builder(browser, url, system=None)
+    _checked(page, path)
+    page.evaluate("() => { const note = document.getElementById('run-note');"
+                  " note.textContent = 'Run failed: X'; note.dataset.ok = 'false'; }")
+    page.evaluate("() => window.FastMDXRun.schema(true)")
+    page.wait_for_timeout(1000)
+    assert page.text_content("#run-note") == "Run failed: X"
+    page.context.close()
