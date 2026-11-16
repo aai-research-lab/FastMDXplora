@@ -2345,7 +2345,8 @@
     const knowing = el("run-worth-knowing");
     // The estimate, which carries the advice, can arrive after the checks.
     const status = el("run-status");
-    if (status && (status.dataset.state === "ok" || status.dataset.state === "costed")) {
+    if (status && state.start !== "config"
+        && (status.dataset.state === "ok" || status.dataset.state === "costed")) {
       setStatus(...checksPass());
     }
     if (knowing) {
@@ -2660,15 +2661,42 @@
     }
     const why = whyNotReady();
     const can = !why;
+    // A config file checked is run as it stands: the form's download,
+    // command and script were of the empty form beside it, and its Run
+    // started a study with no system that failed at once.
+    const fromFile = state.start === "config";
     ["run-start-button", "run-download", "run-copy-command", "run-download-script",
      "run-elsewhere", "run-phone-start"].forEach((id) => {
       const button = el(id);
-      if (button) button.disabled = !can;
+      const ofTheFile = id === "run-start-button" || id === "run-phone-start";
+      if (button) button.disabled = !can || (fromFile && !ofTheFile);
     });
     if (!can) setStatus("waiting", why);
+    else if (fromFile) sayTheFileChecked(state.configVerdict);
     renderChanged();
     scheduleCheck();
     schedulePreview();
+  }
+
+  /* A config file the check accepted, said where the form's verdict is:
+   * the chip and the line under Run kept "No config checked yet." beside
+   * a file that runs. */
+  function sayTheFileChecked(verdict) {
+    // A start refused since the check is said until the file is checked
+    // again, or another start is asked: said again, not left to another
+    // start kind's line.
+    if (state.startRefused) {
+      setStatus("refused", "Will not run: " + String(state.startRefused).trim());
+      text(el("run-note"), state.startRefused);
+      el("run-note").dataset.ok = "false";
+      return;
+    }
+    const knowing = (verdict && verdict.worth_knowing) || [];
+    setStatus("ok", knowing.length
+      ? `Checks pass; ${knowing.length === 1 ? "one thing" : knowing.length + " things"} worth knowing`
+      : "Checks pass");
+    const note = el("run-note");
+    if (note && note.dataset.ok === "") note.textContent = "";
   }
 
   /* "Checks pass", and how many things are worth knowing where there are:
@@ -2810,7 +2838,9 @@
     } catch (error) {
       built = { ok: false, error: "The server could not be reached." };
     }
-    if (seq !== checkSeq) return;
+    // A form's check answered once a config file is the start is of the
+    // form, not of the file: its refusal was said beside the file checked.
+    if (seq !== checkSeq || state.start === "config") return;
     const before = JSON.stringify(state.built && state.built.not_applicable);
     state.built = built;
     showCode(built);
@@ -3478,6 +3508,8 @@
     if (el("run-trajectory")) el("run-trajectory").value = draft.trajectory || "";
     if (el("run-topology")) el("run-topology").value = draft.topology || "";
     if (el("run-config-path")) el("run-config-path").value = draft.configPath || "";
+    // A path put back is not the one checked unless it is the same.
+    if (el("run-config-path")) forgetTheCheckOfAnotherPath();
     const said = el("run-draft");
     if (said) said.hidden = false;
     return true;
@@ -3744,8 +3776,18 @@
     const path = el("run-config-path").value.trim();
     if (!path) return;
     const button = el("run-as-is");
-    button.disabled = true;
+    // Every Run of the file off while its start is asked: Run as it is
+    // then the summary's Run asked twice.
+    ["run-as-is", "run-start-button", "run-phone-start"].forEach((id) => {
+      if (el(id)) el(id).disabled = true;
+    });
+    // A start asked again is not the one refused before.
+    if (state.startRefused) {
+      state.startRefused = "";
+      sayTheFileChecked(state.configVerdict);
+    }
     text(el("run-note"), "Starting…");
+    el("run-note").dataset.ok = "";
     launchesPending += 1;
     // The study the run opens is this window's own change, as Start's is.
     window.FastMDXDashboard?.studyChangeAsked?.();
@@ -3761,21 +3803,49 @@
     } catch (error) {
       // No answer read, as Start says it: the button is offered again.
       window.FastMDXDashboard?.studyChangeAnswered?.(null);
-      text(el("run-note"), "Could not reach the server.");
+      sayTheStartRefused("Could not reach the server.");
       button.disabled = false;
       return;
     } finally { launchesPending -= 1; }
     window.FastMDXDashboard?.studyChangeAnswered?.(started && started.ok ? started.study_key || "" : "");
     if (!started.ok) {
-      text(el("run-note"), started.error || "Could not start.");
+      // Said where the checks' verdict is, the phone's bar too: the chip
+      // stayed "Checks pass" beside a start the server refused.
+      sayTheStartRefused(started.error || "Could not start.");
       button.disabled = false;
       return;
     }
+    el("run-note").dataset.ok = "true";
     text(el("run-note"), `Running ${started.config_path} as it stands.`
       + sharedSaid(started));
     if (window.FastMDXDashboard && window.FastMDXDashboard.navigate) {
       window.FastMDXDashboard.navigate("overview");
     }
+  }
+
+  /* A config's start refused, or not answered: said under Run and where
+   * the checks' verdict is (the phone's bar too), whole, until the file is
+   * checked again. Run is offered again (start). */
+  function sayTheStartRefused(why) {
+    state.startRefused = why;
+    const note = el("run-note");
+    text(note, why);
+    note.dataset.ok = "false";
+    setStatus("refused", "Will not run: " + String(why).trim());
+    // Every Run of the file offered again, the refusal kept beside them.
+    if (state.start === "config") updateSummary();
+  }
+
+  function forgetTheCheckOfAnotherPath() {
+    if (!state.configVerdict) return;
+    if (el("run-config-path").value.trim() === state.configChecked) return;
+    state.configVerdict = null;
+    text(el("run-config-verdict"), "");
+    ["run-open-config", "run-as-is", "run-as-is-elsewhere"].forEach((id) => {
+      const button = el(id);
+      if (button) button.disabled = true;
+    });
+    updateSummary();
   }
 
   async function checkConfigFile() {
@@ -3790,19 +3860,28 @@
       body: JSON.stringify({ path }),
     });
     const verdict = await response.json();
+    // Answered for a path no longer in the box: its own check is coming.
+    if (el("run-config-path").value.trim() !== path) return null;
     const knowing = (verdict.ok && verdict.worth_knowing) || [];
     // "Runs." in green beside a timestep its run fails on said it would
     // run well: with something worth knowing it is said as the form says
     // it, checks passing, in the colour of advice.
     text(note, verdict.ok
       ? `${knowing.length ? "Checks pass" : "Runs"}. ${verdict.phases.join(" → ")}, `
-        + `${verdict.systems} system(s), ${verdict.settings_named} setting(s) named.`
+        + `${verdict.systems} system${verdict.systems === 1 ? "" : "s"}, `
+        + `${verdict.settings_named} setting${verdict.settings_named === 1 ? "" : "s"} named.`
         + (knowing.length ? ` Worth knowing: ${knowing.join(" ")}` : "")
       : verdict.error);
     // A setting named in the advice in code, as the form says it.
     if (verdict.ok && knowing.length) withCodeIn(note);
     note.dataset.ok = verdict.ok && knowing.length ? "advice" : String(Boolean(verdict.ok));
     state.configVerdict = verdict;
+    state.configChecked = path;
+    if (state.startRefused) {
+      state.startRefused = "";
+      const run = el("run-note");
+      if (run) { run.dataset.ok = ""; run.textContent = ""; }
+    }
     // Opening and running are only offered once the file is known to be sound.
     ["run-open-config", "run-as-is", "run-as-is-elsewhere"].forEach((id) => {
       const button = el(id);
@@ -3849,6 +3928,16 @@
     };
     if (!ready()) {
       backToTyping();
+      return;
+    }
+    if (state.start === "config") {
+      // Off while the start is asked, as a form's Run is: clicked twice it
+      // asked twice, and the second refusal wrote over "Running".
+      button.disabled = true;
+      const phoneRun = el("run-phone-start");
+      if (phoneRun) phoneRun.disabled = true;
+      await runAsItStands();
+      if (state.startRefused) updateSummary();
       return;
     }
     button.disabled = true;
@@ -4051,6 +4140,8 @@
     if (el("run-trajectory")) el("run-trajectory").value = form.trajectory || "";
     if (el("run-topology")) el("run-topology").value = form.topology || "";
     if (el("run-config-path")) el("run-config-path").value = form.configPath || "";
+    // A path put back is not the one checked unless it is the same.
+    if (el("run-config-path")) forgetTheCheckOfAnotherPath();
     // As a loaded config clears them: what a part of the form drew from
     // before (a stop being set, residues on their way) is the form's now.
     state.editing = null;
@@ -4207,6 +4298,9 @@
       configPath.addEventListener("change", checkConfigFile);
       // Kept in the draft as it is typed, as the other paths are.
       configPath.addEventListener("input", saveDraft);
+      // A path typed over the one checked is not checked: Run waited for
+      // the check of the new one, and in that while sent it unchecked.
+      configPath.addEventListener("input", forgetTheCheckOfAnotherPath);
     }
     const wire = (id, handler) => { const button = el(id); if (button) button.addEventListener("click", handler); };
     wire("run-check-config", checkConfigFile);
