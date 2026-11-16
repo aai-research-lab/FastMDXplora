@@ -374,10 +374,30 @@
     });
   }
 
+  /* A link from one part of the report to another ("see Convergence") goes
+   * there on the Report page. The browser took it as an address, "#convergence",
+   * which names no page: reloaded, the GUI opened the Overview. */
+  function toAPart(link) {
+    var href = link.getAttribute("href") || "";
+    if (href.charAt(0) !== "#" || href.length < 2) return null;
+    var id;
+    try { id = decodeURIComponent(href.slice(1)); } catch (e) { id = href.slice(1); }
+    var doc = byId("report-document");
+    var target = doc ? doc.querySelector('[id="' + id.replace(/["\\]/g, "\\$&") + '"]') : null;
+    return target || null;
+  }
+
   document.addEventListener("click", function (event) {
     var span = event.target.closest && event.target.closest(".report-number");
     if (span && span.closest("#report-document")) { open(span); return; }
     if (card && !card.contains(event.target)) close();
+    var link = event.target.closest && event.target.closest("#report-document a[href^='#']");
+    var part = link && toAPart(link);
+    if (!part || event.defaultPrevented || event.button > 0
+        || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    if (/^H[23]$/.test(part.tagName)) go(part);
+    else part.scrollIntoView({ block: "start" });
   });
   document.addEventListener("keydown", function (event) {
     var span = event.target.closest && event.target.closest(".report-number");
