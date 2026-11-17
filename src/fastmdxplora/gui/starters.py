@@ -27,8 +27,8 @@ STARTERS: tuple[dict[str, Any], ...] = (
         "title": "A protein in water",
         "what": "Prepare, simulate and analyse one protein: the study everything "
                 "else is a variation of.",
-        "change": "The structure, and the length: 10 ns shows a protein settling, "
-                  "not its slower motions.",
+        "change": "The structure, and the length: 10 ns shows a protein relaxing in "
+                  "water, not its slower motions.",
         "config": {
             "systems": [{"system": "1UBQ"}],
             "simulation": {"duration_ns": 10},
