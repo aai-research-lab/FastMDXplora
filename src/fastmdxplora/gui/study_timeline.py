@@ -196,8 +196,12 @@ def _detail(folder: Path, phase: str) -> str:
         plan = _json(folder / "analysis_manifest.json")
         plan = plan.get("plan") if isinstance(plan, dict) else None
         if isinstance(plan, list) and plan:
-            return f"{len(plan)} analys{'is' if len(plan) == 1 else 'es'}: " + ", ".join(
-                map(str, plan[:6])) + (", ..." if len(plan) > 6 else "")
+            # By the names the pages give them, not their folders' ("rg");
+            # apart by semicolons, as one is "Energy, temperature and density".
+            from fastmdxplora.report.document import analysis_heading
+
+            return f"{len(plan)} analys{'is' if len(plan) == 1 else 'es'}: " + "; ".join(
+                analysis_heading(str(name)) for name in plan[:6]) + ("; ..." if len(plan) > 6 else "")
     return ""
 
 
@@ -229,9 +233,14 @@ def _means_moved(before: Path, after: Path) -> dict[str, Any]:
             moved.append({"analysis": name, "unit": unit_of(name, b),
                           "before": {"mean": value_a, "error": error_a if determined_a else None},
                           "after": {"mean": value_b, "error": error_b if determined_b else None}})
+    from fastmdxplora.report.document import analysis_heading
+
+    # Each said by the name the pages give it ("Radius of gyration", not "rg").
+    names = {name: analysis_heading(name) for name in set(old) | set(new) | set(not_read)}
     return {"moved": moved, "added": sorted(set(new) - set(old)),
             "dropped": sorted(set(old) - set(new)),
-            "kept": len(set(old) & set(new)) - len(moved), "not_read": not_read}
+            "kept": len(set(old) & set(new)) - len(moved), "not_read": not_read,
+            "names": names}
 
 
 def _means(folder: Path) -> tuple[dict[str, dict[str, Any]], set[str]]:

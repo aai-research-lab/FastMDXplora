@@ -83,7 +83,7 @@ def test_the_steps_are_listed_newest_first_with_what_each_changed(study):
     assert moved[0]["before"]["mean"] == pytest.approx(0.15, abs=1e-3)
     assert moved[0]["after"]["mean"] == pytest.approx(0.16, abs=1e-3)
     assert analysed["changes"]["kept"] == 1 and analysed["changes"]["dropped"] == ["hbonds"]
-    assert analysed["detail"] == "2 analyses: rmsd, rg"
+    assert analysed["detail"] == "2 analyses: RMSD; Radius of gyration"
     piece = events[1]
     assert piece["seconds"] == 1200.0
     assert {d["setting"] for d in piece["settings"]} >= {"simulation.extra_ns"}
@@ -138,6 +138,11 @@ def test_the_side_panel_lists_them(study):
                 moved: [...document.querySelectorAll('.tl-table tr[data-analysis]')]
                     .map((r) => r.dataset.analysis),
                 set_aside: document.querySelectorAll('.tl-event[data-replaced="true"]').length,
+                named: [...document.querySelectorAll('.tl-table tr[data-analysis] td:first-child')]
+                    .map((n) => n.textContent),
+                notes: [...document.querySelector('.tl-changes').querySelectorAll('p')]
+                    .map((n) => n.textContent),
+                detail: document.querySelector('.tl-event').textContent,
             })""")
             browser.close()
     finally:
@@ -146,6 +151,11 @@ def test_the_side_panel_lists_them(study):
     assert said["steps"][0] == "Analysed again" and said["steps"][-1] == "Set up"
     assert said["changes"] == "1 mean moved, 1 the same, 1 not run again"
     assert said["moved"] == ["rmsd"] and said["set_aside"] == 2
+    # By the names the pages give them: it said "hbonds" and "2 analyses:
+    # rmsd, rg", and "kept" of what is saved.
+    assert said["named"] == ["RMSD"]
+    assert said["notes"] == ["Not run again, saved in previous/analysis: Hydrogen bonds."]
+    assert "2 analyses: RMSD; Radius of gyration" in said["detail"], said["detail"]
 
 
 # ---------------------------------------------------------------------------
@@ -1081,3 +1091,35 @@ def test_a_study_stopped_before_its_rule_says_its_rounds_as_their_own(tmp_path, 
     text = " ".join(_stopping_sentences(record, {}))
     assert methods + " Resumed, it was stopped when asked" in text, text
     assert "Ctrl+C or a signal) while" not in text
+
+
+def test_the_analyses_not_run_again_are_listed_by_their_names(study):
+    """Sorted by folder and said by name, they read unsorted: "Hydrogen bonds;
+    Solvent accessible surface area; Secondary structure"."""
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+
+    _options(study / "previous" / "analysis", "sasa", _recorded(30.0))
+    _options(study / "previous" / "analysis", "ss", _recorded(0.5))
+    session = start_dashboard_session(output=str(study), host="127.0.0.1", port=0)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1600, "height": 900})
+            page.set_default_timeout(60000)
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(session.url + "#overview", wait_until="domcontentloaded")
+            page.wait_for_selector("body.state-ready")
+            page.evaluate("() => window.FastMDXFrame.setCollapsed(false)")
+            page.click("#timeline-tab")
+            page.wait_for_selector("#study-timeline-list .tl-changes p", state="attached")
+            said = page.text_content("#study-timeline-list .tl-changes p")
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert errors == []
+    assert said == ("Not run again, saved in previous/analysis: Hydrogen bonds; Secondary "
+                    "structure; Solvent accessible surface area."), said

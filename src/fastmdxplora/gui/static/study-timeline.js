@@ -76,6 +76,14 @@
     if (c.added.length) parts.push(c.added.length + " added");
     if (c.dropped.length) parts.push(c.dropped.length + " not run again");
     var unread = c.not_read || [];
+    // By the names the pages give them ("Radius of gyration", not "rg");
+    // apart by semicolons, as one is "Energy, temperature and density".
+    var names = c.names || {};
+    function named(list) {
+      // In the order of the names said, not of their folders'.
+      return list.map(function (analysis) { return names[analysis] || analysis; })
+        .sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; }).join("; ");
+    }
     if (unread.length) parts.push(unread.length + " not read");
     var box = make("details", "tl-changes");
     box.appendChild(make("summary", "", parts.join(", ") || "Nothing changed"));
@@ -87,23 +95,23 @@
       c.moved.forEach(function (m) {
         var row = make("tr");
         row.dataset.analysis = m.analysis;
-        row.appendChild(make("td", "", m.analysis));
+        row.appendChild(make("td", "", names[m.analysis] || m.analysis));
         row.appendChild(make("td", "mono", meanSaid(m.before, m.unit)));
         row.appendChild(make("td", "mono", meanSaid(m.after, m.unit)));
         table.appendChild(row);
       });
       box.appendChild(table);
     }
-    if (c.added.length) box.appendChild(make("p", "muted small", "Added: " + c.added.join(", ") + "."));
+    if (c.added.length) box.appendChild(make("p", "muted small", "Added: " + named(c.added) + "."));
     if (c.dropped.length) {
-      box.appendChild(make("p", "muted small", "Not run again, kept in previous/analysis: " +
-                                              c.dropped.join(", ") + "."));
+      box.appendChild(make("p", "muted small", "Not run again, saved in previous/analysis: " +
+                                              named(c.dropped) + "."));
     }
     if (unread.length) {
       // Its record not read, before or after: not said moved, kept, added
       // or dropped (study_timeline.py).
       box.appendChild(make("p", "muted small", "Not read, so not compared: " +
-                                              unread.join(", ") + "."));
+                                              named(unread) + "."));
     }
     return box;
   }
