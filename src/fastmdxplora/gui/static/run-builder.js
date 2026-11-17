@@ -2694,6 +2694,7 @@
       setStatus("refused", "Will not run: " + String(state.startRefused).trim());
       text(el("run-note"), state.startRefused);
       el("run-note").dataset.ok = "false";
+      el("run-note").dataset.from = "file";
       return;
     }
     const knowing = (verdict && verdict.worth_knowing) || [];
@@ -3825,7 +3826,7 @@
     } catch (error) {
       // No answer read, as Start says it: the button is offered again.
       window.FastMDXDashboard?.studyChangeAnswered?.(null);
-      sayTheStartRefused("Could not reach the server.");
+      sayTheStartRefused("Could not reach the server.", path);
       // Offered again only for the file checked: a path typed since waits
       // for its own check.
       button.disabled = !(state.configVerdict && state.configVerdict.ok);
@@ -3835,7 +3836,7 @@
     if (!started.ok) {
       // Said where the checks' verdict is, the phone's bar too: the chip
       // stayed "Checks pass" beside a start the server refused.
-      sayTheStartRefused(started.error || "Could not start.");
+      sayTheStartRefused(started.error || "Could not start.", path);
       button.disabled = !(state.configVerdict && state.configVerdict.ok);
       return;
     }
@@ -3853,9 +3854,15 @@
   /* A config's start refused, or not answered: said under Run and where
    * the checks' verdict is (the phone's bar too), whole, until the file is
    * checked again. Run is offered again (start). */
-  function sayTheStartRefused(why) {
-    state.startRefused = why;
+  function sayTheStartRefused(why, path) {
     state.configStarting = false;
+    // Of a file no longer the one checked (another checked while it was
+    // asked): not said beside that one.
+    if (path && path !== state.configChecked) {
+      if (state.start === "config") updateSummary();
+      return;
+    }
+    state.startRefused = why;
     // Answered after another start kind was chosen: said when the file is
     // shown again (sayTheFileChecked), not on that kind's chip.
     if (state.start !== "config") return;

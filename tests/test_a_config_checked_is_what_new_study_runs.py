@@ -458,3 +458,53 @@ def test_a_file_started_is_not_offered_again_until_checked(browser, home_gui) ->
     said = page.evaluate(STATE)
     assert said["run"] is True, said
     page.context.close()
+
+
+def test_the_file_s_refusal_is_cleared_from_the_form_each_time(browser, home_gui) -> None:  # noqa: F811
+    from tests.test_the_builder_runs_what_it_shows import _system
+
+    _, studies, url = home_gui
+    path = studies / "a.yml"
+    path.write_text("systems:\n  - system: 1L2Y\n", encoding="utf-8")
+    page = _builder(browser, url)
+    _checked(page, path)
+    page.route("**/api/run-config", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"ok": False, "error": "Config refused here."})))
+    page.click("#run-start-button")
+    page.wait_for_function("() => document.getElementById('run-status').dataset.state === 'refused'")
+    for _ in range(2):
+        page.evaluate("() => window.FastMDXRun.setStart('structure')")
+        _system(page, "1L2Y")
+        page.wait_for_function(
+            "() => /Checks pass/.test(document.getElementById('run-status').textContent)")
+        page.wait_for_timeout(300)
+        assert "Config refused" not in page.text_content("#run-note")
+        page.evaluate("() => window.FastMDXRun.setStart('config')")
+        assert "Config refused" in page.evaluate(STATE)["status"]
+    page.context.close()
+
+
+def test_a_refusal_of_a_file_checked_over_is_not_said_of_the_new_one(browser, home_gui) -> None:  # noqa: F811
+    _, studies, url = home_gui
+    first, second = studies / "a.yml", studies / "b.yml"
+    for path in (first, second):
+        path.write_text("systems:\n  - system: 1L2Y\n", encoding="utf-8")
+    page = _builder(browser, url, system=None)
+    _checked(page, first)
+    held: list = []
+    page.route("**/api/run-config", lambda route: held.append(route))
+    page.click("#run-start-button")
+    for _ in range(50):
+        if held:
+            break
+        page.wait_for_timeout(100)
+    page.fill("#run-config-path", str(second))
+    page.click("#run-check-config")
+    page.wait_for_function("() => !document.getElementById('run-as-is').disabled"
+                           " || document.getElementById('run-config-verdict').textContent")
+    held[0].fulfill(status=200, content_type="application/json",
+                    body=json.dumps({"ok": False, "error": "a.yml refused."}))
+    page.wait_for_timeout(800)
+    assert "a.yml refused" not in page.evaluate(STATE)["status"]
+    page.context.close()
