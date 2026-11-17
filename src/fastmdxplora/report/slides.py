@@ -296,7 +296,11 @@ def _build_pptx(orchestrator: "FastMDXplora", title: str, out_path: Path) -> Non
         for analysis in plan:
             result = manifest.get("results", {}).get(analysis, {})
             status = result.get("status", "unknown")
-            cover_lines.append(f"  • {analysis}  ({status})")
+            # Named as the report's sections and the GUI's pages name it,
+            # not by its folder ("rg (ok)").
+            from fastmdxplora.report.document import analysis_heading
+
+            cover_lines.append(f"  • {analysis_heading(analysis)}  ({status})")
         cover_lines.append("")
         n_frames = manifest.get("n_frames")
         n_residues = manifest.get("n_residues")
@@ -493,8 +497,10 @@ def _findings_bullets(project_root: Path) -> list[str]:
                 None: " (too short to say if equilibrated)"}[record.get("equilibrated", record.get("settled"))]
         # Its image note beside it, as every page says it.
         image = f"; {noted[name]}" if noted.get(name) else ""
+        from fastmdxplora.report.convergence import said_as
+
         bullets.append(
-            f"{record['observable']}: {value}"
+            f"{said_as(record['observable'])}: {value}"
             f"  [{independent_samples_said(record['effective_samples'])}]{note}{image}")
 
     for finding in (assessed.get("findings") or [])[:3]:

@@ -73,3 +73,43 @@ def test_a_number_under_a_ligand_heading_is_traced_to_its_analysis(tmp_path: Pat
     _, numbers = traced_html(html, tmp_path)
     (said,) = [n for n in numbers if n["said"].startswith("1.7")]
     assert said["traced"] and said["record"]["file"] == f"analysis/{analysis}/options.json", said
+
+
+def test_the_slides_name_analyses_and_means_as_the_report_does(tmp_path: Path, monkeypatch) -> None:
+    """The Analysis slide listed "rg (ok)", "end_to_end (ok)", and What the
+    run supports "potential_energy: ..."; the report's sections and its
+    convergence table say "Radius of gyration" and "potential energy"."""
+    pptx = pytest.importorskip("pptx")
+    from types import SimpleNamespace
+
+    from fastmdxplora.report import document
+    from fastmdxplora.report.slides import _build_pptx
+
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "analysis" / "analysis_manifest.json").write_text(json.dumps({
+        "plan": ["rg", "end_to_end"], "n_frames": 100,
+        "results": {"rg": {"status": "ok"}, "end_to_end": {"status": "ok"}}}), encoding="utf-8")
+    monkeypatch.setattr(document, "_assess_this_run", lambda root: {"observables": {
+        "potential_energy": {"observable": "potential_energy", "mean": -78827.0,
+                             "standard_error": float("nan"), "effective_samples": 7.0,
+                             "equilibrated": True}}, "findings": []})
+    out = tmp_path / "slides.pptx"
+    _build_pptx(SimpleNamespace(output_dir=tmp_path, system="a.pdb"), "A run", out)
+    said = "\n".join(shape.text_frame.text for slide in pptx.Presentation(str(out)).slides
+                     for shape in slide.shapes if shape.has_text_frame)
+    assert "Radius of gyration (ok)" in said and "End-to-end distance (ok)" in said, said
+    assert "rg (ok)" not in said and "end_to_end" not in said
+    assert "potential energy: " in said and "potential_energy" not in said
+
+
+def test_the_summary_figure_s_heading_is_in_sentence_case(tmp_path: Path) -> None:
+    """"Analysis Summary Figure" was the one heading in title case."""
+    from fastmdxplora.report.document import _results_section
+
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "analysis" / "analysis_manifest.json").write_text(json.dumps({
+        "plan": ["rmsd"], "results": {"rmsd": {"status": "ok"}}}), encoding="utf-8")
+    (tmp_path / "report").mkdir()
+    (tmp_path / "report" / "analysis_summary.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    text = _results_section(tmp_path)
+    assert "### Analysis summary figure" in text and "Summary Figure" not in text

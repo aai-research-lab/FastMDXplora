@@ -149,8 +149,8 @@ def test_the_slides_say_so_and_give_the_mean_as_not_determined(root):
     rmsd = next(text for text in said if text.startswith("RMSD over frames"))
     assert UNDER_RMSD in rmsd
     findings = next(text for text in said if text.startswith("What the run supports"))
-    line = next(x for x in findings.splitlines() if x.startswith("rmsd:"))
-    assert line.startswith("rmsd: 0.007766, not determined"), line
+    line = next(x for x in findings.splitlines() if x.startswith("RMSD:"))
+    assert line.startswith("RMSD: 0.007766, not determined"), line
 
 
 def test_the_report_page_says_how_many_of_an_earlier_report_s_means_are_withheld(root):

@@ -703,7 +703,7 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
     summary_fig = report_dir / "analysis_summary.png"
     summary_manifest = report_dir / "analysis_summary_manifest.json"
     if summary_fig.is_file():
-        lines.append("### Analysis Summary Figure")
+        lines.append("### Analysis summary figure")
         lines.append("")
         lines.append(f"![Analysis summary]({_link_from(report_dir, summary_fig)})")
         lines.append("")
