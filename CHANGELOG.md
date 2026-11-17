@@ -37,6 +37,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   is not offered until it is checked; the form's own check is not said of the
   file. "Run on this machine as it is" is quiet until its file checks, not a
   faded accent that read as offered in Dark.
+- The slides' Analysis list and What the run supports name each analysis and
+  mean as the report does ("Radius of gyration (ok)", "potential energy"), not
+  by its folder or key ("rg (ok)", "potential_energy"); the report's "Analysis
+  Summary Figure" heading is in sentence case; New study's first example says
+  a protein "relaxing in water", not "settling".
 - `fastmdx analyze` and `fastmdx report` alone no longer say setup's advice (a
   ligand's chemistry to supply as an SDF) of a study they do not set up; the
   GUI's Problems listed it as a warning. The ligand advice says "the entry
