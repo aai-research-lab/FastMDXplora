@@ -1133,6 +1133,21 @@ def _listed(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
+def _read_as(names: list[str]) -> str:
+    """Each mean's quantity as the report's sections name it, in a
+    sentence: "radius of gyration", "RMSD", "Q-value". The paragraph said
+    the records' keys instead (`end_to_end`, `rg`), copied as they were
+    into a paper's methods."""
+    from fastmdxplora.report.document import analysis_heading
+
+    def lowered(heading: str) -> str:
+        # An acronym or a "Q-value" as it is; a sentence's word lowered.
+        return heading[:1].lower() + heading[1:] if heading[1:2].islower() else heading
+
+    named = sorted((lowered(analysis_heading(name)) for name in names), key=str.lower)
+    return named[0] if len(named) == 1 else ", ".join(named[:-1]) + " and " + named[-1]
+
+
 def _estimator_sentences(means: dict[str, dict[str, Any]]) -> list[str]:
     """How the means and their errors were determined.
 
@@ -1147,8 +1162,8 @@ def _estimator_sentences(means: dict[str, dict[str, Any]]) -> list[str]:
                                          UNCORRELATED_INEFFICIENCY, WHOLE_RUN_UNLESS_GAIN)
 
     names = sorted(means)
-    said = ((f"Each per-frame quantity ({_listed(names)})" if len(names) > 1
-             else f"The per-frame quantity {_listed(names)}")
+    said = ((f"Each per-frame quantity ({_read_as(names)})" if len(names) > 1
+             else f"The per-frame quantity ({_read_as(names)})")
             + " was averaged over the frames after an equilibration period detected "
             "automatically")
     if not all("degrees_of_freedom" in record for record in means.values()):
@@ -1391,7 +1406,7 @@ def _analysis_paragraph(means: dict[str, dict[str, Any]],
         withheld = sorted(name for name, record in means.items()
                           if record.get("not_a_measurement"))
         if withheld:
-            said.append(f"No error is given for {_listed(withheld)}; the report says why"
+            said.append(f"No error is given for {_read_as(withheld)}; the report says why"
                         + (" for each." if len(withheld) > 1 else "."))
     if isinstance(stopping, dict):
         units = {name: str(record.get("unit") or "") for name, record in means.items()}

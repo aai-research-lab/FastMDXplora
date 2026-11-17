@@ -39,7 +39,7 @@ def test_the_paragraphs_are_given_for_the_page_and_for_a_manuscript(tmp_path):
     assert "<strong>Simulation protocol.</strong>" in said["html"]
     assert "<strong>Analysis.</strong>" in said["html"]
     assert "Production dynamics were run for 1 ns" in said["plain"]
-    assert "Analysis. The per-frame quantity rmsd was averaged" in said["plain"]
+    assert "Analysis. The per-frame quantity (RMSD) was averaged" in said["plain"]
     assert "**" not in said["plain"] and "`" not in said["plain"]
 
 
@@ -111,7 +111,7 @@ def test_the_overview_shows_them_and_copies_them_plain(tmp_path):
             browser.close()
     finally:
         session.server.shutdown()
-    assert "Analysis. The per-frame quantity rmsd was averaged" in shown
+    assert "Analysis. The per-frame quantity (RMSD) was averaged" in shown
     assert copied.startswith("Simulation protocol.") or "Simulation protocol." in copied
     assert "**" not in copied and "`" not in copied
     assert "Production dynamics were run for 1 ns" in copied
@@ -142,7 +142,7 @@ class TestTheAgentAndAnAIAppQuoteThem:
         from fastmdxplora.agent.tools import Toolbox
 
         look = Toolbox().use("methods_of_study", {"study": str(_study(tmp_path / "s"))})
-        assert look.ok and "**Analysis.** The per-frame quantity `rmsd`" in look.said
+        assert look.ok and "**Analysis.** The per-frame quantity (RMSD)" in look.said
         assert "quote them as they are" in look.said
         assert "methods_of_study" in Toolbox().describe()
 

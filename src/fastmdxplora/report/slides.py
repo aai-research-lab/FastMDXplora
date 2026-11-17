@@ -58,23 +58,20 @@ def _workflow_lines(phase_context: PhaseContext) -> list[str]:
 
 
 def _figure_title(analysis: str, fig_path: Path) -> tuple[str, str]:
+    # What the figure plots, where its name alone does not say it.
     friendly = {
         "rmsd": "RMSD over frames",
         "rmsf": "RMSF by residue",
-        "rg": "Radius of gyration",
-        "hbonds": "Hydrogen bonds",
-        "sasa": "SASA",
-        "ss": "Secondary structure",
         "dihedrals": "Ramachandran / dihedrals",
-        "qvalue": "Fraction of native contacts",
-        "cluster": "Clustering",
-        "dimred": "PCA / dimensionality reduction",
     }
     if analysis in friendly:
         title = friendly[analysis]
     else:
-        # As the report's sections and the GUI's pages name it: "End To
-        # End" and "Moments Of Inertia" were its folders' names.
+        # As the report's sections, the deck's Analysis list and the GUI's
+        # pages name it: "End To End" and "Moments Of Inertia" were its
+        # folders' names, and "SASA", "Fraction of native contacts" and
+        # "PCA / dimensionality reduction" were said beside a list naming
+        # them otherwise.
         from fastmdxplora.report.document import analysis_heading
 
         title = analysis_heading(analysis)

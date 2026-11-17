@@ -944,7 +944,7 @@ def test_region_highlight_report_from_existing_rmsf_outputs(tmp_path: Path):
     assert "PyMOL" in reason or "topology" in reason
 
     report = (root / "report" / "report.md").read_text(encoding="utf-8")
-    assert "Region Highlight Figure" in report
+    assert "Region highlight figure" in report
     assert "region_highlight_summary.png" in report
     outline = (root / "report" / "slides_outline.md").read_text(encoding="utf-8")
     assert "region_highlight_summary.png" in outline
@@ -991,7 +991,7 @@ def test_report_without_region_highlights_has_no_region_artifacts(
 
     assert not (project_with_analysis / "report" / "region_highlight_summary.png").exists()
     text = (project_with_analysis / "report" / "report.md").read_text(encoding="utf-8")
-    assert "Region Highlight Figure" not in text
+    assert "Region highlight figure" not in text
 
 
 def test_region_highlight_structure_panel_when_pymol_available(

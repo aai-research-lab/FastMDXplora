@@ -52,7 +52,7 @@ def test_the_estimator_is_said_with_the_thresholds_it_applies():
 
     said = _analysis(means={"rmsd": _record(_relaxing(1), unit="nm"),
                             "rg": _record(1.1 + _ar1(4000, 2), unit="nm")})
-    assert "Each per-frame quantity (`rg` and `rmsd`) was averaged" in said
+    assert "Each per-frame quantity (radius of gyration and RMSD) was averaged" in said
     assert "Chodera, J. Chem. Theory Comput. 2016, 12, 1799" in said
     assert "Geyer's initial positive sequence (Stat. Sci. 1992, 7, 473)" in said
     assert "autocorrelation taken about the sample mean" in said
@@ -66,7 +66,7 @@ def test_the_estimator_is_said_with_the_thresholds_it_applies():
 
 def test_one_quantity_is_said_as_one():
     said = _analysis(means={"rmsd": _record(_relaxing(3))})
-    assert "The per-frame quantity `rmsd` was averaged" in said
+    assert "The per-frame quantity (RMSD) was averaged" in said
 
 
 def test_records_from_an_earlier_estimator_are_not_described_as_this_one():
@@ -98,7 +98,7 @@ def test_a_mean_without_an_error_is_named():
     short = _record(0.2 + _ar1(150, 7))
     assert short.get("not_a_measurement")
     said = _analysis(means={"rmsd": _record(_relaxing(8)), "sasa": short})
-    assert "No error is given for `sasa`; the report says why." in said
+    assert "No error is given for solvent accessible surface area; the report says why." in said
 
 
 def _rule(runs: list[str], outcome: str = "met") -> dict:
@@ -151,7 +151,7 @@ def _methods(root: Path) -> str:
 
 def test_the_report_reads_each_analysis_and_the_rule(tmp_path):
     text = _methods(_study(tmp_path, rule=_rule(["study"])))
-    assert "**Analysis.** The per-frame quantity `rmsd` was averaged" in text
+    assert "**Analysis.** The per-frame quantity (RMSD) was averaged" in text
     assert "until rmsd to ±0.01 nm was determined" in text
 
 

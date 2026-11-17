@@ -53,6 +53,12 @@ def test_a_slide_names_an_analysis_as_the_pages_do(tmp_path: Path) -> None:
     assert _figure_title("moments_of_inertia", tmp_path / "moments_of_inertia.png")[0] == (
         "Moments of inertia and shape")
     assert _figure_title("rg", tmp_path / "rg.png")[0] == "Radius of gyration"
+    # Beside an Analysis list that names them so, not "SASA", "Fraction of
+    # native contacts" and "PCA / dimensionality reduction".
+    assert _figure_title("sasa", tmp_path / "sasa.png")[0] == "Solvent accessible surface area"
+    assert _figure_title("qvalue", tmp_path / "qvalue.png")[0] == "Q-value"
+    assert _figure_title("dimred", tmp_path / "dimred_pca.png") == (
+        "Dimensionality reduction", "method: pca")
 
 
 @pytest.mark.parametrize(("analysis", "near"), [("pl_hbonds", "hbonds"), ("ligand_rmsd", "rmsd")])
@@ -103,7 +109,7 @@ def test_the_slides_name_analyses_and_means_as_the_report_does(tmp_path: Path, m
 
 
 def test_the_summary_figure_s_heading_is_in_sentence_case(tmp_path: Path) -> None:
-    """"Analysis Summary Figure" was the one heading in title case."""
+    """"Analysis Summary Figure" was in title case."""
     from fastmdxplora.report.document import _results_section
 
     (tmp_path / "analysis").mkdir()
@@ -113,3 +119,94 @@ def test_the_summary_figure_s_heading_is_in_sentence_case(tmp_path: Path) -> Non
     (tmp_path / "report" / "analysis_summary.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     text = _results_section(tmp_path)
     assert "### Analysis summary figure" in text and "Summary Figure" not in text
+
+
+def test_the_analyses_performed_and_the_region_figure_are_named_as_the_sections(
+        tmp_path: Path) -> None:
+    """"Analyses performed: image_check, rmsd, rg, hbonds" sat above sections
+    headed "Image check", "Radius of gyration", "Hydrogen bonds", and
+    "Region Highlight Figure" below "Analysis summary figure"."""
+    from fastmdxplora.report.document import _results_section
+
+    plan = ["image_check", "rmsd", "rg", "hbonds", "thermodynamics", "end_to_end"]
+    (tmp_path / "analysis").mkdir()
+    (tmp_path / "analysis" / "analysis_manifest.json").write_text(json.dumps({
+        "plan": plan, "results": {name: {"status": "ok"} for name in plan}}), encoding="utf-8")
+    (tmp_path / "report").mkdir()
+    (tmp_path / "report" / "region_highlight_summary.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    text = _results_section(tmp_path).replace("\\", "")
+    assert ("Analyses performed: Image check; RMSD; Radius of gyration; Hydrogen bonds; "
+            "Energy, temperature and density; End-to-end distance.") in text, text
+    assert "### Region highlight figure" in text and "Highlight Figure" not in text
+
+
+def test_the_methods_name_each_mean_as_the_sections_do() -> None:
+    """The Analysis paragraph, there to copy into a paper's methods, said
+    "Each per-frame quantity (`end_to_end`, `hbonds`, `qvalue`, `rg` ...)"."""
+    from fastmdxplora.report.methods import _analysis_paragraph
+
+    means = {name: {"mean": 1.0, "not_a_measurement": "too few"}
+             for name in ("end_to_end", "hbonds", "qvalue", "rg", "rmsd", "sasa")}
+    said = _analysis_paragraph(means, None)
+    named = ("end-to-end distance, hydrogen bonds, Q-value, radius of gyration, RMSD "
+             "and solvent accessible surface area")
+    assert f"Each per-frame quantity ({named}) was averaged" in said, said
+    assert f"No error is given for {named}; the report says why for each." in said
+    assert "`" not in said and "end_to_end" not in said
+    # One mean alone, as the list says it: "The hydrogen bonds was averaged"
+    # was said of a plural heading.
+    assert "The per-frame quantity (hydrogen bonds) was averaged" in _analysis_paragraph(
+        {"hbonds": {"mean": 12.0}}, None)
+    assert "The per-frame quantity (Q-value) was averaged" in _analysis_paragraph(
+        {"qvalue": {"mean": 0.9}}, None)
+
+
+@pytest.mark.parametrize(("thin", "said"), [
+    (6, "All 6 observables assessed had equilibrated, but no mean is determined: the run "
+        "holds too few independent samples of them, or does not resolve their correlation "
+        "times;"),
+    (2, "All 6 observables assessed had equilibrated, but the means of 2 are not "
+        "determined: the run holds too few independent samples of them,"),
+    (1, "All 6 observables assessed had equilibrated, but the mean of 1 is not "
+        "determined: the run holds too few independent samples of it, or does not "
+        "resolve its correlation time;"),
+])
+def test_the_summary_says_how_many_means_are_not_determined(monkeypatch, thin, said) -> None:
+    """"All 6 observables assessed had equilibrated, but the mean of 6 is not
+    determined: the run holds too few independent samples of it" was said
+    of a villin run none of whose six means was determined."""
+    from fastmdxplora.report import document
+
+    records = {"observables": {str(n): {"equilibrated": True, "determined": n >= thin}
+                               for n in range(6)}}
+    monkeypatch.setattr(document, "_assess_this_run", lambda root: records)
+    assert document._what_the_run_supports(Path("/nowhere")).startswith(said)
+
+
+@pytest.mark.parametrize(("records", "said"), [
+    ({"a": {"equilibrated": True, "determined": False}},
+     "All 1 observable assessed had equilibrated, but its mean is not determined: the run "
+     "holds too few independent samples of it, or does not resolve its correlation time;"),
+    ({"a": {"equilibrated": True, "determined": False},
+      "b": {"equilibrated": False, "determined": False}},
+     "Of 2 observables assessed, 1 had equilibrated (its mean not determined), 1 had not;"),
+])
+def test_the_summary_says_one_mean_as_its_own(monkeypatch, records, said) -> None:
+    """Of one, "the mean of 1 is not determined" and "the mean of 1 of it
+    not determined"."""
+    from fastmdxplora.report import document
+
+    monkeypatch.setattr(document, "_assess_this_run", lambda root: {"observables": records})
+    assert document._what_the_run_supports(Path("/nowhere")).startswith(said)
+
+
+def test_the_summary_says_the_means_of_two_not_determined(monkeypatch) -> None:
+    from fastmdxplora.report import document
+
+    records = {"observables": {"a": {"equilibrated": True, "determined": False},
+                               "b": {"equilibrated": True, "determined": False},
+                               "c": {"equilibrated": None, "determined": False}}}
+    monkeypatch.setattr(document, "_assess_this_run", lambda root: records)
+    said = document._what_the_run_supports(Path("/nowhere"))
+    assert said.startswith("Of 3 observables assessed, 2 had equilibrated (the means of 2 "
+                           "of them not determined)"), said

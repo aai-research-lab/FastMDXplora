@@ -66,7 +66,7 @@ def test_the_report_s_methods(root) -> None:
     from fastmdxplora.report.document import _recorded_means
     from fastmdxplora.report.methods import _analysis_paragraph
 
-    assert "No error is given for `rmsd`" in _analysis_paragraph(_recorded_means(root), None)
+    assert "No error is given for RMSD" in _analysis_paragraph(_recorded_means(root), None)
 
 
 def test_the_analysis_page_s_figure(root) -> None:

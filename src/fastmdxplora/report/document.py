@@ -291,16 +291,25 @@ def _what_the_run_supports(project_root: Path) -> str | None:
         return (f"All {total} {what} assessed had equilibrated, and each mean is "
                 "determined.")
     if equilibrated == total:
-        return (f"All {total} {what} assessed had equilibrated, but the mean of {thin} "
-                "is not determined: the run holds too few independent samples of it, "
-                "or does not resolve its correlation time; see "
+        # Of every one, "no mean": "the mean of 6 is not determined: the
+        # run holds too few independent samples of it" was said of six.
+        if thin == 1:
+            which = "its mean is not determined" if total == 1 else "the mean of 1 is not determined"
+            of = "of it, or does not resolve its correlation time"
+        else:
+            which = ("no mean is determined" if thin == total
+                     else f"the means of {thin} are not determined")
+            of = "of them, or does not resolve their correlation times"
+        return (f"All {total} {what} assessed had equilibrated, but {which}: the run "
+                f"holds too few independent samples {of}; see "
                 "[Convergence](#convergence).")
 
     parts = []
     if equilibrated:
         parts.append(f"{equilibrated} had equilibrated"
-                     + (f" (the mean of {thin} of {'it' if equilibrated == 1 else 'them'} "
-                        "not determined)" if thin else ""))
+                     + ((" (its mean not determined)" if equilibrated == 1 else
+                         f" (the mean{'' if thin == 1 else 's'} of {thin} of them not determined)")
+                        if thin else ""))
     if drifting:
         parts.append(f"{drifting} had not")
     if unjudged:
@@ -680,7 +689,10 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
             f"Analysis was performed on a trajectory of {n_frames} frames "
             f"and {n_residues} residues."
         )
-    lines.append(f"Analyses performed: {', '.join(_md_text(a) for a in plan)}.")
+    # By the names its sections below are headed by, not its folders'
+    # ("image_check, rmsd, rg, hbonds"); apart by semicolons, as one of
+    # them is "Energy, temperature and density".
+    lines.append(f"Analyses performed: {'; '.join(_md_text(analysis_heading(a)) for a in plan)}.")
     lines.append("")
     if analysis_manifest.get("image_check_left_out"):
         # What is then not known of every mean below.
@@ -720,7 +732,7 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
     region_fig = report_dir / "region_highlight_summary.png"
     region_manifest = report_dir / "region_highlight_manifest.json"
     if region_fig.is_file():
-        lines.append("### Region Highlight Figure")
+        lines.append("### Region highlight figure")
         lines.append("")
         lines.append(
             "User-configured residue regions are highlighted on the RMSF "
