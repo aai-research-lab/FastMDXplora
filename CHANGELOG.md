@@ -42,6 +42,15 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   by its folder or key ("rg (ok)", "potential_energy"); the report's "Analysis
   Summary Figure" heading is in sentence case; New study's first example says
   a protein "relaxing in water", not "settling".
+- The report names its analyses as its sections do in "Analyses performed"
+  and in the Methods' Analysis paragraph ("radius of gyration", "Q-value"),
+  not by their keys (`rg`, `qvalue`); "Region highlight figure" is in sentence
+  case; the summary says "no mean is determined" of six, not "the mean of 6
+  is not determined ... of it". Figure slides other than RMSD, RMSF and
+  dihedrals, titled by what they plot, name their analysis as the Analysis
+  list does ("Solvent accessible surface area", not "SASA"). The Timeline
+  names the analyses a run again moved, added or did not run, and those its
+  step covered, as the pages do, and says what is saved in previous/.
 - `fastmdx analyze` and `fastmdx report` alone no longer say setup's advice (a
   ligand's chemistry to supply as an SDF) of a study they do not set up; the
   GUI's Problems listed it as a warning. The ligand advice says "the entry
