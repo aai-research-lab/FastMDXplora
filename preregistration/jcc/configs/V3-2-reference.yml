@@ -1,0 +1,18 @@
+# V3 arm 2: the unbiased reference, five seeds of 200 ns from the one
+# preparation the metadynamics run also uses, a frame every 1 ps.
+output: runs/v3-2-reference
+systems:
+  - system: alanine_dipeptide.pdb
+simulation:
+  setup_from: runs/v3-2-prepared
+  nvt_duration_ns: 0.5
+  npt_duration_ns: 1
+  duration_ns: 200
+  trajectory_interval_steps: 500
+sweep:
+  simulation.random_seed: [21, 22, 23, 24, 25]
+execution:
+  mode: parallel
+  devices: [0, 0, 0, 0, 0]
+analysis:
+  include: [dihedrals]
