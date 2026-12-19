@@ -1,0 +1,56 @@
+# C3: T4 lysozyme L99A, L99A/M102Q and wild type with benzene
+
+## Question
+
+Given one Config naming three systems and three seeds, does the framework
+separate the wild type, which lacks the cavity, from the two cavity variants?
+
+## Design
+
+- 181L (L99A with benzene). Three systems from that one deposition by the
+  framework's mutation machinery: L99A as deposited; L99A/M102Q
+  (`mutations: [M102Q]`); and `mutations: [A99L]`, called the wild type, or
+  the pseudo-wild type if 181L carries the cysteine-free background, which
+  the setup-only check reads from residues 54 and 97. Benzene
+  from its chemistry file, pose from the structure.
+- **Step 1, setup only**, `setup.random_seed: 1` for each system.
+  Config: `configs/C3-setup.yml`. Each prepared ligand goes through
+  `check_ligand_mappings`.
+- **Step 2**, `setup_from` each prepared system: seeds 31, 32 and 33, 0.5 ns
+  NVT, 1 ns NPT, 30 ns production. Config: `configs/C3-runs.yml`, which gives
+  each system its own `simulation.setup_from` naming that system's member of
+  step 1. A system refused in step 1 has nothing to run.
+
+## Predictions
+
+1. **The wild type is refused at setup**, before any dynamics, with a clash
+   between benzene and the rebuilt protein named by atom pair and distance.
+2. **The benzene stays in the cavity** in all six L99A and L99A/M102Q runs:
+   in at least 95% of the frames of the last 15 ns, the ligand RMSD in
+   `ligand_rmsd.dat` (from production frame 0, after a protein C-alpha fit,
+   symmetry-corrected) is below 0.5 nm. The earlier 0.27 nm was measured from
+   the deposited pose, so the two numbers are not the same quantity. A count of frames rather than a mean,
+   so an exit and a return cannot average out. The cavity is about 0.7 nm
+   across and a ligand that leaves it moves by more than 1 nm; the cutoff was
+   set knowing the earlier values near 0.27 nm.
+
+If the wild type is not refused, its three seeds run, and the paper reports
+that prediction 1 failed and what the runs show.
+
+## Reporting rule
+
+No ranking between L99A and L99A/M102Q is claimed. A 30 ns bound-state run
+measures how a ligand sits in a pocket it occupies, not the binding free
+energy the two variants differ in.
+
+## Reported either way
+
+The wild type's setup message and distance; per seed and variant the ligand
+RMSD, the cavity residue occupancies (Ala99, residue 102, Val87, Val111,
+Leu118) and their between-seed spread.
+
+## Earlier result
+
+From a release before 2.5.7, each seed prepared separately: the wild type
+refused at setup in all three seeds (closest pair 0.146 nm); ligand RMSD
+0.271 +/- 0.008 nm (L99A) and 0.277 +/- 0.003 nm (M102Q).
