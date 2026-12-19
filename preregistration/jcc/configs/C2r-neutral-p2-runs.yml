@@ -1,7 +1,7 @@
 # C2r, neutral arm, preparation 2: two seeds of 100 ns from that one preparation.
 output: runs/c2r-neutral-p2-runs
 systems:
-  - system: 3PTB
+  - system: structures/3PTB.pdb
 simulation:
   setup_from: runs/c2r-neutral-p2
   nvt_duration_ns: 0.5

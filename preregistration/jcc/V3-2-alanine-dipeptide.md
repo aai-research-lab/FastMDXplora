@@ -8,12 +8,15 @@ sampling of the same prepared system?
 
 ## Design
 
-- Alanine dipeptide (ACE-ALA-NME) from a PDB file, TIP3P, 0.15 M NaCl,
-  `amber14`, 300 K, 1 bar, 2 fs, prepared once with `setup.random_seed: 1`
+- Alanine dipeptide (ACE-ALA-NME) from a PDB file, TIP3P with no added
+  salt, as in the earlier run, 2.0 nm padding,
+  the automatic force field (`amber-openff`, which for a peptide alone is
+  ff14SB with TIP3P), 300 K, 1 bar, 2 fs, prepared once with `setup.random_seed: 1`
   (`configs/V3-2-prepare.yml`).
 - **Metadynamics:** one run, `setup_from` that preparation, well-tempered on
   phi and psi through the `metadynamics.variables` block, 100 ns of
-  production, the hill settings of the earlier run,
+  production, the earlier run's hills (height 1.2 kJ/mol every 500 steps,
+  width 0.35 rad, bias factor 15),
   `simulation.random_seed: 1`.
   Config: `configs/V3-2-metadynamics.yml`.
 - **Reference:** five unbiased runs, `setup_from` the same preparation, 200 ns each, a frame every 1 ps (500 steps), seeds 21 to

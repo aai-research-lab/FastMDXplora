@@ -7,9 +7,9 @@ the electrostatics treatment the run uses?
 
 ## Design
 
-- TIP3P water only, no ions: the pre-built water box of the earlier run,
-  given as the structure with crystallographic water kept, and
-  `save_selection: all`. The setup-only check confirms that setup leaves the
+- TIP3P water only, no ions: the pre-built water box of the earlier run
+  (`structures/water_box.pdb`), given as the structure with its water kept,
+  in a cubic cell with 1.5 nm padding, as before, and `save_selection: all`. The setup-only check confirms that setup leaves the
   molecule count unchanged; if it does not, this file is amended before any
   dynamics.
 - PME with the dispersion correction (the defaults), 1.0 nm cutoff.

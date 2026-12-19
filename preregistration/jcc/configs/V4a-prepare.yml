@@ -1,7 +1,7 @@
 # V4-a: ubiquitin, prepared once on the Workstation.
 output: runs/v4a-prepared
 systems:
-  - system: 1UBQ
+  - system: structures/1UBQ.pdb
 include_phase: [setup]
 setup:
   random_seed: 1

@@ -1,7 +1,7 @@
 # C2r, charged arm, preparation 3: two seeds of 100 ns from that one preparation.
 output: runs/c2r-charged-p3-runs
 systems:
-  - system: 3PTB
+  - system: structures/3PTB.pdb
 simulation:
   setup_from: runs/c2r-charged-p3
   nvt_duration_ns: 0.5

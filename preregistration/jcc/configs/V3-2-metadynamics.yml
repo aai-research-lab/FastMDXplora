@@ -1,0 +1,24 @@
+# V3 arm 2: well-tempered metadynamics on phi and psi, the earlier run's hills.
+output: runs/v3-2-metadynamics
+systems:
+  - system: structures/alanine-dipeptide.pdb
+simulation:
+  setup_from: runs/v3-2-prepared
+  random_seed: 1
+  temperature_K: 300
+  nvt_duration_ns: 0.5
+  npt_duration_ns: 1
+  duration_ns: 100
+  metadynamics:
+    height_kjmol: 1.2
+    pace_steps: 500
+    bias_factor: 15.0
+    variables:
+      - collective_variable: torsion
+        selection: (resid 0 and name C) or (resid 1 and name N CA C)
+        sigma: 0.35
+      - collective_variable: torsion
+        selection: (resid 1 and name N CA C) or (resid 2 and name N)
+        sigma: 0.35
+analysis:
+  include: [metad_surface, dihedrals]

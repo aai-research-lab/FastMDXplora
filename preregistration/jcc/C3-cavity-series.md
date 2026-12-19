@@ -12,7 +12,8 @@ separate the wild type, which lacks the cavity, from the two cavity variants?
   (`mutations: [M102Q]`); and `mutations: [A99L]`, called the wild type, or
   the pseudo-wild type if 181L carries the cysteine-free background, which
   the setup-only check reads from residues 54 and 97. Benzene
-  from its chemistry file, pose from the structure.
+  from its chemistry file, pose from the structure; pH 7.0, 0.15 M NaCl,
+  2.0 nm padding, a rhombic dodecahedron, as in the earlier runs.
 - **Step 1, setup only**, `setup.random_seed: 1` for each system.
   Config: `configs/C3-setup.yml`. Each prepared ligand goes through
   `check_ligand_mappings`.
@@ -34,8 +35,9 @@ separate the wild type, which lacks the cavity, from the two cavity variants?
    across and a ligand that leaves it moves by more than 1 nm; the cutoff was
    set knowing the earlier values near 0.27 nm.
 
-If the wild type is not refused, its three seeds run, and the paper reports
-that prediction 1 failed and what the runs show.
+If the wild type is not refused, prediction 1 has failed: a Config for its
+three seeds, the same settings as `C3-runs.yml`, is committed before they run,
+and the paper reports what they show.
 
 ## Reporting rule
 

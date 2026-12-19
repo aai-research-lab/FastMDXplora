@@ -2,7 +2,7 @@
 # preparation the metadynamics run also uses, a frame every 1 ps.
 output: runs/v3-2-reference
 systems:
-  - system: alanine_dipeptide.pdb
+  - system: structures/alanine-dipeptide.pdb
 simulation:
   setup_from: runs/v3-2-prepared
   nvt_duration_ns: 0.5

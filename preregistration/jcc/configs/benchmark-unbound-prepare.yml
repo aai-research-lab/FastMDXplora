@@ -1,0 +1,12 @@
+# Benchmark: the deliberately unbound control, benzene at the file's own
+# coordinates, away from the protein.
+output: runs/bench-unbound-prepared
+systems:
+  - system: structures/181L.pdb
+include_phase: [setup]
+setup:
+  random_seed: 1
+  heterogens: auto
+  ligand: structures/BNZ_ideal.sdf
+  ligand_name: BNZ
+  ligand_pose: file

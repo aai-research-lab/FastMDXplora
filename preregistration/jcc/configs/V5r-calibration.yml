@@ -1,7 +1,7 @@
 # V5r: ten seeds of 20 ns from C2r's first charged preparation.
 output: runs/v5r-calibration
 systems:
-  - system: 3PTB
+  - system: structures/3PTB.pdb
 simulation:
   setup_from: runs/c2r-charged-p1
   nvt_duration_ns: 0.5

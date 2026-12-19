@@ -1,7 +1,7 @@
 # C2r, neutral arm, preparation 3: setup only.
 output: runs/c2r-neutral-p3
 systems:
-  - system: 3PTB
+  - system: structures/3PTB.pdb
 include_phase: [setup]
 setup:
   random_seed: 3

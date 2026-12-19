@@ -78,11 +78,31 @@ verdict:
 | `episode_sensitivity.py`, `c2r_test.py` | C2r |
 | `make_benzamidine_arms.py` | C2r, V5r, V7: the two chemistry files |
 
-`configs/` holds the Configs written so far, each checked by the 2.6.1
-loader. Those of V3 arm 1, the V3 arm 2 preparation and metadynamics run, C3 and the
-benchmark's unbound control (each a preparation and a run) are made from the
-earlier runs' resolved Configs
-and committed here before their runs; for those, the time of registration
-of the Config is its own push.
+`configs/` holds every Config, each checked by the 2.6.1 loader. Those of V3
+arm 1, V3 arm 2, C3 and the benchmark's unbound control keep the earlier
+runs' settings, from their `resolved_config.yml`, and change only what the
+registrations change: the release, the seeds, the stage lengths, and a
+preparation split from its runs.
+
+## Inputs
+
+Every structure is a file under `structures/` (beside the Configs where the
+runs are made), not a PDB ID, so a run on the cluster, which cannot fetch,
+reads the same bytes as one on the Workstation. These are the files the
+earlier runs read:
+
+| File | SHA-256 |
+|---|---|
+| `3PTB.pdb` | `288f7954d4d013fa8eab3808e1037e2958e2dcd12c9eca65a3f1014404a9f9a2` |
+| `181L.pdb` | `77018feaaa65bb22dea47c784e8c059b0ccc09cd6dc7442b79cce83f3170985f` |
+| `1UBQ.pdb` | `d4a6812d8951cf6594e6a0763f089e35f5a80b62acb3c117b2c5565228a7b161` |
+| `water_box.pdb` | `a2a4b3d3d9a4f4ebff750b4c862be3eac113499e5d404789d770738df77d347d` |
+| `alanine-dipeptide.pdb` | `7dcd2ab660f70a0bfa5b1ebb2cb25390ff20bd4ede08bf4fe657023528b62718` |
+| `BNZ_ideal.sdf` | `d7f5068484a28f7cabc64fa3dc63bab3d2f5510adf6c181e6c091ec66678a97d` |
+
+Setup records the SHA-256 of the structure it read, so each run can be
+checked against this table. The two benzamidine files are made by
+`scripts/make_benzamidine_arms.py`; their hashes are recorded when they are
+made, before any run.
 
 V2 and V4-b stay withdrawn. C1 and C1i are not rerun.

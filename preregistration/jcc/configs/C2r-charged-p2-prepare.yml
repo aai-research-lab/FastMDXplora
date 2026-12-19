@@ -1,7 +1,7 @@
 # C2r, charged arm, preparation 2: setup only.
 output: runs/c2r-charged-p2
 systems:
-  - system: 3PTB
+  - system: structures/3PTB.pdb
 include_phase: [setup]
 setup:
   random_seed: 2
