@@ -1,0 +1,17 @@
+# V5r: ten seeds of 20 ns from C2r's first charged preparation.
+output: runs/v5r-calibration
+systems:
+  - system: 3PTB
+simulation:
+  setup_from: runs/c2r-charged-p1
+  nvt_duration_ns: 0.5
+  npt_duration_ns: 1
+  duration_ns: 20
+  trajectory_interval_steps: 5000
+sweep:
+  simulation.random_seed: [101, 102, 103, 104, 105, 106, 107, 108, 109, 110]
+execution:
+  mode: parallel
+  devices: [0, 0, 0, 0, 0]
+analysis:
+  include: [rmsd, rg, ligand_rmsd, pl_hbonds, pl_interactions]
