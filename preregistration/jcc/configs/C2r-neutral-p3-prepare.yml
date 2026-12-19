@@ -1,0 +1,11 @@
+# C2r, neutral arm, preparation 3: setup only.
+output: runs/c2r-neutral-p3
+systems:
+  - system: 3PTB
+include_phase: [setup]
+setup:
+  random_seed: 3
+  ph: 7.4
+  ligand: rerun_trypsin/ligands/BEN_neutral.sdf
+  ligand_name: BEN
+  ligand_pose: structure
