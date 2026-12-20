@@ -45,6 +45,21 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   consecutive frames: the scatter is as before up to 2,000 frames, and past
   them the same per bin to a median within 1% (a frozen run read as one
   frame); 20,000 frames of 1,000 bins took 1.1 GB at its peak, now 0.5 GB.
+- `coordination_number`'s `cutoff: rdf` reads a trough where g(r) is
+  exactly 0 between two shells: a bin empty in every frame read as one
+  observation, so the empty gap's scatter grew with the run (4 times its
+  sides' at 50 frames, 28 times at 1,000) and the trough was refused at any
+  length (6 neighbours and nothing else within 0.4 nm, refused from 50 to
+  1,000 frames, now 6.0). Such a bin takes the correlation of the nearest
+  bin whose 7-bin window held a count (inside the excluded core too); a
+  count that never changes without being 0, and frames of one
+  configuration, are read as before. Where no first shell is resolved, a
+  frozen run is never told a longer run would help; a shell under bulk
+  names a molecule's own volume as the likeliest cause, not the only one; a
+  hill clear in one bin alone is said to be not resolved as a shell, not
+  noise; a cutoff where the curve is back at bulk is said to count bulk
+  atoms too; a level trough's count is said to change by under 1%, not to
+  be the same; and two halves of one configuration are not shown agreeing.
 - The Container workflow runs on Ubuntu 24.04, not `ubuntu-latest`, which is
   now 26.04, where the pinned Apptainer package cannot be installed (it
   needs `libfuse3-3`, which 26.04 replaces with `libfuse3-4`), so 2.6.1's

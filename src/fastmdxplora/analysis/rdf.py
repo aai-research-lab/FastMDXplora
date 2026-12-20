@@ -290,6 +290,29 @@ class PairHistogram:
                 ratio = np.where(of_frames > 1e-12 * np.maximum(mean_around ** 2, 1e-300),
                                  float(np.mean(sizes)) * of_blocks / of_frames, frames)
             by_frame = np.clip(by_block * np.nan_to_num(ratio, nan=frames), 1.0, frames)
+        # A bin empty in every frame, with the bins around it, as the gap
+        # between two shells, has no correlation of its own to read: it takes
+        # that of the nearest bin that held a count. A constant series reads
+        # as one observation, and the empty gap's scatter grew with the run
+        # (4 times its sides' at 50 frames, 28 at 1,000), so the trough read
+        # too noisy to have a minimum at any length. Only empty bins: a count
+        # that stays the same without being 0 (a rigid bond, a nearly frozen
+        # configuration) is still read as it is.
+        if n >= 3 and not self.frozen:
+            unchanged = _smoothed(self.counts[blocks].sum(axis=0).astype(np.float64),
+                                  INEFFICIENCY_BINS) == 0.0
+            changed = np.flatnonzero(~unchanged)
+            empty = np.flatnonzero(unchanged)
+            if changed.size and empty.size:
+                after = np.clip(np.searchsorted(changed, empty), 0, changed.size - 1)
+                before = np.clip(after - 1, 0, changed.size - 1)
+                nearest = np.where(np.abs(changed[before] - empty)
+                                   < np.abs(changed[after] - empty),
+                                   changed[before], changed[after])
+                by_block = by_block.copy()
+                by_frame = np.array(by_frame, dtype=np.float64, copy=True)
+                by_block[empty] = by_block[nearest]
+                by_frame[empty] = by_frame[nearest]
         return np.sqrt(np.maximum(counting * by_frame, measured * by_block))
 
 
@@ -452,15 +475,15 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     would change it (:data:`WHAT_WOULD_CHANGE_IT`): ``"climbing"`` (still
     climbing at the end of the range, with no hill falling half what a shell
     needs before it), ``"under bulk"`` (a shell g(r) holds under 1, clear of
-    its noise, with where the curve falls to; ``"under bulk, not clear"``
-    within it), ``"frozen"`` (frames of one
-    configuration) or ``"noise"`` (a longer run would tell). Empty where a
-    first peak is named."""
+    its scatter, with where the curve falls to; ``"under bulk, not clear"``
+    within it), ``"frozen"`` (frames of one configuration, in place of any
+    kind a longer run would change), ``"noise"`` (a longer run would tell) or
+    ``"empty"``. Empty where a first peak is named."""
     peak, bar, searched, resolved, shell = found
     if resolved:
         return "", ""
     if peak < 0:
-        return "g(r) is empty over the searchable range.", "noise"
+        return "g(r) is empty over the searchable range.", "empty"
     curve = _ShellSearch(radii, g, noise, smooth_noise)
     smooth, n, bins = curve.smooth, len(g), curve.bins
     one = (" Its frames are all one configuration, so they count as one."
@@ -478,9 +501,11 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
                 "g(r) is still climbing at the end of the range ("
                 f"{float(smooth[-1]):.3f} at {radii[-1]:.3f} nm, smoothed over "
                 "0.035 nm), and no hill before it falls away by even half what "
-                "a shell needs, so no first shell shows in it. If a longer run "
-                "shows none either, there is none around the first selection "
-                f"to show (a protein against all its water).{one}"), "climbing"
+                "a shell needs, so no first shell shows in it."
+                + (one if frozen else
+                   " If a longer run shows none either, there is none around "
+                   "the first selection to show (a protein against all its "
+                   "water).")), "frozen" if frozen else "climbing"
         if not tried or best < 0.5:
             return (
                 "g(r) has no hill past 0.15 nm that falls away by even half "
@@ -516,27 +541,30 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
         if -height > bar * scatter:
             return (
                 f"g(r)'s first shell, at {radii[peak]:.3f} nm, peaks at "
-                f"{float(g[peak]):.3f} in its tallest bin, under bulk: the "
-                "molecule the first selection is part of takes up volume "
-                "around it, as a protein does, holding g(r) under 1 there, so "
+                f"{float(g[peak]):.3f} in its tallest bin, under bulk, clear of "
+                "its scatter. Most often the molecule the first selection is "
+                "part of takes up volume around it, as a protein does, holding "
+                "g(r) under 1 there (a box with vacuum in it does the same), so "
                 "no peak above bulk is named, and a longer run will not "
                 f"change that.{falls_to}"), "under bulk"
         return (
             f"g(r)'s first shell, at {radii[peak]:.3f} nm, peaks at "
             f"{float(g[peak]):.3f} in its tallest bin, under bulk but not yet "
             f"clear of its noise (a scatter of {scatter:.3f}), so no peak is "
-            f"named.{falls_to}{one}"), "under bulk, not clear"
+            f"named.{falls_to}{one}"), "frozen" if frozen else "under bulk, not clear"
     if height > bar * scatter:
         return (
-            f"g(r)'s first hill, at {radii[peak]:.3f} nm, "
+            f"The first hill g(r) falls away from as a shell does, at "
+            f"{radii[peak]:.3f} nm, "
             f"stands {height:+.3f} from bulk in one bin, "
             f"{height / scatter:.1f} times its scatter of {scatter:.3f}, over "
             f"the {bar:.1f} needed, but no bin beside it stands three scatters "
             "clear of bulk and it is short of twice that bar, and a shell "
-            "spans several bins, so it is not distinguishable from one bin of "
-            f"noise.{one}"), kind
+            "spans several bins, so it is not resolved as a shell."
+            f"{one}"), kind
     return (
-        f"g(r)'s first hill, at {radii[peak]:.3f} nm, "
+        f"The first hill g(r) falls away from as a shell does, at "
+        f"{radii[peak]:.3f} nm, "
         f"stands {height:+.3f} from bulk against a scatter of {scatter:.3f} at "
         "that separation, from its own counts and from how much they vary "
         f"over the run, and {bar:.1f} times that is needed with {searched} "
@@ -550,10 +578,11 @@ WHAT_WOULD_CHANGE_IT = {
                  "shell of their own (for a protein, a site such as a lysine's "
                  "NZ) may show one in `rdf`."),
     "under bulk": "",
-    "under bulk, not clear": ("A longer run would show whether it stands under "
-                              "bulk; a `cutoff` near where the curve falls to "
-                              "gives a count meanwhile."),
+    "under bulk, not clear": ("A longer run would show whether it stands clear "
+                              "of its noise; a `cutoff` near where the curve "
+                              "falls to gives a count meanwhile."),
     "frozen": "Frames that move, or more atoms, would tell a shell from none.",
+    "empty": "",
     "noise": "A longer run, or more of these atoms, would tell a shell from none.",
 }
 
@@ -783,12 +812,11 @@ class RadialDistribution(Analysis):
             from fastmdxplora.analysis.coordination_number import _smoothing_bins
 
             noise = histogram.scatter()
-            found = first_peak(
-                radii, g, noise, histogram.scatter(window=_smoothing_bins(radii)))
+            smooth_noise = histogram.scatter(window=_smoothing_bins(radii))
+            found = first_peak(radii, g, noise, smooth_noise)
             peak = found[0]
-            verdict, kind = why_no_first_peak(
-                radii, g, noise, found, histogram.scatter(window=_smoothing_bins(radii)),
-                frozen=histogram.frozen)
+            verdict, kind = why_no_first_peak(radii, g, noise, found, smooth_noise,
+                                              frozen=histogram.frozen)
             if verdict:
                 remedy = WHAT_WOULD_CHANGE_IT[kind]
                 verdict += " No first peak is reported." + (f" {remedy}" if remedy else "")

@@ -222,7 +222,8 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
         from fastmdxplora.analysis.rdf import WHAT_WOULD_CHANGE_IT
 
         remedy = WHAT_WOULD_CHANGE_IT[kind]
-        if kind.startswith("under bulk"):
+        # A shell under bulk, whatever the kind says of a frozen run.
+        if found[4] and float(g[peak]) < 1.0:
             after = "There is no peak above bulk to read a first minimum after"
         elif kind == "climbing" or not found[4]:
             after = "There is no first minimum to take a cutoff from"
@@ -290,7 +291,8 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
         if not below.size:
             reached = np.nonzero(smooth - 1.0 <= climb * spread)[0]
             ended = (f"; the shell has ended by {after_r[reached[0]]:.3f} nm, "
-                     "where the curve is back at bulk" if reached.size else "")
+                     "where the curve is back at bulk, and a cutoff there also "
+                     "counts the bulk atoms inside it" if reached.size else "")
             return float("nan"), (
                 f"After its first peak at {radii[peak]:.3f} nm g(r) does not "
                 "fall below bulk by more than its scatter within the range "
@@ -306,8 +308,9 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             )
         lowest = int(np.argmin(smooth[:end]))
         return float("nan"), (
-            f"After its first peak g(r) falls to {1.0 - smooth[lowest]:.3f} "
-            f"below bulk (at {after_r[lowest]:.3f} nm) and does not climb back "
+            f"After its first peak g(r) falls by {1.0 - smooth[lowest]:.3f} "
+            f"below bulk, to {smooth[lowest]:.3f} at {after_r[lowest]:.3f} nm "
+            "(smoothed over 0.035 nm), and does not climb back "
             "out of the trough by more than its scatter before going lower, "
             "so the trough has no minimum to read, and a cutoff in it would "
             "be a choice rather than a measurement. Give `cutoff` "
@@ -523,8 +526,8 @@ class CoordinationNumber(Analysis):
             said = (
                 f"The cutoff, {cutoff:.3f} nm, is the middle of the trough "
                 "between the first two shells of g(r), which is level "
-                f"from {low:.3f} to {high:.3f} nm: the count is the same "
-                "anywhere in it.")
+                f"from {low:.3f} to {high:.3f} nm: the count changes by under "
+                f"{100 * LEVEL_COUNT:.0f}% anywhere in it.")
         else:
             said = (
                 f"The cutoff, {cutoff:.3f} nm, is the first minimum of g(r)."
@@ -537,7 +540,11 @@ class CoordinationNumber(Analysis):
         # the frames read, outside where the whole run places it, is not one
         # the run measures (O-O in 1 M NaCl; the halves of a slowly moving
         # gas), and neither is one no half finds on its own.
-        if traj.n_frames >= 2:
+        if histogram.frozen:
+            # Two halves of one configuration agree by construction.
+            said += (" The run's frames are all one configuration, so its "
+                     "halves are not read apart.")
+        elif traj.n_frames >= 2:
             halves = []
             for frames in histogram.halves():
                 value, failed, _ = read(frames)

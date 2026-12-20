@@ -24,8 +24,10 @@ from fastmdxplora.analysis.rdf import (  # noqa: E402
     PairHistogram,
     RadialDistribution,
     _pairs_between,
+    WHAT_WOULD_CHANGE_IT,
     first_peak,
     pairs_for,
+    why_no_first_peak,
 )
 
 
@@ -388,3 +390,123 @@ class TestTheRemedyFitsTheCase:
         window = (r > 0.29) & (r < 0.45)
         low = int(np.flatnonzero(window)[np.argmin(smooth[window])])
         assert f"falls from it to {smooth[low]:.3f} at {r[low]:.3f} nm" in said
+
+
+def _solute_in_a_gap(frames, seed, shell=6, r_shell=0.3, gap=0.4, n_bulk=600, length=2.4):
+    """One solute with ``shell`` neighbours at ``r_shell`` and no other atom
+    within ``gap`` of it: g(r) is exactly 0 between the shell and the gap."""
+    rng = np.random.default_rng(seed)
+    xyz = []
+    for _ in range(frames):
+        centre = rng.random(3) * length
+        way = rng.normal(size=(shell, 3))
+        way /= np.linalg.norm(way, axis=1)[:, None]
+        near = centre + way * (r_shell + 0.01 * rng.normal(size=(shell, 1)))
+        bulk = np.empty((0, 3))
+        while len(bulk) < n_bulk:
+            trial = rng.random((n_bulk, 3)) * length
+            apart = trial - centre
+            apart -= length * np.round(apart / length)
+            bulk = np.vstack([bulk, trial[np.linalg.norm(apart, axis=1) > gap]])
+        xyz.append(np.vstack([centre, near, bulk[:n_bulk]]))
+    return _cell(np.array(xyz), ["C"] + ["O"] * (shell + n_bulk), length)
+
+
+_R = np.arange(0.0, 1.5, 0.005) + 0.0025
+
+
+def _curve(g):
+    g = np.array(g, dtype=np.float64)
+    g[_R < 0.15] = 0.0
+    return g
+
+
+class TestAnEmptyTroughHasAMinimum:
+    """A gap where g(r) is exactly 0 between two shells read as too noisy to
+    have a minimum at any length: its bins never changed, and a count that
+    never changes read as one observation, so the gap's scatter was 1.5 where
+    its sides had 0.1. It takes the correlation of the nearest bin that
+    changed."""
+
+    @pytest.mark.parametrize("seed", [0, 1])
+    def test_six_neighbours_and_a_gap_read_six(self, tmp_path, seed):
+        traj = _solute_in_a_gap(200, seed)
+        analysis = CoordinationNumber(selection_a="name C", selection_b="name O",
+                                      output_dir=str(tmp_path))
+        counts = analysis.compute(traj)
+        assert float(np.mean(counts)) == pytest.approx(6.0)
+        assert 0.32 < analysis.findings["shell"]["cutoff_from_rdf_nm"] < 0.41
+
+    def test_the_gap_s_scatter_is_its_sides(self):
+        traj = _solute_in_a_gap(200, 0)
+        a = traj.topology.select("name C")
+        b = traj.topology.select("name O")
+        pairs, _ = _pairs_between(a, b, np.random.default_rng(0), 10 ** 6)
+        histogram = PairHistogram(traj, pairs, 1.2, 0.005)
+        scatter = histogram.scatter()
+        r = histogram.radii
+        gap = (r > 0.345) & (r < 0.385)
+        sides = ((r > 0.33) & (r < 0.34)) | ((r > 0.39) & (r < 0.40))
+        assert np.max(scatter[gap]) < 2.0 * np.max(scatter[sides])
+        # Frames of one configuration still count as one, gap and all.
+        frozen = md.join([traj[0]] * 20)
+        one = PairHistogram(traj[0], pairs, 1.2, 0.005).scatter()
+        many = PairHistogram(frozen, pairs, 1.2, 0.005).scatter()
+        np.testing.assert_allclose(many, one, rtol=0.01)
+
+
+class TestTheReasonFitsTheCurve:
+
+    def test_a_frozen_run_still_climbing_is_not_told_to_run_longer(self):
+        g = _curve(1.05 - 0.75 * np.exp(-_R / 0.6))
+        noise = np.full_like(g, 0.05)
+        said, kind = why_no_first_peak(_R, g, noise, first_peak(_R, g, noise),
+                                       frozen=True)
+        assert kind == "frozen"
+        assert "longer run" not in said
+        assert "longer run" not in WHAT_WOULD_CHANGE_IT[kind]
+
+    def test_a_frozen_shell_under_bulk_within_noise_is_not_told_to_run_longer(self):
+        g = _curve(np.minimum(1.0, 0.75 + 0.2 * np.exp(-((_R - 0.3) / 0.02) ** 2)
+                              + 0.25 * (_R > 0.36)))
+        noise = np.where(_R < 0.36, 0.08, 0.02)
+        found = first_peak(_R, g, noise)
+        said, kind = why_no_first_peak(_R, g, noise, found, frozen=True)
+        assert said and kind == "frozen"
+        assert "longer run" not in WHAT_WOULD_CHANGE_IT[kind]
+
+    def test_a_shell_under_bulk_names_its_cause_as_the_likeliest(self):
+        g = _curve(np.minimum(1.0, 0.55 + 0.3 * np.exp(-((_R - 0.3) / 0.02) ** 2)
+                              + 0.45 * (_R > 0.36)))
+        noise = np.full_like(g, 0.01)
+        said, kind = why_no_first_peak(_R, g, noise, first_peak(_R, g, noise))
+        assert kind == "under bulk"
+        assert "Most often" in said and "vacuum" in said
+
+    def test_one_bin_over_the_bar_is_not_called_noise(self):
+        """A hill the curve falls from, its peak bin over the bar alone:
+        unresolved, and said so without calling the shell noise."""
+        g = _curve(np.ones_like(_R))
+        g[58:63] += 0.14
+        g[60] = 1.35
+        noise = np.full_like(g, 0.05)
+        found = first_peak(_R, g, noise)
+        said, _kind = why_no_first_peak(_R, g, noise, found)
+        assert "in one bin" in said
+        assert "not resolved as a shell" in said
+
+    def test_a_cutoff_where_the_curve_is_back_at_bulk_says_it_counts_bulk(self, tmp_path):
+        traj = _solute_in_a_gap(200, 0, gap=0.0)
+        analysis = CoordinationNumber(selection_a="name C", selection_b="name O",
+                                      output_dir=str(tmp_path))
+        with pytest.raises(Exception, match="also counts the bulk atoms inside it"):
+            analysis.compute(traj)
+
+    def test_frozen_halves_are_not_shown_agreeing(self, tmp_path):
+        traj = md.join([_simple_cubic(0.01, 1)] * 5)
+        analysis = CoordinationNumber(selection_a="all", selection_b="all",
+                                      output_dir=str(tmp_path))
+        analysis.compute(traj)
+        shell = analysis.findings["shell"]
+        assert "halves are not read apart" in shell["said"]
+        assert "cutoff_from_each_half_nm" not in shell
