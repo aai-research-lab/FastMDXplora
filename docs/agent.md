@@ -82,9 +82,9 @@ $ fastmdx agent model
     [2] OpenAI
     [3] Other (any OpenAI-compatible server)
   > 1
-  AI model [claude-sonnet-4-6]:
   API key (leave blank to read ANTHROPIC_API_KEY from the environment instead):
   > sk-ant-...
+  AI model [claude-sonnet-4-6]:
   Keep the instructions in Anthropic's cache for [auto]: auto (an hour on the
   Agent page, five minutes here), 1h or 5m. ...
   >
@@ -96,14 +96,18 @@ $ fastmdx agent model
 | Provider | AI model offered first | Environment variable |
 |---|---|---|
 | `anthropic` | the newest `claude-sonnet` it offers (`claude-sonnet-4-6` where it cannot be asked) | `ANTHROPIC_API_KEY` |
-| `openai` | the newest `gpt-N` it offers (`gpt-5` where it cannot be asked) | `OPENAI_API_KEY` |
+| `openai` | the newest `gpt-N`, `gpt-N.M` or `gpt-N.M-sol` it offers (none where it cannot be asked: type one) | `OPENAI_API_KEY` |
 | `compatible` | whatever you name | `FASTMDX_MODEL_API_KEY` |
 
-The AI model offered first is read from the provider's own list, asked with
-the key in the environment or the one stored, and kept to one family: a
+The key is asked for before the AI model, so the AI model offered first is
+read from the provider's own list, asked with the key just given, the one in
+the environment or the one stored, and kept to one family: a
 provider's newest may be its largest and dearest, or its smallest. Any other
-it lists can be chosen, and any name typed. A stored key is sent only to the
-provider and address it was stored for, never to another being looked at.
+it lists can be chosen on the Agent page, and any name typed in either place;
+on the page, the name left empty with a key takes the newest it lists. A
+stored key is sent only to the provider and address it was stored for, never
+to another being looked at, and stays when the choice is made again with the
+key left empty.
 
 Option 3 covers DeepSeek, vLLM, Ollama, OpenRouter and most local servers,
 because they speak the OpenAI chat shape. One entry rather than one per vendor:

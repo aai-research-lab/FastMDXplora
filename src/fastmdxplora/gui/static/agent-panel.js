@@ -669,7 +669,19 @@
 
     var known = (spec.models || []).indexOf(chosen) !== -1;
     select.value = known ? chosen : OTHER;
-    if (!known && chosen) el("agent-model-other").value = chosen;
+    el("agent-model-other").value = known ? "" : (chosen || "");
+    /* Said where nothing is listed yet: an empty name with a key takes the
+     * newest the provider lists (OpenAI has no name written in). */
+    var note = document.querySelector("#agent-model-other-field .builder-card-note");
+    if (note) {
+      note.textContent = spec.reads_newest && !(spec.models || []).length
+        ? "No list read yet. Leave this empty and give the key to take the " +
+          "newest AI model the provider lists, or type a name; one it does " +
+          "not have is refused by the provider, with its own message."
+        : "Any AI model the provider has. The list above is what it reports; " +
+          "a name it does not have is refused by the provider, with its own " +
+          "message.";
+    }
     modelChanged();
   }
 
@@ -697,7 +709,8 @@
     fillModels(spec, chosen || spec.default_model || "");
     el("agent-key-help").textContent =
       (KEY_HELP[id] || "") + " Stored in a file of its own, readable only " +
-      "by you, and never written into a config, a manifest or a log.";
+      "by you, and never written into a config, a manifest or a log. Left " +
+      "empty, a key stored before for this provider stays.";
     el("agent-url-examples").textContent =
       (spec.examples || []).map(function (e) {
         return e.label + ": " + e.url;
@@ -1172,6 +1185,9 @@
     else el("agent-settings").hidden = true;
   }
 
+  /* What is saved, so the dialog and a switch back to its provider show it. */
+  var savedChoice = null;
+
   function loadEngine() {
     return post("/api/agent/model", {}).then(function (data) {
       if (!data.ok) return;
@@ -1184,6 +1200,7 @@
         option.textContent = spec.label;
         select.appendChild(option);
       });
+      savedChoice = data.current || null;
       if (data.current) {
         select.value = data.current.provider;
         el("agent-base-url").value = data.current.base_url || "";
@@ -1220,6 +1237,10 @@
         })[0];
         if (spec) spec.models = data.models;
       }
+      /* The dialog shows what was saved when it is opened again, the AI
+       * model taken from the list included. */
+      savedChoice = data.current || null;
+      if (savedChoice) showProvider(savedChoice.provider, savedChoice.model);
       engineIsSet(data.current);
       closeSettings();
     });
@@ -5527,7 +5548,8 @@
     loadEngine();
 
     el("agent-provider").addEventListener("change", function () {
-      showProvider(this.value);
+      showProvider(this.value, savedChoice && savedChoice.provider === this.value
+        ? savedChoice.model : undefined);
     });
     el("agent-model").addEventListener("change", modelChanged);
     el("agent-save-model").addEventListener("click", saveEngine);

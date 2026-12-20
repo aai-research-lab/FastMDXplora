@@ -4100,7 +4100,10 @@ def _choose_model() -> int:
     from fastmdxplora.agent import (
         PROVIDERS, ModelChoice, describe_choice, load_choice, save_choice,
     )
-    from fastmdxplora.agent.models import default_model, list_models, save_cache_for
+    from fastmdxplora.agent.models import (
+        default_model, list_models, none_suggested, reads_newest, save_cache_for,
+        stored_key,
+    )
 
     # What is in use first, so a look at the choice is not a change to it:
     # nothing is saved unless an AI model is picked below.
@@ -4128,23 +4131,35 @@ def _choose_model() -> int:
             print("A base URL is needed for an OpenAI-compatible server.")
             return 1
 
-    # The newest of the default's family the provider offers, where there
-    # is a key in the environment to ask it with; the written one otherwise.
-    try:
-        offered = list_models(ModelChoice(picked, "", base_url))
-    except Exception:  # noqa: BLE001 - the written default still works
-        offered = ()
+    # The key before the AI model, so the provider's own list can be read
+    # with it: a name written in goes stale (`gpt-5` was shut down).
+    env_name = str(PROVIDERS[picked]["env"])
+    kept = stored_key(ModelChoice(picked, "", base_url))
+    if kept:
+        print(f"API key (leave blank to keep the one stored; {env_name} in the "
+              "environment is used first when set):")
+    else:
+        print(f"API key (leave blank to read {env_name} from the environment "
+              "instead):")
+    key = input("> ").strip()
+
+    # The newest of the default's family the provider offers, asked with
+    # that key; the written one where it cannot be asked, if there is one.
+    offered: tuple = ()
+    if reads_newest(picked):
+        try:
+            offered = list_models(ModelChoice(picked, "", base_url), key=key)
+        except Exception:  # noqa: BLE001 - a name can still be typed
+            offered = ()
     suggested = default_model(picked, offered)
+    if not suggested and reads_newest(picked):
+        print(none_suggested(picked, offered,
+                             key_known=bool(key or kept or os.environ.get(env_name))))
     prompt = (f"AI model [{suggested}]: " if suggested else "AI model: ")
     model = input(prompt).strip() or suggested
     if not model:
         print("An AI model name is needed.")
         return 1
-
-    env_name = str(PROVIDERS[picked]["env"])
-    print(f"API key (leave blank to read {env_name} from the environment "
-          "instead):")
-    key = input("> ").strip()
 
     cache = "auto"
     if picked == "anthropic":
@@ -4163,6 +4178,8 @@ def _choose_model() -> int:
     if key:
         print("  ✓ Key stored there, readable only by you. It is never "
               "written into a study.")
+    elif kept:
+        print("  ✓ The key stored before stays there.")
     else:
         print(f"  ✓ No key stored; {env_name} will be read at call time.")
     return 0

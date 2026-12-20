@@ -87,8 +87,12 @@ PROVIDERS: dict[str, dict[str, Any]] = {
     "openai": {
         "label": "OpenAI",
         "url": "https://api.openai.com/v1/chat/completions",
-        "default_model": "gpt-5",
-        "models": ("gpt-5",),
+        #: None written in. `gpt-5` sat here and was shut down on
+        #: 11 Dec 2026, so a person given it with no list to read had an AI
+        #: model that refused its first request. The name is read from
+        #: OpenAI's list with the person's key, or typed.
+        "default_model": "",
+        "models": (),
         "models_url": "https://api.openai.com/v1/models",
         "env": "OPENAI_API_KEY",
         "auth": "bearer",
@@ -152,21 +156,47 @@ class ModelChoice:
 _FAMILIES: dict[str, re.Pattern[str]] = {
     # claude-sonnet-4-6, claude-sonnet-4-5-20250929, claude-sonnet-5
     "anthropic": re.compile(r"^claude-sonnet-(\d+)(?:-(\d{1,2})(?!\d))?(?:-\d{8})?$"),
-    # gpt-5, gpt-5.1; not gpt-5-mini or gpt-4o, which are other families
-    "openai": re.compile(r"^gpt-(\d+)(?:\.(\d+))?$"),
+    # gpt-5, gpt-5.1, gpt-6.2-sol (the tier that replaced gpt-5), and their
+    # dated snapshots (gpt-6.2-sol-2026-06-11); not gpt-5-mini,
+    # gpt-6.1-terra, gpt-6-luna or gpt-4o, which are other tiers
+    "openai": re.compile(r"^gpt-(\d+)(?:\.(\d+))?(?:-sol)?(?:-\d{4}-\d{2}-\d{2})?$"),
 }
+
+#: The family as a person reads it, for saying none of it was listed.
+_FAMILY_SAID = {"anthropic": "`claude-sonnet`", "openai": "`gpt-N`, `gpt-N.M` or `gpt-N.M-sol`"}
+
+
+def reads_newest(provider: str) -> bool:
+    """Whether the AI model offered first is read from the provider's own
+    list (Anthropic, OpenAI), not only typed (an OpenAI-compatible server)."""
+    return provider in _FAMILIES
+
+
+def none_suggested(provider: str, listed: Any, *, key_known: bool) -> str:
+    """Why no AI model is offered for ``provider``, as a person reads it:
+    no key to ask with, the list not read, or none of the family in it."""
+    label = PROVIDERS[provider]["label"]
+    if listed:
+        return (f"{label} lists no {_FAMILY_SAID.get(provider, 'such')} AI model "
+                "for this key, so type the AI model's name.")
+    if not key_known:
+        return (f"There is no key to read {label}'s list of AI models with (none "
+                f"given, and {PROVIDERS[provider]['env']} not set), so type the AI "
+                "model's name.")
+    return (f"{label}'s list of AI models could not be read (the key refused, or "
+            "no answer), so type the AI model's name.")
 
 
 def default_model(provider: str, offered: Any = ()) -> str:
-    """The AI model to offer first: the newest of the family FastMDXplora's
-    written default belongs to among those the provider offers, or the
-    written default where it offers none of them (no key yet, or offline).
+    """The AI model to offer first: the newest of the provider's family among
+    those it offers, or its written default where it offers none of them
+    (no key yet, or offline), which is ``""`` where none is written
+    (OpenAI: `gpt-5` sat there and was shut down).
 
-    The default was written in (`claude-sonnet-4-6`, `gpt-5`) and stayed
-    there as newer ones came out; a new person was offered last year's AI
-    model with nothing to say there was another. The family is kept, not
-    the newest of everything: a provider's newest may be its largest and
-    dearest, or its smallest."""
+    A default written in (`claude-sonnet-4-6`) stays there as newer ones come
+    out; a new person was offered last year's AI model with nothing to say
+    there was another. The family is kept, not the newest of everything: a
+    provider's newest may be its largest and dearest, or its smallest."""
     spec = PROVIDERS.get(provider) or {}
     written = str(spec.get("default_model") or "")
     family = _FAMILIES.get(provider)
@@ -259,11 +289,15 @@ def save_choice(choice: ModelChoice, *, key: str = "",
     carry it, and nothing writes this file into a study.
 
     Giving no key is the ordinary case on a shared machine -- the choice is
-    stored, and the key comes from the environment at call time.
+    stored, and the key comes from the environment at call time. A key
+    stored before for the same provider and address stays: choosing again
+    (another AI model once one is retired) does not lose it.
     """
     target = path or model_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     record: dict[str, str] = dict(choice.as_record())
+    if not key:
+        key = stored_key(choice, path=target)
     if key:
         record["api_key"] = key
     target.write_text(json.dumps(record, indent=2), encoding="utf-8")
@@ -272,6 +306,20 @@ def save_choice(choice: ModelChoice, *, key: str = "",
     except OSError:  # pragma: no cover - some filesystems refuse
         pass
     return target
+
+
+def stored_key(choice: ModelChoice, *, path: Path | None = None) -> str:
+    """The key stored for this provider and address, or ``""``."""
+    try:
+        record = json.loads((path or model_path()).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(record, dict):
+        return ""
+    if str(record.get("provider", "")) == choice.provider \
+            and str(record.get("base_url", "")) == choice.base_url:
+        return str(record.get("api_key", ""))
+    return ""
 
 
 def _key_for(choice: ModelChoice, path: Path | None = None) -> str:
@@ -307,7 +355,8 @@ def _key_for(choice: ModelChoice, path: Path | None = None) -> str:
 
 
 def list_models(choice: ModelChoice | None = None, *,
-                path: Path | None = None, timeout: float = 10.0) -> tuple:
+                path: Path | None = None, timeout: float = 10.0,
+                key: str = "") -> tuple:
     """The AI models this provider currently has, asked of the provider.
 
     A list written into this file is stale the week after it is written,
@@ -318,9 +367,11 @@ def list_models(choice: ModelChoice | None = None, *,
 
     Returns the fallback in `PROVIDERS` when there is no key yet, when the
     provider cannot be reached, or when the answer is not the shape this
-    expects. Being offline should leave somebody with a usable dropdown
-    rather than an empty one, and the panel's free-text option covers
-    anything neither source knows.
+    expects: the written default where there is one, nothing for OpenAI,
+    whose names are only read or typed. The panel's free-text option covers
+    anything neither source knows. ``key``, where given, is asked with in
+    place of the environment's or the stored one: the key a person has just
+    typed, before anything is saved.
     """
     import json
     import urllib.error
@@ -338,10 +389,11 @@ def list_models(choice: ModelChoice | None = None, *,
     if not url:
         return fallback
 
-    try:
-        key = _key_for(chosen, path)
-    except StudyError:
-        return fallback
+    if not key:
+        try:
+            key = _key_for(chosen, path)
+        except StudyError:
+            return fallback
     headers = {}
     if chosen.provider == "anthropic":
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}

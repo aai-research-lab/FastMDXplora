@@ -913,9 +913,13 @@ class TestTheModelFollowsTheProvider(unittest.TestCase):
                     # Whatever the local server happens to serve. A list
                     # here would be a guess about somebody else's machine.
                     self.assertEqual(provider["models"], [])
-                else:
+                elif provider["default_model"]:
                     self.assertIn(provider["default_model"],
                                   provider["models"])
+                else:
+                    # None written in (OpenAI): offered only once its own
+                    # list is read with a key, never a name that retires.
+                    self.assertEqual(provider["models"], [])
 
     def test_a_model_not_on_the_list_still_saves(self):
         # The list is a convenience, not a gate.
