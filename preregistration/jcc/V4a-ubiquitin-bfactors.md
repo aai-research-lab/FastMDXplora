@@ -8,7 +8,8 @@ analysis existed. The design, statistic and threshold are those of
 ## Design
 
 - 1UBQ, the defaults of 2.6.1, 100 ns of production. Where a 2.6.1 default
-  differs from 2.5.7's, the Config and the paper say so.
+  differs from 2.5.7's, the Config and the paper say so: the solvent padding
+  is 2.0 nm, where the earlier run had 1.0 nm (see the README).
 - `setup.random_seed: 1`, `simulation.random_seed: 1`.
 - Configs: `configs/V4a-prepare.yml` (setup), then `configs/V4a-run.yml`
   (`setup_from` that preparation). A run through `setup_from` holds no copy

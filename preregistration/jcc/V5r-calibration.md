@@ -9,7 +9,8 @@ mean across replicas that differ only in the integrator seed?
 
 - Trypsin with charged benzamidine, 3PTB with its structural Ca2+, `setup_from`
   C2r's first charged preparation (`c2r-charged-p1`), so the replicas share one
-  prepared system.
+  prepared system, with C2r's 2.0 nm padding where the earlier runs had
+  1.0 nm (see the README).
 - One campaign sweeping `simulation.random_seed` over 101 to 110: 0.5 ns NVT,
   1 ns NPT, 20 ns production, a frame every 10 ps.
 - Config: `configs/V5r-calibration.yml`.

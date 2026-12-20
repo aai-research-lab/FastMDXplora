@@ -3,6 +3,7 @@ output: runs/v3-2-metadynamics
 systems:
   - system: structures/alanine-dipeptide.pdb
 simulation:
+  platform: CUDA
   setup_from: runs/v3-2-prepared
   random_seed: 1
   temperature_K: 300

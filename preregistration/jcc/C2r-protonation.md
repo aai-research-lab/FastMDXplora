@@ -23,6 +23,8 @@ across independent preparations rather than across seeds of one?
 - **Two seeds per preparation**, `simulation.random_seed` 11 and 12, through
   `setup_from`: 0.5 ns NVT, 1 ns NPT, 100 ns production, a frame every 10 ps
   (5,000 steps). 12 runs, 1.2 us. Configs: `configs/C2r-*.yml`.
+- Solvent padding 2.0 nm, 2.6.1's default, stated in each preparation's
+  Config; the earlier 2.5.7 runs had 1.0 nm (see the README).
 
 ## Definitions
 

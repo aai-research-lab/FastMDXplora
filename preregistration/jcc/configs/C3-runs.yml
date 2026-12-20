@@ -10,6 +10,7 @@ systems:
     simulation:
       setup_from: runs/c3-prepared/runs/t4-L99A-M102Q
 simulation:
+  platform: CUDA
   timestep_fs: 2.0
   temperature_K: 300
   nvt_duration_ns: 0.5

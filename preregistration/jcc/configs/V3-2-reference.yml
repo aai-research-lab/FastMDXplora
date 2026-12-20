@@ -4,6 +4,7 @@ output: runs/v3-2-reference
 systems:
   - system: structures/alanine-dipeptide.pdb
 simulation:
+  platform: CUDA
   setup_from: runs/v3-2-prepared
   nvt_duration_ns: 0.5
   npt_duration_ns: 1

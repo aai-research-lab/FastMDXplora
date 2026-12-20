@@ -22,6 +22,10 @@ start from the same input and prepare the same system?
 - Compared with `compare_environments({environment: run_directory})` from
   `fastmdxplora.validation.environments`.
 
+Every run states `platform: CUDA`. An environment whose CUDA platform does
+not load fails, and that is reported; it is not run again on another
+platform.
+
 ## Thresholds
 
 1. **`resolved_config.yml` identical** apart from keys whose last name is

@@ -3,6 +3,7 @@ output: runs/v3-1-tip3p
 systems:
   - system: structures/water_box.pdb
 simulation:
+  platform: CUDA
   setup_from: runs/v3-1-prepared
   random_seed: 1
   timestep_fs: 2.0

@@ -3,6 +3,7 @@ output: runs/bench-unbound
 systems:
   - system: structures/181L.pdb
 simulation:
+  platform: CUDA
   setup_from: runs/bench-unbound-prepared
   random_seed: 41
   nvt_duration_ns: 0.5

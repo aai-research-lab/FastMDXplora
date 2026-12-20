@@ -4,6 +4,7 @@ systems:
   - system: structures/3PTB.pdb
 include_phase: [setup]
 setup:
+  solvent_padding_nm: 2.0  # 2.6.1's default, stated; 1.0 nm before 2.6.1
   random_seed: 3
   ph: 7.4
   ligand: rerun_trypsin/ligands/BEN_neutral.sdf

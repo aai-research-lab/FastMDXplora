@@ -12,7 +12,10 @@ FastMDXplora's observables and interaction occupancies?
 3. T4 lysozyme L99A with benzene, deliberately unbound: the same chemistry
    file with `ligand_pose: file`, which takes the file's own coordinates.
    Setup must record a closest benzene-protein distance of at least 1.0 nm
-   (the earlier control started at 1.64 nm), or the run does not start; 20 ns, `setup.random_seed: 1`, `simulation.random_seed: 41`.
+   (the earlier control started at 1.64 nm), or the run does not start;
+   20 ns, `setup.random_seed: 1`, `simulation.random_seed: 41`, solvent
+   padding 2.6.1's 2.0 nm where the earlier control had 1.0 nm (see the
+   README).
    Configs: `configs/benchmark-unbound-prepare.yml` and
    `configs/benchmark-unbound-run.yml`. The one run added for the
    benchmark.
@@ -52,7 +55,8 @@ threshold 2 whatever its mechanism.
 - At 2.5.7 the control's Rg differed in 150 frames by up to 0.028 nm, because
   the periodic copy chosen for a distant benzene is not always the nearest.
   Threshold 1 applies to the control as to the others; if this recurs it is
-  reported as a miss with that mechanism.
+  reported as a miss with that mechanism. That count came from a 1.0 nm box
+  and is not expected to carry over to the 2.0 nm one.
 - Benzene can enter the L99A cavity. If it does in the control, threshold 3
   fails and the paper says the control did not stay unbound.
 

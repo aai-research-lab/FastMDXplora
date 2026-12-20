@@ -22,9 +22,11 @@ changed and why, and the paper reports both.
   runs on the lab Workstation, which can fetch structures and chemistry
   files. Every simulation runs from a prepared system through `setup_from`,
   which prepares nothing and fetches nothing, on the CSUDH cluster's NVIDIA
-  L40S GPUs under Slurm, one GPU per run. All of an experiment's simulations
-  run on the L40S, so no result rests on which GPU model ran it. V7 is the
-  exception, by design. Each run's Manifest records the node and GPU.
+  L40S GPUs under Slurm, one GPU per job; a job may run several runs of one
+  study on its GPU at once (`execution.devices`). All of an experiment's
+  simulations run on the L40S, so no result rests on which GPU model ran it.
+  V7 is the exception, by design. Each run's Manifest records the node and
+  GPU.
 - **Seeds:** every preparation sets `setup.random_seed` and every run sets
   `simulation.random_seed`; a run through `setup_from` takes its preparation's.
   The values are in each file.
@@ -84,15 +86,29 @@ verdict:
 `configs/` holds every Config, each checked by the 2.6.1 loader. Those of V3
 arm 1, V3 arm 2, C3 and the benchmark's unbound control keep the earlier
 runs' settings, from their `resolved_config.yml`, and change only what the
-registrations change: the release, the seeds, the stage lengths, and a
-preparation split from its runs.
+registrations change: the release, the seeds, the stage lengths, a
+preparation split from its runs, and `platform: CUDA` stated in every run.
+
+One default differs and is kept on purpose: `setup.solvent_padding_nm` is
+2.0 nm in 2.6.1, where it was 1.0 nm through 2.6.0. The setting means the
+same in every release (OpenMM's padding, passed unchanged: the box is the
+solute's bounding sphere plus the padding), so the earlier runs that left it
+unset, those of the benchmark's unbound control, V4, C2r and V5r, had about
+half the distance between the solute and the box's wall that 2.6.1 gives
+(about 0.5 nm against 1.0 nm). 2.6.1 corrected that default, and every
+preparation here that left it unset now states 2.0 nm. Runs that set it, V3
+arm 1, V3 arm 2 and C3, keep their value. (Amended before any run.)
 
 ## Inputs
 
-Every structure is a file under `structures/` (beside the Configs where the
-runs are made), not a PDB ID, so a run on the cluster, which cannot fetch,
-reads the same bytes as one on the Workstation. These are the files the
-earlier runs read:
+Every structure is a file under `structures/` in the folder the studies are
+started from (paths are read from there; the files are not committed here),
+not a PDB ID, so a run on the cluster, which cannot fetch, reads the same
+bytes as one on the Workstation. These are the files in the folder the
+earlier runs were started from, hashed there on 12-19; each earlier run's
+setup record holds the SHA-256 of the structure it read (every earlier run
+used 2.5.4 or later, which records it), and the setup-only checks compare
+the two:
 
 | File | SHA-256 |
 |---|---|

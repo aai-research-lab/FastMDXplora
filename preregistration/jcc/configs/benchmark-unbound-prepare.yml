@@ -5,6 +5,7 @@ systems:
   - system: structures/181L.pdb
 include_phase: [setup]
 setup:
+  solvent_padding_nm: 2.0  # 2.6.1's default, stated; 1.0 nm before 2.6.1
   random_seed: 1
   heterogens: auto
   ligand: structures/BNZ_ideal.sdf

@@ -7,11 +7,13 @@ the electrostatics treatment the run uses?
 
 ## Design
 
-- TIP3P water only, no ions: the pre-built water box of the earlier run
-  (`structures/water_box.pdb`), given as the structure with its water kept,
-  in a cubic cell with 1.5 nm padding, as before, and `save_selection: all`. The setup-only check confirms that setup leaves the
-  molecule count unchanged; if it does not, this file is amended before any
-  dynamics.
+- TIP3P water only, no ions: the earlier run's water box
+  (`structures/water_box.pdb`), given as the structure with its water kept;
+  setup then solvates it again with 1.5 nm of padding in a cubic cell, as
+  the earlier run's setup did, so the system holds more water than the
+  file. `save_selection: all`. The molecule count after setup is recorded
+  and reported. (Amended before any run: this said setup would leave the
+  count unchanged, which it does not.)
 - PME with the dispersion correction (the defaults), 1.0 nm cutoff.
 - 298 K, 1.0 bar, Monte Carlo barostat every 25 steps, 2 fs.
 - Minimisation, 0.5 ns NVT, 1 ns NPT, then 5 ns NPT production.

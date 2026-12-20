@@ -3,6 +3,7 @@ output: runs/c2r-charged-p1-runs
 systems:
   - system: structures/3PTB.pdb
 simulation:
+  platform: CUDA
   setup_from: runs/c2r-charged-p1
   nvt_duration_ns: 0.5
   npt_duration_ns: 1

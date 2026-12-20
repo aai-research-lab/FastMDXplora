@@ -3,6 +3,7 @@ output: runs/v4a-ubiquitin
 systems:
   - system: structures/1UBQ.pdb
 simulation:
+  platform: CUDA
   setup_from: runs/v4a-prepared
   random_seed: 1
   nvt_duration_ns: 0.5
