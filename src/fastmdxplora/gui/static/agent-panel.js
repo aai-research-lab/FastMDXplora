@@ -672,15 +672,17 @@
     el("agent-model-other").value = known ? "" : (chosen || "");
     /* Said where nothing is listed yet: an empty name with a key takes the
      * newest the provider lists (OpenAI has no name written in). */
+    /* The page's own note (the template's) is put back otherwise; the
+     * script names the AI model only in its field (test_the_page_speaks_as_
+     * the_agent.py). */
     var note = document.querySelector("#agent-model-other-field .builder-card-note");
     if (note) {
+      if (note.dataset.said === undefined) note.dataset.said = note.textContent;
       note.textContent = spec.reads_newest && !(spec.models || []).length
         ? "No list read yet. Leave this empty and give the key to take the " +
-          "newest AI model the provider lists, or type a name; one it does " +
-          "not have is refused by the provider, with its own message."
-        : "Any AI model the provider has. The list above is what it reports; " +
-          "a name it does not have is refused by the provider, with its own " +
-          "message.";
+          "newest the provider lists, or type a name; one it does not have " +
+          "is refused by the provider, with its own message."
+        : note.dataset.said;
     }
     modelChanged();
   }

@@ -390,6 +390,12 @@ def test_the_page_says_an_empty_name_reads_the_list_and_shows_what_was_saved(
             page.evaluate("() => window.FastMDXAgent.openSettings()")
             after = {"model": page.input_value("#agent-model"),
                      "key": page.input_value("#agent-key")}
+            # With a list read, the page's own note is back.
+            page.select_option("#agent-model", "gpt-5.1")
+            page.evaluate("() => { const s = document.getElementById('agent-model');"
+                          " s.value = s.options[s.options.length - 1].value;"
+                          " s.dispatchEvent(new Event('change')); }")
+            listed_note = page.text_content(note)
             page.select_option("#agent-provider", "anthropic")
             page.select_option("#agent-provider", "openai")
             back = page.input_value("#agent-model")
@@ -400,5 +406,6 @@ def test_the_page_says_an_empty_name_reads_the_list_and_shows_what_was_saved(
     assert before["typed"] == ""
     assert before["note"].startswith("No list read yet. Leave this empty and give the key")
     assert after == {"model": "gpt-6.2-sol", "key": ""}
+    assert "The list above is what it reports" in listed_note
     assert back == "gpt-6.2-sol"
     assert json.loads(models.model_path().read_text())["api_key"] == "sk-page"
