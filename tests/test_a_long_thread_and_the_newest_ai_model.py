@@ -477,3 +477,42 @@ def test_another_provider_s_key_is_said_removed(monkeypatch, tmp_path, capsys):
     assert ("The OpenAI key saved before is removed: one choice and its key are saved "
             "at a time.") in out
     assert "api_key" not in json.loads(models.model_path().read_text())
+
+
+def test_a_saved_file_that_is_not_a_record_gives_no_key(tmp_path):
+    from fastmdxplora.agent.models import ModelChoice, stored_key
+
+    path = tmp_path / "model.json"
+    path.write_text('["not", "a", "record"]', encoding="utf-8")
+    assert stored_key(ModelChoice("openai", ""), path=path) == ""
+
+
+def test_a_list_that_raises_is_read_as_no_list(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.agent.models import load_choice
+    from fastmdxplora.cli.main import _choose_model
+    from fastmdxplora.gui.agent_panel import model_endpoint
+
+    def broken(choice, **kw):
+        raise RuntimeError("the provider answered nonsense")
+
+    monkeypatch.setattr(models, "list_models", broken)
+    refused = model_endpoint({"provider": "openai", "model": "", "api_key": "sk-x"})
+    assert refused["ok"] is False
+    assert refused["error"].startswith("OpenAI's list of AI models could not be read")
+    assert load_choice() is None
+
+    answers = iter(["2", "sk-x", "gpt-6.2-sol"])
+    prompts = []
+
+    def answer(prompt=""):
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", answer)
+    assert _choose_model() == 0
+    assert prompts[-1] == "AI model: "
+    assert "OpenAI's list of AI models could not be read" in capsys.readouterr().out
+    assert load_choice().model == "gpt-6.2-sol"
