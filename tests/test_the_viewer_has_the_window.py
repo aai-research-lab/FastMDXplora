@@ -167,6 +167,25 @@ def test_a_closed_column_is_shown_while_its_button_is_pointed_at(browser, sessio
     tab.context.close()
 
 
+def test_a_column_is_not_shown_for_a_pointer_at_rest(browser, session) -> None:
+    """A mousemove with no movement, the event Chromium sends when a button
+    appears under a pointer at rest (the folded sidebar's mark is in the
+    window's corner, where a pointer often is as the Viewer opens), shows
+    nothing; one with movement shows the column (frame.js,
+    peekWhilePointedAt). Dispatched here: headless Chromium sends none."""
+    tab = _open(browser, session, page="viewer")
+    assert _closed(tab)[0], "the sidebar is folded on the Viewer before the event"
+    shown = []
+    for movement in (0, 3):
+        tab.evaluate(f"""() => document.getElementById('sidebar-expand').dispatchEvent(
+            new MouseEvent('mousemove', {{bubbles: true, clientX: 20, clientY: 20,
+                                         movementX: {movement}, movementY: {movement}}}))""")
+        tab.wait_for_timeout(100)
+        shown.append(tab.evaluate("() => document.body.classList.contains('sidebar-peek')"))
+    tab.context.close()
+    assert shown == [False, True]
+
+
 def test_a_click_keeps_a_column_on_the_viewer(browser, session) -> None:
     tab = _open(browser, session, page="viewer")
     # Pointed at, the column shows and the button moves to its edge, where

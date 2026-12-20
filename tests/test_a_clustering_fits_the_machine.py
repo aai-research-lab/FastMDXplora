@@ -2259,10 +2259,14 @@ print("PLOTTED", needed, flush=True)
 #: :meth:`Cluster._plotted` begins, at what the process holds, collected,
 #: and the room told for a figure of its size run out saving
 #: (:func:`figure_needed` from the error ``save_figure`` raises), and
-#: ``argv[6]`` bytes more. Nothing of the figure is plotted before: run out
-#: first and plotted again, it was warmed, and a 13 x 8.4 timeline told
-#: 80.98 MiB plotted there, where cold it needed 82.2. Exits 3 where it
-#: runs out.
+#: ``argv[6]`` bytes more. The process runs under a generous limit from its
+#: start, as a run told this room would, so the run itself maps the
+#: libraries before it reads its room (:func:`_rlimit_room`,
+#: :func:`libraries_mapped`, with its warm-up figure); nothing of the figure
+#: itself is plotted before: run out first and plotted again, it was warmed,
+#: and a 13 x 8.4 timeline told 80.98 MiB plotted there, where cold it
+#: needed 82.2. Exits 3 where it runs out, 4 where the run did not map the
+#: libraries before the figure.
 _A_FIGURE_IN_A_RUN_SCRIPT = r"""
 import resource, sys
 sys.path.insert(0, sys.argv[1])
@@ -2292,23 +2296,28 @@ real, done = C.Cluster._plotted, []
 def plotted(self, path, plot):
     if path.name != target:
         return real(self, path, plot)
-    # What a run under a limit maps before it reads its room (_rlimit_room):
-    # a run told this room has the limit from its start, so the libraries
-    # are mapped first. Without it the first BLAS call fell in the figure
+    # Mapped by the run itself, as a run under a limit maps them before it
+    # reads its room: unmapped, NumPy's first BLAS call fell in the figure
     # wherever nothing before had made one in this thread, as k-means no
-    # longer does from scikit-learn 1.10: 32 MiB outside the room told.
-    C.libraries_mapped()
+    # longer does from scikit-learn 1.10, 32 MiB outside the room told.
+    if not C._LIBRARIES_MAPPED:
+        print("NOT MAPPED: the run did not map the libraries before the figure", flush=True)
+        sys.exit(4)
     C.give_back_freed()
     held = C._process_status()["VmSize"]
     resource.setrlimit(resource.RLIMIT_AS, (held + needed + more, resource.RLIM_INFINITY))
     try:
         written = real(self, path, plot)
     finally:
-        resource.setrlimit(resource.RLIMIT_AS, (resource.RLIM_INFINITY,) * 2)
+        resource.setrlimit(resource.RLIMIT_AS, (start_limit, resource.RLIM_INFINITY))
     done.append(bool(written))
     return written
 
 C.Cluster._plotted = plotted
+# A limit from the start, far above the run's need, so the run takes the path
+# a run under `ulimit -v` takes; the figure's own room is set in plotted.
+start_limit = C._process_status()["VmSize"] + 4 * 2**30
+resource.setrlimit(resource.RLIMIT_AS, (start_limit, resource.RLIM_INFINITY))
 C.Cluster(output_dir=out, methods=["kmeans"], figsize=figsize).run(traj)
 print(("PLOTTED" if done == [True] else "RAN OUT"), needed, done, flush=True)
 sys.exit(0 if done == [True] else 3)
