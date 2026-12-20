@@ -33,8 +33,11 @@ changed and why, and the paper reports both.
   with that Config on every setting the Config names.
 - **Time of registration:** the time GitHub received the push that put the
   file on `main`, as the repository's activity log shows it, with the commit
-  hash and the tag `prereg-jcc-1`. A committer date alone is set by the
-  client and is not used. No run named in a file starts before that push.
+  hash. A committer date alone is set by the client and is not used. No run
+  named in a file starts before that push. The registrations reached `main`
+  as commit `f52aa4ddbcf467e383f4a8311518725d5404ed8c`, and the annotated tag
+  `prereg-jcc-1`, made after that push, points at it. This sentence was added
+  after, and changes nothing that was registered.
 
 ## What is already known
 
