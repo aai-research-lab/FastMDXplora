@@ -53,6 +53,14 @@ separate the wild type, which lacks the cavity, from the two cavity variants?
 If the wild type is not refused, prediction 1 has failed: a Config for its
 three seeds, the same settings as `C3-runs.yml`, is committed before they run,
 and the paper reports what they show.
+Config: `configs/C3-wildtype-runs.yml`. A wild-type run that fails is
+reported as it failed, with its error; it is not prepared or run again with
+other settings.
+
+Step 1 (12-20, 2.6.1): the wild type was not refused, so prediction 1 has
+failed. Its closest heavy-atom pair, named from setup's files, is benzene C3
+to Leu99 CD2 at 0.1506 nm; the benzene was present during the repair, and
+181L's two chloride ions were discarded. Its three seeds run as above.
 
 ## Reporting rule
 
