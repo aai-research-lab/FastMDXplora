@@ -4134,9 +4134,9 @@ def _choose_model() -> int:
     # The key before the AI model, so the provider's own list can be read
     # with it: a name written in goes stale (`gpt-5` was shut down).
     env_name = str(PROVIDERS[picked]["env"])
-    kept = stored_key(ModelChoice(picked, "", base_url))
-    if kept:
-        print(f"API key (leave blank to keep the one stored; {env_name} in the "
+    saved_key = stored_key(ModelChoice(picked, "", base_url))
+    if saved_key:
+        print(f"API key (leave blank to use the one saved; {env_name} in the "
               "environment is used first when set):")
     else:
         print(f"API key (leave blank to read {env_name} from the environment "
@@ -4154,7 +4154,7 @@ def _choose_model() -> int:
     suggested = default_model(picked, offered)
     if not suggested and reads_newest(picked):
         print(none_suggested(picked, offered,
-                             key_known=bool(key or kept or os.environ.get(env_name))))
+                             key_known=bool(key or saved_key or os.environ.get(env_name))))
     prompt = (f"AI model [{suggested}]: " if suggested else "AI model: ")
     model = input(prompt).strip() or suggested
     if not model:
@@ -4172,16 +4172,28 @@ def _choose_model() -> int:
             print(f"{cache!r} is not auto, 1h or 5m.")
             return 1
 
+    # One choice is saved at a time: another provider's key saved before
+    # goes with it, and is said to.
+    before = load_choice()
+    replaced = (before is not None and (before.provider, before.base_url) != (picked, base_url)
+                and stored_key(before))
     where = save_choice(ModelChoice(picked, model, base_url), key=key)
     save_cache_for(cache)
     print(f"\n  ✓ Saved to {where}")
+    first = (f"; {env_name} in the environment is used first while it is set"
+             if os.environ.get(env_name) else "")
     if key:
-        print("  ✓ Key stored there, readable only by you. It is never "
-              "written into a study.")
-    elif kept:
-        print("  ✓ The key stored before stays there.")
+        print("  ✓ Key saved there, readable only by you. It is never written into "
+              f"a study{first}.")
+    elif saved_key and first:
+        print(f"  ✓ The key saved before stays saved{first}.")
+    elif saved_key:
+        print("  ✓ The key saved before is used.")
     else:
-        print(f"  ✓ No key stored; {env_name} will be read at call time.")
+        print(f"  ✓ No key saved; {env_name} will be read at call time.")
+    if replaced:
+        print(f"  ✓ The {PROVIDERS[before.provider]['label']} key saved before is "
+              "removed: one choice and its key are saved at a time.")
     return 0
 
 

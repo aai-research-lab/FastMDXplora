@@ -90,7 +90,7 @@ $ fastmdx agent model
   >
 
   ✓ Saved to ~/.config/fastmdxplora/model.json
-  ✓ Key stored there, readable only by you. It is never written into a study.
+  ✓ Key saved there, readable only by you. It is never written into a study.
 ```
 
 | Provider | AI model offered first | Environment variable |

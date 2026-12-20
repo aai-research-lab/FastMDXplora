@@ -330,13 +330,13 @@ def test_a_stored_key_stays_when_the_choice_is_made_again(monkeypatch, tmp_path,
     monkeypatch.setattr("builtins.input", answer)
     assert _choose_model() == 0
     said = capsys.readouterr().out
-    assert "leave blank to keep the one stored" in said
-    assert "The key stored before stays there." in said
+    assert "leave blank to use the one saved" in said
+    assert "The key saved before is used." in said
     assert load_choice().model == "gpt-6.2-sol"
     record = json.loads(models.model_path().read_text())
     assert record["api_key"] == "sk-stored"
 
-    # The page's save with the key field empty keeps it too.
+    # The page's save with the key field empty leaves it saved too.
     assert model_endpoint({"provider": "openai", "model": "gpt-6.2-sol",
                            "api_key": ""})["ok"]
     assert json.loads(models.model_path().read_text())["api_key"] == "sk-stored"
@@ -409,3 +409,71 @@ def test_the_page_says_an_empty_name_reads_the_list_and_shows_what_was_saved(
     assert "The list above is what it reports" in listed_note
     assert back == "gpt-6.2-sol"
     assert json.loads(models.model_path().read_text())["api_key"] == "sk-page"
+
+
+def test_with_a_key_in_the_environment_the_saved_one_is_said_to_stay_saved(
+        monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.agent.models import ModelChoice, _key_for, load_choice, save_choice
+    from fastmdxplora.cli.main import _choose_model
+
+    save_choice(ModelChoice("openai", "gpt-5"), key="sk-saved")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-env")
+    monkeypatch.setattr(models, "list_models", lambda choice, **kw: ("gpt-6.2-sol",))
+    answers = iter(["2", "", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    assert _choose_model() == 0
+    said = capsys.readouterr().out
+    assert ("The key saved before stays saved; OPENAI_API_KEY in the environment is "
+            "used first while it is set.") in said
+    assert "The key saved before is used." not in said
+    assert json.loads(models.model_path().read_text())["api_key"] == "sk-saved"
+    assert _key_for(load_choice()) == "sk-env"
+
+
+@pytest.mark.parametrize("typed, env, said", [
+    ("sk-new", "", "Key saved there, readable only by you. It is never written into a "
+     "study."),
+    ("sk-new", "sk-env", "Key saved there, readable only by you. It is never written into "
+     "a study; OPENAI_API_KEY in the environment is used first while it is set."),
+])
+def test_a_key_typed_is_said_saved_and_where_the_environment_comes_first(
+        monkeypatch, tmp_path, capsys, typed, env, said):
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    if env:
+        monkeypatch.setenv("OPENAI_API_KEY", env)
+    else:
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.agent.models import ModelChoice, _key_for, load_choice, save_choice
+    from fastmdxplora.cli.main import _choose_model
+
+    save_choice(ModelChoice("openai", "gpt-5"), key="sk-old")
+    monkeypatch.setattr(models, "list_models", lambda choice, **kw: ("gpt-6.2-sol",))
+    answers = iter(["2", typed, ""])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    assert _choose_model() == 0
+    out = capsys.readouterr().out
+    assert said in out and "removed" not in out
+    assert json.loads(models.model_path().read_text())["api_key"] == "sk-new"
+    assert _key_for(load_choice()) == (env or "sk-new")
+
+
+def test_another_provider_s_key_is_said_removed(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.agent.models import ModelChoice, save_choice
+    from fastmdxplora.cli.main import _choose_model
+
+    save_choice(ModelChoice("openai", "gpt-5"), key="sk-openai")
+    monkeypatch.setattr(models, "list_models", lambda choice, **kw: ())
+    answers = iter(["1", "", "", ""])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    assert _choose_model() == 0
+    out = capsys.readouterr().out
+    assert "No key saved; ANTHROPIC_API_KEY will be read at call time." in out
+    assert ("The OpenAI key saved before is removed: one choice and its key are saved "
+            "at a time.") in out
+    assert "api_key" not in json.loads(models.model_path().read_text())
