@@ -65,14 +65,16 @@
       for (var i = 0; i < made.children.length; i++) {
         if (made.children[i].tagName.toLowerCase() === "svg") was.own = made.children[i];
       }
-      if (was.own) was.style = was.own.getAttribute("style");
       made._fmxTick = was;
     }
     var holder = document.createElement("span");
     holder.innerHTML = svg(ok ? "check" : "close", "line-icon copy-tick");
     was.tick = holder.firstChild;
     if (was.own) {
-      was.own.style.display = "none";
+      /* Hidden by a class, not its inline style: Chromium 161 wrote the
+       * style set here back as an empty style="" once removed, so the
+       * icon kept an attribute it did not have before. */
+      was.own.classList.add("copy-tick-hidden");
       made.insertBefore(was.tick, was.own);
     } else {
       made.insertBefore(was.tick, made.firstChild);
@@ -81,8 +83,7 @@
     made.setAttribute("aria-label", said);
     was.timer = setTimeout(function () {
       was.tick.remove();
-      if (was.own && was.style === null) was.own.removeAttribute("style");
-      else if (was.own) was.own.setAttribute("style", was.style);
+      if (was.own) was.own.classList.remove("copy-tick-hidden");
       made.classList.remove("is-ticked");
       if (was.name === null) made.removeAttribute("aria-label");
       else made.setAttribute("aria-label", was.name);

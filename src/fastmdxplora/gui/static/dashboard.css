@@ -5593,6 +5593,7 @@ html[data-fixes="some"] .sidebar-progress[data-run="failed"] .sidebar-fix { disp
 .study-folder-name { display: block; overflow: hidden; white-space: nowrap; }
 /* A Copy in words ticks before them, or where its icon is (icons.js). */
 .copy-tick { flex: none; margin-right: 4px; vertical-align: -3px; }
+.copy-tick-hidden { display: none !important; }
 .study-folder.is-ticked { display: flex; align-items: center; }
 .study-folder.is-ticked > .study-folder-name { flex: 1; min-width: 0; }
 .sidebar .sidebar-pages { padding-top: 4px; }
