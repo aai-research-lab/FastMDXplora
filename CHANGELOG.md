@@ -60,6 +60,19 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   noise; a cutoff where the curve is back at bulk is said to count bulk
   atoms too; a level trough's count is said to change by under 1%, not to
   be the same; and two halves of one configuration are not shown agreeing.
+- A frozen run (one configuration repeated) is asked for frames that move
+  only where they would help: `coordination_number`'s trough refusals no
+  longer tell it to run for longer, and a frozen curve still climbing at the
+  end is offered a range reaching further, not frames that move alone. A
+  range with no pair in it past 0.15 nm says so and asks for a range
+  reaching further, frozen or not (it was told its frames were all alike,
+  or to run longer). A shell under bulk's suggested cutoff is the lowest
+  point before the curve climbs back out (to bulk, above the shell by more
+  than noise, or well out of the trough), not a wobble on a level shell
+  (0.357 nm where the trough was at 0.45 nm). An `r_max` with no bin past
+  0.15 nm says no first peak is looked for. The trough refusal no longer
+  says the curve goes lower where it cannot, and gives its smoothing width
+  as it is; a level trough's count changes by 1% or less.
 - The Container workflow runs on Ubuntu 24.04, not `ubuntu-latest`, which is
   now 26.04, where the pinned Apptainer package cannot be installed (it
   needs `libfuse3-3`, which 26.04 replaces with `libfuse3-4`), so 2.6.1's

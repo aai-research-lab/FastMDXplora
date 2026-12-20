@@ -476,12 +476,20 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     climbing at the end of the range, with no hill falling half what a shell
     needs before it), ``"under bulk"`` (a shell g(r) holds under 1, clear of
     its scatter, with where the curve falls to; ``"under bulk, not clear"``
-    within it), ``"frozen"`` (frames of one configuration, in place of any
-    kind a longer run would change), ``"noise"`` (a longer run would tell) or
+    within it), ``"frozen"``, ``"frozen, climbing"`` and ``"frozen, under
+    bulk"`` (frames of one configuration, in place of any kind a longer run
+    would change), ``"none in range"`` (g is 0 past 0.15 nm), ``"noise"`` (a longer run would tell) or
     ``"empty"``. Empty where a first peak is named."""
     peak, bar, searched, resolved, shell = found
     if resolved:
         return "", ""
+    inside = (radii > 0.15) & np.isfinite(g)
+    if inside.any() and not np.any(g[inside] > 0):
+        # No pair that close: frozen or not, only a range reaching further
+        # would show anything.
+        end = float(radii[-1] + 0.5 * (radii[-1] - radii[-2])) if len(radii) > 1 else float(radii[-1])
+        return (f"g(r) is 0 from 0.15 nm to the end of its range at {end:.3f} "
+                "nm: no pair falls between them."), "none in range"
     if peak < 0:
         return "g(r) is empty over the searchable range.", "empty"
     curve = _ShellSearch(radii, g, noise, smooth_noise)
@@ -505,7 +513,7 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
                 + (one if frozen else
                    " If a longer run shows none either, there is none around "
                    "the first selection to show (a protein against all its "
-                   "water).")), "frozen" if frozen else "climbing"
+                   "water).")), "frozen, climbing" if frozen else "climbing"
         if not tried or best < 0.5:
             return (
                 "g(r) has no hill past 0.15 nm that falls away by even half "
@@ -532,9 +540,25 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             top += 1
         while top > 0 and smooth[top - 1] > smooth[top]:
             top -= 1
-        higher = np.nonzero(smooth[top + 1:] > smooth[top])[0]
-        end = top + 1 + (int(higher[0]) if higher.size else n - top - 1)
-        low = top + int(np.argmin(smooth[top:end]))
+        # Where it falls to before it climbs back out: the trough ends where
+        # the curve is back at bulk, stands above the hill again by more than
+        # noise, or climbs
+        # twice what noise makes two smoothed values differ above its lowest
+        # point so far (a second hill). A wobble on a level shell is not its
+        # end (a cutoff 0.005 nm past a level shell's top, with its trough at
+        # 0.45 nm), and a second hill is not crossed for a deeper dip beyond.
+        bulk = 1.0 - curve.smooth_bar * curve.smooth_scatter
+        lowest, low = float(smooth[top]), top
+        for k in range(top + 1, n):
+            # Back at bulk only once the trough went below it: a shell held
+            # just under bulk within its noise starts there.
+            if ((lowest < bulk[k] <= smooth[k] and smooth[top] < bulk[k])
+                    or smooth[k] > smooth[top] + curve.needed(k)
+                    or (smooth[k] >= smooth[top] and smooth[top] - lowest > curve.needed(k))
+                    or smooth[k] > lowest + 2.0 * curve.needed(k)):
+                break
+            if smooth[k] < lowest:
+                lowest, low = float(smooth[k]), k
         falls_to = (f" The curve falls from it to {float(smooth[low]):.3f} at "
                     f"{radii[low]:.3f} nm (smoothed over 0.035 nm): a `cutoff` of "
                     f"{radii[low]:.3f} nm counts this shell.")
@@ -551,7 +575,8 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             f"g(r)'s first shell, at {radii[peak]:.3f} nm, peaks at "
             f"{float(g[peak]):.3f} in its tallest bin, under bulk but not yet "
             f"clear of its noise (a scatter of {scatter:.3f}), so no peak is "
-            f"named.{falls_to}{one}"), "frozen" if frozen else "under bulk, not clear"
+            f"named.{falls_to}{one}"), \
+            "frozen, under bulk" if frozen else "under bulk, not clear"
     if height > bar * scatter:
         return (
             f"The first hill g(r) falls away from as a shell does, at "
@@ -582,6 +607,18 @@ WHAT_WOULD_CHANGE_IT = {
                               "of its noise; a `cutoff` near where the curve "
                               "falls to gives a count meanwhile."),
     "frozen": "Frames that move, or more atoms, would tell a shell from none.",
+    "frozen, climbing": ("A range reaching further (a larger `r_max` in `rdf`, "
+                         "up to half the cell, or a larger box) would show a "
+                         "shell further out if there is one, and frames that "
+                         "move a weaker one; a `selection_a` of atoms with a "
+                         "shell of their own (for a protein, a site such as a "
+                         "lysine's NZ) may show one in `rdf`."),
+    "none in range": ("A range reaching further (a larger `r_max` in `rdf`, up "
+                      "to half the cell, or a larger box where it is already "
+                      "half the cell) may reach the first neighbours."),
+    "frozen, under bulk": ("Frames that move, or more atoms, would show whether "
+                           "it stands clear of its noise; a `cutoff` near where "
+                           "the curve falls to gives a count meanwhile."),
     "empty": "",
     "noise": "A longer run, or more of these atoms, would tell a shell from none.",
 }
@@ -827,6 +864,12 @@ class RadialDistribution(Analysis):
             else:
                 record["first_peak_nm"] = float(radii[peak])
                 record["first_peak_height"] = float(g[peak])
+        elif not inside.any():
+            record["not_a_measurement"] = (
+                f"The range ({float(r_max):.3f} nm) has no bin past 0.15 nm, "
+                "inside which nothing is a shell, so no first peak is looked for. A "
+                "larger `r_max`, up to half the cell, or a larger box where it "
+                "is already half the cell, would give one room.")
 
         self.findings["rdf"] = record
         return np.column_stack([radii, g])

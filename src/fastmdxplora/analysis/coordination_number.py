@@ -180,7 +180,7 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     neighbours in a simple cubic lattice whose first two shells, 6 and 12,
     stand equally tall. The minimum is
     then the first dip clear below bulk after it that the curve climbs
-    back out of before going lower, back to bulk and by more than a
+    back out of before any lower point, back to bulk and by more than a
     difference of two smoothed values could by noise (three of its
     scatters, more where a long trough is searched): the lowest point after
     the peak could lie past the second shell, and a shallow trough can run
@@ -244,6 +244,10 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
         )
 
     bins = _smoothing_bins(radii)
+    width = float(radii[1] - radii[0]) if len(radii) > 1 else SHELL_BIN_WIDTH
+    # Frames of one configuration are not helped by more of them.
+    longer = ("; frames that move, or more atoms, would tell whether it has one" if frozen
+              else ", or run for longer")
     smooth = _smoothed(np.where(finite, g, 1.0), bins)[peak:]
     if smooth_noise is None:
         smooth_noise = np.asarray(noise, dtype=np.float64) / np.sqrt(bins)
@@ -310,11 +314,10 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
         return float("nan"), (
             f"After its first peak g(r) falls by {1.0 - smooth[lowest]:.3f} "
             f"below bulk, to {smooth[lowest]:.3f} at {after_r[lowest]:.3f} nm "
-            "(smoothed over 0.035 nm), and does not climb back "
-            "out of the trough by more than its scatter before going lower, "
-            "so the trough has no minimum to read, and a cutoff in it would "
-            "be a choice rather than a measurement. Give `cutoff` "
-            "explicitly, or run for longer."
+            f"(smoothed over {bins * width:.2g} nm), and does not climb back "
+            "out of the trough by more than its scatter, so the trough has no "
+            "minimum to read, and a cutoff in it would be a choice rather "
+            f"than a measurement. Give `cutoff` explicitly{longer}."
         )
 
     # The basin the minimum lies in, up to where the curve climbs out of it
@@ -349,7 +352,7 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             f"{high:.3f} nm, and the count changes by {100.0 * change:.0f}% "
             "across that, so the trough has no minimum to read, and a cutoff "
             "anywhere in it would be a choice rather than a measurement. "
-            "Give `cutoff` explicitly, or run for longer."
+            f"Give `cutoff` explicitly{longer}."
         )
     return float(after_r[minimum]), ""
 
@@ -526,8 +529,8 @@ class CoordinationNumber(Analysis):
             said = (
                 f"The cutoff, {cutoff:.3f} nm, is the middle of the trough "
                 "between the first two shells of g(r), which is level "
-                f"from {low:.3f} to {high:.3f} nm: the count changes by under "
-                f"{100 * LEVEL_COUNT:.0f}% anywhere in it.")
+                f"from {low:.3f} to {high:.3f} nm: the count changes by "
+                f"{100 * LEVEL_COUNT:.0f}% or less across it.")
         else:
             said = (
                 f"The cutoff, {cutoff:.3f} nm, is the first minimum of g(r)."

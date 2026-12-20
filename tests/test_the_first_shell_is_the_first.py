@@ -462,7 +462,7 @@ class TestTheReasonFitsTheCurve:
         noise = np.full_like(g, 0.05)
         said, kind = why_no_first_peak(_R, g, noise, first_peak(_R, g, noise),
                                        frozen=True)
-        assert kind == "frozen"
+        assert kind == "frozen, climbing"
         assert "longer run" not in said
         assert "longer run" not in WHAT_WOULD_CHANGE_IT[kind]
 
@@ -472,8 +472,9 @@ class TestTheReasonFitsTheCurve:
         noise = np.where(_R < 0.36, 0.08, 0.02)
         found = first_peak(_R, g, noise)
         said, kind = why_no_first_peak(_R, g, noise, found, frozen=True)
-        assert said and kind == "frozen"
+        assert said and kind == "frozen, under bulk"
         assert "longer run" not in WHAT_WOULD_CHANGE_IT[kind]
+        assert "stands clear of its noise" in WHAT_WOULD_CHANGE_IT[kind]
 
     def test_a_shell_under_bulk_names_its_cause_as_the_likeliest(self):
         g = _curve(np.minimum(1.0, 0.55 + 0.3 * np.exp(-((_R - 0.3) / 0.02) ** 2)
@@ -510,3 +511,102 @@ class TestTheReasonFitsTheCurve:
         shell = analysis.findings["shell"]
         assert "halves are not read apart" in shell["said"]
         assert "cutoff_from_each_half_nm" not in shell
+
+
+class TestAFrozenRunIsNotToldToRunLonger:
+
+    def test_a_frozen_trough_refusal_asks_for_frames_that_move(self):
+        """Eight solutes in gaps, one configuration repeated: the trough's
+        refusal said to run for longer."""
+        from fastmdxplora.analysis.coordination_number import _first_minimum
+
+        r = _R
+        g = _curve(np.where((r > 0.33) & (r < 0.4), 0.0,
+                            1.0 + 4.0 * np.exp(-((r - 0.3) / 0.01) ** 2)))
+        noise = np.where((r > 0.33) & (r < 0.4), 2.0, 0.05)
+        _cut, said = _first_minimum(r, g, noise, frozen=True)
+        assert said and "run for longer" not in said
+        assert "frames that move" in said
+        _cut, said = _first_minimum(r, g, noise, frozen=False)
+        assert said and "run for longer" in said
+
+    def test_a_frozen_climb_keeps_its_remedy(self):
+        g = _curve(np.clip((_R - 0.25) / 1.3, 0.0, None))
+        noise = np.full_like(g, 0.005)
+        said, kind = why_no_first_peak(_R, g, noise, first_peak(_R, g, noise), frozen=True)
+        assert kind == "frozen, climbing"
+        remedy = WHAT_WOULD_CHANGE_IT[kind]
+        assert "r_max" in remedy and "longer run" not in remedy
+
+
+class TestAFlatShellUnderBulk:
+
+    @pytest.mark.parametrize("seed", [1, 9])
+    def test_its_cutoff_is_its_trough_not_a_wobble(self, seed):
+        """g about 0.85, level from 0.28 nm, its trough 0.6 at 0.45 nm: the
+        cutoff said sat on a wobble on the level shell (0.357 and 0.328 nm)."""
+        rng = np.random.default_rng(seed)
+        r = np.arange(0.0, 1.5, 0.005) + 0.0025
+        g = np.where(r < 0.28, 0.0, np.where(r < 0.47, 0.85, 1.0))
+        g = g - 0.25 * np.exp(-((r - 0.45) / 0.02) ** 2)
+        g = g + np.where(g > 0, rng.normal(0.0, 0.03, r.size), 0.0)
+        noise = np.where(r < 0.28, 0.01, 0.03)
+        said, kind = why_no_first_peak(r, g, noise, first_peak(r, g, noise))
+        assert kind.startswith("under bulk"), said
+        cut = float(said.split("a `cutoff` of ")[1].split(" nm")[0])
+        assert 0.42 < cut < 0.48
+        # A shell held just under bulk within its noise: its cutoff is its
+        # trough, not its own start.
+        for level, quiet in ((0.97, 0.03), (0.98, 0.02), (0.95, 0.04)):
+            g = np.where(r < 0.25, 0.0, np.where(r < 0.47, level, 1.0))
+            g = g - 0.3 * np.exp(-((r - 0.45) / 0.02) ** 2)
+            noise = np.where(r < 0.25, 0.01, quiet)
+            said, kind = why_no_first_peak(r, g, noise, first_peak(r, g, noise))
+            assert "a `cutoff` of " in said, said
+            cut = float(said.split("a `cutoff` of ")[1].split(" nm")[0])
+            assert 0.42 < cut < 0.48, (level, said)
+        # A shallow trough after a shell just under bulk, then a dip far out:
+        # the cutoff is the near trough.
+        for level, depth in ((0.98, 0.05), (0.98, 0.09), (0.97, 0.09)):
+            g = np.where(r < 0.25, 0.0, np.where(r < 0.47, level, 1.0))
+            g = g - depth * np.exp(-((r - 0.45) / 0.02) ** 2)
+            g = g - 0.4 * np.exp(-((r - 1.2) / 0.03) ** 2)
+            noise = np.where(r < 0.25, 0.01, 1.0 - level)
+            said, kind = why_no_first_peak(r, g, noise, first_peak(r, g, noise))
+            assert "a `cutoff` of " in said, said
+            cut = float(said.split("a `cutoff` of ")[1].split(" nm")[0])
+            assert 0.42 < cut < 0.48, (level, said)
+        # Nor does the cutoff run past a second hill, or on to a deeper dip
+        # far beyond.
+        for dip_at, hill in ((0.62, True), (1.30, False)):
+            g = np.where(r < 0.25, 0.0, 1.0)
+            g = g - 0.15 * ((r >= 0.25) & (r < 0.36))
+            g = g - 0.45 * np.exp(-((r - 0.40) / 0.025) ** 2)
+            g = g - 0.70 * np.exp(-((r - dip_at) / 0.025) ** 2)
+            noise = np.where(r < 0.25, 0.01, 0.01 if hill else 0.05)
+            said, kind = why_no_first_peak(r, g, noise, first_peak(r, g, noise))
+            cut = float(said.split("a `cutoff` of ")[1].split(" nm")[0])
+            assert 0.37 < cut < 0.43, (dip_at, said)
+
+
+class TestNoPairInRange:
+    """A range ending before the first neighbours, frozen or not, was told
+    its frames were all alike, or to run longer: only a range reaching
+    further shows anything."""
+
+    @pytest.mark.parametrize("frozen", [False, True])
+    def test_a_range_with_no_pair_asks_for_more_range(self, frozen):
+        r = np.arange(0.0, 0.2, 0.005) + 0.0025
+        g = np.zeros_like(r)
+        noise = np.full_like(g, 0.05)
+        said, kind = why_no_first_peak(r, g, noise, first_peak(r, g, noise), frozen=frozen)
+        assert kind == "none in range"
+        assert "configuration" not in said
+        assert "r_max" in WHAT_WOULD_CHANGE_IT[kind]
+
+    def test_a_range_inside_the_excluded_volume_says_so(self, tmp_path):
+        traj = _solute_in_a_gap(5, 0)
+        analysis = RadialDistribution(selection_a="name C", selection_b="name O",
+                                      r_max=0.1, output_dir=str(tmp_path))
+        analysis.compute(traj)
+        assert "no bin past 0.15 nm" in analysis.findings["rdf"]["not_a_measurement"]
