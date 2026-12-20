@@ -2292,6 +2292,12 @@ real, done = C.Cluster._plotted, []
 def plotted(self, path, plot):
     if path.name != target:
         return real(self, path, plot)
+    # What a run under a limit maps before it reads its room (_rlimit_room):
+    # a run told this room has the limit from its start, so the libraries
+    # are mapped first. Without it the first BLAS call fell in the figure
+    # wherever nothing before had made one in this thread, as k-means no
+    # longer does from scikit-learn 1.10: 32 MiB outside the room told.
+    C.libraries_mapped()
     C.give_back_freed()
     held = C._process_status()["VmSize"]
     resource.setrlimit(resource.RLIMIT_AS, (held + needed + more, resource.RLIM_INFINITY))
