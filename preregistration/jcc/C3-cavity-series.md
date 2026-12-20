@@ -26,6 +26,21 @@ separate the wild type, which lacks the cavity, from the two cavity variants?
 
 1. **The wild type is refused at setup**, before any dynamics, with a clash
    between benzene and the rebuilt protein named by atom pair and distance.
+   2.6.1's refusal (`setup.ligand.clash`) states the number of heavy-atom
+   pairs closer than 0.15 nm and the closest distance, not the pair; the
+   setup-only check names the closest pair by atom from setup's own files
+   (`setup/prepared.pdb`, `setup/input.pdb`) and requires its distance to
+   agree with the refusal's within 0.002 nm. (Amended before any run: step 1
+   is where this prediction is tested.)
+
+   Since 2.6.0 the repair that builds Leu99 keeps a supplied ligand in
+   place, unless an ion is kept beside the ligand; then the protein and
+   those ions are repaired without it, as in the earlier runs. The wild
+   type's setup record says which (`parameters._retained_pdb`). With the
+   benzene present, the repair's separation of built atoms that overlap
+   another atom can move Leu99 away from it. The earlier refusal was at
+   0.146 nm against the 0.15 nm threshold, a margin of 0.004 nm, so this
+   change can decide the outcome. (Amended before any run.)
 2. **The benzene stays in the cavity** in all six L99A and L99A/M102Q runs:
    in at least 95% of the frames of the last 15 ns, the ligand RMSD in
    `ligand_rmsd.dat` (from production frame 0, after a protein C-alpha fit,
