@@ -1214,10 +1214,14 @@
   function saveEngine() {
     var button = el("agent-save-model");
     button.disabled = true;
+    var chosenSpec = providers.filter(function (p) {
+      return p.id === el("agent-provider").value;
+    })[0];
     post("/api/agent/model", {
       provider: el("agent-provider").value,
       model: chosenModel(),
-      base_url: el("agent-base-url").value,
+      /* Only a server without an address of its own is sent one. */
+      base_url: chosenSpec && chosenSpec.needs_url ? el("agent-base-url").value : "",
       api_key: el("agent-key").value,
       cache_for: el("agent-cache").value
     }).then(function (data) {

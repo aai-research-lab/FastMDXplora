@@ -92,7 +92,9 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
                 "error": f"No provider called {provider!r}.",
                 "code": "config.option.not_permitted"}
 
-    base_url = str(payload.get("base_url") or "")
+    # An address only for a server without one of its own: one left in the
+    # page from an OpenAI-compatible server would take this provider's key.
+    base_url = str(payload.get("base_url") or "") if not PROVIDERS[provider]["url"] else ""
     if not PROVIDERS[provider]["url"] and not base_url:
         return {"ok": False,
                 "error": ("An OpenAI-compatible server needs a base URL, "

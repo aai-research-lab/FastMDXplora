@@ -9,6 +9,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- An OpenAI or Anthropic key could be sent to another server: with an
+  OpenAI-compatible server saved on the Agent's settings, choosing OpenAI or
+  Anthropic there and saving kept that server's address in the choice, and
+  every request then went to it with the key. A provider with an address of
+  its own is now asked only there: the page sends no address for it, none
+  is saved with it, and a choice saved before with one is read without it.
 - OpenAI has no AI model written in any more. `gpt-5`, offered where
   OpenAI's list could not be read, was shut down on 11 Dec 2026, so a person
   given it had an AI model that refused its first request (#105).

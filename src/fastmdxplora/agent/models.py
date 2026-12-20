@@ -121,6 +121,19 @@ PROVIDERS: dict[str, dict[str, Any]] = {
 }
 
 
+def _address(provider: str, base_url: Any) -> str:
+    """The server address a choice of ``provider`` carries: the one given
+    for an OpenAI-compatible server, none for a provider with its own."""
+    spec = PROVIDERS.get(provider) or {}
+    return "" if spec.get("url") else str(base_url or "")
+
+
+def _stored_address(record: dict[str, Any]) -> str:
+    """The address of a stored record, read as a choice of it would carry
+    it (a record written before carries any address it was given)."""
+    return _address(str(record.get("provider", "")), record.get("base_url", ""))
+
+
 @dataclass(frozen=True)
 class ModelChoice:
     """Which AI model to ask, and where. Never the key."""
@@ -274,9 +287,12 @@ def load_choice(path: Path | None = None) -> ModelChoice | None:
     provider = str(record.get("provider", ""))
     if provider not in PROVIDERS:
         return None
+    # A provider with an address of its own is read without any other: a
+    # choice saved with an OpenAI-compatible server's address left in it
+    # sent this provider's key to that server.
     return ModelChoice(provider=provider,
                        model=str(record.get("model", "")),
-                       base_url=str(record.get("base_url", "")))
+                       base_url=_stored_address(record))
 
 
 def save_choice(choice: ModelChoice, *, key: str = "",
@@ -295,6 +311,10 @@ def save_choice(choice: ModelChoice, *, key: str = "",
     """
     target = path or model_path()
     target.parent.mkdir(parents=True, exist_ok=True)
+    # Stored without an address where the provider has its own (see
+    # `load_choice`).
+    choice = ModelChoice(choice.provider, choice.model,
+                         _address(choice.provider, choice.base_url))
     record: dict[str, str] = dict(choice.as_record())
     if not key:
         key = stored_key(choice, path=target)
@@ -317,7 +337,7 @@ def stored_key(choice: ModelChoice, *, path: Path | None = None) -> str:
     if not isinstance(record, dict):
         return ""
     if str(record.get("provider", "")) == choice.provider \
-            and str(record.get("base_url", "")) == choice.base_url:
+            and _stored_address(record) == choice.base_url:
         return str(record.get("api_key", ""))
     return ""
 
@@ -341,7 +361,7 @@ def _key_for(choice: ModelChoice, path: Path | None = None) -> str:
     # or another server, while a different one is being looked at.
     stored = str(record.get("api_key", ""))
     if stored and str(record.get("provider", "")) == choice.provider \
-            and str(record.get("base_url", "")) == choice.base_url:
+            and _stored_address(record) == choice.base_url:
         return stored
     raise StudyError(
         f"No API key for {PROVIDERS[choice.provider]['label']}. Set "
@@ -562,7 +582,7 @@ def _takes_tools(path: Path | None = None) -> bool:
         return True
     said_of = record.get("tool_use_of")
     now = {"provider": str(record.get("provider", "")), "model": str(record.get("model", "")),
-           "base_url": str(record.get("base_url", ""))}
+           "base_url": _stored_address(record)}
     return not isinstance(said_of, dict) or said_of != now
 
 
@@ -578,7 +598,7 @@ def _note_no_tool_calling(path: Path | None = None,
     except (OSError, ValueError):
         return
     of = {"provider": str(record.get("provider", "")), "model": str(record.get("model", "")),
-          "base_url": str(record.get("base_url", ""))}
+          "base_url": _stored_address(record)}
     if choice is not None and of != {"provider": choice.provider, "model": choice.model,
                                      "base_url": choice.base_url}:
         return
