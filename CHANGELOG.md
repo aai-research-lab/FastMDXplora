@@ -9,6 +9,17 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- OpenAI has no AI model written in any more. `gpt-5`, offered where
+  OpenAI's list could not be read, was shut down on 11 Dec 2026, so a person
+  given it had an AI model that refused its first request (#105).
+  `fastmdx agent model` now asks for the key first and offers the newest
+  `gpt-N`, `gpt-N.M` or `gpt-N.M-sol` OpenAI lists for it; where none can be
+  read it says why, and the name is typed. On the Agent page, saving with
+  the name left empty takes the newest the provider lists for the key given
+  (for Anthropic too, the newest `claude-sonnet` rather than the written
+  one). A key stored before stays when the choice is made again with the key
+  left empty; it was dropped. A choice already saved as `gpt-5` still fails
+  on its first request until another is chosen.
 - The Container workflow runs on Ubuntu 24.04, not `ubuntu-latest`, which is
   now 26.04, where the pinned Apptainer package cannot be installed (it
   needs `libfuse3-3`, which 26.04 replaces with `libfuse3-4`), so 2.6.1's

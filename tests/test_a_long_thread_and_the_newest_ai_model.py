@@ -82,6 +82,13 @@ def test_the_page_sends_on_the_turns_kept(monkeypatch, tmp_path):
     ("anthropic", ["claude-opus-5-5"], "claude-sonnet-4-6"),
     ("anthropic", [], "claude-sonnet-4-6"),
     ("openai", ["gpt-4o", "gpt-5-mini", "gpt-5", "gpt-5.1", "o3"], "gpt-5.1"),
+    # The names OpenAI's deprecations page gives (read 19 Dec 2026): gpt-5's
+    # replacement is gpt-6.2-sol; -terra and -luna replace mini and nano.
+    ("openai", ["gpt-5.1", "gpt-5.6-sol", "gpt-6.1-terra", "gpt-6-luna",
+                "gpt-6.2-sol", "gpt-6.2-sol-2026-06-11"], "gpt-6.2-sol"),
+    ("openai", ["gpt-6.1-terra", "gpt-6-luna"], ""),
+    ("openai", ["gpt-6.2-sol-2026-06-11", "gpt-5.1-2025-11-13"], "gpt-6.2-sol-2026-06-11"),
+    ("openai", [], ""),
     ("compatible", ["llama3.1"], ""),
 ])
 def test_the_newest_of_the_default_s_family_is_offered_first(provider, offered, chosen):
@@ -103,7 +110,10 @@ def test_settings_offer_the_newest_once_the_provider_is_asked(monkeypatch, tmp_p
     anthropic = next(p for p in said["providers"] if p["id"] == "anthropic")
     openai = next(p for p in said["providers"] if p["id"] == "openai")
     assert anthropic["default_model"] == "claude-sonnet-5-5"
-    assert openai["default_model"] == "gpt-5"
+    # Nothing written in for OpenAI, and no list asked for it (no choice of
+    # it stored): no AI model offered rather than a retired one.
+    assert openai["default_model"] == ""
+    assert openai["models"] == []
 
 
 def test_a_stored_key_is_never_sent_to_another_provider(monkeypatch, tmp_path):
@@ -145,3 +155,250 @@ def test_the_command_suggests_the_newest(monkeypatch, tmp_path, capsys):
     from fastmdxplora.agent.models import load_choice
 
     assert load_choice().model == "claude-sonnet-5-5"
+
+
+def test_the_command_asks_the_key_first_and_reads_the_list_with_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.agent.models import load_choice
+    from fastmdxplora.cli.main import _choose_model
+
+    asked_with = []
+
+    def listed(choice, **kw):
+        asked_with.append(kw.get("key"))
+        return ("gpt-5.1", "gpt-6.1-terra", "gpt-6.2-sol") if kw.get("key") else ()
+
+    monkeypatch.setattr(models, "list_models", listed)
+    answers = iter(["2", "sk-typed", ""])
+    prompts = []
+
+    def answer(prompt=""):
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", answer)
+    assert _choose_model() == 0
+    assert asked_with == ["sk-typed"]
+    assert prompts[-1] == "AI model [gpt-6.2-sol]: "
+    assert load_choice().model == "gpt-6.2-sol"
+
+
+def test_with_no_list_the_command_suggests_nothing_and_takes_a_typed_name(
+        monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.agent.models import load_choice
+    from fastmdxplora.cli.main import _choose_model
+
+    monkeypatch.setattr(models, "list_models", lambda choice, **kw: ())
+    answers = iter(["2", "", ""])
+    prompts = []
+
+    def answer(prompt=""):
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", answer)
+    assert _choose_model() == 1
+    assert prompts[-1] == "AI model: "
+    said = capsys.readouterr().out
+    assert "There is no key to read OpenAI's list of AI models with" in said
+    assert "An AI model name is needed." in said
+    assert load_choice() is None
+
+    answers = iter(["2", "", "gpt-6.2-sol"])
+    assert _choose_model() == 0
+    assert load_choice().model == "gpt-6.2-sol"
+
+
+def test_the_page_takes_the_newest_listed_for_the_key_given(monkeypatch, tmp_path):
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.agent.models import load_choice
+    from fastmdxplora.gui.agent_panel import model_endpoint
+
+    asked_with = []
+
+    def listed(choice, **kw):
+        asked_with.append(kw.get("key"))
+        return ("gpt-5.1", "gpt-6.2-sol") if kw.get("key") == "sk-page" else ()
+
+    monkeypatch.setattr(models, "list_models", listed)
+    refused = model_endpoint({"provider": "openai", "model": "", "api_key": ""})
+    assert refused["ok"] is False
+    assert refused["code"] == "config.option.missing_companion"
+    assert "There is no key to read OpenAI's list" in refused["error"]
+    assert load_choice() is None
+
+    said = model_endpoint({"provider": "openai", "model": "", "api_key": "sk-page"})
+    assert said["ok"] is True
+    assert said["current"]["model"] == "gpt-6.2-sol"
+    assert load_choice().model == "gpt-6.2-sol"
+    assert "sk-page" in asked_with
+
+
+def test_a_list_is_read_with_the_key_given_before_any_is_stored(monkeypatch, tmp_path):
+    import io
+    import urllib.request
+
+    from fastmdxplora.agent.models import ModelChoice, list_models
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    sent = []
+
+    class _Answer(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def opened(request, timeout=None):
+        sent.append(request.get_header("Authorization"))
+        return _Answer(b'{"data": [{"id": "gpt-6.2-sol"}]}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", opened)
+    path = tmp_path / "model.json"
+    assert list_models(ModelChoice("openai", ""), path=path) == ()
+    assert sent == []
+    assert list_models(ModelChoice("openai", ""), path=path, key="sk-new") == ("gpt-6.2-sol",)
+    assert sent == ["Bearer sk-new"]
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("listed, key, said", [
+    ((), "", "There is no key to read OpenAI's list of AI models with"),
+    ((), "sk-refused", "OpenAI's list of AI models could not be read (the key refused"),
+    (("gpt-6.1-terra", "gpt-6-luna"), "sk-ok", "OpenAI lists no `gpt-N`"),
+])
+def test_the_page_says_why_none_was_taken(monkeypatch, tmp_path, listed, key, said):
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.agent.models import load_choice
+    from fastmdxplora.gui.agent_panel import model_endpoint
+
+    monkeypatch.setattr(models, "list_models", lambda choice, **kw: listed)
+    refused = model_endpoint({"provider": "openai", "model": "", "api_key": key})
+    assert refused["ok"] is False
+    assert refused["error"].startswith(said)
+    assert load_choice() is None
+
+
+def test_a_server_with_no_name_is_refused_without_asking_it(monkeypatch, tmp_path):
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.gui.agent_panel import model_endpoint
+
+    asked = []
+    monkeypatch.setattr(models, "list_models",
+                        lambda choice, **kw: asked.append(choice) or ("llama3.1",))
+    refused = model_endpoint({"provider": "compatible", "model": "",
+                              "base_url": "http://127.0.0.1:9/v1"})
+    assert refused == {"ok": False, "error": "An AI model name is needed.",
+                       "code": "config.option.missing_companion"}
+    assert asked == []
+
+
+def test_a_stored_key_stays_when_the_choice_is_made_again(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.agent.models import ModelChoice, load_choice, save_choice
+    from fastmdxplora.cli.main import _choose_model
+    from fastmdxplora.gui.agent_panel import model_endpoint
+
+    save_choice(ModelChoice("openai", "gpt-5"), key="sk-stored")
+    asked_with = []
+
+    def listed(choice, **kw):
+        asked_with.append(kw.get("key"))
+        return ("gpt-6.2-sol",)
+
+    monkeypatch.setattr(models, "list_models", listed)
+    answers = iter(["2", "", ""])
+    prompts = []
+
+    def answer(prompt=""):
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", answer)
+    assert _choose_model() == 0
+    said = capsys.readouterr().out
+    assert "leave blank to keep the one stored" in said
+    assert "The key stored before stays there." in said
+    assert load_choice().model == "gpt-6.2-sol"
+    record = json.loads(models.model_path().read_text())
+    assert record["api_key"] == "sk-stored"
+
+    # The page's save with the key field empty keeps it too.
+    assert model_endpoint({"provider": "openai", "model": "gpt-6.2-sol",
+                           "api_key": ""})["ok"]
+    assert json.loads(models.model_path().read_text())["api_key"] == "sk-stored"
+    # A key stored for another provider is not carried over.
+    assert model_endpoint({"provider": "anthropic", "model": "claude-sonnet-4-6",
+                           "api_key": ""})["ok"]
+    assert "api_key" not in json.loads(models.model_path().read_text())
+
+
+def test_the_page_says_an_empty_name_reads_the_list_and_shows_what_was_saved(
+        monkeypatch, tmp_path):
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_workspace_says_its_studies import _study
+
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+    def listed(choice, **kw):
+        if choice.provider != "openai":
+            return ()
+        key = kw.get("key") or models.stored_key(choice)
+        return ("gpt-5.1", "gpt-6.1-terra", "gpt-6.2-sol") if key == "sk-page" else ()
+
+    monkeypatch.setattr(models, "list_models", listed)
+    study = _study(tmp_path / "ubiquitin", system="1UBQ")
+    session = start_dashboard_session(output=str(study), host="127.0.0.1", port=0)
+    note = "#agent-model-other-field .builder-card-note"
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.set_default_timeout(60000)
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(session.url + "#overview", wait_until="domcontentloaded")
+            page.wait_for_function("() => window.FastMDXAgent && "
+                                   "document.querySelector('#agent-provider option')")
+            page.evaluate("() => window.FastMDXAgent.openSettings()")
+            page.select_option("#agent-provider", "openai")
+            before = {"note": page.text_content(note),
+                      "typed": page.input_value("#agent-model-other")}
+            page.fill("#agent-key", "sk-page")
+            page.click("#agent-save-model")
+            page.wait_for_function("() => document.getElementById('agent-model-current')"
+                                   ".textContent.includes('gpt-6.2-sol')")
+            page.evaluate("() => window.FastMDXAgent.openSettings()")
+            after = {"model": page.input_value("#agent-model"),
+                     "key": page.input_value("#agent-key")}
+            page.select_option("#agent-provider", "anthropic")
+            page.select_option("#agent-provider", "openai")
+            back = page.input_value("#agent-model")
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert errors == []
+    assert before["typed"] == ""
+    assert before["note"].startswith("No list read yet. Leave this empty and give the key")
+    assert after == {"model": "gpt-6.2-sol", "key": ""}
+    assert back == "gpt-6.2-sol"
+    assert json.loads(models.model_path().read_text())["api_key"] == "sk-page"

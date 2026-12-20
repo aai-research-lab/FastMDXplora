@@ -17,6 +17,7 @@ the page runs.
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -40,7 +41,7 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
     """
     from fastmdxplora.agent.models import (
         CACHE_FOR, PROVIDERS, ModelChoice, _takes_tools, default_model, load_choice,
-        model_path, save_cache_for, save_choice,
+        model_path, reads_newest, save_cache_for, save_choice,
     )
 
     if not payload.get("provider"):
@@ -64,6 +65,8 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
             "providers": [
                 {"id": name, "label": spec["label"],
                  "default_model": default_model(name, live.get(name)),
+                 # Left empty with a key, the newest it lists is taken.
+                 "reads_newest": reads_newest(name),
                  "models": live.get(name) or list(spec.get("models") or ()),
                  "environment_variable": spec["env"],
                  "needs_url": not spec["url"],
@@ -96,10 +99,28 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
                           "such as http://localhost:11434/v1 for Ollama."),
                 "code": "config.option.missing_companion"}
 
-    model = str(payload.get("model") or default_model(provider))
-    if not model:
+    model = str(payload.get("model") or "")
+    if not model and not reads_newest(provider):
         return {"ok": False, "error": "An AI model name is needed.",
                 "code": "config.option.missing_companion"}
+    if not model:
+        # None named: the newest of the family the provider lists for the
+        # key given (or the one in the environment or stored), else the
+        # written default where there is one.
+        from fastmdxplora.agent.models import list_models, none_suggested, stored_key
+
+        given = str(payload.get("api_key") or "")
+        try:
+            listed = list_models(ModelChoice(provider, "", base_url), key=given)
+        except Exception:  # noqa: BLE001 - a name can still be typed
+            listed = ()
+        model = default_model(provider, listed)
+        if not model:
+            known = bool(given or os.environ.get(str(PROVIDERS[provider]["env"]))
+                         or stored_key(ModelChoice(provider, "", base_url)))
+            return {"ok": False,
+                    "error": none_suggested(provider, listed, key_known=known),
+                    "code": "config.option.missing_companion"}
     cache = str(payload.get("cache_for") or "auto")
     if cache not in CACHE_FOR:
         return {"ok": False, "error": f"Keep the cache for {', '.join(CACHE_FOR)}.",
