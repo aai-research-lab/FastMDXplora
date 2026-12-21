@@ -207,7 +207,8 @@ FastMDXplora/
 │       │   ├── settings_page.py   # Settings' This folder: the workspace's defaults file, shown and changed
 │       │   ├── report_dashboard.py  # Static dashboard written into a report
 │       │   ├── static/            # theme.css (shared tokens), dashboard.css, dashboard.js,
-│       │   │                      #   frame.js (columns, side panel, theme), theme-first.js
+│       │   │                      #   frame.js (columns, side panel, theme), side-panel-head.js
+│       │   │                      #   (the side panel's tabs, More and close button), theme-first.js
 │       │   │                      #   (the scheme and the Display size before the first paint), problems.js and
 │       │   │                      #   problems.css (the read-only Problems tab), study-tabs.js
 │       │   │                      #   and study-tabs.css (open studies and their last pages),

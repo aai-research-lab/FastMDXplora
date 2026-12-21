@@ -3152,18 +3152,43 @@ a.settings-item:hover { background: var(--background-soft); color: var(--text-pr
     height: 100vh;
     overflow: hidden;
 }
+/* The head never wider than the panel: the close button keeps its size and
+   its place at the end, and the tabs that do not fit go to More
+   (side-panel-head.js). At the panel's least width (280px) the close
+   button was pushed off its edge. */
 .side-panel-tabs {
     display: flex; align-items: center; gap: 4px;
     min-height: var(--top-bar-height);
     padding: 0 12px; border-bottom: 1px solid var(--border-subtle);
+    flex-wrap: nowrap; overflow: hidden; min-width: 0;
 }
 .side-tab {
     padding: 6px 12px; border-radius: 5px; border: none; background: transparent;
     color: var(--text-muted); font-weight: 500; font-size: var(--text-sm); font-family: inherit; cursor: pointer;
+    flex: none; white-space: nowrap;
 }
 .side-tab.active { background: var(--background-soft); color: var(--text-primary); }
-.side-panel-spacer { flex: 1; }
-.side-collapse { padding: 4px 8px; font-size: var(--text-2xs); }
+.side-tab[hidden] { display: none; }
+.side-tab-more {
+    padding: 6px 10px; border-radius: 5px; border: none; background: transparent; flex: none;
+    color: var(--text-muted); font-weight: 500; font-size: var(--text-sm); font-family: inherit; cursor: pointer;
+}
+.side-tab-more[hidden] { display: none; }
+.side-tab-more[aria-expanded="true"], .side-tab-more:hover { background: var(--background-soft); color: var(--text-primary); }
+.side-panel-spacer { flex: 1; min-width: 0; }
+.side-collapse { padding: 4px 8px; font-size: var(--text-2xs); flex: none; }
+.side-tab-more-menu {
+    position: absolute; top: var(--top-bar-height); right: 12px; z-index: 45; /* top set on opening */
+    display: flex; flex-direction: column; min-width: 140px; padding: 4px;
+    background: var(--background-elevated); border: 1px solid var(--border-primary);
+    border-radius: 6px; box-shadow: var(--shadow-modal);
+}
+.side-tab-more-menu[hidden] { display: none; }
+.side-tab-more-item {
+    padding: 6px 10px; border: none; border-radius: 4px; background: transparent; text-align: left;
+    color: var(--text-secondary); font: inherit; font-size: var(--text-sm); cursor: pointer;
+}
+.side-tab-more-item:hover, .side-tab-more-item:focus-visible { background: var(--background-soft); color: var(--text-primary); }
 .side-expand {
     position: fixed; right: 0; top: 50%; transform: translateY(-50%);
     padding: 10px 6px; border: 1px solid var(--border-primary); border-right: none;

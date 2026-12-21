@@ -2051,9 +2051,12 @@
         <button type="button" class="side-tab" role="tab" data-side-tab="files" aria-selected="false">Files</button>
         <button type="button" class="side-tab" id="problems-tab" role="tab" data-side-tab="problems" aria-selected="false" aria-controls="problems-pane">Problems</button>
         <button type="button" class="side-tab" id="timeline-tab" role="tab" data-side-tab="timeline" aria-selected="false" aria-controls="timeline-pane">Timeline</button>
+        <!-- The tabs that do not fit beside the close button (side-panel-head.js). -->
+        <button type="button" class="side-tab-more" id="side-tab-more" aria-haspopup="menu" aria-expanded="false" aria-controls="side-tab-more-menu" hidden>More</button>
         <span class="side-panel-spacer"></span>
         <button type="button" class="fold-btn side-collapse" id="side-collapse" title="Collapse panel" aria-label="Collapse side panel"><!--icon:panel:fold-icon--></button>
       </div>
+      <div class="side-tab-more-menu" id="side-tab-more-menu" role="menu" aria-label="More tabs" hidden></div>
 
       <div class="side-pane" data-side-pane="log" role="tabpanel">
         <div class="side-log" id="side-log" aria-live="polite"></div>
@@ -2230,5 +2233,6 @@
   <script src="/static/viewer-contact-map.js"></script>
   <script src="/static/viewer-pocket.js"></script>
   <script src="/static/viewer-beside.js"></script>
+  <script src="/static/side-panel-head.js"></script>
 </body>
 </html>
