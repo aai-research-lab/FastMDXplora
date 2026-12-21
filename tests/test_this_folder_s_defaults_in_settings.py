@@ -298,13 +298,14 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
     page = _open(browser, started.url)
     page.click("#settings-scope-folder")
     page.wait_for_selector(f"{ph} .settings-control")
-    reads, writes = [], []
+    reads, writes, to_hold = [], [], []
 
     def held(route):
-        if route.request.method == "GET":
+        if route.request.method == "GET" and to_hold:
             # Answered now, with the file as it is, and given to the page later.
+            to_hold.pop()
             reads.append((route, route.fetch()))
-        elif hold_writes:
+        elif route.request.method == "POST" and hold_writes:
             writes.append(route)
         else:
             route.continue_()
@@ -328,6 +329,7 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
     hold_writes = False
     page.route("**/api/defaults-file", held)
     # A read asked, then two changes sent and answered before it is.
+    to_hold.append(True)
     page.evaluate("() => window.FastMDXSettings.reload()")
     answered(reads)
     page.fill(f"{ph} .settings-control", "6.5")
@@ -344,6 +346,7 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
     page.fill(f"{ph} .settings-control", "6.0")
     page.press(f"{ph} .settings-control", "Enter")
     answered(writes)
+    to_hold.append(True)
     page.evaluate("() => window.FastMDXSettings.reload()")
     answered(reads)
     read_given(*reads.pop())
@@ -352,7 +355,7 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
         writes.pop().continue_()
     page.wait_for_selector(f"{ph} .settings-status.is-saved")
     found_again = row("setup.ph")
-    page.unroute("**/api/defaults-file")
+    page.unroute_all(behavior="wait")
     errors = page.errors
     page.context.close()
     assert errors == []
@@ -375,14 +378,18 @@ def test_a_read_asked_while_a_change_is_in_flight_does_not_undo_it(browser, sess
     page = _open(browser, started.url)
     page.click("#settings-scope-folder")
     page.wait_for_selector(f"{ph} .settings-control")
-    reads, writes = [], []
+    reads, writes, gets = [], [], []
 
     def held(route):
-        if route.request.method == "GET":
-            # Read now, the change not yet written, and given to the page later.
-            reads.append((route, route.fetch()))
-        else:
+        if route.request.method != "GET":
             writes.append(route)
+        elif gets:
+            # The read the page asks again once the change is answered.
+            route.continue_()
+        else:
+            # Read now, the change not yet written, and given to the page later.
+            gets.append(route)
+            reads.append((route, route.fetch()))
 
     def answered(routes):
         while not routes:
@@ -405,7 +412,7 @@ def test_a_read_asked_while_a_change_is_in_flight_does_not_undo_it(browser, sess
     page.wait_for_timeout(300)
     shown = (page.get_attribute(ph, "class"), page.input_value(f"{ph} .settings-control"),
              page.text_content(f"{ph} .settings-status"))
-    page.unroute("**/api/defaults-file")
+    page.unroute_all(behavior="wait")
     errors = page.errors
     page.context.close()
     assert errors == [] and not writes
