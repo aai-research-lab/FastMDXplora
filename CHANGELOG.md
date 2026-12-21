@@ -35,20 +35,24 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   left empty; it was dropped. A choice already saved as `gpt-5` still fails
   on its first request until another is chosen.
 - A first peak of g(r) stands above the level the curve holds far out
-  where there is one: the median over the outer third, where that third
-  starts past 0.8 nm, a line fits it within noise with no wave on it, and
-  it stands over bulk by more than its noise; elsewhere above 1, as before.
-  Anything taking up room in a finite box (a solute, a gap) leaves the far
-  curve above 1, and a wiggle on that level was named a first peak (eight
-  solutes depleting their water to 0.8 nm in a 3 nm box over 3,000 frames:
-  a first peak of 1.033 at 0.93 nm on a level of 1.026). A weak shell beside such a level
-  is measured from it too, so one that cleared the bar only by the level's
-  excess no longer reads (in `rdf`, and in `coordination_number`'s `cutoff:
-  rdf`, which then refuses), and whether a level is taken depends on the
-  range reaching past 0.8 nm. The 0.8 nm suits aqueous structure; a liquid
-  of larger molecules or coarse beads can have a crest there that noise
-  hides. Water and ion pairs, crystals, gases and solutes in
-  gaps read as before, at the default range and short ones.
+  where there is one: the level its pairs' count makes it hold past its
+  range in the cell (g - 1 integrates to 0 over the cell, so a deficit
+  inside the range is made up beyond it), where that stands over 1 by more
+  than noise and the curve's last stretch past 0.8 nm agrees; elsewhere
+  above 1, as before. Anything taking up room in a finite box (a solute, a
+  gap) leaves the far curve above 1, and a wiggle on that level was named a
+  first peak (eight solutes depleting their water to 0.8 nm in a 3 nm box
+  over 3,000 frames: a first peak of 1.033 at 0.93 nm on a level of 1.026;
+  a seeded sweep of 90 such builds named 3, now none). A level read from the curve
+  alone took a crest of a bead liquid's second shell for one (beads of
+  0.5 nm: 11 of 1,080 noisy curves lost their first peak) and moved with
+  `r_max` (an LJ solute's shell of water hydrogens at 0.59 nm read at some
+  ranges and not others); both read again, at every range. A weak shell
+  beside a real level is measured from it too, so one that cleared the bar
+  only by the level's excess no longer reads (in `rdf`, and in
+  `coordination_number`'s `cutoff: rdf`, which then refuses). Water and ion
+  pairs, crystals, gases and solutes in gaps read as before, at the default
+  range and short ones.
 - `rdf`'s first peak and `coordination_number`'s `cutoff: rdf` take the
   first shell g(r) resolves, not its tallest point: water O-H's
   hydrogen-bond peak (0.183 nm) was passed over for the 0.32 nm one, so its

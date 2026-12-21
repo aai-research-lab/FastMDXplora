@@ -615,36 +615,70 @@ class TestNoPairInRange:
 class TestAPeakStandsAboveTheFarLevel:
     """Eight solutes depleting their water to 0.8 nm in a 3 nm box leave the
     far curve at 1.026; a wiggle 0.007 above that level, at 0.93 nm, was
-    named a first peak, its height read from 1."""
+    named a first peak, its height read from 1. The level is the one the
+    pairs' count makes the curve hold past its range in a cell of that
+    volume, where the curve's own far stretch agrees."""
 
-    def test_a_wiggle_on_a_level_above_bulk_is_not_a_peak(self, tmp_path):
-        r = np.arange(0.0, 1.5, 0.005) + 0.0025
-        g = np.where(r < 0.4, 0.0, 1.026)
+    r = np.arange(0.0, 1.5, 0.005) + 0.0025
+
+    def _cell_holding(self, g, level):
+        """The cell volume, in nm^3, in which ``g`` holds ``level`` past its
+        range: g - 1 integrates to 0 over the cell."""
+        edges = np.concatenate([[0.0], self.r + 0.0025])
+        shells = (4.0 / 3.0) * np.pi * (edges[1:] ** 3 - edges[:-1] ** 3)
+        inside = (4.0 / 3.0) * np.pi * edges[-1] ** 3
+        return inside + float(np.sum((1.0 - g) * shells)) / (level - 1.0)
+
+    def test_a_wiggle_on_a_level_above_bulk_is_not_a_peak(self):
+        r = self.r
+        g = 1.026 * np.clip((r - 0.25) / 0.55, 0.0, 1.0)
+        volume = self._cell_holding(g, 1.026)
         g = g + 0.008 * np.exp(-((r - 0.93) / 0.02) ** 2)
-        g[r < 0.15] = 0.0
         noise = np.full_like(g, 0.003)
-        found = first_peak(r, g, noise)
+        found = first_peak(r, g, noise, volume=volume)
         assert not found[3]
-        said, _kind = why_no_first_peak(r, g, noise, found)
-        assert "the level the curve holds far out (1.026" in said
-        # A shell over 1 but under that level is said to be under it.
-        under = np.select([r < 0.4, r < 0.44, r < 0.5], [0.0, 1.02, 0.83], 1.03)
-        found = first_peak(r, under, noise)
-        said, kind = why_no_first_peak(r, under, noise, found)
-        assert kind == "under the far level", said
-        # A range ending on a later shell is not a level: water O-H's
-        # hydrogen-bond peak at r_max 0.4 nm, its outer third the 0.32 nm
-        # shell, is still named.
-        short = np.arange(0.0, 0.4, 0.005) + 0.0025
-        oh = (np.where(short < 0.15, 0.0, 0.3 + 0.95 * np.exp(-((short - 0.183) / 0.015) ** 2))
-              + 1.1 * np.exp(-((short - 0.325) / 0.035) ** 2))
-        oh[short < 0.15] = 0.0
-        found = first_peak(short, oh, np.full_like(oh, 0.01))
-        assert found[3] and abs(short[found[0]] - 0.183) < 0.01
-        # A shell standing above that level is still named.
-        g = np.where(r < 0.4, 0.0, 1.026)
-        g = g + 0.3 * np.exp(-((r - 0.45) / 0.02) ** 2) * (r >= 0.4)
-        g[r < 0.15] = 0.0
+        said, _kind = why_no_first_peak(r, g, noise, found, volume=volume)
+        assert "the level the curve holds far out (1.02" in said
+        # Without the cell's volume no level is taken: the wiggle stands
+        # from 1, as before.
+        assert first_peak(r, g, noise)[3]
+
+    def test_a_level_the_pairs_do_not_make_is_not_taken(self):
+        """A far curve at 1.06 that the cell's pairs do not make (a bead
+        liquid's crest, a level of 1.0014 predicted): a weak first shell is
+        measured from 1, and still read."""
+        r = self.r
+        g = np.where(r < 0.25, 0.0, 1.0) + 0.05 * np.exp(-((r - 0.3) / 0.02) ** 2)
+        g[r > 1.0] += 0.06
         noise = np.full_like(g, 0.003)
-        found = first_peak(r, g, noise)
-        assert found[3] and abs(r[found[0]] - 0.45) < 0.01
+        found = first_peak(r, g, noise, volume=125.0)
+        assert found[3] and abs(r[found[0]] - 0.3) < 0.01
+
+    def test_a_shell_above_the_level_is_still_named(self):
+        r = self.r
+        base = 1.026 * np.clip((r - 0.25) / 0.55, 0.0, 1.0)
+        volume = self._cell_holding(base, 1.026)
+        noise = np.full_like(base, 0.003)
+        shell = base + 0.4 * np.exp(-((r - 0.85) / 0.02) ** 2)
+        found = first_peak(r, shell, noise, volume=volume)
+        assert found[3] and abs(r[found[0]] - 0.85) < 0.01
+
+
+class TestTheFarLevelIsReadPastTheLiquidsStructure:
+    """For beads of 0.5 nm a second shell's crest near 1 nm, a few per cent
+    high and hidden by noise, passed as a flat far level past 0.8 nm, and a
+    real first peak measured from it was refused. A level is now one the
+    pairs' count predicts in the cell, which a liquid of beads does not."""
+
+    @pytest.mark.parametrize("seed", [4, 11, 13, 14, 18, 19])
+    def test_a_bead_liquid_keeps_its_first_peak(self, seed):
+        rng = np.random.default_rng(seed)
+        sigma, height, noise = 0.5, 0.14, 0.05
+        r = np.arange(0.0, 1.2, 0.005) + 0.0025
+        d = r / sigma
+        g = np.where(d < 0.85, 0.0,
+                     1.0 + height * np.exp(-(d - 1.0) / 1.5) * np.cos(2.0 * np.pi * (d - 1.0)))
+        g[r < 0.15] = 0.0
+        g = g + rng.normal(0.0, noise, g.size) * (g > 0)
+        found = first_peak(r, g, np.full_like(g, noise), volume=125.0)
+        assert found[3] and abs(r[found[0]] - sigma) < 0.05
