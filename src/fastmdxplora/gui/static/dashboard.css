@@ -6207,8 +6207,8 @@ body.agent-beside .nav-beside { color: var(--accent-text); }
                     text-transform: uppercase; letter-spacing: 0.06em; }
 .studies-sort { border: none; background: none; padding: 0; color: inherit; font: inherit;
                 letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
-.studies-sort[data-dir="down"]::after { content: " \2193"; }
-.studies-sort[data-dir="up"]::after { content: " \2191"; }
+.studies-sort[data-dir="down"]::after { content: " \2193" / ""; }
+.studies-sort[data-dir="up"]::after { content: " \2191" / ""; }
 .studies-name { white-space: normal; min-width: 180px; }
 .studies-name-text { display: block; padding: 0; border: none; background: none; cursor: pointer;
                      color: var(--text-primary); font: inherit; font-weight: 600; text-align: left; }

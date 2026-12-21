@@ -1204,7 +1204,8 @@
         button.type = "button";
         button.dataset.key = h[1];
         var on = sortBy.key === h[1];
-        th.setAttribute("aria-sort", on ? (sortBy.down ? "descending" : "ascending") : "none");
+        // Only the sorted column says how it is sorted.
+        if (on) th.setAttribute("aria-sort", sortBy.down ? "descending" : "ascending");
         if (on) button.dataset.dir = sortBy.down ? "down" : "up";
         button.addEventListener("click", function () {
           // A date, and a length, is sorted largest first to begin with.
