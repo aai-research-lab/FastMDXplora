@@ -294,7 +294,11 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
         elif permitted:
             fix = f"Use one of: {', '.join(map(str, permitted))}."
         else:
-            fix = "Use one of the values the refusal lists."
+            # Nothing listed (a selection that does not parse): said as a
+            # field the person chooses, not "the values the refusal lists".
+            fix = (f"Change {_either(settings)}. The value is yours to choose; "
+                   "the refusal says what it has to satisfy."
+                   if settings else "Change what the refusal names.")
     elif spec.disclosure == Disclosure.FIELD_ONLY:
         settings = _named(found) or SETTINGS.get(found.code, ())
         fix = (f"Change {_either(settings)}. The value is yours to choose; "

@@ -647,7 +647,7 @@ class TestCheckItReadsWhereTheRunReads:
         path.write_text("simulation:\n  duration_ns: 0.001\n", encoding="utf-8")
         answer = _post(url + "/api/check-config", {"path": str(path)})
         assert answer["ok"] is False
-        assert "Add one under `systems:`" in answer["error"], answer["error"]
+        assert "Add one under systems" in answer["error"], answer["error"]
         assert "not invented" not in answer["error"]
 
 
