@@ -328,3 +328,43 @@ def test_a_dat_written_comma_space_keeps_its_first_row(page, study):
     assert page.errors == []
     assert head == ["time", "rmsd"], head
     assert [row["cells"] for row in rows] == [["0.0", "0.15"], ["1.0", "0.16"]], rows
+
+
+@pytest.mark.parametrize("lines, notes, shown", [
+    # FastMDXplora's own warning, said above the table, open.
+    (["# phi psi free_energy_kjmol",
+      "# provisional: the bias had not converged when this was cut",
+      "0.0 0.0 1.5", "0.1 0.0 1.6"],
+     ["# provisional: the bias had not converged when this was cut"], True),
+    # A GROMACS banner, folded; not its "@" lines, nor its names.
+    (["# This file was created Mon Dec 21 10:00:00 2026", "# Created by:",
+      "#                :-) GROMACS - gmx rms, 2024.3 (-:", "# Command line:",
+      "#   gmx rms -s md.tpr -f md.xtc -o rmsd.xvg",
+      '@    xaxis  label "Time (ns)"', '@    yaxis  label "RMSD (nm)"', "@TYPE xy",
+      "   0.000   0.150", "   0.010   0.160"],
+     ["# This file was created Mon Dec 21 10:00:00 2026", "# Created by:",
+      "#                :-) GROMACS - gmx rms, 2024.3 (-:", "# Command line:",
+      "#   gmx rms -s md.tpr -f md.xtc -o rmsd.xvg"], False),
+    # A restart's notes written again: said once.
+    (["#! FIELDS time phi", "#! SET min_phi -pi", "0.0 1.0",
+      "#! FIELDS time phi", "#! SET min_phi -pi", "1.0 2.0"],
+     ["#! SET min_phi -pi"], True),
+    # Only names: nothing above the table.
+    (["#! FIELDS time phi", "0.0 1.0", "1.0 2.0"], None, None),
+])
+def test_a_table_of_words_says_its_notes_above_it(page, study, lines, notes, shown):
+    """The notes kept out of the rows were shown nowhere in View, a
+    surface's "provisional" among them."""
+    (study / "analysis" / "said.dat").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _table(page, "said.dat")
+    box = page.query_selector("#side-preview-body details.file-table-notes")
+    assert page.errors == []
+    if notes is None:
+        assert box is None
+        return
+    assert box is not None
+    assert page.evaluate("(b) => b.open", box) is shown
+    said = page.evaluate("(b) => b.querySelector('pre').textContent", box)
+    assert said.split("\n") == notes, said
+    count = page.evaluate("(b) => b.querySelector('summary').textContent", box)
+    assert count == ("1 note in the file" if len(notes) == 1 else f"{len(notes)} notes in the file")

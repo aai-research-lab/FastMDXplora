@@ -937,8 +937,23 @@
     }
     start = start.filter(notBlank);
     var header;
+    // The notes in words a reader would read ("# provisional: ..."), shown
+    // above the table: not the names line, FIELDS, xmgrace's "@" or "&".
+    var said = [];
+    var sayNotes = function (noted) {
+      var named = header ? header.map(function (c) { return String(c).trim(); }).join(" ") : null;
+      said = noted.filter(function (line) {
+        if (!/^\s*#/.test(line) || /^\s*#!\s*FIELDS\s/.test(line)) return false;
+        var bare = line.trim().replace(/^#+!?\s*/, "");
+        if (bare === "") return false;
+        return bare.split(/,?\s+|,/).join(" ") !== named;
+      }).map(function (line) { return line.trim(); })
+        // A restart writes its notes again: said once.
+        .filter(function (line, k, all) { return all.indexOf(line) === k; });
+    };
     if (words) {
       var notes = start.filter(isNote);
+      var noted = start.concat(end).filter(isNote);
       var firstRow = start.findIndex(function (line) { return !isNote(line); });
       var justBefore = [];
       for (var b = firstRow - 1; b >= 0 && /^\s*#/.test(start[b]); b--) justBefore.unshift(start[b]);
@@ -955,8 +970,10 @@
         }
         if (header === null) header = numbered(count);
       }
+      sayNotes(noted);
     } else if (csvDat) {
       // Notes kept out of its rows too; numpy's "# time,rmsd" names them.
+      var notedCsv = start.concat(end).filter(isNote);
       var at = start.findIndex(function (line) { return !isNote(line); });
       var above = at > 0 ? start[at - 1] : undefined;
       start = start.filter(function (line) { return !isNote(line); });
@@ -970,6 +987,7 @@
         else if (hashed && hashed.length === width) header = hashed;
         else header = numbered(width);
       }
+      sayNotes(notedCsv);
     } else {
       header = start.length ? split(start.shift()) : undefined;
     }
@@ -1037,6 +1055,19 @@
     table.appendChild(thead);
     table.appendChild(body);
     fill();
+    if (said.length) {
+      // A few open, a banner's many folded.
+      var notesBox = document.createElement("details");
+      notesBox.className = "file-table-notes";
+      notesBox.open = said.length <= 4;
+      var summary = document.createElement("summary");
+      summary.textContent = said.length === 1 ? "1 note in the file" : said.length + " notes in the file";
+      var pre = document.createElement("pre");
+      pre.textContent = said.join("\n");
+      notesBox.appendChild(summary);
+      notesBox.appendChild(pre);
+      host.appendChild(notesBox);
+    }
     host.appendChild(table);
     return true;
   }
