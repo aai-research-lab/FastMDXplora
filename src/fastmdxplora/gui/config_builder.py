@@ -837,9 +837,9 @@ def check_config(data: dict[str, Any], *, to_run: bool = False,
             # structure from a request; a person is told what to add.
             return {"ok": False, **said,
                     "error": ("This Config names no system, so there is no "
-                              "structure to run. Add one under `systems:`, "
-                              "a PDB id or a structure file:\n"
-                              "  systems:\n    - {system: 1L2Y}")}
+                              "structure to run. Add one under systems, "
+                              "a PDB id or a structure file, as "
+                              "systems: [{system: 1L2Y}]")}
         return {"ok": False, "error": str(exc), **said}
     judged = None
     if to_run and defaults is not None:

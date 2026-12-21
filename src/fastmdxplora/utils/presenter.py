@@ -939,7 +939,13 @@ class SessionPresenter:
                 f"{configured('setup', 'ion_concentration_M') or ion_conc} M",
                 "cyan",
             )
-            kv("Force Field", configured("setup", "forcefield") or forcefield, "cyan")
+            # A list of XML files given is what is simulated: "amber-openff
+            # (auto)" was said beside a CHARMM36 list.
+            setup_block = from_config.get("setup") if isinstance(from_config.get("setup"), dict) else {}
+            files = setup_block.get("force_field")
+            kv("Force Field",
+               ", ".join(str(f) for f in files) if isinstance(files, list) and files
+               else configured("setup", "forcefield") or forcefield, "cyan")
         if will_run("simulation"):
             section("SIMULATION", "orange")
             kv("NVT", f"{format_steps(nvt_steps)} steps", "orange")
