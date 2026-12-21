@@ -110,6 +110,9 @@ def states_of(root: str | Path, method: str | None = None) -> dict[str, Any]:
     times = index.get("frame_times_ns") or []
     recorded = _medoids(folder / f"cluster_{chosen}_populations.csv")
     states = []
+    # States whose recorded medoid is not among the frames analysed, so
+    # found again by RMSD: said apart from those with none recorded.
+    outside: set[int] = set()
     for label in sorted(set(labels.tolist()) - {-1}):
         members = np.where(of_played == label)[0]
         share = float((labels == label).mean())
@@ -126,6 +129,8 @@ def states_of(root: str | Path, method: str | None = None) -> dict[str, Any]:
             representative = int(members[int(np.argmin(nearest_it))])
             found_by = "recorded"
         elif len(members):
+            if medoid is not None:
+                outside.add(int(label))
             pool = members[_even(len(members), MOST_FOR_A_MEDOID)]
             pooled = frames[pool]
             summed = [float(md.rmsd(pooled, pooled, frame=k, atom_indices=atoms).sum())
@@ -140,9 +145,13 @@ def states_of(root: str | Path, method: str | None = None) -> dict[str, Any]:
     states.sort(key=lambda state: -state["share"])
     noise = int((labels == -1).sum())
     among = _which_frames(labelled, given)
-    said = (f"The {len(states)} states the cluster analysis's {chosen} found among the "
-            f"{len(labels):,} frames it {among}, each shown by its medoid: "
-            + _how_shown(states, selection))
+    if not states:
+        said = (f"The cluster analysis's {chosen} found no state among the "
+                f"{len(labels):,} frames it {among}.")
+    else:
+        said = (f"The {len(states)} states the cluster analysis's {chosen} found among the "
+                f"{len(labels):,} frames it {among}, "
+                + _how_shown(states, outside, selection))
     if noise:
         said += f" {noise:,} frames belonged to no state."
     return {"ok": True, "method": chosen, "methods": found, "states": states,
@@ -204,21 +213,31 @@ def state_difference(root: str | Path, first: Any, second: Any,
                                    f"{rmsd:.2f} Å).")}}
 
 
-def _how_shown(states: list[dict[str, Any]], selection: str) -> str:
-    """How the states' representatives were found, said after "each shown
-    by its medoid: ", naming only the ways used (`found_by`). A recorded
-    medoid outside the frames analysed is found again by RMSD, and said so."""
+def _how_shown(states: list[dict[str, Any]], outside: set[int], selection: str) -> str:
+    """How the states' representatives were found, said after "found among
+    the N frames it analysed, ", naming only the ways used (`found_by`) and,
+    where both were, only the reasons a recorded medoid was not used: none
+    recorded, or the one recorded not among the frames analysed."""
     ways = {state["found_by"] for state in states if state["found_by"]}
     nearest = "the frame played nearest the one the analysis recorded"
     least = (f"the frame played with the least summed RMSD to the state's others, "
              f"on `{selection}`")
-    if ways == {"recorded"}:
-        return nearest + "."
-    if ways == {"rmsd"}:
-        return least + "."
     if not ways:
-        return "none of its frames was played."
-    return f"{nearest}, or where none is recorded or it is not among the frames, {least}."
+        return "none of them with a frame among those played."
+    shown = "each shown by its medoid: "
+    if not all(state["found_by"] for state in states):
+        shown = "each with a frame played shown by its medoid: "
+    if ways == {"recorded"}:
+        return shown + nearest + "."
+    if ways == {"rmsd"}:
+        return shown + least + "."
+    by_rmsd = {state["state"] for state in states if state["found_by"] == "rmsd"}
+    reasons = []
+    if by_rmsd - outside:
+        reasons.append("none is recorded")
+    if by_rmsd & outside:
+        reasons.append("the one recorded is not among the frames analysed")
+    return f"{shown}{nearest}, or where {' or '.join(reasons)}, {least}."
 
 
 def _which_frames(labelled: np.ndarray, given: int) -> str:

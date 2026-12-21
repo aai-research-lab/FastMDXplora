@@ -179,7 +179,8 @@ def test_the_machine_s_gpus_and_the_agent_s_mode_are_said_never_its_model(tmp_pa
     assert seen["agent"] == "Agent · Seeker"
     assert seen["footer"] == "Seeker"
     assert seen["ranger"][0] == "Agent · Ranger"
-    assert seen["ranger"][1].startswith("The Agent's mode is Ranger: built-in, autonomous. I run it")
+    assert seen["ranger"][1].startswith(
+        "The Agent's mode is Ranger: built-in, autonomous. I run it")
     assert seen["footer_ranger"] == "Ranger"
     assert "claude-test-model" not in seen["strip"] and "claude-test-model" not in seen["ranger"][1]
     # No Intel item on a person's own install, and never the model in its place.
