@@ -887,9 +887,12 @@
     const date = new Date(state.lastUpdateMs);
     const use24 = byId("setting-time-format")?.value !== "12h";
     // A time is enough for "updated at": the page is open today.
+    // 12 hours asked for in so many words: left to the browser, an en-GB
+    // locale said "15:53:16" with Settings at 12 hours.
     const text = use24
       ? date.toLocaleTimeString([], {hour12: false})
-      : date.toLocaleTimeString();
+      : date.toLocaleTimeString([], {hour: "numeric", minute: "2-digit", second: "2-digit",
+                                     hour12: true});
     setText("refreshed-at", text);
   }
 

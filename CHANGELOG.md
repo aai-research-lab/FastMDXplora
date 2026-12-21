@@ -171,6 +171,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - The side panel's close button stays on the panel at its least width
   (280px), where it was pushed off the edge; tabs that do not fit beside
   it are in a More menu, the open tab always in the row.
+- The status bar's "updated" clock says 12 hours when Settings asks for
+  them in any browser: an en-GB browser said "15:53:16".
 
 ## [2.6.1] - 2026-11-16
 
