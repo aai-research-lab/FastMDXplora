@@ -4044,6 +4044,9 @@ body.sidebar-collapsed .sidebar-expand { display: inline-flex; }
 .file-table th { cursor: pointer; user-select: none; }
 .file-table th.sorted { color: var(--accent-text); }
 .file-table-gap td { text-align: center; color: var(--text-muted); font-style: italic; }
+.file-table-notes { margin: 0 0 8px; font-size: var(--text-xs); color: var(--text-muted); }
+.file-table-notes summary { cursor: pointer; }
+.file-table-notes pre { margin: 4px 0 0; max-height: 6.5em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); }
 /* A Markdown file rendered in the preview uses the report's own styles. */
 .side-preview-body .report-document { font-size: var(--text-sm); }
 
