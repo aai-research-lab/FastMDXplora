@@ -102,6 +102,11 @@ MOST_PAIRS = 2_000_000
 #: structure, which has died away by about 0.8 nm.
 FAR_FROM_NM = 0.8
 
+#: How many independent values a hill's fall is taken over per smoothing
+#: width of its stretch, in setting the bar a fall must pass
+#: (:meth:`_ShellSearch.fall_needed`).
+FALL_VALUES_PER_WIDTH = 1.0
+
 
 def pairs_for(n_frames: int, least: int) -> int:
     """How many pairs to draw for a run of ``n_frames``: :data:`PAIR_FRAMES`
@@ -498,9 +503,41 @@ class _ShellSearch:
                         self.level = predicted
 
     def needed(self, k: int) -> float:
-        """The fall a hill at ``k`` needs to be a shell: the smoothed bar on
-        root two of the smoothed scatter there."""
+        """What two smoothed values at ``k`` differ by from noise alone, at
+        the smoothed bar: that bar on root two of the smoothed scatter."""
         return float(self.smooth_bar * np.sqrt(2.0) * self.smooth_scatter[k])
+
+    def reach(self, k: int) -> int:
+        """How many bins a hill at ``k``'s fall covers: to where the curve
+        climbs as high again, or to the end of the range (as :func:`_fall`)."""
+        higher = np.flatnonzero(self.smooth[k + 1:] > self.smooth[k])
+        return int(higher[0]) + 1 if higher.size else len(self.smooth) - k
+
+    def fall_needed(self, k: int) -> float:
+        """The fall a hill at ``k`` needs for a reason
+        (:func:`why_no_first_peak`) to call it a shell.
+
+        The fall is the hill's top less the lowest point before the curve
+        climbs as high again, so it is the widest gap among every value over
+        that stretch, not one pair's difference: on a flat curve of noise,
+        :meth:`needed` is passed in 36% of curves searched over 0.5 nm and
+        77% over 3 nm. This bar is set for the pairs the stretch holds,
+        about one value a smoothing width apart
+        (:data:`FALL_VALUES_PER_WIDTH`), with the same 1% over the curve's
+        stretches, and is passed in about 5% of such curves over 0.5 nm,
+        2.5% over 1.5 nm and 1.5% over 3 nm; never under :meth:`needed`.
+        :func:`first_peak` keeps :meth:`needed` to stop at a hill, so a hill
+        this bar refuses is not passed over for a later shell (one frame of a
+        simple cubic lattice, spread 0.03 nm, seed 0: its second shell named,
+        with 25 neighbours).
+        """
+        from statistics import NormalDist
+
+        values = 1.0 + FALL_VALUES_PER_WIDTH * self.reach(k) / self.bins
+        pairs = max(1.0, values * (values - 1.0) / 2.0)
+        stretches = max(1, self.searched // self.bins)
+        bar = max(self.smooth_bar, NormalDist().inv_cdf(1.0 - 0.01 / (stretches * pairs)))
+        return float(bar * np.sqrt(2.0) * self.smooth_scatter[k])
 
 
 def _fall(smooth: np.ndarray, k: int) -> tuple[float, bool]:
@@ -528,7 +565,10 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     would change), ``"none in range"`` (g is 0 past 0.15 nm), ``"under the
     far level"`` (a shell at or over 1 but under the level the curve
     holds far out), ``"noise"`` (a longer run would tell)
-    or ``"empty"``. Empty where a first peak is named."""
+    or ``"empty"``. Empty where a first peak is named. The hill
+    :func:`first_peak` stopped at is called a shell here only where its fall
+    passes :meth:`_ShellSearch.fall_needed`, the bar for the stretch it
+    covers."""
     peak, bar, searched, resolved, shell = found
     if resolved:
         return "", ""
@@ -546,6 +586,33 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     one = (" Its frames are all one configuration, so they count as one."
            if frozen else "")
     kind = "frozen" if frozen else "noise"
+    if shell:
+        # The hill first_peak stopped at falls further than two values
+        # differ by noise, but a reason calls it a shell only where its fall
+        # is more than noise makes over the stretch it covers: on a level
+        # stretch of noise under bulk, told it was a shell under bulk that a
+        # longer run would not change and given a `cutoff` at a dip of its
+        # noise. Said of that hill itself, not of a later one first_peak
+        # never reached.
+        stopped = next((k for k in curve.hills if _fall(smooth, k)[0] > curve.needed(k)), None)
+        if stopped is not None:
+            fall, climbs = _fall(smooth, stopped)
+            needed = curve.fall_needed(stopped)
+            if not fall > needed:
+                low_bin = max(0, stopped - bins // 2)
+                high_bin = min(n, stopped + bins // 2 + 1)
+                at = low_bin + int(np.argmax(np.where(curve.searchable[low_bin:high_bin],
+                                                      g[low_bin:high_bin], -np.inf)))
+                end = curve.reach(stopped)
+                return (
+                    f"g(r)'s first hill that comes near a shell, at {radii[at]:.3f} nm "
+                    f"({float(smooth[stopped]):.3f} smoothed over 0.035 nm), falls by "
+                    f"{fall:.3f}, to {float(smooth[stopped]) - fall:.3f}, "
+                    + (f"before climbing as high again at {radii[min(n - 1, stopped + end)]:.3f} nm"
+                       if climbs else "and does not climb as high again")
+                    + f", where noise over the {end * float(radii[1] - radii[0]):.2f} nm "
+                    f"the fall covers rarely makes one over {needed:.3f}, so no first "
+                    "shell is resolved in it." + one), kind
     if not shell:
         # The hill that came nearest to a shell: the first whose fall comes
         # within half of the best fall against the fall it needed.
