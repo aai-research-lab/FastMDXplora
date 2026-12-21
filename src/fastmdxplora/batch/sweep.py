@@ -409,10 +409,11 @@ def normalize_summary_for_validation(data: dict[str, Any]) -> None:
                 valid = sorted(schema.field_names())
                 raise SweepError(
                     f"Sweep axis '{axis}' names option '{option}', which is "
-                    f"not a valid {phase} option{_suggest(option, set(valid))}. "
+                    f"not a valid {phase} option{_suggest(option, set(valid), phase)}. "
                     f"Valid: {', '.join(valid)}.",
                     code="config.option.unknown", option=str(axis),
                     context="sweep", permitted=[f"{phase}.{v}" for v in valid],
-                    suggestion=(f"{phase}.{s}" if (s := _suggestion_only(
-                        option, set(valid))) else None),
+                    # Another block's setting is named whole already.
+                    suggestion=((s if "." in s else f"{phase}.{s}") if (
+                        s := _suggestion_only(option, set(valid), phase)) else None),
                 )

@@ -297,7 +297,7 @@ A few you are likely to meet, and what each means.
 
 | Code | What to do |
 |---|---|
-| `config.option.unknown` | A setting name the schema does not have. The message names the nearest match |
+| `config.option.unknown` | A setting name the schema does not have. The message names the nearest match, or the setting a name from another MD program means, with its unit, in the message and the fix (`dt`, `deltaT` or `stepSize` is `simulation.timestep_fs`, in fs; `frictionCoeff` or `gamma_ln` is `friction_per_ps`; `T`, `temp0` or `ref_t` is the thermostat's `simulation.temperature_K`, also when given under `setup` or as a sweep's axis, where `setup.temperature_K` is only the temperature the starting velocities are drawn at) |
 | `config.option.not_permitted` | A value outside a setting's choices. The full legal set is in the message |
 | `config.option.out_of_range` | A number the quantity cannot be: a pH of 25, salt at 150 M |
 | `config.option.conflicting` | Two settings that cannot both be given: `include_phase` with `exclude_phase`, `forcefield` with `force_field`, `include` with an `include_phase` that says otherwise, a system's own value of a setting the study sweeps, a trajectory interval longer than production, `last` at or before `first`, two systems with one `id` |

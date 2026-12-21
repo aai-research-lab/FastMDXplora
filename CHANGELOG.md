@@ -355,6 +355,16 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   it, and the status bar's clock follow a change of Settings' hours at
   once, where they waited for the next status answer and could keep the
   old hours when the change was made while one was being read.
+- A setting named as another MD program or habit names it is refused with
+  the setting it means here and what to know of it, in the message and in
+  its fix: `dt`, `deltaT` or `stepSize` was offered nothing and is now
+  `simulation.timestep_fs`, in fs (0.002 ps is 2 fs); `frictionCoeff`,
+  `gamma` or `gamma_ln` is `friction_per_ps` (`collision_frequency` was
+  offered `barostat_frequency`); `T`, `temp`, `temp0` or `ref_t` is the
+  thermostat's `simulation.temperature_K`, also where it was given under
+  `setup`, whose `temperature_K` gives only the starting velocities
+  (`gen_temp`, `tempi`; `gen_temp` was offered `agent`); and so on a sweep's
+  axis. A lower-case `t` is not taken for a temperature.
 
 ## [2.6.1] - 2026-11-16
 
