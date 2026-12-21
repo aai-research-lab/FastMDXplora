@@ -253,7 +253,7 @@ def test_a_refusal_is_said_at_once_with_the_provider_s_reason_and_never_the_key(
     finally:
         provider.close()
     assert waits == []
-    assert "refused the request (401)" in str(caught.value)
+    assert "refused the key (401)" in str(caught.value)
     assert "sk-test" not in str(caught.value)
 
 

@@ -461,6 +461,65 @@ def redacted(detail: str, secrets: Any = ()) -> str:
     return _KEY_SHAPED.sub("[key]", detail)
 
 
+def refused(label: str, status: int, detail: str, url: str, model: str) -> StudyError:
+    """A provider's refusal, said in words a person can act on, with its own
+    reason after them (redacted of the key by the caller). A key refused, an
+    AI model the provider has not got (retired or renamed, or on a server
+    of one's own not loaded), a rate or quota limit and the provider's own
+    failure each say what to do; anything else is said as the provider
+    said it."""
+    from urllib.parse import urlsplit
+
+    # An OpenAI-compatible server is named by its address, not by the
+    # option's label ("Other (any OpenAI-compatible server)"), and lists
+    # nothing to choose from: its names are typed.
+    from fastmdxplora.agent.models import PROVIDERS
+
+    own_server = label == PROVIDERS["compatible"]["label"]
+    # Host and port only: a base URL may carry a name and password.
+    parts = urlsplit(url)
+    host = f"{parts.hostname}:{parts.port}" if parts.port else (parts.hostname or url)
+    who = f"The server at {host}" if own_server else label
+    said = f" {'It' if own_server else label} said: {detail}" if detail else ""
+    where = "in the Agent's settings or with `fastmdx agent model`"
+    tries = f", still after {MOST_TRIES} tries" if status in RETRIED else ""
+    if status in (401, 403):
+        return StudyError(
+            f"{who} refused the key ({status}): the key is not one it accepts, or it has "
+            f"no access to the AI model chosen. Give another key, or choose another AI "
+            f"model, {where}.{said}", code="environment.credentials.refused", url=url)
+    # A page (a site's 404 in HTML) may say "model" anywhere; a provider's
+    # answer about an AI model is JSON.
+    about_a_model = "model" in detail.lower() and not detail.lstrip().startswith("<")
+    if status in (404, 410) and about_a_model:
+        if own_server:
+            return StudyError(
+                f"{who} has no AI model '{model}' ({status}): it is not there under that "
+                f"name, or not loaded (a local server may need it pulled first). Give "
+                f"another name {where}.{said}",
+                code="environment.model.unknown", url=url, model=model)
+        return StudyError(
+            f"{who} has no AI model '{model}' for this key ({status}): it may have been "
+            f"retired or renamed. Choose another {where}, from the list {who} gives "
+            f"there.{said}", code="environment.model.unknown", url=url, model=model)
+    if status == 404:
+        return StudyError(
+            f"No AI model's endpoint is at {url} ({status}). Check the address: an "
+            f"OpenAI-compatible server's usually ends in /v1.{said}",
+            code="environment.service.unusable_response", url=url)
+    if status == 429:
+        return StudyError(
+            f"{who} is limiting the requests for this key ({status}){tries}. Ask again "
+            f"in a while, or check the account's quota and billing.{said}",
+            code="environment.service.unusable_response", url=url)
+    if status >= 500:
+        return StudyError(
+            f"{who} failed on its side ({status}){tries}. Ask again later.{said}",
+            code="environment.service.unusable_response", url=url)
+    return StudyError(f"{who} refused the request ({status}): {detail}",
+                      code="environment.service.unusable_response", url=url)
+
+
 def take_turn(*, url: str, headers: dict[str, str], shape: str, model: str,
               system: str, messages: list[dict[str, Any]], tools: list[ToolSpec],
               label: str, timeout: float = 120.0, max_tokens: int = 8192,
@@ -499,8 +558,7 @@ def take_turn(*, url: str, headers: dict[str, str], shape: str, model: str,
                 continue
             if tools and _no_tools(exc.code, detail):
                 raise NoToolCalling(detail) from None
-            raise StudyError(f"{label} refused the request ({exc.code}): {detail}",
-                             code="environment.service.unusable_response", url=url) from None
+            raise refused(label, exc.code, detail, url, model) from None
         except urllib.error.URLError as exc:
             raise StudyError(f"Could not reach {url}: {exc.reason}",
                              code="environment.service.unreachable", url=url) from None
