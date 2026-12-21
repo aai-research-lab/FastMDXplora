@@ -698,7 +698,8 @@
     select.value = known ? chosen : OTHER;
     el("agent-model-other").value = known ? "" : (chosen || "");
     /* Said where nothing is listed yet: an empty name with a key takes the
-     * newest the provider lists (OpenAI has no name written in). */
+     * newest the provider lists (neither Anthropic nor OpenAI has a name
+     * written in). */
     /* The page's own note (the template's) is put back otherwise; the
      * script names the AI model only in its field (test_the_page_speaks_as_
      * the_agent.py). */
@@ -1264,7 +1265,7 @@
       el("agent-key").value = "";
       if (data.models && data.models.length) {
         /* What the provider says it has, which is only askable once there
-         * is a key. Until then the dropdown shows the written fallback. */
+         * is a key. Until then the dropdown lists nothing to choose. */
         var spec = providers.filter(function (p) {
           return p.id === el("agent-provider").value;
         })[0];

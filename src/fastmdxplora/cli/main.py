@@ -4147,7 +4147,7 @@ def _choose_model() -> int:
         key = ""
 
     # The newest of the default's family the provider offers, asked with
-    # that key; the written one where it cannot be asked, if there is one.
+    # that key; none where it cannot be asked, and the name is typed.
     offered: tuple = ()
     # A key being removed is not asked with: with none given, the list
     # would be read with the saved one.

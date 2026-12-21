@@ -22,6 +22,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   when a compatible server's choice is replaced. "Key read from" says
   "the saved file" or the variable in the environment, or that there is
   neither.
+- Anthropic has no AI model written in, as OpenAI has none:
+  `claude-sonnet-4-6` was offered, and preselected on the Agent page,
+  wherever Anthropic's list could not be read, and would go stale as `gpt-5`
+  did. The newest `claude-sonnet` Anthropic lists for the key is offered;
+  where none can be read the reason is said and the name is typed.
 
 ### Fixed
 

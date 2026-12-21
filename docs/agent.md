@@ -95,7 +95,7 @@ $ fastmdx agent model
 
 | Provider | AI model offered first | Environment variable |
 |---|---|---|
-| `anthropic` | the newest `claude-sonnet` it offers (`claude-sonnet-4-6` where it cannot be asked) | `ANTHROPIC_API_KEY` |
+| `anthropic` | the newest `claude-sonnet` it offers (none where it cannot be asked: type one) | `ANTHROPIC_API_KEY` |
 | `openai` | the newest `gpt-N`, `gpt-N.M` or `gpt-N.M-sol` it offers (none where it cannot be asked: type one) | `OPENAI_API_KEY` |
 | `compatible` | whatever you name | `FASTMDX_MODEL_API_KEY` |
 
