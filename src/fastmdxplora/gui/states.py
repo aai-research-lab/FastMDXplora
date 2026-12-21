@@ -5,11 +5,13 @@ the labels over time and their populations; which structure a state is, and
 how it differs from another, were left to be found frame by frame. Here each
 state is given the frames played that it holds (an analysed frame's label
 goes to the frame played nearest it in the trajectory), its share of the
-frames analysed, and a representative: its medoid, the frame played with
-the least summed RMSD to the state's other frames played, on the atoms the
-analysis compared. Two states are compared by their representatives: the
-second fitted onto the first on the alpha carbons, and each residue
-coloured by how far its alpha carbon moved between them.
+frames analysed, and a representative: its medoid, the frame played
+nearest the medoid the analysis recorded (`medoid_frame`), or where none
+is recorded, the frame played with the least summed RMSD to the state's
+other frames played, on the atoms the analysis compared. Two states are
+compared by their representatives: the second fitted onto the first on the
+alpha carbons, and each residue coloured by how far its alpha carbon moved
+between them.
 """
 
 from __future__ import annotations
@@ -112,6 +114,7 @@ def states_of(root: str | Path, method: str | None = None) -> dict[str, Any]:
         members = np.where(of_played == label)[0]
         share = float((labels == label).mean())
         representative = None
+        found_by = None
         medoid = recorded.get(int(label))
         if len(members) and medoid is not None and medoid < len(axis):
             # The medoid the analysis found among every frame it clustered
@@ -121,24 +124,25 @@ def states_of(root: str | Path, method: str | None = None) -> dict[str, Any]:
             # another frame than the analysis's own.
             nearest_it = np.abs(played[members] - float(axis[medoid]))
             representative = int(members[int(np.argmin(nearest_it))])
+            found_by = "recorded"
         elif len(members):
             pool = members[_even(len(members), MOST_FOR_A_MEDOID)]
             pooled = frames[pool]
             summed = [float(md.rmsd(pooled, pooled, frame=k, atom_indices=atoms).sum())
                       for k in range(len(pool))]
             representative = int(pool[int(np.argmin(summed))])
+            found_by = "rmsd"
         states.append({"state": int(label), "share": round(share, 4),
                        "frames": int((labels == label).sum()), "played": int(len(members)),
-                       "representative": representative,
+                       "representative": representative, "found_by": found_by,
                        "time_ns": (times[representative] if representative is not None
                                    and representative < len(times) else None)})
     states.sort(key=lambda state: -state["share"])
     noise = int((labels == -1).sum())
     among = _which_frames(labelled, given)
     said = (f"The {len(states)} states the cluster analysis's {chosen} found among the "
-            f"{len(labels):,} frames it {among}, each shown by its medoid: the frame played "
-            f"nearest the one the analysis recorded, or where none is recorded, the frame "
-            f"played with the least summed RMSD to the state's others, on `{selection}`.")
+            f"{len(labels):,} frames it {among}, each shown by its medoid: "
+            + _how_shown(states, selection))
     if noise:
         said += f" {noise:,} frames belonged to no state."
     return {"ok": True, "method": chosen, "methods": found, "states": states,
@@ -198,6 +202,23 @@ def state_difference(root: str | Path, first: Any, second: Any,
                          "about": (f"How far each residue's alpha carbon is between frame {b} "
                                    f"and frame {a}, fitted on the alpha carbons (RMSD "
                                    f"{rmsd:.2f} Å).")}}
+
+
+def _how_shown(states: list[dict[str, Any]], selection: str) -> str:
+    """How the states' representatives were found, said after "each shown
+    by its medoid: ", naming only the ways used (`found_by`). A recorded
+    medoid outside the frames analysed is found again by RMSD, and said so."""
+    ways = {state["found_by"] for state in states if state["found_by"]}
+    nearest = "the frame played nearest the one the analysis recorded"
+    least = (f"the frame played with the least summed RMSD to the state's others, "
+             f"on `{selection}`")
+    if ways == {"recorded"}:
+        return nearest + "."
+    if ways == {"rmsd"}:
+        return least + "."
+    if not ways:
+        return "none of its frames was played."
+    return f"{nearest}, or where none is recorded or it is not among the frames, {least}."
 
 
 def _which_frames(labelled: np.ndarray, given: int) -> str:
