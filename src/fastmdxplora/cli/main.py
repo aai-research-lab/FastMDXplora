@@ -4136,17 +4136,23 @@ def _choose_model() -> int:
     env_name = str(PROVIDERS[picked]["env"])
     saved_key = stored_key(ModelChoice(picked, "", base_url))
     if saved_key:
-        print(f"API key (leave blank to use the one saved; {env_name} in the "
-              "environment is used first when set):")
+        print(f"API key (leave blank to use the one saved, or type - to remove it; "
+              f"{env_name} in the environment is used first when set):")
     else:
         print(f"API key (leave blank to read {env_name} from the environment "
               "instead):")
     key = input("> ").strip()
+    removing = key == "-"
+    if removing:
+        key = ""
 
     # The newest of the default's family the provider offers, asked with
     # that key; the written one where it cannot be asked, if there is one.
     offered: tuple = ()
-    if reads_newest(picked):
+    # A key being removed is not asked with: with none given, the list
+    # would be read with the saved one.
+    if reads_newest(picked) and not (removing and saved_key
+                                     and not os.environ.get(env_name)):
         try:
             offered = list_models(ModelChoice(picked, "", base_url), key=key)
         except Exception:  # noqa: BLE001 - a name can still be typed
@@ -4154,7 +4160,8 @@ def _choose_model() -> int:
     suggested = default_model(picked, offered)
     if not suggested and reads_newest(picked):
         print(none_suggested(picked, offered,
-                             key_known=bool(key or saved_key or os.environ.get(env_name))))
+                             key_known=bool(key or (saved_key and not removing)
+                                            or os.environ.get(env_name))))
     prompt = (f"AI model [{suggested}]: " if suggested else "AI model: ")
     model = input(prompt).strip() or suggested
     if not model:
@@ -4177,23 +4184,32 @@ def _choose_model() -> int:
     before = load_choice()
     replaced = (before is not None and (before.provider, before.base_url) != (picked, base_url)
                 and stored_key(before))
-    where = save_choice(ModelChoice(picked, model, base_url), key=key)
+    where = save_choice(ModelChoice(picked, model, base_url), key=key,
+                        remove_key=removing)
     save_cache_for(cache)
     print(f"\n  ✓ Saved to {where}")
-    first = (f"; {env_name} in the environment is used first while it is set"
-             if os.environ.get(env_name) else "")
+    in_env = bool(os.environ.get(env_name))
+    first = (f" {env_name} in the environment is used first while it is set."
+             if in_env else "")
     if key:
         print("  ✓ Key saved there, readable only by you. It is never written into "
-              f"a study{first}.")
-    elif saved_key and first:
-        print(f"  ✓ The key saved before stays saved{first}.")
+              f"a study.{first}")
+    elif saved_key and removing:
+        print("  ✓ The key saved before is removed."
+              + (f" {env_name} in the environment is used." if in_env else ""))
+    elif saved_key and in_env:
+        print(f"  ✓ The key saved before stays saved.{first}")
     elif saved_key:
         print("  ✓ The key saved before is used.")
-    else:
-        print(f"  ✓ No key saved; {env_name} will be read at call time.")
+    elif in_env:
+        print(f"  ✓ No key saved; {env_name} in the environment is used.")
     if replaced:
-        print(f"  ✓ The {PROVIDERS[before.provider]['label']} key saved before is "
-              "removed: one choice and its key are saved at a time.")
+        whose = (f"key saved before for {before.base_url}" if before.base_url
+                 else f"{PROVIDERS[before.provider]['label']} key saved before")
+        print(f"  ✓ The {whose} is removed: one choice and its key are saved at a time.")
+    if not key and not in_env and (removing or not saved_key):
+        print(f"  No key saved, and {env_name} is not set: set it, or run "
+              "`fastmdx agent model` again with a key, before asking the Agent.")
     return 0
 
 
