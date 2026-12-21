@@ -206,3 +206,125 @@ def test_a_table_of_words_with_leading_spaces_keeps_its_columns(page, study, hea
     assert page.errors == []
     assert head == ["frame", "rmsd"], head
     assert [row["cells"] for row in rows] == [["0", "0.50"], ["1", "0.60"]], rows
+
+
+GROMACS_BANNER = [
+    "# This file was created Mon Dec 21 10:00:00 2026",
+    "# Created by:",
+    "#                :-) GROMACS - gmx rms, 2024.3 (-:",
+    "# Executable:   /usr/local/gromacs/bin/gmx",
+    "# Data prefix:  /usr/local/gromacs",
+    "# Working dir:  /home/aaina/runs/1ubq",
+    "# Command line:",
+    "#   gmx rms -s md.tpr -f md.xtc -o rmsd.xvg",
+    "# gmx rms is part of G R O M A C S:",
+    "#",
+    "# Good gRace! Old Maple Actually Chews Slate",
+    "#",
+    "@    title \"RMSD\"",
+    "@    xaxis  label \"Time (ns)\"",
+    "@    yaxis  label \"RMSD (nm)\"",
+    "@TYPE xy",
+]
+
+
+@pytest.mark.parametrize("notes, data, names", [
+    # GROMACS, one set: named by its two axis labels, not "# Command line:".
+    (GROMACS_BANNER, ["   0.000   0.150", "   0.010   0.160"], ["Time (ns)", "RMSD (nm)"]),
+    # GROMACS, two sets with legends, "&" between them left out.
+    (GROMACS_BANNER + ["@ s0 legend \"Backbone\"", "@ s1 legend \"C-alpha\""],
+     ["   0.000   0.150   0.140", "&", "   0.010   0.160   0.150"],
+     ["Time (ns)", "Backbone", "C-alpha"]),
+    # PLUMED's COLVAR: its FIELDS, not a "#! SET" line of as many words.
+    (["#! FIELDS time phi psi", "#! SET min_phi -pi", "#! SET max_phi pi"],
+     ["   0.000   0.150   -1.2", "   0.010   0.160   -1.1"], ["time", "phi", "psi"]),
+    # A note, then a first line of words: the words name the columns.
+    (["# made by a tool"], ["frame rmsd", "0.000 0.150", "0.010 0.160"], ["frame", "rmsd"]),
+    # A "#" line just before the numbers.
+    (["# a note of four words", "# time rmsd"], ["   0.000   0.150", "   0.010   0.160"],
+     ["time", "rmsd"]),
+    # FastMDXplora's own: its names first, then notes in words.
+    (["# coordinate free_energy_kjmol potential_of_mean_force_kjmol",
+      "# coordinate is r in nm; both curves in kJ/mol; A(r) is zero at its",
+      "# free_energy_kjmol is A(r) = -kT ln P(r), the distance's"],
+     ["   0.300   0.000   0.000", "   0.310   0.500   0.400"],
+     ["coordinate", "free_energy_kjmol", "potential_of_mean_force_kjmol"]),
+    # An array FastMDXplora saved: its note a sentence, not names.
+    (["# rmsd: whitespace-delimited, no column header. Read with np.loadtxt(path)."],
+     ["1 2 3 4 5 6 7 8", "9 10 11 12 13 14 15 16"], [f"column {k}" for k in range(1, 9)]),
+    # cpptraj names a dihedral by residue, "phi:2".
+    (["#Frame       phi:2       psi:2"], ["       1   -63.1    -41.9", "       2   -60.4    -45.0"],
+     ["Frame", "phi:2", "psi:2"]),
+    # cpptraj's hbond series and secstruct names, a user's units.
+    (["#Frame HB_00000[UU] ASP_1@OD1-ARG_3@NH1-HH11"], ["1 1 0", "2 0 1"],
+     ["Frame", "HB_00000[UU]", "ASP_1@OD1-ARG_3@NH1-HH11"]),
+    (["#Residue Extended Bridge 3-10 Alpha"], ["1 0.1 0.0 0.2 0.7", "2 0.0 0.1 0.3 0.6"],
+     ["Residue", "Extended", "Bridge", "3-10", "Alpha"]),
+    (["# time_ps energy_kJ/mol"], ["0.0 -1.5", "1.0 -1.6"], ["time_ps", "energy_kJ/mol"]),
+    # Names over units.
+    (["# time rmsd", "# ps nm"], ["0.0 0.15", "1.0 0.16"], ["time", "rmsd"]),
+    # numpy's header under notes: its names last.
+    (["# made by x", "# with y", "# time rmsd rg"], ["1 2 3", "4 5 6"], ["time", "rmsd", "rg"]),
+    # A first line of names starting with a digit: names, not a number.
+    ([], ["1ubq_time 1ubq_rmsd", "0.0 0.15", "1.0 0.16"], ["1ubq_time", "1ubq_rmsd"]),
+    # A first line of words starting "inf": words, not the number inf.
+    ([], ["information value", "1 0.150", "2 0.160"], ["information", "value"]),
+    # A first row that is not a number to a reader of words: still a row.
+    ([], ["nan   0.150", "0.010   0.160"], ["column 1", "column 2"]),
+    # Nothing naming two columns: numbered.
+    (["@TYPE xy", "# a note of four words"], ["   0.000   0.150", "   0.010   0.160"],
+     ["column 1", "column 2"]),
+])
+def test_a_table_of_words_keeps_its_notes_out_of_its_rows(page, study, notes, data, names):
+    """An MD program's .dat keeps notes on "#" and "@" lines: the first was
+    read as the header and the others as rows of words."""
+    (study / "analysis" / "notes.dat").write_text(
+        "\n".join(notes + data) + "\n", encoding="utf-8")
+    rows = _table(page, "notes.dat")
+    head = page.evaluate("""() => [...document.querySelectorAll(
+        '#side-preview-body table.file-table thead th')].map((th) => th.textContent)""")
+    assert page.errors == []
+    assert head == names, head
+    wanted = [line.split() for line in data
+              if line.strip() not in ("&", "frame rmsd", "information value",
+                                     "1ubq_time 1ubq_rmsd")]
+    assert [row["cells"] for row in rows] == wanted, rows
+
+
+def test_a_dat_written_as_csv_is_read_as_csv(page, study):
+    """FastMDXplora writes some tables of frames as CSV under .dat
+    (cluster_<method>.dat): split on words they were one column."""
+    (study / "analysis" / "cluster_kmeans.dat").write_text(
+        "frame,cluster\n0,0\n1,1\n2,0\n", encoding="utf-8")
+    rows = _table(page, "cluster_kmeans.dat")
+    head = page.evaluate("""() => [...document.querySelectorAll(
+        '#side-preview-body table.file-table thead th')].map((th) => th.textContent)""")
+    assert page.errors == []
+    assert head == ["frame", "cluster"], head
+    assert [row["cells"] for row in rows] == [["0", "0"], ["1", "1"], ["2", "0"]], rows
+
+
+def test_a_dat_written_as_csv_keeps_its_notes_out_of_its_rows(page, study):
+    """numpy writes "# time,rmsd" over a CSV: the note was the header and
+    "time,rmsd" one cell of it."""
+    (study / "analysis" / "csv_notes.dat").write_text(
+        "# note\n# time,rmsd\n0.0,0.15\n1.0,0.16\n", encoding="utf-8")
+    rows = _table(page, "csv_notes.dat")
+    head = page.evaluate("""() => [...document.querySelectorAll(
+        '#side-preview-body table.file-table thead th')].map((th) => th.textContent)""")
+    assert page.errors == []
+    assert head == ["time", "rmsd"], head
+    assert [row["cells"] for row in rows] == [["0.0", "0.15"], ["1.0", "0.16"]], rows
+
+
+def test_a_dat_written_comma_space_keeps_its_first_row(page, study):
+    """numpy's delimiter=", ": "0.0," was not a number, so the first row
+    was taken for the names."""
+    (study / "analysis" / "comma_space.dat").write_text(
+        "# time, rmsd\n0.0, 0.15\n1.0, 0.16\n", encoding="utf-8")
+    rows = _table(page, "comma_space.dat")
+    head = page.evaluate("""() => [...document.querySelectorAll(
+        '#side-preview-body table.file-table thead th')].map((th) => th.textContent)""")
+    assert page.errors == []
+    assert head == ["time", "rmsd"], head
+    assert [row["cells"] for row in rows] == [["0.0", "0.15"], ["1.0", "0.16"]], rows

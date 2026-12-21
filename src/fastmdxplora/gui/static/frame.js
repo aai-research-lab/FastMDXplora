@@ -829,35 +829,160 @@
 
   function notBlank(line) { return line.trim() !== ""; }
 
+  /* A table of words (.dat, as MD programs write them) keeps its notes on
+   * lines starting with "#" or "@", and GROMACS a "&" between its sets.
+   * Read as rows, its first note was the header and the others rows of
+   * words. Its columns are named, where it names them, as the program that
+   * wrote it does: PLUMED on "#! FIELDS"; GROMACS by its x axis label and
+   * each set's legend ("@ s0 legend"), or its two axis labels; any other by
+   * a "#" line just before its numbers, or a first line of words. Not a
+   * "#" line that has as many words by chance: GROMACS's "# Command line:"
+   * and PLUMED's "#! SET" lines were taken for names. Else numbered. */
+  function isNote(line) { return /^\s*([#@]|&\s*$)/.test(line); }
+
+  function quoted(line) {
+    var found = line.match(/"([^"]*)"/);
+    return found ? found[1] : null;
+  }
+
+  function namesFrom(notes, justBefore, count, wordsFirst) {
+    // The first FIELDS, the one over the first rows (a restart writes more).
+    var fields = notes.filter(function (n) { return /^\s*#!\s*FIELDS\s/.test(n); })[0];
+    if (fields !== undefined) {
+      var named = fields.trim().replace(/^#!\s*FIELDS\s+/, "").split(/\s+/);
+      return named.length === count ? named : null;
+    }
+    var marks = notes.filter(function (n) { return /^\s*@/.test(n); });
+    if (marks.length) {
+      var label = function (axis) {
+        var line = marks.filter(function (n) {
+          return new RegExp("^\\s*@\\s*" + axis + "axis\\s+label\\s").test(n);
+        }).pop();
+        return line === undefined ? null : quoted(line);
+      };
+      var legends = marks.filter(function (n) { return /^\s*@\s*s\d+\s+legend\s/.test(n); })
+        .map(quoted);
+      var x = label("x");
+      if (x !== null && legends.length && legends.length + 1 === count) return [x].concat(legends);
+      var y = label("y");
+      if (x !== null && y !== null && count === 2) return [x, y];
+      return null;
+    }
+    var namesIn = function (note) {
+      var words = note.trim().replace(/^#+\s*/, "").split(/,?\s+/);
+      return words.length === count && words.every(function (w) { return NAME.test(w); })
+        ? words : null;
+    };
+    // The "#" lines just before the numbers, the nearest of names: numpy
+    // writes its names last, under notes. Not units ("# ps nm") under names.
+    for (var j = justBefore.length - 1; j >= 0; j--) {
+      var near = namesIn(justBefore[j]);
+      if (near && !near.every(function (w) { return UNIT.test(w); })) return near;
+    }
+    // A first line of words names its columns before a "#" line further up.
+    if (wordsFirst) return null;
+    // Else the first "#" line of names alone, as FastMDXplora's own files
+    // name their columns before notes in words ("# coordinate work_kjmol").
+    var hashes = notes.filter(function (n) { return /^\s*#/.test(n); });
+    for (var i = 0; i < hashes.length; i++) {
+      if (namesIn(hashes[i])) return namesIn(hashes[i]);
+    }
+    return null;
+  }
+
+  // A column's name: any word ("phi:2", "3-10", "ASP_1@OD1-ARG_3@NH1",
+  // "energy_kJ/mol"), not a sentence's ("rmsd:", "header.", "nm;") nor a
+  // whole number.
+  var NAME = /^(?!\d+$)\S*[^\s:;,.!?]$/;
+  // A unit, alone or in brackets, as a line of units under names writes one.
+  var UNIT = /^[\[(]?(fs|ps|ns|us|ms|s|nm|A|\u00c5|K|bar|atm|deg|degrees?|rad|kJ\/mol|kcal\/mol|nm\^?[23]|\u00c5\^?[23]|e|a\.u\.?)[\])]?$/i;
+  // A number as a table of words writes one, nan and inf among them.
+  var NUMBER = /^[-+]?((\d+\.?\d*|\.\d+)([eEdD][-+]?\d+)?|nan|inf(inity)?)$/i;
+
+  function numbered(count) {
+    var names = [];
+    for (var k = 1; k <= count; k++) names.push("column " + k);
+    return names;
+  }
+
   function renderTable(host, text, sep, cut) {
     cut = cut || {};
+    // A .dat written as CSV (FastMDXplora's tables of frames: "frame,cluster"):
+    // its first line not a note holds commas and no spaces.
+    var csvDat = false;
+    if (sep instanceof RegExp) {
+      var plain = text.replace(MIDDLE_NOT_SHOWN, "\n").split("\n").filter(function (line) {
+        return line.trim() !== "" && !isNote(line);
+      })[0];
+      if (plain !== undefined && /,/.test(plain) && !/\s/.test(plain.trim())) {
+        sep = ",";
+        csvDat = true;
+      } else if (plain !== undefined && /^\s*[^,\s]+(,\s+[^,\s]+)+\s*$/.test(plain)) {
+        sep = /\s*,\s*/;  // numpy's delimiter=", "
+      }
+    }
+    var words = sep instanceof RegExp;
+    var split = function (line) { return (words ? line.trim() : line).split(sep); };
     var middle = text.match(MIDDLE_NOT_SHOWN);
     var gap = null;
-    var lines;
+    var start, end = [];
     if (middle) {
-      var start = text.slice(0, middle.index).split("\n");
-      var end = text.slice(middle.index + middle[0].length).split("\n");
+      start = text.slice(0, middle.index).split("\n");
+      end = text.slice(middle.index + middle[0].length).split("\n");
       if (cut.start_ends_mid_line !== false) start.pop();  // a line cut short
       if (cut.end_begins_mid_line !== false) end.shift();  // the rest of one
-      start = start.filter(notBlank);
       end = end.filter(notBlank);
-      var header = start.shift();
+    } else {
+      start = text.trim().split("\n");
+    }
+    start = start.filter(notBlank);
+    var header;
+    if (words) {
+      var notes = start.filter(isNote);
+      var firstRow = start.findIndex(function (line) { return !isNote(line); });
+      var justBefore = [];
+      for (var b = firstRow - 1; b >= 0 && /^\s*#/.test(start[b]); b--) justBefore.unshift(start[b]);
+      start = start.filter(function (line) { return !isNote(line); });
+      end = end.filter(function (line) { return !isNote(line); });
+      var first = start[0] !== undefined ? start[0] : end[0];
+      if (first !== undefined) {
+        var count = split(first).length;
+        var wordsFirst = start.length > 0 && !NUMBER.test(split(first)[0]);
+        header = namesFrom(notes, justBefore, count, wordsFirst);
+        // A first line of words, not numbers, names the columns itself.
+        if (header === null && wordsFirst) {
+          header = split(start.shift());
+        }
+        if (header === null) header = numbered(count);
+      }
+    } else if (csvDat) {
+      // Notes kept out of its rows too; numpy's "# time,rmsd" names them.
+      var at = start.findIndex(function (line) { return !isNote(line); });
+      var above = at > 0 ? start[at - 1] : undefined;
+      start = start.filter(function (line) { return !isNote(line); });
+      end = end.filter(function (line) { return !isNote(line); });
+      var lead = start[0] !== undefined ? start[0] : end[0];
+      if (lead !== undefined) {
+        var width = split(lead).length;
+        var hashed = above !== undefined && /^\s*#/.test(above)
+          ? split(above.trim().replace(/^#+\s*/, "")) : null;
+        if (start.length && !NUMBER.test(split(lead)[0].trim())) header = split(start.shift());
+        else if (hashed && hashed.length === width) header = hashed;
+        else header = numbered(width);
+      }
+    } else {
+      header = start.length ? split(start.shift()) : undefined;
+    }
+    if (middle) {
       var more = Math.max(start.length - ROWS_EACH_SIDE, 0) + Math.max(end.length - ROWS_EACH_SIDE, 0);
       start = start.slice(0, ROWS_EACH_SIDE);
       end = end.slice(Math.max(end.length - ROWS_EACH_SIDE, 0));
       gap = { after: start.length, bytes: middle[1], rows: more };
-      lines = header === undefined ? [] : [header].concat(start, end);
     } else {
       // At most 5,000 rows of a file sent whole.
-      lines = text.trim().split("\n").filter(notBlank).slice(0, 5000);
+      start = start.slice(0, 5000);
     }
-    // A whitespace-separated table (.dat) is split on its words: a line
-    // starting with spaces gave an empty first cell, its columns one along.
-    var words = sep instanceof RegExp;
-    // A table of words names its columns on a comment line ("# frame rmsd"):
-    // the "#" was a column of its own, every name one along from its numbers.
-    if (words && lines.length) lines[0] = lines[0].replace(/^\s*#+\s*/, "");
-    var rows = lines.map(function (r) { return (words ? r.trim() : r).split(sep); });
+    var rows = header === undefined ? [] : [header].concat(start.concat(end).map(split));
     if (!rows.length) return false;
     var table = document.createElement("table");
     table.className = "file-table";
