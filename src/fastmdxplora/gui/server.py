@@ -3344,6 +3344,9 @@ def make_handler(
                 self.wfile.write(chunk)
                 self.wfile.flush()
 
+            # Looked at before the headers: the page's stream opens on them,
+            # and a study switched after must then be a change.
+            first = look()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -3351,7 +3354,8 @@ def make_handler(
             # ended, which is what the stream exists to avoid.
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
-            changes(write, look, closing=lambda: bool(getattr(self.server, "closing", False)))
+            changes(write, look, closing=lambda: bool(getattr(self.server, "closing", False)),
+                    first=first)
             self.close_connection = True
 
         def _stream_proposal(self, payload: dict[str, Any]) -> None:

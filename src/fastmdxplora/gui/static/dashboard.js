@@ -535,8 +535,10 @@
       return;
     }
     // Each connection's first event is sent at once, for a page that
-    // reconnected having missed a change. A page that has asked since the
-    // connection opened, or is asking now, has missed nothing.
+    // reconnected having missed a change. A page that asked after the
+    // connection opened has missed nothing; one that asked before may have
+    // read the server before a change the stream already holds as seen, so
+    // it asks again, once its answer is in.
     let first = true;
     let openedAt = Date.now();
     // Counted as streaming only once an event has arrived: a proxy that
@@ -552,7 +554,7 @@
       const wasFirst = first;
       first = false;
       if (state.paused) return;
-      if (wasFirst && (polling || state.lastUpdateMs >= openedAt)) return;
+      if (wasFirst && lastAskedMs >= openedAt) return;
       if (polling) {
         // Asked again once this answer is in, so a change made while it
         // was being read is not left to the slow poll.
@@ -603,8 +605,12 @@
   }
 
   let pollsAsked = 0;
+  // When the last poll was asked (not when it was answered): its reads on
+  // the server come after this.
+  let lastAskedMs = 0;
   async function pollOnce() {
     const number = ++pollsAsked;
+    lastAskedMs = Date.now();
     const names = ["app", "status", "metrics", "events", "results", "structure", "playback"];
     const urls = [
       "/api/app-state", "/api/status", `/api/metrics?most=${chartHistorySamples}`,

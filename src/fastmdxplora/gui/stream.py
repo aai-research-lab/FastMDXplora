@@ -86,17 +86,20 @@ def signature(root: Path | None, state: dict[str, Any]) -> tuple:
 def changes(write: Callable[[bytes], None], look: Callable[[], tuple], *,
             closing: Callable[[], bool], clock: Callable[[], float] = time.monotonic,
             sleep: Callable[[float], None] = time.sleep,
-            lifetime: float = LIFETIME) -> str:
+            lifetime: float = LIFETIME, first: tuple | None = None) -> str:
     """Write server-sent events until the stream should end, and say why.
 
     ``look`` gives the current signature; ``closing`` says the server is
-    shutting down. A write that fails means the page went away.
+    shutting down. A write that fails means the page went away. ``first``
+    is a look taken before the response's headers were sent: the page
+    counts the stream as open from those, so a change after it opened must
+    differ from what the stream holds as seen.
     """
     began = clock()
     try:
         # Looked at before the first event is sent: anything that changes
         # after the page has it is then a change, however quickly it comes.
-        last = look()
+        last = look() if first is None else first
         # A retry hint, and one event at once, so a page that reconnected
         # after missing a change asks again straight away.
         write(b"retry: 3000\n\nevent: change\ndata: {}\n\n")

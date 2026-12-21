@@ -193,6 +193,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   note was the header and the others rows. A .dat written as CSV
   (`cluster_<method>.dat`) is read as CSV, where it was one column, its
   notes out of its rows too.
+- A study switched while the page was reading the server is shown within
+  seconds: the page took a poll asked before its change stream opened as
+  having seen the switch, and the server looked at the study for the
+  stream after sending the headers the page counts it open on; the switch
+  waited for the 30 s poll.
 - The side panel's reader says a .dat's notes in words above its table
   (a surface's "provisional", a banner folded), where View showed them
   nowhere.
