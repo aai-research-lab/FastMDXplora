@@ -178,6 +178,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   cannot be written ended in a traceback. Each is refused
   (`environment.share.unwritable`), naming the folder; nothing is written or
   opened there.
+- Opening a shared study's archive saved in a folder that may not be entered
+  ended in a traceback; it is said to be an archive that could not be read,
+  as one whose own permissions refuse it is.
 
 ## [2.6.1] - 2026-11-16
 
