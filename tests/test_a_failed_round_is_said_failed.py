@@ -2576,7 +2576,10 @@ def test_a_third_stop_as_a_parallel_study_ends_its_workers_leaves_its_runs_as_th
     import os
     import time
 
+    from fastmdxplora.simulation.runner import STOP_REPEAT_SECONDS
+
     ran = _a_study_of_stand_ins(tmp_path, {"1": "going", "2": "going"}, seeds=4, WHOLE="1")
+    heard = ""
     try:
         _until(lambda: all((tmp_path / f"ready-{seed}").exists() for seed in "12")
                or ran.poll() is not None, 120)
@@ -2590,12 +2593,16 @@ def test_a_third_stop_as_a_parallel_study_ends_its_workers_leaves_its_runs_as_th
             os.killpg(ran.pid, signal.SIGINT)
         else:
             os.kill(ran.pid, signal.SIGTERM)
-            time.sleep(2.5)
+            # Later than the same request delivered twice, counted from when
+            # the study says it heard the first (see the test above).
+            heard = _said_on(ran, "SIGTERM received", 120)
+            time.sleep(STOP_REPEAT_SECONDS + 0.5)
             os.kill(ran.pid, signal.SIGTERM)
             time.sleep(0.01)
             os.kill(ran.pid, signal.SIGTERM)
     finally:
         printed, logged = _ended(ran, 120, "the study")
+    logged = heard + logged
     study = tmp_path / "study-0"
     runs = {run["run_id"]: run for run in json.loads(
         (study / "batch_manifest.json").read_text())["runs"]}
