@@ -225,7 +225,7 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
 
         remedy = WHAT_WOULD_CHANGE_IT[kind]
         # A shell under bulk, whatever the kind says of a frozen run.
-        if found[4] and float(g[peak]) < 1.0:
+        if kind.startswith("under bulk") or kind == "frozen, under bulk":
             after = "There is no peak above bulk to read a first minimum after"
         elif kind == "climbing" or not found[4]:
             after = "There is no first minimum to take a cutoff from"

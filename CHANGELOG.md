@@ -65,6 +65,19 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   one). A key saved before stays saved when the choice is made again with the
   key left empty; it was dropped. A choice already saved as `gpt-5` still fails
   on its first request until another is chosen.
+- A reason `rdf` or `coordination_number` gives for naming no first peak
+  calls a hill a shell only where the curve's fall from it is more than
+  noise makes over the stretch the fall covers, not more than two values
+  differ by. A fall is the widest gap among every value over that stretch,
+  and on a level stretch of noise under bulk, with no shell in it, up to
+  half of such curves were told they had a shell under bulk that a longer
+  run would not change, and given a `cutoff` at a dip of their noise; now 1
+  to 5 in 100, fewer the longer the range. Such a hill is said to fall less
+  than noise makes over its stretch. A shell under bulk whose trough is
+  about as deep as that noise is now told more data would tell. The peak
+  named, the cutoff taken and the refusals made are as before: a stricter
+  bar for naming passed over the first shell of one frame of a simple
+  cubic lattice and named its second, with 25 neighbours.
 - A first peak of g(r) stands above the level the curve holds far out
   where there is one: the level its pairs' count makes it hold past its
   range in the cell (g - 1 integrates to 0 over the cell, so a deficit
