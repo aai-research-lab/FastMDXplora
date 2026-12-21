@@ -372,7 +372,9 @@ def test_a_table_of_words_says_its_notes_above_it(page, study, lines, notes, sho
 
 def test_a_table_is_sorted_from_the_keyboard(page, study):
     """A column was sorted only by a click on its heading, which took no
-    focus: now each heading is a button, and says how it is sorted."""
+    focus: now each heading is a button, and says how it is sorted. Only
+    the sorted column says so (every other said "none"), and an arrow
+    shows the way, on screen only."""
     (study / "analysis" / "keys.csv").write_text("frame,rmsd\n0,0.3\n1,0.1\n2,0.2\n", encoding="utf-8")
     _table(page, "keys.csv")
     button = "#side-preview-body table.file-table thead th:nth-child(2) button"
@@ -381,19 +383,27 @@ def test_a_table_is_sorted_from_the_keyboard(page, study):
     column = page.evaluate("""() => [...document.querySelectorAll(
         '#side-preview-body table.file-table tbody tr')].map((tr) => tr.cells[1].textContent)""")
     sort = page.get_attribute("#side-preview-body table.file-table thead th:nth-child(2)", "aria-sort")
+    arrow = page.evaluate("""() => getComputedStyle(document.querySelector(
+        '#side-preview-body table.file-table thead th:nth-child(2) button'), '::after').content""")
     assert column == ["0.1", "0.2", "0.3"], column
     assert sort == "ascending"
+    # Shown, not said: aria-sort says it.
+    assert arrow == '" \u2191" / ""', arrow
     page.keyboard.press("Space")
     column = page.evaluate("""() => [...document.querySelectorAll(
         '#side-preview-body table.file-table tbody tr')].map((tr) => tr.cells[1].textContent)""")
     sorts = page.evaluate("""() => [...document.querySelectorAll(
         '#side-preview-body table.file-table thead th')].map((th) => th.getAttribute('aria-sort'))""")
+    arrows = page.evaluate("""() => [...document.querySelectorAll(
+        '#side-preview-body table.file-table thead th button')].map((b) =>
+        getComputedStyle(b, '::after').content)""")
     assert column == ["0.3", "0.2", "0.1"], column
-    assert sorts == ["none", "descending"], sorts
+    assert sorts == [None, "descending"], sorts
+    assert arrows == ["none", '" \u2193" / ""'], arrows
     # A click beside the heading's words, at the cell's right edge, still sorts.
     box = page.query_selector("#side-preview-body table.file-table thead th:nth-child(1)").bounding_box()
     page.mouse.click(box["x"] + box["width"] - 3, box["y"] + box["height"] / 2)
     sorts = page.evaluate("""() => [...document.querySelectorAll(
         '#side-preview-body table.file-table thead th')].map((th) => th.getAttribute('aria-sort'))""")
-    assert sorts == ["ascending", "none"], sorts
+    assert sorts == ["ascending", None], sorts
     assert page.errors == []

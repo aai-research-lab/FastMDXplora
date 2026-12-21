@@ -256,3 +256,82 @@ def test_the_focus_stays_with_the_panel_as_the_window_folds_it(session):
     assert refitted == "side-expand", refitted
     assert widened == "log", widened
     assert peeked == ("log", True), peeked
+
+
+def test_the_panel_s_buttons_say_what_they_show_and_whether_it_is_shown(session):
+    """The buttons that close and open the panel named nothing they
+    controlled and said nothing of whether it was shown: now each names the
+    panel, and says it shown or not, a peek counted as shown, the open
+    button then named for keeping it open."""
+    from playwright.sync_api import sync_playwright
+
+    said = """() => ['side-collapse', 'side-expand'].map((id) => {
+        const b = document.getElementById(id);
+        return [b.getAttribute('aria-controls'), b.getAttribute('aria-expanded')];
+    })"""
+    named = "() => document.getElementById('side-expand').getAttribute('aria-label')"
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+        page = browser.new_page(viewport={"width": 1600, "height": 900})
+        page.set_default_timeout(60000)
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(session.url + "#overview", wait_until="domcontentloaded")
+        page.wait_for_selector("body.state-ready")
+        _panel_width(page, 400)
+        shown = page.evaluate(said)
+        page.click("#side-collapse")
+        page.wait_for_selector("body.panel-collapsed")
+        closed = page.evaluate(said)
+        page.hover("#side-expand")
+        page.wait_for_selector("body.panel-peek")
+        peeked = page.evaluate(said), page.evaluate(named)
+        page.click("#side-expand")
+        page.wait_for_selector("body:not(.panel-collapsed)")
+        reopened = page.evaluate(said)
+        page.click("#side-collapse")
+        page.wait_for_selector("body.panel-collapsed")
+        unpeeked = page.evaluate(named)
+        browser.close()
+    assert errors == []
+    assert shown == [["side-panel", "true"], ["side-panel", "true"]], shown
+    assert closed == [["side-panel", "false"], ["side-panel", "false"]], closed
+    assert peeked == ([["side-panel", "true"], ["side-panel", "true"]],
+                      "Keep the side panel open"), peeked
+    assert reopened == shown, reopened
+    assert unpeeked == "Show side panel", unpeeked
+
+
+def test_the_more_menu_is_one_stop_for_tab(session):
+    """Each of More's items was a stop for Tab, and Shift+Tab from the first
+    went on to the close button with the menu still open: now the arrows
+    move among the items, and Tab or Shift+Tab leaves the menu, closed,
+    Shift+Tab back to More."""
+    from playwright.sync_api import sync_playwright
+
+    focused = "() => document.activeElement && (document.activeElement.dataset.sideTab || " \
+              "document.activeElement.id || document.activeElement.tagName)"
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+        page = browser.new_page(viewport={"width": 1600, "height": 900})
+        page.set_default_timeout(60000)
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(session.url + "#overview", wait_until="domcontentloaded")
+        page.wait_for_selector("body.state-ready")
+        _panel_width(page, 280)
+        page.focus("#side-tab-more")
+        page.keyboard.press("Enter")
+        stops = page.evaluate("""() => [...document.querySelectorAll(
+            '#side-tab-more-menu .side-tab-more-item')].map((i) => i.tabIndex)""")
+        page.keyboard.press("Shift+Tab")
+        back = page.evaluate(focused), page.is_hidden("#side-tab-more-menu")
+        page.keyboard.press("Enter")
+        page.keyboard.press("End")
+        page.keyboard.press("Tab")
+        on = page.evaluate(focused), page.is_hidden("#side-tab-more-menu")
+        browser.close()
+    assert errors == []
+    assert stops and all(stop == -1 for stop in stops), stops
+    assert back == ("side-tab-more", True), back
+    assert on[0] not in ("side-tab-more", "side-collapse") and on[1], on

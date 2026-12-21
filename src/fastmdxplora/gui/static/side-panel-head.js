@@ -39,6 +39,8 @@
       item.type = "button";
       item.className = "side-tab-more-item";
       item.setAttribute("role", "menuitem");
+      // One stop for Tab, the menu: the arrows move among its items.
+      item.tabIndex = -1;
       item.textContent = tab.textContent;
       item.dataset.sideTab = tab.dataset.sideTab;
       item.addEventListener("click", function () {
@@ -122,6 +124,9 @@
       }
       if (event.key === "Home") { event.preventDefault(); items[0].focus(); }
       if (event.key === "End") { event.preventDefault(); items[items.length - 1].focus(); }
+      // Shift+Tab goes back to More, the menu closed; Tab goes on past the
+      // menu, which closes as the focus leaves it.
+      if (event.key === "Tab" && event.shiftKey) { event.preventDefault(); closeMenu(); more.focus(); }
     });
     // Escape closes it wherever the focus is, and a focus that leaves it
     // (Tab past its last item) or a click outside it closes it.
