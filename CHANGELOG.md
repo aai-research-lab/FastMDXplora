@@ -47,6 +47,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   Files' 12-hour times say "3:47 PM", as the status bar does; a failed
   analysis's row is not cut after "e.g."; the status bar's hover for the
   Agent's mode and Unvalidated's description no longer repeat themselves.
+- The States sentence gives only the reason a recorded medoid was not used,
+  and a clustering that found no state says so; the Overview's last update
+  and the Timeline say 12-hour times as the status bar does ("7:05 AM").
 
 ## [2.6.1] - 2026-11-16
 
