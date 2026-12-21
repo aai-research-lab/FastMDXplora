@@ -300,6 +300,9 @@ class _FakeDashboardSession:
         port: int = 8765,
     ) -> None:
         self.url = url
+        # A launch's keyed address, as a real session has (no key here).
+        self.keyed_url = url
+        self.key = None
         self.requested_port = requested_port
         self.port = port
         self.port_was_changed = requested_port != port

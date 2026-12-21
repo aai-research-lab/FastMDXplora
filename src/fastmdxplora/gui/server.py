@@ -29,6 +29,8 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from fastmdxplora.gui.browse import is_study
 from fastmdxplora.gui.hosting import ACCOUNT_HEADER, SECRET_HEADER, Hosting
+from fastmdxplora.gui.launch_key import KEY_HEADER, LaunchKey, without_the_key
+from fastmdxplora.gui import launch_key as _launch_key
 from fastmdxplora.gui.exploration import (
     _NO_CURRENT_RUN,
     DashboardRuntime,
@@ -108,9 +110,17 @@ class _DashboardServer(ThreadingHTTPServer):
     #: rather than holding `server_close` on its thread.
     closing = False
 
+    #: This launch's key (`gui.launch_key`): every request without it is
+    #: refused. A server given none answers nothing but the refusal, unless
+    #: it is hosted, where the proxy's secret is the trust instead.
+    launch_key: Any = None
+
     def shutdown(self) -> None:
         self.closing = True
         super().shutdown()
+        if self.launch_key is not None:
+            # Its key file removed, and its key no longer this process's.
+            _launch_key.stopped(int(self.server_address[1]), self.launch_key)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         raised = sys.exc_info()[0]
@@ -1173,10 +1183,22 @@ class DashboardSession:
     requested_port: int
     config: DashboardConfig | None = None
     runtime: DashboardRuntime | None = None
+    #: This launch's key; None when hosted (the proxy's secret is the trust).
+    key: LaunchKey | None = None
 
     @property
     def url(self) -> str:
+        """The bare address: answered only by a browser that holds this
+        launch's cookie, or with the key in a header."""
         return f"http://{self.host}:{self.port}"
+
+    @property
+    def keyed_url(self) -> str:
+        """The address to open: the bare one with the key, which the first
+        request trades for this launch's cookie."""
+        if self.key is None:
+            return self.url
+        return self.key.keyed(self.url + "/")
 
     @property
     def port_was_changed(self) -> bool:
@@ -1189,6 +1211,8 @@ class DashboardSession:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)
+        if self.key is not None:
+            _launch_key.stopped(self.port, self.key)
 
     def wait_forever(self) -> None:
         while self.thread.is_alive():
@@ -1384,8 +1408,9 @@ def make_handler(
                 # the route caught them first.
                 logger.debug("dashboard caller %s hung up mid-request", self.client_address)
             except Exception as exc:  # noqa: BLE001 — dashboard must never crash the sim
-                logger.warning("dashboard route %s failed: %s", self.path, exc)
-                logger.debug("dashboard route %s failed", self.path, exc_info=True)
+                logger.warning("dashboard route %s failed: %s", without_the_key(self.path), exc)
+                logger.debug("dashboard route %s failed", without_the_key(self.path),
+                             exc_info=True)
                 self.send_error(500, "Dashboard internal error")
 
         def do_HEAD(self) -> None:  # noqa: N802 - stdlib API
@@ -1393,6 +1418,8 @@ def make_handler(
             download manager asks before it fetches in pieces. Only
             `/artifacts/`: every other route's answer is made as it is
             asked for, and making it to send none of it is waste."""
+            if self._refused_without_the_key():
+                return
             if not urlparse(self.path).path.startswith("/artifacts/"):
                 self.send_error(405, "Only a study's files answer HEAD")
                 return
@@ -1404,8 +1431,10 @@ def make_handler(
             except ConnectionError:
                 logger.debug("dashboard caller %s hung up mid-request", self.client_address)
             except Exception as exc:  # noqa: BLE001 - exploration errors stay local
-                logger.warning("dashboard POST route %s failed: %s", self.path, exc)
-                logger.debug("dashboard route %s failed", self.path, exc_info=True)
+                logger.warning("dashboard POST route %s failed: %s",
+                               without_the_key(self.path), exc)
+                logger.debug("dashboard route %s failed", without_the_key(self.path),
+                             exc_info=True)
                 # Whatever went wrong, the body may not have been read -- and
                 # an unread body costs the caller this message.
                 self._drain_request_body()
@@ -1418,6 +1447,8 @@ def make_handler(
             parsed = urlparse(self.path)
             path = parsed.path
             if self._refused_as_not_through_the_proxy():
+                return
+            if self._refused_without_the_key():
                 return
             if self._refused_as_from_elsewhere(api=path.startswith("/api/")):
                 return
@@ -2411,6 +2442,8 @@ def make_handler(
             path = parsed.path
             if self._refused_as_not_through_the_proxy(posting=True):
                 return
+            if self._refused_without_the_key(posting=True):
+                return
             if self._refused_as_from_elsewhere(api=True, posting=True):
                 return
             if not allow_control and path not in POSTS_ANSWERED_BEYOND_LOOPBACK:
@@ -3174,6 +3207,55 @@ def make_handler(
             self.send_response(403)
             self.send_header("Content-Length", "0")
             self.end_headers()
+            return True
+
+        def _refused_without_the_key(self, *, posting: bool = False) -> bool:
+            """Refuse a request that does not carry this launch's key.
+
+            The key arrives once in the printed address (``/?key=...``),
+            answered by a redirect to the same address without it that sets
+            this launch's cookie; then in that cookie, or in the
+            ``X-FastMDX-Key`` header. Checked before anything else is read,
+            so another account on the machine learns nothing but the
+            refusal. Hosted, the proxy's secret is the trust instead.
+            """
+            if hosting is not None:
+                return False
+            key = getattr(self.server, "launch_key", None)
+            asked = key.key_asked(self.path) if key is not None else None
+            if not posting and asked is not None and key is not None and key.matches(asked):
+                # The path and query only: an absolute-form request line
+                # names a host this answer must not send anyone to.
+                asked_parts = urlparse(self.path)
+                kept = without_the_key(asked_parts.path + (
+                    "?" + asked_parts.query if asked_parts.query else ""))
+                self.send_response(303)
+                self.send_header("Location", kept)
+                self.send_header("Set-Cookie", key.set_cookie())
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return True
+            if asked is None and key is not None and key.admits(self.headers):
+                return False
+            if posting:
+                self._drain_request_body()
+            # Named without this machine's paths: whoever reads this page
+            # may be the account it refuses.
+            said = ("This FastMDXplora GUI answers only the address printed when it "
+                    "started, which carries its key. Open that address, or the one "
+                    "saved in gui-keys in your FastMDXplora settings folder.")
+            body = ("<!doctype html><meta charset=\"utf-8\"><title>FastMDXplora</title>"
+                    f"<p>{_escape(said)}</p>\n").encode("utf-8")
+            self.send_response(403)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
             return True
 
         def _inside_or_refuse(self, given: Any) -> Path | None:
@@ -4062,6 +4144,41 @@ def _where_new_studies_go(root: Path, home_mode: bool,
     return root if home_mode else root.parent
 
 
+def _stopping_on_hangup_and_terminate() -> Callable[[], None]:
+    """SIGTERM and SIGHUP raise `SystemExit` in the main thread while the
+    GUI is served, so its session stops and its key file is removed; the
+    handlers they had are given back by the function returned."""
+    import signal
+
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    earlier = {}
+
+    def stop(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        # One ignored (`nohup`) stays ignored.
+        if number is None or signal.getsignal(number) is signal.SIG_IGN:
+            continue
+        try:
+            earlier[number] = signal.signal(number, stop)
+        except (OSError, ValueError):
+            pass
+
+    def restore() -> None:
+        for number, handler in earlier.items():
+            # None: a handler set outside Python, which cannot be given back.
+            if handler is None:
+                continue
+            try:
+                signal.signal(number, handler)
+            except (OSError, ValueError, TypeError):
+                pass
+    return restore
+
+
 def serve_dashboard(
     *,
     output: str | Path,
@@ -4073,6 +4190,29 @@ def serve_dashboard(
     on_ready: Callable[[str], None] | None = None,
     hosting: Hosting | None = None,
 ) -> None:
+    # Stopped by a signal other than Ctrl-C, as a job's end or a closed
+    # terminal sends, the session still stops and its key file goes: taken
+    # before the session starts, so no moment of it is left to the default.
+    restore = _stopping_on_hangup_and_terminate()
+    try:
+        _serve_until_stopped(output=output, host=host, port=port, config=config,
+                             home_mode=home_mode, exploration_root=exploration_root,
+                             on_ready=on_ready, hosting=hosting)
+    finally:
+        restore()
+
+
+def _serve_until_stopped(
+    *,
+    output: str | Path,
+    host: str,
+    port: int,
+    config: DashboardConfig | None,
+    home_mode: bool,
+    exploration_root: str | Path | None,
+    on_ready: Callable[[str], None] | None,
+    hosting: Hosting | None,
+) -> None:
     session = start_dashboard_session(
         output=output,
         host=host,
@@ -4082,7 +4222,10 @@ def serve_dashboard(
         exploration_root=exploration_root,
         hosting=hosting,
     )
-    print(f"FastMDXplora GUI running at {session.url}")
+    # The one place the key is said: the address to open, printed once (to
+    # a terminal; a job's output file names where it is saved instead).
+    print("FastMDXplora GUI running at "
+          f"{_launch_key.address_said(session.url, session.keyed_url, session.key, sys.stdout)}")
     if on_ready is not None:
         # After the socket answers, not before. One request that returns
         # confirms the handler is serving, and only then is the browser
@@ -4094,16 +4237,24 @@ def serve_dashboard(
         import urllib.request
 
         def _open_when_ready(url: str) -> None:
+            # With the key in its header: without it every try is refused,
+            # and the browser opened only after the hundredth.
+            probe = urllib.request.Request(
+                session.url + "/api/app-state",
+                headers={KEY_HEADER: session.key.key} if session.key is not None else {})
+            # Straight to the GUI: a proxy set in the environment would be
+            # sent the key.
+            direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             for _ in range(100):
                 try:
-                    with urllib.request.urlopen(url, timeout=0.5) as response:
+                    with direct.open(probe, timeout=0.5) as response:
                         response.read(1)
                     break
                 except Exception:  # noqa: BLE001 - keep polling
                     time.sleep(0.1)
             on_ready(url)
 
-        threading.Thread(target=_open_when_ready, args=(session.url,),
+        threading.Thread(target=_open_when_ready, args=(session.keyed_url,),
                          daemon=True).start()
     if session.port_was_changed:
         print(
@@ -4166,6 +4317,8 @@ def start_dashboard_session(
     )
     runtime.hosting = hosting
     requested_port = int(port)
+    # A key for this launch, on every bind; none hosted (the proxy's secret).
+    key = None if hosting is not None else LaunchKey()
     candidates = [0] if requested_port == 0 else range(requested_port, requested_port + max_port_tries)
     last_error: OSError | None = None
     for candidate in candidates:
@@ -4181,6 +4334,7 @@ def start_dashboard_session(
         except OSError as exc:
             last_error = exc
             continue
+        server.launch_key = key
         if hosting is not None:
             logger.info(
                 "Hosted: answering only requests that carry the proxy's secret, "
@@ -4188,33 +4342,49 @@ def start_dashboard_session(
                 ", ".join(sorted(hosting.allowed_hosts)), hosting.workspace)
         elif not _is_loopback_host(host):
             # Said out loud, because the alternative is that somebody
-            # discovers it afterwards. There is no login: `allow_control`
-            # leaves only the routes listed as open, and what is left is
-            # still a live view of this run and its results to anyone who
-            # can reach the port.
+            # discovers it afterwards. `allow_control` leaves only the routes
+            # listed as open, and those answer anyone given the printed
+            # address, which carries the key, over a network that may not be
+            # private.
             logger.warning(
-                "Serving on %s, which is not loopback. There is no login. "
-                "Browsing, config reading and run control are disabled, and "
-                "anyone who can reach this port can still watch this run. "
-                "Prefer an SSH tunnel: ssh -L %s:localhost:%s <this host>",
+                "Serving on %s, which is not loopback. Only the address printed "
+                "as the GUI starts is answered. Browsing, config reading and run "
+                "control are disabled, and the key travels unencrypted over "
+                "this network. Prefer an SSH tunnel: ssh -L %s:localhost:%s <this host>",
                 host, int(candidate) or "PORT", int(candidate) or "PORT")
         actual_port = int(server.server_address[1])
-        thread = threading.Thread(
-            target=server.serve_forever,
-            name=f"FastMDXLiveDashboard:{actual_port}",
-            daemon=True,
-        )
-        thread.start()
-        return DashboardSession(
+        session = DashboardSession(
             server=server,
-            thread=thread,
+            thread=threading.Thread(
+                target=server.serve_forever,
+                name=f"FastMDXLiveDashboard:{actual_port}",
+                daemon=True,
+            ),
             root=root,
             host=host,
             port=actual_port,
             requested_port=requested_port,
             config=config,
             runtime=runtime,
+            key=key,
         )
+        if key is not None:
+            # Saved before the first request can be answered, for the
+            # person to open again; removed when the session stops. A key
+            # folder not this account's alone is left alone: the printed
+            # address still opens the GUI.
+            try:
+                saved = key.save(actual_port, session.keyed_url)
+            except OSError as exc:
+                logger.warning("The GUI's address was not saved in %s: %s",
+                               _launch_key.key_folder(), exc)
+            else:
+                if saved is None:
+                    logger.warning("The GUI's address was not saved: %s is not a "
+                                   "folder of this account's alone.", _launch_key.key_folder())
+            _launch_key.started(actual_port, key)
+        session.thread.start()
+        return session
     if last_error is not None:
         raise last_error
     raise BackendUnavailable("No dashboard ports were available", code="environment.platform.unavailable")
@@ -4234,6 +4404,10 @@ def start_test_server(
     )
     handler = make_handler(root, config=config, runtime=runtime)
     server = _DashboardServer(("127.0.0.1", 0), handler)
+    # Keyed as every launch is; the key file is left out (no person opens a
+    # test's server), the key known by port in this process.
+    server.launch_key = LaunchKey()
+    _launch_key.started(int(server.server_address[1]), server.launch_key)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"

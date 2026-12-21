@@ -66,7 +66,9 @@ def test_the_server_looks_before_it_sends_the_stream_s_headers(tmp_path, monkeyp
 
     connection = http.client.HTTPConnection("127.0.0.1", session.server.server_address[1], timeout=10)
     try:
-        connection.request("GET", "/api/stream")
+        # With the launch's key, as every caller of the GUI is asked.
+        headers = {"X-FastMDX-Key": session.key.key} if getattr(session, "key", None) else {}
+        connection.request("GET", "/api/stream", headers=headers)
         answer = connection.getresponse()
         answer.read1(64)
     finally:

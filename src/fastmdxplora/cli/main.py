@@ -1444,8 +1444,9 @@ def _build_parser() -> argparse.ArgumentParser:
     ag.add_argument("--host", default="127.0.0.1",
                     help=("Bind address for the panel (default: 127.0.0.1). "
                           "Anything else disables the endpoints that read "
-                          "the filesystem or spend an API key, because "
-                          "there is no login."))
+                          "the filesystem or spend an API key; every bind "
+                          "answers only the printed address, which carries "
+                          "the launch's key."))
     ag.add_argument("--port", type=int, default=8765,
                     help="Port to serve the panel on (default: 8765).")
     ag.add_argument("--no-browser", action="store_true",
@@ -1929,7 +1930,12 @@ def _start_dashboard_for_command(args: argparse.Namespace, output_dir: Path):
         port=args.dashboard_port,
         config=config,
     )
-    print(f"FastMDXplora GUI running at: {session.url}")
+    # The address to open, with this launch's key: said once, here (to a
+    # terminal; a job's output file names where it is saved instead).
+    from fastmdxplora.gui.launch_key import address_said
+
+    print("FastMDXplora GUI running at: "
+          f"{address_said(session.url, session.keyed_url, session.key, sys.stdout)}")
     if session.port_was_changed:
         print(
             f"Requested port {session.requested_port} was busy, "
@@ -2015,16 +2021,23 @@ def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0
     print()
     # Said as it ended: "complete" followed a study stopped or failed.
     ended = {0: "complete", 130: "stopped"}.get(rc, "ended with an error")
-    print(f"Exploration {ended}. The GUI is still running at: {session.url}")
+    # The bare address: the keyed one was said as the GUI started.
+    print(f"Exploration {ended}. The GUI is still running at: {session.url} "
+          "(opened from the address printed as it started)")
     print("Press Ctrl+C to stop the GUI.")
-    # A Ctrl-C ends the wait, whatever the study left it as.
+    # A Ctrl-C ends the wait, whatever the study left it as; a job's end
+    # (SIGTERM) or a closed terminal stops it too, its key file removed.
     _listening_as_the_command_began()
+    from fastmdxplora.gui.server import _stopping_on_hangup_and_terminate
+
+    restore = _stopping_on_hangup_and_terminate()
     try:
         session.wait_forever()
     except KeyboardInterrupt:
         print("\nGUI stopped.")
     finally:
         session.stop()
+        restore()
 
 
 def _cmd_explore(args: argparse.Namespace) -> int:
@@ -3472,13 +3485,15 @@ def _cmd_gui(args: argparse.Namespace, *, panel: str = "") -> int:
     # race; the browser still opens best-effort.
     on_ready = None
     if not getattr(args, "no_browser", False):
-        import webbrowser
+        from fastmdxplora.gui.launch_key import open_in_browser
 
         fragment = f"#{panel}" if panel else ""
 
         def on_ready(url: str) -> None:
+            # `url` carries the key: opened through a private page, never
+            # on the browser's command line.
             try:
-                webbrowser.open(f"{url}{fragment}", new=2)
+                open_in_browser(f"{url}{fragment}")
             except Exception:  # noqa: BLE001 - best effort
                 pass
 

@@ -937,18 +937,41 @@ fastmdx explore … --dashboard
 
 ## Who can reach it
 
-**There is no login anywhere, so the bind address is the whole of the trust
-model.** A service that runs the GUI for other people puts a sign-in in front
-of it and starts it with `--hosted`, which is described in
-[Serving the GUI to other people](hosting.md).
+**Each launch makes a key, and only the address printed as it starts is
+answered.** The GUI prints it once:
 
-By default that is `127.0.0.1`, the loopback interface. A browser tab on the
-same machine can reach it; nothing else on the network can.
+```text
+FastMDXplora GUI running at http://127.0.0.1:8765/?key=3q2-...
+```
+
+`fastmdx gui` opens it for you. The first request trades the key for a cookie
+named for this launch and answers with the same address without the key, so
+the address bar shows `http://127.0.0.1:8765/`; from then on your browser is
+answered until it is closed. Any other request, from any program or account,
+gets **403** and a page saying to open the printed address. A bookmark of the
+bare address shows that page too once you close the browser: open the printed
+address again. The address is also saved, readable by your account
+alone, in `gui-keys/<port>.url` in your settings folder (`~/.config/fastmdxplora`
+or `FASTMDXPLORA_CONFIG_DIR`), and removed when the GUI stops. The key is never
+written to a log or a study folder, and a new launch makes a new one. Where
+the GUI's output goes to a file rather than a terminal (a cluster job's
+output, which other accounts can often read), the bare address is printed
+with the name of that file instead.
+
+A service that runs the GUI for other people puts a sign-in in front of it and
+starts it with `--hosted`, which is described in
+[Serving the GUI to other people](hosting.md); hosted, the proxy's secret is
+the trust and no key is made.
+
+By default the GUI binds `127.0.0.1`, the loopback interface. A browser tab on
+the same machine can reach it; nothing else on the network can.
 
 ### Binding somewhere else
 
 `--host 0.0.0.0` opens it to the network, and FastMDXplora reduces what it will
-do. Off loopback every POST returns **403** except `/api/config`, which builds a
+do. The key is needed there too, and it travels over that network unencrypted
+in the printed address and the cookie. Off loopback every POST returns **403**
+except `/api/config`, which builds a
 config from the form and reads no file. Every GET returns **403** except those
 watching a run needs: the page and its assets, the run's status, results and
 structures, and its files. In both cases a route added later is refused until
@@ -988,9 +1011,12 @@ It needs no flag and exposes nothing:
 ssh -L 8765:localhost:8765 you@labbox
 ```
 
-Then open `http://localhost:8765` at home. SSH carries the traffic, your SSH
-key is the authentication, and the GUI still believes it is serving a local
-browser tab. It chains through a jump host, which covers the cluster case.
+Then open the printed address at home, with `localhost` in place of
+`127.0.0.1` and the port you forwarded (the key is in it, or in
+`gui-keys/<port>.url` on the machine running the GUI). SSH carries the traffic,
+your SSH key and the GUI's key are the authentication, and the GUI still
+believes it is serving a local browser tab. It chains through a jump host,
+which covers the cluster case.
 
 ### Other websites open beside it
 
@@ -999,19 +1025,40 @@ A browser tab on any website can send requests to `127.0.0.1`, so on loopback
 loopback the server therefore answers only to a loopback name (`localhost`,
 `127.0.0.1`, `[::1]`), which defeats a name made to resolve to your machine.
 Anywhere, it refuses a POST whose `Origin` is not its own, and an API request
-that a browser tab marks as coming from another site. A script or `curl` sends
-no `Origin` and is answered as before. A proxy in front of the GUI must pass
-it a loopback `Host`, unless it is started with `--hosted`.
+that a browser tab marks as coming from another site. The cookie is
+`SameSite=Lax`, so a link followed from a study's own document (served in a
+sandbox, from no site of its own) still carries it, and another website is
+refused by this gate. A script or `curl` sends no `Origin`: it is answered only
+with the key. A proxy in front of the GUI must pass it a loopback `Host`, unless
+it is started with `--hosted`.
 
 ### On a shared machine, loopback is not private
 
 This is the case the gate above does not cover, and it is worth reading twice.
 
 On your own workstation, `127.0.0.1` means you. On a machine where other people
-hold shell accounts (a cluster login node, a shared server) it means *every
-logged-in user*. Any of them can `curl http://127.0.0.1:8765`, and nothing is
-disabled, because the bind address is loopback. The interface runs as you: it
-reads what you can read and submits under your account.
+hold shell accounts (a cluster login node, a shared server, a compute node
+running other people's jobs) it means *every logged-in user*. The interface
+runs as you: it reads what you can read and submits under your account. Any of
+them can send it a request; without the key, which only your account can read,
+each is refused.
+
+Two limits stay. A browser keeps cookies per host, not per port, so a server
+another account runs on another port of the same machine is sent your GUI's
+cookie whenever your browser, running on that machine, is sent there, and
+any website you open while the GUI runs can send it there. With a browser on
+a shared machine, assume the key can be taken; over an SSH tunnel from your
+laptop only the port you forwarded is reachable, and each launch makes a new
+key. And a study's own HTML document is shown in a sandbox, with no site of
+its own, so the cookie is not sent with what the document itself loads:
+images, styles and scripts it names beside it in the study are refused. The
+documents FastMDXplora writes carry their images inside them; a link in one
+opened as a page of its own still works.
+
+`fastmdx gui` opens the address through a page saved beside the key file, so
+the key never appears on your browser's command line, where other accounts
+can list it. A browser installed as a snap or a Flatpak may not be allowed
+to read that folder: open the printed address instead.
 
 So: **do not run the GUI on a login node.** Take an interactive job, run it on
 the compute node, and tunnel through the login node to reach it: the same
@@ -1033,8 +1080,9 @@ where `who` lists other people does.
 ## The API behind it
 
 The GUI is a thin layer over a JSON API on the same port, which is worth
-knowing if you want to drive it from a script. Requests are capped at 1 MB,
-a movie's frames at 64 MB.
+knowing if you want to drive it from a script. A script sends the launch's
+key in the `X-FastMDX-Key` header (it is the `key` in the printed address).
+Requests are capped at 1 MB, a movie's frames at 64 MB.
 
 The routes below that read a study read only inside it: a record linked out
 of it, or a file its records name outside it, is not read, nor another read
