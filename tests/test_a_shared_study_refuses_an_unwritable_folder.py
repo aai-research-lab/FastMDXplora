@@ -180,3 +180,28 @@ def test_a_share_record_that_cannot_be_written_is_refused(tmp_path, monkeypatch)
     assert "the study's folder cannot be written" in str(refused.value)
     assert "a draft on Zenodo made for it is found and finished then" in str(refused.value)
     assert not list(study.iterdir())
+
+
+def test_an_archive_in_a_folder_that_may_not_be_entered_is_said_unreadable(
+        tmp_path, monkeypatch):
+    """Not a traceback from looking at it, and not a folder that cannot be
+    written: the archive cannot be read."""
+    from fastmdxplora.sharing import opening
+
+    archive = tmp_path / "closed" / "study.zip"
+    into = tmp_path / "into"
+    into.mkdir()
+    real = Path.stat
+
+    def stat(self, *args, **kwargs):
+        if self == archive:
+            raise _denied(archive)
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    with pytest.raises(ShareRefused) as refused:
+        opening.open_shared(str(archive), into=into)
+    assert refused.value.refusal.code == "environment.share.not_a_study"
+    assert f"{archive} could not be read (Permission denied)" in str(refused.value)
+    assert "nothing was opened" in str(refused.value)
+    assert [p.name for p in into.iterdir()] == []

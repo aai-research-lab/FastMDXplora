@@ -647,9 +647,18 @@ def _opened(source: str, given: Path, parent: Path, most_bytes: int,
                                      dir=parent) as work, \
             contextlib.closing(_held(Path(work)) or io.StringIO()), _running(Path(work)):
         work_dir = Path(work)
-        if given.is_file():
+        try:
+            here = given.is_file()
+            size = given.stat().st_size if here else 0
+        except PermissionError as exc:
+            # In a folder that may not be entered: not a source to look up.
+            raise ShareRefused(f"{given} could not be read ({exc.strerror}): a folder it is "
+                               "in may not be entered; nothing was opened. Make that folder "
+                               "one you can enter, or move the archive, and open it again.",
+                               code="environment.share.not_a_study", path=str(given)) from exc
+        if here:
             archive = given
-            if archive.stat().st_size > most_bytes:
+            if size > most_bytes:
                 raise ShareRefused(
                     f"{archive} is over {_gb(most_bytes)}; allow more with "
                     "--open-most-gb.", code="environment.share.too_large")
