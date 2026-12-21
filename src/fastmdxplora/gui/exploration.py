@@ -1834,6 +1834,22 @@ class DashboardRuntime:
         # stack it needs is not installed: the phase would fail inside
         # the run with the same message, minutes later and off screen.
         written = _json_mapping_or_yaml(Path(prepared["config_path"]))
+        # Judged as the command line will judge it, before a process is
+        # spawned: a structure file not there, or an id no source could
+        # have, was launched and refused off screen, its folder left.
+        from fastmdxplora.gui.config_builder import check_config_file
+
+        checked = check_config_file(prepared["config_path"], to_run=True,
+                                    defaults=_defaults_found_from(output_dir),
+                                    base=self.exploration_root)
+        if not checked["ok"]:
+            _taken_back(Path(prepared["config_path"]), output_dir, made)
+            # Its code at the top, as the other refusals here carry it; the
+            # file it judged is gone.
+            said = {key: value for key, value in checked.items() if key != "path"}
+            code = (said.get("refusal") or {}).get("code")
+            return {**said, **({"code": code} if code else {}),
+                    "config_path": None, "command": None}
         environment_error = exploration_environment_error(written)
         if environment_error:
             # What this launch wrote taken back, so the same folder can be
@@ -2018,6 +2034,13 @@ class DashboardRuntime:
                 "error": detail,
                 "next_action": "Choose a new output folder; the previous run was preserved.",
             }
+        # Refused here when the chemistry stack it needs is not installed,
+        # as the form's Run is: the run failed in its first second and left
+        # its folder.
+        written = _json_mapping_or_yaml(source)
+        environment_error = exploration_environment_error(written)
+        if environment_error:
+            return {"ok": False, "error": environment_error, **_backend_refusal(written)}
         made = _made_by(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         self.data_stale = False
