@@ -157,6 +157,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   landed; the overlay's zoom is pressed again on a plot drawn anew; and two
   tests of a parallel study stopped now send the second SIGTERM once the
   study has said it heard the first.
+- Tests: the 12-hour time tests read the pages in an en-US browser, so they
+  pass where the machine's locale says "am" (en-GB), and across midnight.
 
 ## [2.6.1] - 2026-11-16
 
