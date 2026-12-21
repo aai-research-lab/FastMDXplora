@@ -816,8 +816,48 @@
 
   /* ---- A table that sorts on a click of its header ---------------------- */
 
-  function renderTable(host, text, sep) {
-    var rows = text.trim().split("\n").slice(0, 5000).map(function (r) { return r.split(sep); });
+  /* A file too long to send whole comes as its start, a line saying how
+   * much of its middle is not shown, and its end (agent_panel's preview),
+   * each cut where its bytes ran out. Read as a table, the line between was
+   * a row of one cell and the rows either side of it were cut mid-row. The
+   * start's last line and the end's first are whole where the server says
+   * so (`start_ends_mid_line`, `end_begins_mid_line`): a line cut just
+   * before its newline cannot be told from a whole one by its text. Each side shows at most 2,500 rows, and the
+   * row between says the rest. */
+  var MIDDLE_NOT_SHOWN = /\n\n\[\u2026 ([\d,]+) bytes from the middle of the file not shown \u2026\]\n\n/;
+  var ROWS_EACH_SIDE = 2500;
+
+  function notBlank(line) { return line.trim() !== ""; }
+
+  function renderTable(host, text, sep, cut) {
+    cut = cut || {};
+    var middle = text.match(MIDDLE_NOT_SHOWN);
+    var gap = null;
+    var lines;
+    if (middle) {
+      var start = text.slice(0, middle.index).split("\n");
+      var end = text.slice(middle.index + middle[0].length).split("\n");
+      if (cut.start_ends_mid_line !== false) start.pop();  // a line cut short
+      if (cut.end_begins_mid_line !== false) end.shift();  // the rest of one
+      start = start.filter(notBlank);
+      end = end.filter(notBlank);
+      var header = start.shift();
+      var more = Math.max(start.length - ROWS_EACH_SIDE, 0) + Math.max(end.length - ROWS_EACH_SIDE, 0);
+      start = start.slice(0, ROWS_EACH_SIDE);
+      end = end.slice(Math.max(end.length - ROWS_EACH_SIDE, 0));
+      gap = { after: start.length, bytes: middle[1], rows: more };
+      lines = header === undefined ? [] : [header].concat(start, end);
+    } else {
+      // At most 5,000 rows of a file sent whole.
+      lines = text.trim().split("\n").filter(notBlank).slice(0, 5000);
+    }
+    // A whitespace-separated table (.dat) is split on its words: a line
+    // starting with spaces gave an empty first cell, its columns one along.
+    var words = sep instanceof RegExp;
+    // A table of words names its columns on a comment line ("# frame rmsd"):
+    // the "#" was a column of its own, every name one along from its numbers.
+    if (words && lines.length) lines[0] = lines[0].replace(/^\s*#+\s*/, "");
+    var rows = lines.map(function (r) { return (words ? r.trim() : r).split(sep); });
     if (!rows.length) return false;
     var table = document.createElement("table");
     table.className = "file-table";
@@ -825,12 +865,27 @@
     var head = document.createElement("tr");
     var body = document.createElement("tbody");
     var data = rows.slice(1);
+    var sorted = false;
+    function gapRow() {
+      var said = document.createElement("tr");
+      said.className = "file-table-gap";
+      var td = document.createElement("td");
+      td.colSpan = rows[0].length;
+      td.textContent = gap.bytes + " bytes from the middle of the file not shown"
+        + (gap.rows ? ", nor " + gap.rows.toLocaleString() + " rows beside them" : "");
+      said.appendChild(td);
+      return said;
+    }
     function fill() {
       body.innerHTML = "";
-      data.forEach(function (r) {
+      if (gap && !sorted && gap.after === 0) body.appendChild(gapRow());
+      data.forEach(function (r, k) {
         var tr = document.createElement("tr");
         r.forEach(function (c) { var td = document.createElement("td"); td.textContent = String(c).trim(); tr.appendChild(td); });
         body.appendChild(tr);
+        // The middle not shown, between the rows either side of it, as long
+        // as the rows are in the file's order.
+        if (gap && !sorted && gap.after > 0 && k === gap.after - 1) body.appendChild(gapRow());
       });
     }
     rows[0].forEach(function (c, i) {
@@ -846,6 +901,7 @@
           return asc ? cmp : -cmp;
         });
         asc = !asc;
+        sorted = true;
         Array.prototype.forEach.call(head.children, function (h) { h.classList.remove("sorted"); });
         th.classList.add("sorted");
         fill();
@@ -875,7 +931,8 @@
     var kind = VIEWABLE[data.suffix] || "log";
     var text = data.text || "";
     if (kind === "table") {
-      if (!renderTable(host, text, data.suffix === "tsv" ? "\t" : data.suffix === "dat" ? /\s+/ : ",")) {
+      if (!renderTable(host, text, data.suffix === "tsv" ? "\t" : data.suffix === "dat" ? /\s+/ : ",",
+                       data)) {
         renderFileLog(host, text);
       }
     } else if (kind === "tree") {
@@ -896,6 +953,7 @@
   /* The file last opened in the reader, and the study it is of: what the
    * Agent is told the person has open (`agent-panel.js` `pageHints`). */
   var previewed = null;
+  var previewAsked = 0;
   function studyOpen() {
     var dash = window.FastMDXDashboard && window.FastMDXDashboard.state;
     return (dash && dash.appState && dash.appState.active_run) || null;
@@ -921,6 +979,7 @@
     var pane = el("side-preview");
     var body = el("side-preview-body");
     if (!pane || !body) return;
+    previewAsked += 1;   // a View still waiting for the list says nothing over this
     var kept = previewed = { path: item.path, study: studyOpen() };
     pane.hidden = false;
     var seam = el("side-seam");
@@ -928,6 +987,7 @@
     el("side-preview-name").textContent = item.path;
     el("side-preview-facts").textContent = "";
     el("side-preview-download").href = item.download_href || item.href;
+    el("side-preview-download").hidden = false;
     el("side-preview-open").href = item.href;
     body.innerHTML = "";
     var modes = el("side-preview-modes");
@@ -971,6 +1031,13 @@
         // page may not know its study yet (the file was kept as of none, and
         // never said), and the study may change as the list is read.
         if (data && data.ok && data.study) kept.study = data.study;
+        // Gone since the list was read: said as a file not held, and the
+        // list read again (it said "No such file: <absolute path>").
+        if (data && !data.ok && /^No such file/.test(String(data.error || "")) && studyOpen()) {
+          notAmongTheFiles(item.path);
+          loadFiles();
+          return;
+        }
         if (!data || !data.ok) {
           var note = document.createElement("div");
           note.className = "side-preview-note";
@@ -1081,12 +1148,16 @@
     });
   }
 
+  /* The study's files, listed; true once a list was read, false where it
+   * could not be (nothing listed is then said not held). */
   function loadFiles() {
     return fetch("/api/artifacts").then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !Array.isArray(d.artifacts)) return false;
       filesLoaded = true;
-      lastArtifacts = Array.isArray(d.artifacts) ? d.artifacts : [];
+      lastArtifacts = d.artifacts;
       renderFiles(lastArtifacts);
-    }).catch(function () { /* not load-bearing */ });
+      return true;
+    }).catch(function () { return false; });
   }
 
   /* ---- Settings popup ----------------------------------------------- */
@@ -1439,7 +1510,12 @@
     if (window.FastMDXDashboard && window.FastMDXDashboard.on) {
       window.FastMDXDashboard.on("app-state", function () {
         loadLog();
-        if (filesLoaded && !el("side-pane-files-hidden")) loadFiles();
+        // Only while the Files tab is shown: no element bears the id this
+        // tested, so the list was fetched on every poll, shown or not.
+        var filesPane = document.querySelector('.side-pane[data-side-pane="files"]');
+        var folded = document.body.classList.contains("panel-collapsed")
+          && !document.body.classList.contains("panel-peek");
+        if (filesLoaded && filesPane && !filesPane.hidden && !folded) loadFiles();
       });
     } else {
       setInterval(loadLog, 5000);
@@ -1466,7 +1542,41 @@
       preview(item);
       return true;
     };
-    if (!open()) loadFiles().then(open);
+    if (open()) return;
+    var asked = ++previewAsked;
+    loadFiles().then(function (read) {
+      if (asked !== previewAsked || open()) return;
+      notAmongTheFiles(path, !read);
+    });
+  }
+
+  /* A path asked for that the study's files do not hold (moved or taken
+   * away since the page was drawn): said in the reader, where nothing was
+   * said before. */
+  function notAmongTheFiles(path, unlisted) {
+    var pane = el("side-preview");
+    var body = el("side-preview-body");
+    if (!pane || !body) return;
+    pane.hidden = false;
+    var seam = el("side-seam");
+    if (seam) seam.hidden = false;
+    el("side-preview-name").textContent = path;
+    el("side-preview-facts").textContent = "";
+    el("side-preview-open").hidden = true;
+    el("side-preview-download").hidden = true;
+    var modes = el("side-preview-modes");
+    if (modes) modes.hidden = true;
+    body.innerHTML = "";
+    var said = document.createElement("div");
+    said.className = "side-preview-note";
+    said.setAttribute("role", "status");
+    previewed = null;
+    said.textContent = unlisted
+      ? "The study's files could not be listed, so " + path + " could not be found. "
+        + "Try again in a moment."
+      : path + " is not among this study's files: it may have been moved or taken away "
+        + "since the page was drawn. The Files page lists what is there now.";
+    body.appendChild(said);
   }
 
   window.FastMDXFrame = { showTab: showTab, setCollapsed: setCollapsed, applyTheme: applyTheme,
