@@ -266,3 +266,105 @@ def _no_test_asks_a_hosted_ai_provider(monkeypatch):
         return real(request, *args, **kwargs)
 
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+
+def _loopback_key(url: str):
+    """The launch key of a GUI this process serves at ``url``, where ``url``
+    is on loopback; None otherwise."""
+    from urllib.parse import urlsplit
+
+    from fastmdxplora.gui import launch_key
+
+    parts = urlsplit(str(url))
+    if parts.hostname not in ("127.0.0.1", "localhost", "::1") or not parts.port:
+        return None
+    return launch_key.for_port(parts.port)
+
+
+_NO_KEY = ("If this is a GUI on one's own machine, it has no launch key here: "
+           "start it with start_test_server or start_dashboard_session, or wrap a "
+           "server built with make_handler in tests._launch.keyed(server). A hosted "
+           "GUI has none and asks for its proxy's secret instead.")
+
+
+def _on_loopback(url: str) -> bool:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(str(url))
+    return parts.hostname in ("127.0.0.1", "localhost", "::1") and bool(parts.port)
+
+
+@pytest.fixture(autouse=True)
+def _each_test_s_launches_end_with_it():
+    """A key a test's server was given is not sent to a later server that
+    happens to get the same port."""
+    from fastmdxplora.gui import launch_key
+
+    with launch_key._live_lock:
+        before = dict(launch_key._live)
+    yield
+    with launch_key._live_lock:
+        launch_key._live.clear()
+        launch_key._live.update(before)
+
+
+@pytest.fixture(autouse=True)
+def _a_test_holds_the_key_of_the_gui_it_started(request, monkeypatch):
+    """A request a test makes to a GUI it started carries that launch's key,
+    as a person's browser does after opening the address the GUI printed.
+
+    With `urllib`, a request to a GUI this process serves on loopback gets
+    the `X-FastMDX-Key` header. A Playwright page that goes to such a GUI
+    gets the launch's cookie first, unless the address already holds the
+    key, so the real hand-over is what a test of it sees. Nothing in the
+    product is switched off. `http.client`, `requests`, async Playwright and
+    `context.request` before any `goto` send nothing; a test of the refusal
+    itself is marked ``no_launch_key``. How to start a GUI in a test is in
+    `tests/_launch.py`."""
+    if request.node.get_closest_marker("no_launch_key"):
+        return
+    import urllib.error
+    import urllib.request
+
+    from fastmdxplora.gui.launch_key import KEY_HEADER, KEY_PARAMETER
+
+    opened = urllib.request.OpenerDirector.open
+
+    def open_with_the_key(self, fullurl, *args, **kwargs):
+        url = fullurl.full_url if isinstance(fullurl, urllib.request.Request) else fullurl
+        key = _loopback_key(url)
+        if key is None:
+            try:
+                return opened(self, fullurl, *args, **kwargs)
+            except urllib.error.HTTPError as refusal:
+                if refusal.code == 403 and _on_loopback(url) and hasattr(refusal, "add_note"):
+                    refusal.add_note(_NO_KEY)
+                raise
+        if not isinstance(fullurl, urllib.request.Request):
+            fullurl = urllib.request.Request(fullurl)
+        if not fullurl.has_header(KEY_HEADER.capitalize()):
+            fullurl.add_header(KEY_HEADER, key.key)
+        return opened(self, fullurl, *args, **kwargs)
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", open_with_the_key)
+
+    try:
+        from playwright.sync_api._generated import Page
+    except ImportError:  # pragma: no cover - the browser tests skip then
+        return
+    went = Page.goto
+
+    def goto_with_the_cookie(self, url, *args, **kwargs):
+        key = _loopback_key(url)
+        if key is not None:
+            from urllib.parse import parse_qs, urlsplit
+
+            parts = urlsplit(str(url))
+            if KEY_PARAMETER not in parse_qs(parts.query):
+                self.context.add_cookies([{
+                    "name": key.cookie_name, "value": key.key,
+                    "url": f"{parts.scheme}://{parts.netloc}/",
+                    "httpOnly": True, "sameSite": "Lax"}])
+        return went(self, url, *args, **kwargs)
+
+    monkeypatch.setattr(Page, "goto", goto_with_the_cookie)

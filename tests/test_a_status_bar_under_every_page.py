@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._launch import keyed
 from tests.test_the_workspace_says_its_studies import _study
 
 PAGES = ("overview", "viewer", "analysis", "report", "files", "studies", "run", "agent")
@@ -316,6 +317,8 @@ def test_the_route_says_this_computer_here_and_nothing_to_a_service_s_guests(tmp
         runtime.hosting = hosting
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
             study.parent, runtime=runtime, allow_control=True, hosting=hosting))
+        if hosting is None:
+            keyed(httpd)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
             request = urllib.request.Request(
