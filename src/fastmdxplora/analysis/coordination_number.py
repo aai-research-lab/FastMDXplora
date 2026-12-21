@@ -159,7 +159,8 @@ def _out_of(floor: float, resolved: float) -> float:
 def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
                    smooth_noise: np.ndarray | None = None,
                    record: dict[str, Any] | None = None,
-                   frozen: bool = False) -> tuple[float, str]:
+                   frozen: bool = False,
+                   volume: float | None = None) -> tuple[float, str]:
     """Where the first solvation shell ends, or why it cannot be said.
 
     Returns ``(cutoff_nm, "")`` on success and ``(nan, reason)`` otherwise.
@@ -215,9 +216,10 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
 
     from fastmdxplora.analysis.rdf import why_no_first_peak
 
-    found = first_peak(radii, g, noise, smooth_noise)
+    found = first_peak(radii, g, noise, smooth_noise, volume)
     peak = found[0]
-    why, kind = why_no_first_peak(radii, g, noise, found, smooth_noise, frozen=frozen)
+    why, kind = why_no_first_peak(radii, g, noise, found, smooth_noise, frozen=frozen,
+                                  volume=volume)
     if why:
         from fastmdxplora.analysis.rdf import WHAT_WOULD_CHANGE_IT
 
@@ -498,7 +500,8 @@ class CoordinationNumber(Analysis):
             cutoff, reason = _first_minimum(
                 radii, histogram.g(frames), histogram.scatter(frames),
                 histogram.scatter(frames, window=bins), found,
-                frozen=histogram.frozen)
+                frozen=histogram.frozen,
+                volume=histogram.n_frames / float(histogram.inverse_volume.sum()))
             return cutoff, reason, found
 
         cutoff, reason, found = read(slice(None))

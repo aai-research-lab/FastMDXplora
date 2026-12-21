@@ -97,11 +97,9 @@ PAIR_FRAMES = 100_000_000
 #: The most pairs taken, however short the run.
 MOST_PAIRS = 2_000_000
 
-#: Where, in nm, a curve's outer third must start for its level to be taken
-#: as the far level a first peak is measured from (:class:`_ShellSearch`):
-#: past aqueous structure, which has died away by about 0.8 nm. Liquids of
-#: larger molecules or coarse beads (a second shell at 1 nm or beyond) can
-#: have a crest there that noise hides, taken as a level.
+#: The nearest, in nm, the far stretch is read that must agree with the
+#: level a first peak is measured from (:class:`_ShellSearch`): past aqueous
+#: structure, which has died away by about 0.8 nm.
 FAR_FROM_NM = 0.8
 
 
@@ -368,7 +366,8 @@ def _what_would_fix_it(selection: str, traj: md.Trajectory) -> str:
 
 
 def first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
-               smooth_noise: np.ndarray | None = None
+               smooth_noise: np.ndarray | None = None,
+               volume: float | None = None
                ) -> tuple[int, float, int, bool, bool]:
     """The first peak past 0.15 nm that g(r) resolves, or the hill that
     stops one being named.
@@ -382,10 +381,10 @@ def first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     again, by more than two smoothed values differ by noise (the smoothed
     bar, on root two of the smoothed scatter ``smooth_noise``). The first
     shell is the first peak: resolved where its peak stands above bulk (or
-    above the level the curve holds over its outer third, where that third
-    starts past :data:`FAR_FROM_NM`, is flat within noise and stands over
-    bulk by more than its noise, as anything taking up room in a finite box
-    can leave it) by
+    above the level its pairs' count makes it hold far out, as anything
+    taking up room in a finite box can leave it, where ``volume`` (the
+    cell's, in nm^3) is given, that level stands over 1 by more than noise
+    and the curve's last stretch past :data:`FAR_FROM_NM` agrees) by
     ``bar`` of its own scatter (``noise``, :meth:`PairHistogram.scatter`)
     and, where bins are narrower than 0.0175 nm, a bin beside it stands three
     scatters clear too or it clears twice the bar alone (a shell spans
@@ -398,7 +397,7 @@ def first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     shell wherever that one stands taller (a water O-H's 0.32 nm peak over
     its 0.18 nm hydrogen bond).
     """
-    curve = _ShellSearch(radii, g, noise, smooth_noise)
+    curve = _ShellSearch(radii, g, noise, smooth_noise, volume)
     if curve.searched == 0:
         return -1, 3.0, 0, False, False
     g, scatter, smooth, bins, n = curve.g, curve.scatter, curve.smooth, curve.bins, len(g)
@@ -439,7 +438,7 @@ class _ShellSearch:
     (:func:`why_no_first_peak`) are told from the same numbers."""
 
     def __init__(self, radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
-                 smooth_noise: np.ndarray | None) -> None:
+                 smooth_noise: np.ndarray | None, volume: float | None = None) -> None:
         from statistics import NormalDist
 
         from fastmdxplora.analysis.coordination_number import _smoothed, _smoothing_bins
@@ -466,35 +465,37 @@ class _ShellSearch:
         # finite box leaves the far curve above 1 (1.026 with eight solutes
         # depleting their water to 0.8 nm in a 3 nm box), and a wiggle on
         # that level, 0.007 above it, was named a first peak at 0.93 nm.
-        # Only a level: the outer third flat within what noise makes two
-        # smoothed values differ, and over 1 by more than the median's own
-        # scatter. Where a range ends on a later shell (water O-H at r_max
-        # 0.4 nm), its outer third is that shell, not a level, and bulk
-        # stays the mark.
+        # Where a range ends on a later shell (water O-H at r_max 0.4 nm),
+        # or before 0.8 nm and three smoothing widths, bulk stays the mark.
         self.level = 1.0
-        if self.searched:
-            where = np.flatnonzero(self.searchable)[-max(1, self.searched // 3):]
-            outer = smooth[where]
-            spread = self.smooth_scatter[where]
-            far = float(np.median(outer))
-            mean_spread = float(np.mean(spread[np.isfinite(spread)])) if np.isfinite(spread).any() else np.inf
-            flat = False
-            # Far out: the outer third past 0.8 nm, where liquid structure has
-            # died away (a broad second shell at 0.52 nm, its range ending at
-            # 0.6 nm, passed a flatness test loosened by its noise).
-            if (np.isfinite(far) and np.isfinite(mean_spread) and outer.size >= 3
-                    and float(radii[where[0]]) >= FAR_FROM_NM):
-                # A line over it: no slope beyond what noise makes two
-                # smoothed values differ, and no wave about it beyond twice
-                # the smoothed scatter (a later shell is such a wave).
-                x = radii[where] - radii[where].mean()
-                slope, intercept = np.polyfit(x, outer, 1)
-                waves = float(np.sqrt(np.mean((outer - slope * x - intercept) ** 2)))
-                flat = (abs(slope) * float(np.ptp(x)) <= self.smooth_bar * np.sqrt(2.0) * mean_spread
-                        and waves <= 2.0 * mean_spread)
-            own = mean_spread / np.sqrt(max(1.0, outer.size / self.bins))
-            if flat and far - 1.0 > self.smooth_bar * own:
-                self.level = far
+        # The level g(r) must hold far out, from its pairs being counted:
+        # over the whole cell g - 1 integrates to 0, so a deficit inside the
+        # range (a solute's excluded volume) is made up past it, spread over
+        # what is left of the cell. Taken only where it stands over 1 by
+        # more than noise, and where the curve's own far stretch (the last
+        # three smoothing widths, past FAR_FROM_NM) agrees with it: a bead
+        # liquid's crest past 0.8 nm read as a level from the curve alone
+        # (its pairs predict none), and a level read from 0.8 nm missed a
+        # solute excluding water to 0.4 nm in a 3 nm box.
+        if volume and self.searched:
+            width = float(radii[1] - radii[0]) if len(radii) > 1 else 0.005
+            edges = np.concatenate([[radii[0] - width / 2], radii + width / 2])
+            shells = (4.0 / 3.0) * np.pi * (edges[1:] ** 3 - edges[:-1] ** 3)
+            reach = float(edges[-1])
+            left = float(volume) - (4.0 / 3.0) * np.pi * reach ** 3
+            deficit = -float(np.sum(np.where(finite, g, 1.0) * shells - shells))
+            where = np.flatnonzero(self.searchable & (radii >= FAR_FROM_NM))[-3 * self.bins:]
+            if left > 0 and where.size >= 3 * self.bins:
+                predicted = 1.0 + deficit / left
+                outer = smooth[where]
+                spread = self.smooth_scatter[where]
+                finite_spread = spread[np.isfinite(spread)]
+                if finite_spread.size:
+                    own = float(np.mean(finite_spread)) / np.sqrt(where.size / self.bins)
+                    far = float(np.median(outer))
+                    if (predicted - 1.0 > self.smooth_bar * own
+                            and abs(far - predicted) <= self.smooth_bar * own):
+                        self.level = predicted
 
     def needed(self, k: int) -> float:
         """The fall a hill at ``k`` needs to be a shell: the smoothed bar on
@@ -514,7 +515,8 @@ def _fall(smooth: np.ndarray, k: int) -> tuple[float, bool]:
 def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
                       found: tuple[int, float, int, bool, bool],
                       smooth_noise: np.ndarray | None = None,
-                      frozen: bool = False) -> tuple[str, str]:
+                      frozen: bool = False,
+                      volume: float | None = None) -> tuple[str, str]:
     """Why :func:`first_peak`'s answer names no first peak, in a sentence or
     two, told from the numbers it tested, and its kind, which says what
     would change it (:data:`WHAT_WOULD_CHANGE_IT`): ``"climbing"`` (still
@@ -524,8 +526,8 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     within it), ``"frozen"``, ``"frozen, climbing"`` and ``"frozen, under
     bulk"`` (frames of one configuration, in place of any kind a longer run
     would change), ``"none in range"`` (g is 0 past 0.15 nm), ``"under the
-    far level"`` (a shell at or over 1 but under the flat level the curve
-    holds past :data:`FAR_FROM_NM`), ``"noise"`` (a longer run would tell)
+    far level"`` (a shell at or over 1 but under the level the curve
+    holds far out), ``"noise"`` (a longer run would tell)
     or ``"empty"``. Empty where a first peak is named."""
     peak, bar, searched, resolved, shell = found
     if resolved:
@@ -539,7 +541,7 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
                 "nm: no pair falls between them."), "none in range"
     if peak < 0:
         return "g(r) is empty over the searchable range.", "empty"
-    curve = _ShellSearch(radii, g, noise, smooth_noise)
+    curve = _ShellSearch(radii, g, noise, smooth_noise, volume)
     smooth, n, bins = curve.smooth, len(g), curve.bins
     one = (" Its frames are all one configuration, so they count as one."
            if frozen else "")
@@ -582,7 +584,7 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     scatter = float(curve.scatter[peak])
     level = curve.level
     above = ("bulk" if level <= 1.0 else
-             f"the level the curve holds far out ({level:.3f}, flat and over "
+             f"the level the curve holds far out ({level:.3f}, over "
              "bulk, as anything taking up room in a finite box, a solute or a "
              "gap, can leave it)")
     if float(g[peak]) < 1.0:
@@ -911,10 +913,11 @@ class RadialDistribution(Analysis):
 
             noise = histogram.scatter()
             smooth_noise = histogram.scatter(window=_smoothing_bins(radii))
-            found = first_peak(radii, g, noise, smooth_noise)
+            volume = histogram.n_frames / float(histogram.inverse_volume.sum())
+            found = first_peak(radii, g, noise, smooth_noise, volume)
             peak = found[0]
             verdict, kind = why_no_first_peak(radii, g, noise, found, smooth_noise,
-                                              frozen=histogram.frozen)
+                                              frozen=histogram.frozen, volume=volume)
             if verdict:
                 remedy = WHAT_WOULD_CHANGE_IT[kind]
                 verdict += " No first peak is reported." + (f" {remedy}" if remedy else "")
