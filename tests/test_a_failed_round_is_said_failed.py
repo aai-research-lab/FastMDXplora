@@ -1530,6 +1530,28 @@ def _a_broken_pool(tmp_path: Path, method: str, *, grace: str = "1"):
     return ran, [int(pid) for pid in first[1:]]
 
 
+def _said_on(ran, text: str, seconds: float) -> str:
+    """What ``ran`` wrote to its standard error up to the line holding
+    ``text``, read as it is written; fails where it ends, or ``seconds``
+    go, first. The rest is left for :func:`_ended`."""
+    import os
+    import select
+    import time
+
+    said, deadline = b"", time.monotonic() + seconds
+    while text.encode() not in said:
+        left = deadline - time.monotonic()
+        if left <= 0 or ran.poll() is not None:
+            raise AssertionError(f"{text!r} not said within {seconds:.0f} s: "
+                                 + said.decode(errors="replace")[-2000:])
+        if select.select([ran.stderr], [], [], min(left, 0.5))[0]:
+            chunk = os.read(ran.stderr.fileno(), 65536)
+            if not chunk:
+                ran.wait(10)
+            said += chunk
+    return said.decode(errors="replace")
+
+
 def _ended(ran, seconds: float, what: str) -> tuple[str, str]:
     """``ran``'s output once it has ended within ``seconds``; fails where it
     has not. Whether any process of its group outlived it is noted as
@@ -2502,17 +2524,25 @@ def test_a_parallel_study_stopped_now_records_where_it_stopped(tmp_path):
     from fastmdxplora.gui.exploration import runs_of_a_study
     from fastmdxplora.gui.workspace import study_state
     from fastmdxplora.remedies import remedies_of
+    from fastmdxplora.simulation.runner import STOP_REPEAT_SECONDS
 
     ran = _a_study_of_stand_ins(tmp_path, {"1": "going", "2": "going"}, seeds=4, WHOLE="1")
+    heard = ""
     try:
         _until(lambda: all((tmp_path / f"ready-{seed}").exists() for seed in "12")
                or ran.poll() is not None, 120)
         os.kill(ran.pid, signal.SIGTERM)
-        # Later than the same request delivered twice.
-        time.sleep(2.5)
+        # Later than the same request delivered twice, counted from when the
+        # study says it heard the first, not from when it was sent: a study
+        # that hears it late (a slow runner; on macOS a signal waits for the
+        # study's wait on its runs to return) heard a second sent 2.5 s
+        # after it within 2 s, as the same stop, and waited for its runs.
+        heard = _said_on(ran, "SIGTERM received", 120)
+        time.sleep(STOP_REPEAT_SECONDS + 0.5)
         os.kill(ran.pid, signal.SIGTERM)
     finally:
         printed, logged = _ended(ran, 120, "the study")
+    logged = heard + logged
     study = tmp_path / "study-0"
     assert re.search(r"^Batch stopped: 0 ok, 2 error\(s\), 2 skipped, 4 total$", printed,
                      re.M), printed[-2000:] + logged[-2000:]
