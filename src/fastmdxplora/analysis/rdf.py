@@ -540,6 +540,66 @@ class _ShellSearch:
         return float(bar * np.sqrt(2.0) * self.smooth_scatter[k])
 
 
+def _measured(radii: np.ndarray, g: np.ndarray, curve: "_ShellSearch",
+              hill: int | None = None, far_too: bool = True) -> str:
+    """What the curve measures where no first shell is read, as numbers:
+    where it first leaves 0 (the lower edge of the first bin holding a
+    pair, where that is not the first bin), what it averages far out, and
+    from where, smoothed, it stays above 90% of that.
+
+    The far value is the mean of g over its last three smoothing widths,
+    with its standard error from the bins' scatter, given only where every
+    bin past :data:`FAR_FROM_NM` is a number, those bins fill three widths
+    (so a short `r_max` does not carry it into the curve's rise), a line
+    fitted to them, weighted by their scatter, rises or falls across them by
+    no more than the smoothed bar on its own error (a slow climb toward 1
+    is no level), and ``hill`` (the hill the reason names) is not among the
+    last three widths. The 90% point is said only where 10% of the far
+    value is more than noise makes two smoothed values differ, and is the
+    first bin past 0.15 nm from which the smoothed curve stays at or above
+    90% of it to the end of the range. With ``far_too`` false (a curve said
+    to be still climbing) only where it leaves 0 is said.
+    """
+    finite = np.isfinite(g)
+    held = np.flatnonzero(finite & (g > 0))
+    if held.size == 0 or len(radii) < 2:
+        return ""
+    width = float(radii[1] - radii[0])
+    first = int(held[0])
+    said = (f" Measured: it first leaves 0 at {radii[first] - width / 2:.3f} nm"
+            if first > 0 else " Measured: it is above 0 from its first bin")
+    bins = curve.bins
+    beyond = np.flatnonzero((radii > 0.15) & (radii >= FAR_FROM_NM))
+    where = beyond[-3 * bins:]
+    if not far_too or where.size < 3 * bins or (hill is not None and hill >= where[0]):
+        return said + "."
+    values = np.asarray(g, dtype=np.float64)
+    spread = np.asarray(curve.scatter, dtype=np.float64)
+    if not (np.all(np.isfinite(values[beyond])) and np.all(np.isfinite(spread[beyond]))
+            and np.all(spread[beyond] > 0)):
+        return said + "."
+    weight = 1.0 / spread[beyond] ** 2
+    x = radii[beyond]
+    centre = float(np.sum(weight * x) / np.sum(weight))
+    lever = float(np.sum(weight * (x - centre) ** 2))
+    slope = float(np.sum(weight * (x - centre) * values[beyond])) / lever
+    if abs(slope) * np.sqrt(lever) > curve.smooth_bar:
+        return said + "."
+    far = float(values[where].mean())
+    known = float(np.sqrt(np.sum(spread[where] ** 2))) / where.size
+    if far <= 3.0 * known:
+        return said + "."
+    said += f"; over its last {where.size * width:.3f} nm it averages {far:.3f} \u00b1 {known:.3f}"
+    search = np.flatnonzero(curve.searchable)
+    noise = float(np.median(curve.smooth_scatter[search])) if search.size else np.inf
+    if search.size and np.all(finite[search[0]:]) and 0.1 * far > curve.smooth_bar * np.sqrt(2.0) * noise:
+        under = search[curve.smooth[search] < 0.9 * far]
+        start = int(under[-1]) + 1 if under.size else int(search[0])
+        if start < where[0]:
+            said += f", and, smoothed, stays above 90% of that from {radii[start]:.3f} nm"
+    return said + "."
+
+
 def _fall(smooth: np.ndarray, k: int) -> tuple[float, bool]:
     """How far the curve falls from its hill at ``k`` before it climbs as
     high again, and whether it does."""
@@ -586,6 +646,7 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     one = (" Its frames are all one configuration, so they count as one."
            if frozen else "")
     kind = "frozen" if frozen else "noise"
+    smoothing = bins * float(radii[1] - radii[0]) if n > 1 else 0.035
     if shell:
         # The hill first_peak stopped at falls further than two values
         # differ by noise, but a reason calls it a shell only where its fall
@@ -606,13 +667,14 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
                 end = curve.reach(stopped)
                 return (
                     f"g(r)'s first hill that comes near a shell, at {radii[at]:.3f} nm "
-                    f"({float(smooth[stopped]):.3f} smoothed over 0.035 nm), falls by "
+                    f"({float(smooth[stopped]):.3f} smoothed over {smoothing:.3f} nm), falls by "
                     f"{fall:.3f}, to {float(smooth[stopped]) - fall:.3f}, "
                     + (f"before climbing as high again at {radii[min(n - 1, stopped + end)]:.3f} nm"
                        if climbs else "and does not climb as high again")
                     + f", where noise over the {end * float(radii[1] - radii[0]):.2f} nm "
                     f"the fall covers rarely makes one over {needed:.3f}, so no first "
-                    "shell is resolved in it." + one), kind
+                    "shell is resolved in it." + _measured(radii, g, curve, stopped)
+                    + one), kind
     if not shell:
         # The hill that came nearest to a shell: the first whose fall comes
         # within half of the best fall against the fall it needed.
@@ -624,30 +686,32 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             return (
                 "g(r) is still climbing at the end of the range ("
                 f"{float(smooth[-1]):.3f} at {radii[-1]:.3f} nm, smoothed over "
-                "0.035 nm), and no hill before it falls away by even half what "
+                f"{smoothing:.3f} nm), and no hill before it falls away by even half what "
                 "a shell needs, so no first shell shows in it."
                 + (one if frozen else
                    " If a longer run shows none either, there is none around "
                    "the first selection to show (a protein against all its "
-                   "water).")), "frozen, climbing" if frozen else "climbing"
+                   "water).") + _measured(radii, g, curve, far_too=False)),\
+                "frozen, climbing" if frozen else "climbing"
         if not tried or best < 0.5:
             return (
                 "g(r) has no hill past 0.15 nm that falls away by even half "
                 "what a shell needs (its highest point is "
                 f"{float(g[peak]):.3f} at {radii[peak]:.3f} nm), so no first "
-                f"shell is resolved in it.{one}"), kind
+                f"shell is resolved in it.{_measured(radii, g, curve)}{one}"), kind
         k, fall, climbs = next(t for t, ratio in zip(tried, ratios) if ratio >= 0.5 * best)
         low_bin, high_bin = max(0, k - bins // 2), min(n, k + bins // 2 + 1)
         at = low_bin + int(np.argmax(np.where(curve.searchable[low_bin:high_bin],
                                               g[low_bin:high_bin], -np.inf)))
         return (
             f"g(r)'s first hill that comes near a shell, at {radii[at]:.3f} nm "
-            f"({float(smooth[k]):.3f} smoothed over 0.035 nm), falls by "
+            f"({float(smooth[k]):.3f} smoothed over {smoothing:.3f} nm), falls by "
             f"{fall:.3f}, to {float(smooth[k]) - fall:.3f}, "
             + ("before climbing as high again" if climbs else
                "and does not climb as high again")
             + f", where {curve.needed(k):.3f} is needed to tell it from the "
-            "noise there, so no first shell is resolved in it." + one), kind
+            "noise there, so no first shell is resolved in it."
+            + _measured(radii, g, curve, k) + one), kind
     scatter = float(curve.scatter[peak])
     level = curve.level
     above = ("bulk" if level <= 1.0 else
@@ -681,7 +745,7 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             if smooth[k] < lowest:
                 lowest, low = float(smooth[k]), k
         falls_to = (f" The curve falls from it to {float(smooth[low]):.3f} at "
-                    f"{radii[low]:.3f} nm (smoothed over 0.035 nm): a `cutoff` of "
+                    f"{radii[low]:.3f} nm (smoothed over {smoothing:.3f} nm): a `cutoff` of "
                     f"{radii[low]:.3f} nm counts this shell.")
         if -height > bar * scatter:
             return (
