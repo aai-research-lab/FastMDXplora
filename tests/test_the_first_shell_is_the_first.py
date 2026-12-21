@@ -610,3 +610,41 @@ class TestNoPairInRange:
                                       r_max=0.1, output_dir=str(tmp_path))
         analysis.compute(traj)
         assert "no bin past 0.15 nm" in analysis.findings["rdf"]["not_a_measurement"]
+
+
+class TestAPeakStandsAboveTheFarLevel:
+    """Eight solutes depleting their water to 0.8 nm in a 3 nm box leave the
+    far curve at 1.026; a wiggle 0.007 above that level, at 0.93 nm, was
+    named a first peak, its height read from 1."""
+
+    def test_a_wiggle_on_a_level_above_bulk_is_not_a_peak(self, tmp_path):
+        r = np.arange(0.0, 1.5, 0.005) + 0.0025
+        g = np.where(r < 0.4, 0.0, 1.026)
+        g = g + 0.008 * np.exp(-((r - 0.93) / 0.02) ** 2)
+        g[r < 0.15] = 0.0
+        noise = np.full_like(g, 0.003)
+        found = first_peak(r, g, noise)
+        assert not found[3]
+        said, _kind = why_no_first_peak(r, g, noise, found)
+        assert "the level the curve holds far out (1.026" in said
+        # A shell over 1 but under that level is said to be under it.
+        under = np.select([r < 0.4, r < 0.44, r < 0.5], [0.0, 1.02, 0.83], 1.03)
+        found = first_peak(r, under, noise)
+        said, kind = why_no_first_peak(r, under, noise, found)
+        assert kind == "under the far level", said
+        # A range ending on a later shell is not a level: water O-H's
+        # hydrogen-bond peak at r_max 0.4 nm, its outer third the 0.32 nm
+        # shell, is still named.
+        short = np.arange(0.0, 0.4, 0.005) + 0.0025
+        oh = (np.where(short < 0.15, 0.0, 0.3 + 0.95 * np.exp(-((short - 0.183) / 0.015) ** 2))
+              + 1.1 * np.exp(-((short - 0.325) / 0.035) ** 2))
+        oh[short < 0.15] = 0.0
+        found = first_peak(short, oh, np.full_like(oh, 0.01))
+        assert found[3] and abs(short[found[0]] - 0.183) < 0.01
+        # A shell standing above that level is still named.
+        g = np.where(r < 0.4, 0.0, 1.026)
+        g = g + 0.3 * np.exp(-((r - 0.45) / 0.02) ** 2) * (r >= 0.4)
+        g[r < 0.15] = 0.0
+        noise = np.full_like(g, 0.003)
+        found = first_peak(r, g, noise)
+        assert found[3] and abs(r[found[0]] - 0.45) < 0.01
