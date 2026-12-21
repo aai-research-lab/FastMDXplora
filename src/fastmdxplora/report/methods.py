@@ -466,6 +466,148 @@ def _flatten(manifest: dict[str, Any]) -> dict[str, Any]:
     return flat
 
 
+#: Monatomic ions and water by name, for a reader who does not know the PDB's
+#: component codes ("CA" reads as C-alpha, "NA" as not applicable).
+_ION_NAMED = {
+    "NA": "sodium", "K": "potassium", "LI": "lithium", "RB": "rubidium",
+    "CS": "caesium", "MG": "magnesium", "CA": "calcium", "SR": "strontium",
+    "BA": "barium", "ZN": "zinc", "MN": "manganese", "FE": "iron",
+    "FE2": "iron(II)", "CO": "cobalt", "NI": "nickel", "CU": "copper",
+    "CU1": "copper(I)", "CD": "cadmium", "HG": "mercury", "CL": "chloride",
+    "BR": "bromide", "IOD": "iodide", "F": "fluoride",
+}
+
+
+def _and(items: list[str]) -> str:
+    return (" and ".join([", ".join(items[:-1]), items[-1]])
+            if len(items) > 1 else items[0])
+
+
+def _component_said(decision: dict[str, Any]) -> str:
+    """A component as a reader names it: water and ions by name and count,
+    anything else by its PDB component code."""
+    from fastmdxplora.setup.heterogens import WATER_NAMES
+
+    code = str(decision["component"]).upper()
+    copies = decision.get("copies")
+    count = len(copies) if isinstance(copies, list) and copies else None
+    if code in WATER_NAMES:
+        return ("a crystallographic water molecule" if count == 1
+                else f"{count:,} crystallographic water molecules" if count
+                else "crystallographic water")
+    if code in _ION_NAMED:
+        ion = _ION_NAMED[code]
+        return (f"a {ion} ion ({code})" if count == 1
+                else f"{count} {ion} ions ({code})" if count else f"{ion} ions ({code})")
+    return code
+
+
+def _coordinated_by(reason: str) -> str:
+    """Whom an ion is coordinated by, as setup's reason says: the protein
+    only where it says so (an Mg held by a nucleotide is named in a LINK
+    record to that ligand)."""
+    text = reason.lower()
+    if "by the protein" in text:
+        return "coordinated by the protein"
+    if "link record to " in text:
+        partner = reason[text.index("link record to ") + len("link record to "):]
+        partner = partner.split(")")[0].split(";")[0].strip()
+        if partner:
+            return f"coordinated by {partner}"
+    return "coordinated in the structure"
+
+
+def _heterogens_said(decisions: list[dict[str, Any]]) -> str:
+    """What was kept and removed of the structure's non-polymer components,
+    grouped by why, from ``heterogen_decisions``."""
+    from fastmdxplora.setup.heterogens import WATER_NAMES
+
+    def kind(decision: dict[str, Any]) -> str:
+        reason = str(decision.get("reason") or "")
+        lowered = reason.lower()
+        if str(decision["component"]).upper() in WATER_NAMES:
+            return "water"
+        if "not coordinated" in lowered:
+            return "uncoordinated"
+        if "coordinated" in lowered:
+            return _coordinated_by(reason)
+        if "additive" in lowered:
+            return "additive"
+        if "glycan" in lowered:
+            return "glycan"
+        if "ligand" in lowered:
+            return "ligand"
+        return "other"
+
+    order = ("ligand",)
+    kept: dict[str, list[str]] = {}
+    removed: dict[str, list[str]] = {}
+    codes = False
+    for decision in decisions:
+        action = str(decision.get("action", "")).lower()
+        target = kept if action == "simulate" else removed if action == "discard" else None
+        if target is None:
+            continue
+        group = kind(decision)
+        said = _component_said(decision)
+        code = str(decision["component"]).upper()
+        if said == code:
+            codes = True
+            copies = decision.get("copies")
+            if group == "ligand" and isinstance(copies, list) and len(copies) > 1:
+                said = f"{code} ({len(copies)} copies)"
+        if group == "glycan":
+            # The site up to its own note: "ASN A314 (bonded by distance,
+            # 2.45 A; ...)" stopped at the decimal point.
+            where = str(decision.get("reason") or "").split("attached to", 1)
+            if len(where) > 1:
+                site = where[1].split(" (")[0].split(". ")[0].strip().rstrip(".")
+                said += f" attached to {site}" if site else ""
+        if said not in target.setdefault(group, []):
+            target[group].append(said)
+
+    def group_said(group: str, names: list[str]) -> str:
+        several = len(names) > 1
+        listed = _and(names)
+        if group == "ligand":
+            return f"the ligand{'s' if several else ''} {listed}"
+        if group == "additive":
+            return f"the crystallization additive{'s' if several else ''} {listed}"
+        if group == "glycan":
+            return f"the glycan{'s' if several else ''} {listed}"
+        if group == "uncoordinated":
+            return f"{listed} not coordinated by the protein"
+        if group.startswith("coordinated"):
+            return f"{listed} {group}"
+        return listed
+
+    def sentence(groups: dict[str, list[str]], verb: str) -> str:
+        keys = sorted(groups, key=lambda g: (g not in order, list(groups).index(g)))
+        items = [group_said(g, groups[g]) for g in keys]
+        count = sum(len(groups[g]) for g in keys)
+        single = (count == 1 and not any(
+            ch.isdigit() for ch in items[0].split(" ")[0]) and "copies" not in items[0])
+        # Groups apart from the names within each ("by the protein and the
+        # ligand" read as one coordination).
+        joined = (", ".join(items[:-1]) + ", as well as " + items[-1] + ","
+                  if len(items) > 1 else items[0])
+        return f"{joined} {'was' if single else 'were'} {verb}"
+
+    parts = []
+    if kept:
+        parts.append(sentence(kept, "kept"))
+    if removed:
+        parts.append(sentence(removed, "removed"))
+    if not parts:
+        return ""
+    text = "Of the non-polymer components in the structure, " + parts[0] + "."
+    if len(parts) > 1:
+        text += " " + parts[1][0].upper() + parts[1][1:] + "."
+    return (text + (" Components not named in words are given by their PDB "
+                    "Chemical Component Dictionary codes." if codes else "")
+            + " Each decision, with its reason, is recorded in `setup_parameters.json`.")
+
+
 def _ligand_protonation_said(records: list[Any]) -> list[str]:
     """How each ligand component's protonation was decided, from setup's
     record of each copy (:func:`fastmdxplora.setup.pipeline._auto_ligands`)."""
@@ -700,25 +842,60 @@ def methods_paragraphs(
                 "HIE where only an Nε2-H could donate a hydrogen bond and as HID "
                 "otherwise. Uncapped chain termini were charged (NH3+, COO-)."
             )
-        heterogens = _get(setup, "heterogens")
-        if heterogens:
-            # Say what the policy is, not only its name. "the `auto` policy"
-            # told a reader nothing they could repeat.
-            policy = {
-                "auto": "non-standard residues were decided per component: "
-                        "any ligand that could be parameterised was kept and "
-                        "prepared, crystallographic water and buffer were "
-                        "removed, and setup stopped rather than guess where "
-                        "the structure did not determine what to simulate",
-                "drop": "all non-standard residues were removed",
-                "keep": "all non-standard residues were retained",
-            }.get(str(heterogens), f"heterogens were handled under the `{heterogens}` policy")
-            # Said only where it is true: the record holds a decision per
-            # component under `auto`, and none under `drop` or `keep`.
-            recorded = (" The decision taken for each, with its reason, is "
-                        "recorded in `setup_parameters.json`."
-                        if _get(setup, "heterogen_decisions") else "")
-            preparation.append(f"Heterogens: {policy}.{recorded}")
+        # Unset in the record: nothing said, as before.
+        heterogens = str(_get(setup, "heterogens") or "").strip().lower()
+        if _get(setup, "keep_heterogens"):
+            # As setup reads it: `keep_heterogens` is the `keep` policy, the
+            # record writing `heterogens: auto` beside it.
+            heterogens = "keep"
+        decisions = [d for d in _get(setup, "heterogen_decisions") or []
+                     if isinstance(d, dict) and d.get("component")]
+        supplied = bool(_get(setup, "ligand")) and not any(
+            str(d.get("action", "")).lower() == "simulate"
+            and "ligand" in str(d.get("reason") or "").lower() for d in decisions)
+        water_kept = bool(_get(setup, "keep_water"))
+        if fixed:
+            # The prepared structure is used as given: whatever was decided
+            # of the input's components is not what was simulated from it.
+            pass
+        elif heterogens == "auto" and supplied:
+            # Beside a supplied ligand only ions are decided; PDBFixer removes
+            # every other component, water too unless asked to keep it.
+            ions = [d for d in decisions if str(d.get("action", "")).lower() == "simulate"]
+            preparation.append(
+                ("Beside the supplied ligand, "
+                 + _and([f"{_component_said(d)} {_coordinated_by(str(d.get('reason') or ''))}"
+                         for d in ions])
+                 + (" was" if len(ions) == 1 and _component_said(ions[0]).startswith("a ")
+                    else " were") + " kept; all" if ions else "Beside the supplied ligand, all")
+                + " other non-standard residues"
+                + (" were removed, crystallographic water retained on request."
+                   if water_kept else ", crystallographic water included, were removed."))
+        elif heterogens == "auto" and decisions:
+            # Said from what was decided of each component: a fixed text for
+            # the policy said water was removed where it was kept, never
+            # named a kept ion, and said ligands were kept beside a supplied
+            # one, where only ions are decided.
+            preparation.append(_heterogens_said(decisions))
+        elif heterogens == "auto" and "heterogen_decisions" in setup:
+            # Water and ions are always decided, so an empty record is a
+            # structure with nothing beside its polymer.
+            preparation.append("The structure held no non-polymer components.")
+        elif heterogens == "auto":
+            # A record from before decisions were kept: the policy, as a
+            # policy.
+            preparation.append(
+                "Non-standard residues were decided per component by what each "
+                "is: a molecule of interest kept and prepared, solvent and "
+                "crystallization additives removed, and an ion kept where the "
+                "protein coordinates it.")
+        elif heterogens in ("drop", "keep"):
+            preparation.append(
+                "All non-standard residues in the structure were "
+                + ("removed" + (" other than the supplied ligand" if _get(setup, "ligand")
+                                else "")
+                   + (", crystallographic water retained on request" if water_kept else "")
+                   if heterogens == "drop" else "retained") + ".")
 
         resolved = setup.get("resolved_forcefield")
         resolved = resolved if isinstance(resolved, dict) else {}
@@ -787,7 +964,8 @@ def methods_paragraphs(
             # kept water are not ligands whose pKa was computed.
             ligands = {str(n).upper() for n in (
                 ligand_name if isinstance(ligand_name, (list, tuple)) else [ligand_name])}
-            found = [str(d.get("component")) for d in _get(setup, "_heterogen_decisions") or []
+            found = [str(d.get("component")) for d in
+                     _get(setup, "heterogen_decisions", "_heterogen_decisions") or []
                      if isinstance(d, dict) and str(d.get("action", "")).lower() == "simulate"
                      and str(d.get("component", "")).upper() in ligands]
             if isinstance(protonation, list) and protonation:
