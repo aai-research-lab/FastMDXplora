@@ -360,3 +360,57 @@ def test_files_says_a_time_in_full_as_its_cell_says_it(tmp_path):
     titles, errors = seen["12h"]
     assert errors == [] and titles and all(re.search(r"(^|\D)12:05:05\s?am", t, re.I)
                                            for t in titles), titles
+
+
+def test_the_overview_s_last_update_follows_the_setting_with_no_answer_from_the_server(tmp_path):
+    """The Overview's last update, the line under the study's name that
+    repeats it, and the status bar's clock took a change of Settings' hours
+    from the next status answer: a change made while a poll was in flight
+    could keep the old hours. They now follow the change at once, whatever
+    the server is doing (its answers held here)."""
+    from datetime import datetime, timezone
+
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_drawing_scripts_run_in_a_browser import _write_study
+
+    root = _write_study(tmp_path / "study")
+    at = datetime.now(timezone.utc).replace(hour=19, minute=5, second=0, microsecond=0)
+    (root / "simulation" / "live_status.json").write_text(json.dumps({
+        "status": "completed", "stage": "production", "current_step": 2500,
+        "total_planned_steps": 2500, "last_update_timestamp": at.isoformat()}),
+        encoding="utf-8")
+    session = start_dashboard_session(output=str(root), host="127.0.0.1", port=0)
+    held = []
+    try:
+        with sync_playwright() as pw:
+            browser, page = _a_page(pw, session.url, "#overview", locale="en-US")
+            cell = "document.getElementById('live-lastupdate-cell')"
+            _hours(page, "24h")
+            page.wait_for_function(f"() => /19:05/.test({cell}.textContent)")
+            # Every status answer from now on held: none comes.
+            page.route(re.compile(r".*/api/status(\?.*)?$"), lambda route: held.append(route))
+            # A poll asked before the hold is answered first.
+            page.wait_for_timeout(1500)
+            _hours(page, "12h")
+            page.wait_for_timeout(1500)
+            said = page.evaluate(f"() => [{cell}.textContent, {cell}.title]")
+            line = page.text_content("#verdict-facts")
+            clock = page.text_content("#refreshed-at")
+            errors = page.errors
+            for route in held:
+                try:
+                    route.abort()
+                except Exception:  # noqa: BLE001 - the page may be gone
+                    pass
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert errors == []
+    assert re.search(r"(^|\D)7:05\s?PM", said[0]), said
+    assert re.search(r"(^|\D)7:05:00\s?PM", said[1]), said
+    # The Overview's line under the study's name, and the status bar's
+    # clock, say the same hours at once.
+    assert "7:05" in line and "19:05" not in line, line
+    assert re.search(r"[AP]M", clock), clock

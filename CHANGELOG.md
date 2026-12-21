@@ -351,6 +351,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   stop for Tab, and Shift+Tab from them goes back to More, the menu closed.
 - All studies' table says only its sorted column's sort, and its arrow is
   shown, not read out as part of the heading's name.
+- The Overview's last update, the line under the study's name that repeats
+  it, and the status bar's clock follow a change of Settings' hours at
+  once, where they waited for the next status answer and could keep the
+  old hours when the change was made while one was being read.
 
 ## [2.6.1] - 2026-11-16
 
