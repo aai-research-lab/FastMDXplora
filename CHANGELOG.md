@@ -48,6 +48,22 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The report's Methods say how protonation was chosen: protein residues from
+  OpenMM's fixed per-residue thresholds (Asp and Glu deprotonated above pH
+  4.4, Lys protonated at or below 10.0, Cys at or below 8.5 unless
+  disulfide-bonded, histidine doubly protonated at or below 6.5 and above it
+  HIE or HID by its hydrogen bonds, uncapped termini charged), not computed
+  pKa values; hydrogens already in the input retained outside residues
+  mutated, replaced or set by hand; states set by hand named; a prepared
+  structure (`fixed_pdb`) used as given; a ligand found in the structure
+  from the pKa PROPKA computed for it in the complex, one with no ionizable
+  group said so, and a supplied ligand file as it is. They said PDBFixer's
+  pH "sets the protonation of ionizable side chains", which read as a
+  calculation, and gave PROPKA's for every ligand. Production at constant
+  volume after an NPT stage is said to keep the box that stage ended with.
+  Several ligands are named once each, not as a Python list, and a net
+  charge of 0 is not written +0.
+- `setup.protonation_margin: 0` is run as 0; it ran as 1.0.
 - A reason that `rdf` or `coordination_number` finds no hill near a shell
   gives the curve's highest bin as its highest point, and says it is one
   bin: on sparse counts it gave the bin at the smoothed curve's tallest
