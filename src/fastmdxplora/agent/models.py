@@ -506,12 +506,8 @@ def completion_for(choice: ModelChoice | None = None, *,
                 # to escape into a log.
                 detail = turns.redacted(exc.read().decode("utf-8", "replace")[:400],
                                         [key])
-                raise StudyError(
-                    f"{PROVIDERS[settled.provider]['label']} refused the "
-                    f"request ({exc.code}): {detail}",
-                    code="environment.service.unusable_response",
-                    url=settled.url,
-                ) from None
+                raise turns.refused(PROVIDERS[settled.provider]["label"], exc.code,
+                                    detail, settled.url, settled.model) from None
             except urllib.error.URLError as exc:
                 raise StudyError(
                     f"Could not reach {settled.url}: {exc.reason}",

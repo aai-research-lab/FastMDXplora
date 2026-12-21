@@ -365,6 +365,16 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   `setup`, whose `temperature_K` gives only the starting velocities
   (`gen_temp`, `tempi`; `gen_temp` was offered `agent`); and so on a sweep's
   axis. A lower-case `t` is not taken for a temperature.
+- The Agent says what a refusal from its AI model's provider means and what
+  to do, with the provider's own words after, where it said "refused the
+  request (N)" and the raw answer: a key refused
+  (`environment.credentials.refused`), an AI model the provider has not got
+  for the key, as one retired (`environment.model.unknown`; a choice saved
+  as `gpt-5` is told to choose another, #105; on a server of one's own, a
+  name not there or not loaded), an address with no AI model's endpoint, a
+  rate or quota limit, and the provider's own failure. A server of one's own
+  is named by its address. The Agent's evaluation stops on a key refused or
+  an AI model not there, as it did on one not chosen.
 
 ## [2.6.1] - 2026-11-16
 

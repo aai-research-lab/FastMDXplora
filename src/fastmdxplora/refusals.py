@@ -417,6 +417,16 @@ CODES: tuple[Code, ...] = (
     Code("environment.model.unset",
          "No AI model has been chosen, so there is nothing to ask.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION),
+    Code("environment.model.unknown",
+         "The provider has no AI model of the name chosen for this key: it may have "
+         "been retired or renamed, or, on a server of one's own, not be loaded.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("url", "model")),
+    Code("environment.credentials.refused",
+         "The provider refused the key: not one it accepts, or one without access to "
+         "the AI model chosen.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("url",)),
     Code("environment.credentials.absent",
          "No API key for the chosen provider, in the environment or stored.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION,
