@@ -48,6 +48,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A reason that `rdf` or `coordination_number` finds no hill near a shell
+  gives the curve's highest bin as its highest point, and says it is one
+  bin: on sparse counts it gave the bin at the smoothed curve's tallest
+  hill, which could hold no pair (0.000 at 0.243 nm, beside where the
+  curve first leaves 0 at 0.260 nm, five atoms over ten frames).
 - `coordination_number`'s `cutoff: rdf` reads each half of a run in that
   half's own cell: the level its pairs predict far out took the whole
   run's volume, though each half's g(r) is normalised by its own frames'

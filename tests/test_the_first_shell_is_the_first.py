@@ -870,3 +870,25 @@ class TestEachHalfIsReadInItsOwnCell:
         assert second == pytest.approx(4 / np.sum(1 / volumes[4:]), rel=1e-5)
         assert first != pytest.approx(float(np.mean(volumes[:4])), rel=1e-5)
         assert first < whole < second
+
+
+class TestTheHighestPointSaidHoldsAPair:
+
+    @pytest.mark.parametrize("seed", range(4))
+    def test_a_sparse_curve_s_highest_point_is_its_highest_bin(self, seed):
+        """Five atoms over ten frames: the highest point was said to be
+        0.000 at 0.243 nm, a bin with no pair in it, beside where the curve
+        first leaves 0 at 0.260 nm (seed 0)."""
+        from fastmdxplora.analysis.coordination_number import _smoothing_bins
+
+        xyz = np.random.default_rng(seed).uniform(0.0, 3.0, (10, 5, 3))
+        traj = _cell(xyz, ["AR"] * 5, 3.0)
+        pairs = np.array([(i, j) for i in range(5) for j in range(i + 1, 5)])
+        histogram = PairHistogram(traj, pairs, 1.5, 0.002)
+        r, g = histogram.radii, histogram.g()
+        noise = histogram.scatter()
+        smooth = histogram.scatter(window=_smoothing_bins(r))
+        said, _kind = why_no_first_peak(r, g, noise, first_peak(r, g, noise, smooth), smooth)
+        assert "its highest point is " in said, said
+        top = float(said.split("its highest point is ")[1].split(",")[0])
+        assert top == pytest.approx(float(np.nanmax(g[r > 0.15])), abs=1e-3), said
