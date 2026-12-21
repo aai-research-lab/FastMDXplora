@@ -88,3 +88,38 @@ def test_the_agent_s_running_line_follows_the_setting(ui) -> None:  # noqa: F811
     assert re.search(r"started \d\d:\d\d$", twenty_four), twenty_four
     assert not re.search(r"[AP]M", twenty_four, re.I), twenty_four
     assert re.search(r"at ([1-9]|1[0-2]):\d\d\s?[AP]M$", twelve, re.I), twelve
+
+
+def test_the_status_bar_s_clock_follows_the_setting_in_an_en_gb_browser(tmp_path):
+    """The status bar's "updated" clock said the browser's own hours: in an
+    en-GB browser with Settings at 12 hours it said "15:53:16"."""
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_workspace_says_its_studies import _study
+
+    study = _study(tmp_path / "ubiquitin", system="1UBQ")
+    session = start_dashboard_session(output=str(study), host="127.0.0.1", port=0)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_context(viewport={"width": 1400, "height": 900},
+                                       locale="en-GB").new_page()
+            page.set_default_timeout(60000)
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(session.url + "#overview", wait_until="domcontentloaded")
+            clock = "document.getElementById('refreshed-at').textContent"
+            page.wait_for_function(f"() => /\\d:\\d\\d/.test({clock})")
+            _hours(page, "12h")
+            page.wait_for_function(f"() => /[ap]m/i.test({clock})", timeout=15000)
+            twelve = page.evaluate(f"() => {clock}")
+            _hours(page, "24h")
+            page.wait_for_function(f"() => !/[ap]m/i.test({clock})", timeout=15000)
+            twenty_four = page.evaluate(f"() => {clock}")
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert errors == []
+    assert re.fullmatch(r"([1-9]|1[0-2]):\d\d:\d\d\s?[ap]m", twelve, re.I), twelve
+    assert re.fullmatch(r"\d\d:\d\d:\d\d", twenty_four), twenty_four
