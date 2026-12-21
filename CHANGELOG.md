@@ -297,6 +297,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   saying how many bytes of its middle are not shown, where that line was a
   row of its own and the rows either side were cut mid-row; a table of
   words (.dat) whose lines start with spaces keeps its columns.
+- The side panel's reader shows a table of words as MD programs write them
+  with its notes ("#", "@" and "&" lines) out of its rows, and its columns
+  named as the program names them (PLUMED's FIELDS, GROMACS's axis labels
+  and legends, a "#" line just before the numbers, or a first line of
+  words, or FastMDXplora's own line of names), else numbered; the first
+  note was the header and the others rows. A .dat written as CSV
+  (`cluster_<method>.dat`) is read as CSV, where it was one column, its
+  notes out of its rows too.
 
 ## [2.6.1] - 2026-11-16
 
