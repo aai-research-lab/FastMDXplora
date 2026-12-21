@@ -53,6 +53,9 @@ def test_config_launch_clears_stale_data_state(tmp_path: Path) -> None:
     }
     with (
         patch("fastmdxplora.gui.run_from_config.prepare_run", return_value=prepared),
+        # The config prepared is a stand-in: judged as runnable here, as the
+        # stale state is what this test is about.
+        patch("fastmdxplora.gui.config_builder.check_config_file", return_value={"ok": True}),
         patch("fastmdxplora.gui.exploration.subprocess.Popen", return_value=fake_process),
     ):
         result = runtime.launch_from_config(
