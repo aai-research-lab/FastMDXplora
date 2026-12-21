@@ -101,13 +101,15 @@ $ fastmdx agent model
 
 The key is asked for before the AI model, so the AI model offered first is
 read from the provider's own list, asked with the key just given, the one in
-the environment or the one stored, and kept to one family: a
+the environment or the one saved, and held to one family: a
 provider's newest may be its largest and dearest, or its smallest. Any other
 it lists can be chosen on the Agent page, and any name typed in either place;
 on the page, the name left empty with a key takes the newest it lists. A
-stored key is sent only to the provider and address it was stored for, never
-to another being looked at, and stays when the choice is made again with the
-key left empty.
+saved key is sent only to the provider and address it was saved for, never
+to another being looked at, and stays saved when the choice is made again with
+the key left empty. One choice and its key are saved at a time: choosing
+another provider or address removes the key saved for the one before, and
+says so.
 
 Option 3 covers DeepSeek, vLLM, Ollama, OpenRouter and most local servers,
 because they speak the OpenAI chat shape. One entry rather than one per vendor:
@@ -133,6 +135,10 @@ supplies one without anybody storing it.
 | `%APPDATA%\fastmdxplora\model.json` | on Windows |
 
 Written with mode `0600`.
+
+To remove a saved key, run `fastmdx agent model`, choose the same provider (for
+a compatible server, the same address too) and type `-` for the key. Deleting
+`model.json` removes the choice with it.
 
 **The key never enters a Config, a Manifest, a log line or an error message.**
 Those files get shared, pasted into issues and committed; a key in one is a key

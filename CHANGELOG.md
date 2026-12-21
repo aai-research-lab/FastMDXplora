@@ -14,6 +14,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   what it is and does ("built-in, assisted" and its note) is said under the
   choice, on the Settings page and on hover.
 - Settings marks the words found in the settings its search shows.
+- `fastmdx agent model` removes the saved key when `-` is typed for it; there
+  was no way but deleting `model.json`. Its closing lines say what was saved
+  and where the key will come from in sentences of their own, say when no key
+  is saved and the environment variable is not set either (it said "will be
+  read at call time" with a tick), and name the address whose key is removed
+  when a compatible server's choice is replaced. "Key read from" says
+  "the saved file" or the variable in the environment, or that there is
+  neither.
 
 ### Fixed
 
@@ -31,8 +39,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   read it says why, and the name is typed. On the Agent page, saving with
   the name left empty takes the newest the provider lists for the key given
   (for Anthropic too, the newest `claude-sonnet` rather than the written
-  one). A key stored before stays when the choice is made again with the key
-  left empty; it was dropped. A choice already saved as `gpt-5` still fails
+  one). A key saved before stays saved when the choice is made again with the
+  key left empty; it was dropped. A choice already saved as `gpt-5` still fails
   on its first request until another is chosen.
 - A first peak of g(r) stands above the level the curve holds far out
   where there is one: the level its pairs' count makes it hold past its

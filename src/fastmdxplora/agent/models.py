@@ -296,7 +296,7 @@ def load_choice(path: Path | None = None) -> ModelChoice | None:
 
 
 def save_choice(choice: ModelChoice, *, key: str = "",
-                path: Path | None = None) -> Path:
+                path: Path | None = None, remove_key: bool = False) -> Path:
     """Store the choice, and the key if one was given.
 
     The key goes in the same file because there is nowhere better that
@@ -306,8 +306,9 @@ def save_choice(choice: ModelChoice, *, key: str = "",
 
     Giving no key is the ordinary case on a shared machine -- the choice is
     stored, and the key comes from the environment at call time. A key
-    stored before for the same provider and address stays: choosing again
-    (another AI model once one is retired) does not lose it.
+    saved before for the same provider and address stays saved: choosing
+    again (another AI model once one is retired) does not lose it. With
+    ``remove_key`` none is saved, the one saved before included.
     """
     target = path or model_path()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -316,7 +317,9 @@ def save_choice(choice: ModelChoice, *, key: str = "",
     choice = ModelChoice(choice.provider, choice.model,
                          _address(choice.provider, choice.base_url))
     record: dict[str, str] = dict(choice.as_record())
-    if not key:
+    if remove_key:
+        key = ""
+    elif not key:
         key = stored_key(choice, path=target)
     if key:
         record["api_key"] = key
@@ -653,9 +656,10 @@ def describe_choice(path: Path | None = None) -> str:
     if settled is None:
         return "No AI model chosen. Run `fastmdx agent model` to pick one."
     env_name = str(PROVIDERS[settled.provider]["env"])
-    where = ("the environment" if os.environ.get(env_name)
-             else "the stored file" if _has_stored_key(path) else "nowhere")
-    said = f"{settled}\nKey read from: {where} ({env_name})"
+    where = (f"{env_name} in the environment" if os.environ.get(env_name)
+             else "the saved file" if _has_stored_key(path)
+             else f"nowhere ({env_name} is not set and no key is saved)")
+    said = f"{settled}\nKey read from: {where}"
     if not _takes_tools(path):
         said += ("\nThis server does not take tool calls, so the Agent writes to it "
                  "in plain text.")
