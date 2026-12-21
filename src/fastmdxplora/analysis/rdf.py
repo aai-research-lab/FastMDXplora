@@ -694,10 +694,15 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
                    "water).") + _measured(radii, g, curve, far_too=False)),\
                 "frozen, climbing" if frozen else "climbing"
         if not tried or best < 0.5:
+            # Its highest bin, not the bin at the smoothed curve's tallest
+            # hill, which on a sparse curve can hold no pair (a highest point
+            # of 0.000 beside where it first leaves 0).
+            highest = int(np.argmax(np.where(curve.searchable, g, -np.inf)))
             return (
                 "g(r) has no hill past 0.15 nm that falls away by even half "
                 "what a shell needs (its highest point is "
-                f"{float(g[peak]):.3f} at {radii[peak]:.3f} nm), so no first "
+                f"{float(g[highest]):.3f}, in one bin, at {radii[highest]:.3f} nm), "
+                "so no first "
                 f"shell is resolved in it.{_measured(radii, g, curve)}{one}"), kind
         k, fall, climbs = next(t for t, ratio in zip(tried, ratios) if ratio >= 0.5 * best)
         low_bin, high_bin = max(0, k - bins // 2), min(n, k + bins // 2 + 1)
