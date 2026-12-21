@@ -159,6 +159,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   study has said it heard the first.
 - Tests: the 12-hour time tests read the pages in an en-US browser, so they
   pass where the machine's locale says "am" (en-GB), and across midnight.
+- The Overview's stopping card shows a change to the study's rule record
+  within seconds when the change is asked for while the card is reading:
+  the ask was dropped, and the card stayed on the old record until the
+  next half-minute poll.
 
 ## [2.6.1] - 2026-11-16
 
