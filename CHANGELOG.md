@@ -76,24 +76,24 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   than noise makes over its stretch. A shell under bulk whose trough is
   about as deep as that noise is now told more data would tell. The peak
   named, the cutoff taken and the refusals made are as before: a stricter
-  bar for naming passed over the first shell of one frame of a simple
-  cubic lattice and named its second, with 25 neighbours.
-- A first peak of g(r) stands above the level the curve holds far out
-  where there is one: the level its pairs' count makes it hold past its
-  range in the cell (g - 1 integrates to 0 over the cell, so a deficit
-  inside the range is made up beyond it), where that stands over 1 by more
-  than noise and the curve's last stretch past 0.8 nm agrees; elsewhere
-  above 1, as before. Anything taking up room in a finite box (a solute, a
-  gap) leaves the far curve above 1, and a wiggle on that level was named a
-  first peak (eight solutes depleting their water to 0.8 nm in a 3 nm box
-  over 3,000 frames: a first peak of 1.033 at 0.93 nm on a level of 1.026;
-  a seeded sweep of 90 such builds named 3, now none). A level read from the curve
-  alone took a crest of a bead liquid's second shell for one (beads of
-  0.5 nm: 11 of 1,080 noisy curves lost their first peak) and moved with
-  `r_max` (an LJ solute's shell of water hydrogens at 0.59 nm read at some
-  ranges and not others); both read again, at every range. A weak shell
-  beside a real level is measured from it too, so one that cleared the bar
-  only by the level's excess no longer reads (in `rdf`, and in
+  bar for naming passed over the first shell of one frame of a simple cubic
+  lattice and named its second, with 25 neighbours.
+- A first peak of g(r) stands above the level the curve holds far out where
+  there is one: the level its pairs' count makes it hold past its range in
+  the cell (g - 1 integrates to 0 over the cell, so a deficit inside the
+  range is made up beyond it), where that stands over 1 by more than noise
+  and the curve's last stretch past 0.8 nm agrees; elsewhere above 1, as
+  before. Anything taking up room in a finite box (a solute, a gap) leaves
+  the far curve above 1, and a wiggle on that level was named a first peak
+  (eight solutes depleting their water to 0.8 nm in a 3 nm box over 3,000
+  frames: a first peak of 1.033 at 0.93 nm on a level of 1.026; a seeded
+  sweep of 90 such builds named 3, now none). A level read from the curve
+  alone took a crest of a bead liquid's second shell for one (beads of 0.5
+  nm: 11 of 1,080 noisy curves lost their first peak) and moved with `r_max`
+  (an LJ solute's shell of water hydrogens at 0.59 nm read at some ranges
+  and not others); both read again, at every range. A weak shell beside a
+  real level is measured from it too, so one that cleared the bar only by
+  the level's excess no longer reads (in `rdf`, and in
   `coordination_number`'s `cutoff: rdf`, which then refuses). Water and ion
   pairs, crystals, gases and solutes in gaps read as before, at the default
   range and short ones.
@@ -108,59 +108,56 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   and, with bins narrower than 0.0175 nm, a bin beside it stands three
   scatters clear of bulk or it clears twice the bar alone. An unresolved
   first shell (a hill the curve falls away from) is refused, never passed
-  over for a later one, and the refusal
-  says why and what would tell: a curve still climbing at the end of the
-  range (a protein against its water, whose g(r) climbs to just over bulk at
-  half the box), a shell under bulk (around a protein's polar N and O, whose
-  volume holds g(r) under 1; where the curve falls from it is said, for a
-  `cutoff` to be given), frames of one configuration, or a hill too low, too
-  narrow or falling too little for its noise (the first hill that came near
-  a shell, its fall and the fall needed are said, from the search's own
-  numbers). A
-  trough that does not fall clear below bulk ends the first shell where the
-  curve climbs from it into the next (simple cubic at 0.03 nm was read past
-  it, at 25 to 81 neighbours, and now reads 6 from about 3 frames; from one
-  frame it can still be read past; BCC of lattice constant 0.33 nm with atoms
-  displaced 0.007 nm now reads its 8 first neighbours from about 3 frames,
-  where it read 14). A
-  short run draws more pairs (about 1e8 pair distances over the run, up to
-  2,000,000 pairs, never fewer than before; the default protein against
-  water O over 45 frames takes about 2 times as long in `rdf` and 3 to 5
-  times in `coordination_number`), for less counting noise in the first shell's
-  bins (200,000 pairs among 36,000 water oxygens are about one pair a frame
-  in each bin of the first shell at bulk density), so fewer frames can
-  resolve a minimum. The counts are held in at most 2,000 blocks of
+  over for a later one, and the refusal says why and what would tell: a
+  curve still climbing at the end of the range (a protein against its water,
+  whose g(r) climbs to just over bulk at half the box), a shell under bulk
+  (around a protein's polar N and O, whose volume holds g(r) under 1; where
+  the curve falls from it is said, for a `cutoff` to be given), frames of
+  one configuration, or a hill too low, too narrow or falling too little for
+  its noise (the first hill that came near a shell, its fall and the fall
+  needed are said, from the search's own numbers). A trough that does not
+  fall clear below bulk ends the first shell where the curve climbs from it
+  into the next (simple cubic at 0.03 nm was read past it, at 25 to 81
+  neighbours, and now reads 6 from about 3 frames; from one frame it can
+  still be read past; BCC of lattice constant 0.33 nm with atoms displaced
+  0.007 nm now reads its 8 first neighbours from about 3 frames, where it
+  read 14). A short run draws more pairs (about 1e8 pair distances over the
+  run, up to 2,000,000 pairs, never fewer than before; the default protein
+  against water O over 45 frames takes about 2 times as long in `rdf` and 3
+  to 5 times in `coordination_number`), for less counting noise in the first
+  shell's bins (200,000 pairs among 36,000 water oxygens are about one pair
+  a frame in each bin of the first shell at bulk density), so fewer frames
+  can resolve a minimum. The counts are held in at most 2,000 blocks of
   consecutive frames: the scatter is as before up to 2,000 frames, and past
   them the same per bin to a median within 1% (a frozen run read as one
   frame); 20,000 frames of 1,000 bins took 1.1 GB at its peak, now 0.5 GB.
-- `coordination_number`'s `cutoff: rdf` reads a trough where g(r) is
-  exactly 0 between two shells: a bin empty in every frame read as one
-  observation, so the empty gap's scatter grew with the run (4 times its
-  sides' at 50 frames, 28 times at 1,000) and the trough was refused at any
-  length (6 neighbours and nothing else within 0.4 nm, refused from 50 to
-  1,000 frames, now 6.0). Such a bin takes the correlation of the nearest
-  bin whose 7-bin window held a count (inside the excluded core too); a
-  count that never changes without being 0, and frames of one
-  configuration, are read as before. Where no first shell is resolved, a
-  frozen run is never told a longer run would help; a shell under bulk
-  names a molecule's own volume as the likeliest cause, not the only one; a
-  hill clear in one bin alone is said to be not resolved as a shell, not
-  noise; a cutoff where the curve is back at bulk is said to count bulk
-  atoms too; a level trough's count is said to change by under 1%, not to
-  be the same; and two halves of one configuration are not shown agreeing.
+- `coordination_number`'s `cutoff: rdf` reads a trough where g(r) is exactly
+  0 between two shells: a bin empty in every frame read as one observation,
+  so the empty gap's scatter grew with the run (4 times its sides' at 50
+  frames, 28 times at 1,000) and the trough was refused at any length (6
+  neighbours and nothing else within 0.4 nm, refused from 50 to 1,000
+  frames, now 6.0). Such a bin takes the correlation of the nearest bin
+  whose 7-bin window held a count (inside the excluded core too); a count
+  that never changes without being 0, and frames of one configuration, are
+  read as before. Where no first shell is resolved, a frozen run is never
+  told a longer run would help; a shell under bulk names a molecule's own
+  volume as the likeliest cause, not the only one; a hill clear in one bin
+  alone is said to be not resolved as a shell, not noise; a cutoff where the
+  curve is back at bulk is said to count bulk atoms too; a level trough's
+  count is said to change by 1% or less, not to be the same; and two halves
+  of one configuration are not shown agreeing.
 - A frozen run (one configuration repeated) is asked for frames that move
   only where they would help: `coordination_number`'s trough refusals no
   longer tell it to run for longer, and a frozen curve still climbing at the
   end is offered a range reaching further, not frames that move alone. A
   range with no pair in it past 0.15 nm says so and asks for a range
-  reaching further, frozen or not (it was told its frames were all alike,
-  or to run longer). A shell under bulk's suggested cutoff is the lowest
-  point before the curve climbs back out (to bulk, above the shell by more
-  than noise, or well out of the trough), not a wobble on a level shell
-  (0.357 nm where the trough was at 0.45 nm). An `r_max` with no bin past
-  0.15 nm says no first peak is looked for. The trough refusal no longer
-  says the curve goes lower where it cannot, and gives its smoothing width
-  as it is; a level trough's count changes by 1% or less.
+  reaching further, frozen or not (it was told its frames were all alike, or
+  to run longer). A shell under bulk's suggested cutoff is the lowest point
+  before the curve climbs back out (to bulk, above the shell by more than
+  noise, or well out of the trough), not a wobble on a level shell (0.357 nm
+  where the trough was at 0.45 nm). An `r_max` with no bin past 0.15 nm says
+  no first peak is looked for. The trough refusal no longer says the curve
+  goes lower where it cannot, and gives its smoothing width as it is.
 - The Container workflow runs on Ubuntu 24.04, not `ubuntu-latest`, which is
   now 26.04, where the pinned Apptainer package cannot be installed (it
   needs `libfuse3-3`, which 26.04 replaces with `libfuse3-4`), so 2.6.1's

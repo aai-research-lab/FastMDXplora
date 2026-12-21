@@ -189,7 +189,7 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
 
     The trough around it that is within two scatters of a difference (or a
     tenth of its depth) of it is where the minimum could be. Where the count
-    changes by under 1% across it, as across the empty gap between a
+    changes by 1% or less across it, as across the empty gap between a
     crystal's shells, its middle is the cutoff; where it is wider than
     :data:`FLAT_TROUGH_NM` and the count does change, there is no minimum
     to read.
