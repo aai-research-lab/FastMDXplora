@@ -280,6 +280,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   Viewer's timeline marks no medoid numbered past the frames analysed; the
   States sentence says one state and one frame in the singular, and a
   clustering with no state does not say its frames twice.
+- The side panel's close button stays on the panel at its least width
+  (280px), where it was pushed off the edge; tabs that do not fit beside
+  it are in a More menu, the open tab always in the row.
 
 ## [2.6.1] - 2026-11-16
 
