@@ -285,6 +285,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   it are in a More menu, the open tab always in the row.
 - The status bar's "updated" clock says 12 hours when Settings asks for
   them in any browser: an en-GB browser said "15:53:16".
+- The last times said in the browser's own hours follow Settings' 12 or 24
+  hours: the side panel's log, the notices, Files' times in full, the
+  Overview's last update in full, a study's last active time in All
+  studies and a remote job's "Asked at"; the status bar's clock says 24
+  hours with two figures ("09:05:07") in any browser.
 
 ## [2.6.1] - 2026-11-16
 

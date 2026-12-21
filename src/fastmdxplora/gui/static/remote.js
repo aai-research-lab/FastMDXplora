@@ -720,7 +720,10 @@
       asking(job, "Asking " + job.machine + "…",
         ask("GET", "/api/remote/job?job=" + encodeURIComponent(job.name)), function (got) {
           if (!got.ok) return { said: forThePage(got.error || "It could not be asked.") };
-          var at = new Date().toLocaleTimeString();
+          var choice = byId("setting-time-format");
+          var twelve = !!choice && choice.value === "12h";
+          var at = new Date().toLocaleTimeString([], { hour: twelve ? "numeric" : "2-digit",
+            minute: "2-digit", second: "2-digit", hour12: twelve });
           return { job: got.job, said: "Asked at " + at + ". A machine is asked at most "
             + "every 30 s, so this answer may be up to 30 s old." };
         }, "ask");

@@ -433,12 +433,16 @@
     return { kind: "line", level: level };
   }
 
+  /* A log line's time, in Settings' 12 or 24 hours as every time on the
+   * page: it was always 24 ("19:04:07" beside a clock saying 7:04 PM). */
   function stamp(iso) {
     if (!iso) return "";
     var d = new Date(iso);
     if (isNaN(d)) return "";
-    var pad = function (n) { return String(n).padStart(2, "0"); };
-    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+    var choice = el("setting-time-format");
+    var twelve = !!choice && choice.value === "12h";
+    return d.toLocaleTimeString([], { hour: twelve ? "numeric" : "2-digit", minute: "2-digit",
+                                      second: "2-digit", hour12: twelve });
   }
 
   /* An explanation is folded behind the line it explains, as "why", and
@@ -544,6 +548,10 @@
   }
 
   var cachedEvents = [];
+  // The log's times said again as soon as Settings' Time choice changes.
+  document.addEventListener("change", function (event) {
+    if (event.target && event.target.id === "setting-time-format") renderLog(cachedEvents);
+  });
   function loadLog() {
     return fetch("/api/events").then(function (r) { return r.json(); }).then(function (d) {
       cachedEvents = Array.isArray(d.events) ? d.events : [];
