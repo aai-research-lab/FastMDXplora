@@ -312,6 +312,7 @@
     if (expand) expand.hidden = !sidebar;
     expand = el("side-expand");
     if (expand) expand.hidden = !panel;
+    panelSaidShown();
     if (fitting) return;
     if (!sidebar && document.body.classList.contains("sidebar-peek")) peek("sidebar", false);
     if (!panel && document.body.classList.contains("panel-peek")) peek("panel", false);
@@ -338,9 +339,19 @@
    * button keeps it. Leaving it is given a moment, so the pointer can
    * cross from the button to the column. */
   var peekTimers = {};
+  /* The panel's buttons say whether it is shown, a peek counted as shown. */
+  function panelSaidShown() {
+    var shown = !document.body.classList.contains("panel-collapsed")
+      || document.body.classList.contains("panel-peek");
+    ["side-collapse", "side-expand"].forEach(function (id) {
+      var button = el(id);
+      if (button) button.setAttribute("aria-expanded", shown ? "true" : "false");
+    });
+  }
   function peek(which, on) {
     clearTimeout(peekTimers[which]);
     document.body.classList.toggle(which + "-peek", on);
+    if (which === "panel") panelSaidShown();
     var button = el(which === "sidebar" ? "sidebar-expand" : "side-expand");
     var name = which === "sidebar" ? "sidebar" : "panel";
     // A peek ended with the focus in the panel: to the button, not the page.
@@ -349,6 +360,10 @@
       button.focus({ preventScroll: true });
     }
     if (button) button.title = on ? "Keep the " + name + " open" : "Show " + name;
+    // Said shown while it peeks, so named for what pressing it then does.
+    if (button && which === "panel") {
+      button.setAttribute("aria-label", on ? "Keep the side panel open" : "Show side panel");
+    }
   }
   function peekWhilePointedAt(which, button, column, keep) {
     if (!button || !column) return;
@@ -1077,7 +1092,6 @@
     rows[0].forEach(function (c, i) {
       var th = document.createElement("th");
       th.scope = "col";
-      th.setAttribute("aria-sort", "none");
       // A button, so a column is sorted from the keyboard too.
       var sort = document.createElement("button");
       sort.type = "button";
@@ -1097,7 +1111,8 @@
         });
         Array.prototype.forEach.call(head.children, function (h) {
           h.classList.remove("sorted");
-          h.setAttribute("aria-sort", "none");
+          // Only the sorted column says how it is sorted.
+          h.removeAttribute("aria-sort");
         });
         th.classList.add("sorted");
         th.setAttribute("aria-sort", asc ? "ascending" : "descending");

@@ -345,6 +345,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - The side panel's reader says a .dat's notes in words above its table
   (a surface's "provisional", a banner folded), where View showed them
   nowhere.
+- The side panel's buttons name the panel and say whether it is shown (a
+  peek counts as shown); a table's sorted column alone says how it is
+  sorted, with an arrow shown (not read out); More's tabs are one
+  stop for Tab, and Shift+Tab from them goes back to More, the menu closed.
 
 ## [2.6.1] - 2026-11-16
 

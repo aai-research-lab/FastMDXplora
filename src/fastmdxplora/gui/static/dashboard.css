@@ -4045,6 +4045,8 @@ body.sidebar-collapsed .sidebar-expand { display: inline-flex; }
 .file-table-sort { all: unset; cursor: pointer; }
 .file-table-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .file-table th.sorted { color: var(--accent-text); }
+.file-table th[aria-sort="ascending"] .file-table-sort::after { content: " \2191" / ""; }
+.file-table th[aria-sort="descending"] .file-table-sort::after { content: " \2193" / ""; }
 .file-table-gap td { text-align: center; color: var(--text-muted); font-style: italic; }
 .file-table-notes { margin: 0 0 8px; font-size: var(--text-xs); color: var(--text-muted); }
 .file-table-notes summary { cursor: pointer; }
