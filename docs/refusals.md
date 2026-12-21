@@ -319,6 +319,7 @@ A few you are likely to meet, and what each means.
 | `environment.share.not_a_study` | What was given to open is not a shared FastMDXplora study, or is of a profile version this release does not read |
 | `environment.share.unsafe` | A shared study's archive names a path outside itself, a link or a device, or unpacks to more than the limit; nothing is opened |
 | `environment.share.too_large` | A shared study's archive is over the download limit; `--open-most-gb` allows more |
+| `environment.share.unwritable` | A folder a shared study is written to (`--share`, its `shared_to.json`) or opened into (`--open-into`) cannot be written: no permission, or a disk mounted read-only. The folder (for `shared_to.json`, the file) is named; nothing is written or opened there |
 | `environment.share.unverified` | A file of a shared study is missing, not listed, or not the size or SHA-256 its packing list gives, or the archive is not the one Zenodo recorded; nothing is opened |
 | `setup.system.mass_not_positive` | The system built gives an atom a mass at or below zero, as a repartitioned hydrogen mass too large for its heavy atom does. The atoms are named; `setup.hydrogen_mass_amu` of 4.032 or less |
 | `setup.membrane.no_belt` | A bilayer was asked for and the structure does not look like a membrane protein: no slab buries enough apolar surface. Check `chains`, or give an OPM file |

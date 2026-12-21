@@ -31,6 +31,7 @@ named for the person to delete, and one the person made is never taken.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import html
 import http.client
@@ -47,7 +48,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from fastmdxplora.sharing import ShareRefused, said_size
+from fastmdxplora.sharing import UNWRITABLE, ShareRefused, said_size
 
 __all__ = ["SHARED_TO", "SITES", "TRIES", "archive_of", "base_url", "draft", "record_of",
            "wait_before"]
@@ -1039,7 +1040,17 @@ def _keep(study: Path, kept: dict[str, Any], *, found_again: bool = True) -> Non
         temporary.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
         os.replace(temporary, study / SHARED_TO)
     except OSError as exc:
-        temporary.unlink(missing_ok=True)
+        # On a read-only disk even taking away a file not there is refused.
+        with contextlib.suppress(OSError):
+            temporary.unlink(missing_ok=True)
+        if exc.errno in UNWRITABLE:
+            raise ShareRefused(
+                f"{study / SHARED_TO}, where the study saves the record it is shared as, could "
+                f"not be written: the study's folder cannot be written ({exc.strerror}). Make it "
+                "writable and share again" + (": a draft on Zenodo made for it is found and "
+                                              "finished then, not made again." if found_again
+                                              else "."),
+                code="environment.share.unwritable", path=str(study / SHARED_TO)) from exc
         if exc.errno not in (errno.ENOSPC, errno.EDQUOT):
             raise
         raise ShareRefused(
