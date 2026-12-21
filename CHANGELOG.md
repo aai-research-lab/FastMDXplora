@@ -17,6 +17,20 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The report's Methods name which of the structure's non-polymer
+  components were kept and which removed, grouped by why, from what setup
+  decided of each: water and ions in words and counted ("a calcium ion
+  (CA) coordinated by the protein", "143 crystallographic water
+  molecules"), a removed glycan with where it was attached, others by
+  their PDB component codes; beside a supplied ligand, the ions kept and
+  every other non-standard residue removed; a structure with none said so.
+  A fixed text for the `auto` policy said crystallographic water was
+  removed where it was kept on request, never named a kept ion, said every
+  ligand that could be parameterised was kept beside a supplied one, and
+  described the input's components for a prepared structure (`fixed_pdb`)
+  used as given. `keep_heterogens: true` is said as the `keep` policy (it
+  was given `auto`'s removals), and `drop` with `keep_water` says the
+  water was retained.
 - The report's Methods say how protonation was chosen: protein residues from
   OpenMM's fixed per-residue thresholds (Asp and Glu deprotonated above pH
   4.4, Lys protonated at or below 10.0, Cys at or below 8.5 unless
