@@ -43,6 +43,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   beside the preset; a failed analysis's row keeps its reason; Analyze again
   on a study never analysed leaves unticked, with why, the analyses its
   Config leaves nothing for; at a phone's width a page opens at its top.
+- The Viewer's States sentence names only the way its medoids were found;
+  Files' 12-hour times say "3:47 PM", as the status bar does; a failed
+  analysis's row is not cut after "e.g."; the status bar's hover for the
+  Agent's mode and Unvalidated's description no longer repeat themselves.
 
 ## [2.6.1] - 2026-11-16
 
