@@ -172,6 +172,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   study has said it heard the first.
 - Tests: the 12-hour time tests read the pages in an en-US browser, so they
   pass where the machine's locale says "am" (en-GB), and across midnight.
+- Opening a shared study into a folder that cannot be written (no
+  permission, or a disk mounted read-only), packing one into such a folder
+  with `--share`, or saving its `shared_to.json` in a study folder that
+  cannot be written ended in a traceback. Each is refused
+  (`environment.share.unwritable`), naming the folder; nothing is written or
+  opened there.
 
 ## [2.6.1] - 2026-11-16
 

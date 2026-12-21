@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from fastmdxplora.sharing import STUDY, ShareRefused, said_size
+from fastmdxplora.sharing import STUDY, UNWRITABLE, ShareRefused, said_size, unwritable_folder
 from fastmdxplora.sharing import crate as packing_list
 from fastmdxplora.sharing.pack import never_shared
 
@@ -87,6 +87,19 @@ def _no_room(where: Path, error: OSError, how_far: str = "") -> str:
     return (f"The shared study could not be written to {where}: the disk there has no room "
             f"for it ({error.strerror}){how_far}. Make room there, or open it into another "
             "folder.")
+
+
+def _within(path: Path, folder: Path) -> bool:
+    """Whether ``path`` is ``folder`` or inside it, as written (a folder
+    still to be made is not resolved)."""
+    path, folder = Path(os.path.abspath(path)), Path(os.path.abspath(folder))
+    return path == folder or folder in path.parents
+
+
+def _unwritable(where: Path, error: OSError) -> str:
+    return (f"The shared study could not be opened into {where}: that folder cannot be "
+            f"written ({error.strerror}); nothing was opened. Open it into a folder you can "
+            "write to (`--open-into`).")
 
 
 def _too_big(where: Path, error: OSError) -> str:
@@ -501,7 +514,7 @@ def open_shared(source: str, *, into: str | Path | None = None,
     try:
         parent.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        if exc.errno not in _NO_ROOM:
+        if exc.errno not in _NO_ROOM and exc.errno not in UNWRITABLE:
             raise
         # Deepest first, each as it was made: empty.
         for folder in made:
@@ -511,6 +524,10 @@ def open_shared(source: str, *, into: str | Path | None = None,
                 continue
             except OSError:
                 break
+        if exc.errno in UNWRITABLE:
+            where = unwritable_folder(exc, parent)
+            raise ShareRefused(_unwritable(where, exc), code="environment.share.unwritable",
+                               path=str(where)) from exc
         raise ShareRefused(_no_room(parent, exc), code="environment.share.too_large",
                            path=str(parent)) from exc
     try:
@@ -523,6 +540,13 @@ def open_shared(source: str, *, into: str | Path | None = None,
             if exc.errno == errno.EFBIG:
                 raise ShareRefused(_too_big(parent, exc), code="environment.share.too_large",
                                    path=str(parent)) from exc
+            # Only a write refused in the folder opened into: an archive
+            # here that cannot be read is not that.
+            if exc.errno in UNWRITABLE and exc.filename \
+                    and _within(Path(exc.filename), parent):
+                where = unwritable_folder(exc, parent)
+                raise ShareRefused(_unwritable(where, exc), code="environment.share.unwritable",
+                                   path=str(where)) from exc
             raise
     except BaseException:
         # Folders made only to open this into are not left behind, empty;

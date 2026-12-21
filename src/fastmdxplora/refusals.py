@@ -336,6 +336,10 @@ CODES: tuple[Code, ...] = (
     Code("environment.share.too_large",
          "A shared study's archive is over the download limit.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION),
+    Code("environment.share.unwritable",
+         "A folder a shared study is written to or opened into cannot be written: no "
+         "permission, or a disk mounted read-only.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2", detail_keys=("path",)),
     Code("environment.share.unverified",
          "A file of a shared study is missing, unlisted, or not the size or SHA-256 "
          "its packing list gives.",
