@@ -112,6 +112,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   curve still climbing is given only where it leaves 0. The smoothing
   width said is the one used (0.050 nm at bins of 0.01 nm; it was always
   said to be 0.035 nm).
+- The plan says "temperature swept" or "pressure swept" where a sweep varies
+  them, not "300 K, 1 bar (default)", and no "(default)" beside production
+  where its timestep was chosen; the run's banner names the force field
+  files a study gives, not "amber-openff (auto)"; a selection that does not
+  parse is told to change that setting, not to "use one of the values the
+  refusal lists", which listed none; a Config with no system shows its
+  example on one line as it is written, `systems: [{system: 1L2Y}]`.
 - The Config Builder refuses before it starts a run what the command line
   would refuse: a structure file not there, or an id no source could have,
   is said under the form and Run starts nothing; it said "Checks pass" and
