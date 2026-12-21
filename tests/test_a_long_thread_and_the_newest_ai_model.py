@@ -79,8 +79,9 @@ def test_the_page_sends_on_the_turns_kept(monkeypatch, tmp_path):
                    "claude-haiku-4-5-20251001", "claude-sonnet-4-6"], "claude-sonnet-5-5"),
     ("anthropic", ["claude-sonnet-4-5-20250929", "claude-sonnet-4-5",
                    "claude-sonnet-4-20250514"], "claude-sonnet-4-5"),
-    ("anthropic", ["claude-opus-5-5"], "claude-sonnet-4-6"),
-    ("anthropic", [], "claude-sonnet-4-6"),
+    # None written in: with no `claude-sonnet` listed, the name is typed.
+    ("anthropic", ["claude-opus-5-5"], ""),
+    ("anthropic", [], ""),
     ("openai", ["gpt-4o", "gpt-5-mini", "gpt-5", "gpt-5.1", "o3"], "gpt-5.1"),
     # The names OpenAI's deprecations page gives (read 19 Dec 2026): gpt-5's
     # replacement is gpt-6.2-sol; -terra and -luna replace mini and nano.
@@ -469,7 +470,7 @@ def test_another_provider_s_key_is_said_removed(monkeypatch, tmp_path, capsys):
 
     save_choice(ModelChoice("openai", "gpt-5"), key="sk-openai")
     monkeypatch.setattr(models, "list_models", lambda choice, **kw: ())
-    answers = iter(["1", "", "", ""])
+    answers = iter(["1", "", "claude-sonnet-5-5", ""])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     assert _choose_model() == 0
     out = capsys.readouterr().out
@@ -589,7 +590,7 @@ def test_another_provider_with_no_key_is_not_said_removed(monkeypatch, tmp_path,
     from fastmdxplora.agent.models import ModelChoice, save_choice
 
     save_choice(ModelChoice("openai", "gpt-5"))
-    assert _chosen(monkeypatch, ["1", "", "", ""], listed=()) == 0
+    assert _chosen(monkeypatch, ["1", "", "claude-sonnet-5-5", ""], listed=()) == 0
     assert "removed" not in capsys.readouterr().out
 
 
@@ -673,3 +674,82 @@ def test_a_compatible_server_replaced_by_a_provider_names_its_address(
     assert removed in out
     # What was done first, then what to do.
     assert out.index(removed) < out.index("No key saved, and OPENAI_API_KEY is not set")
+
+
+def test_anthropic_offers_no_written_name_where_its_list_is_not_read(
+        monkeypatch, tmp_path, capsys):
+    """As for OpenAI: a name written in goes stale, so with no list read
+    the name is typed, and the reason is said."""
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    prompts = []
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.agent.models import load_choice
+    from fastmdxplora.cli.main import _choose_model
+
+    monkeypatch.setattr(models, "list_models", lambda choice, **kw: ())
+    answers = iter(["1", "", "claude-sonnet-5-5", ""])
+
+    def answer(prompt=""):
+        prompts.append(prompt)
+        return next(answers)
+
+    monkeypatch.setattr("builtins.input", answer)
+    assert _choose_model() == 0
+    out = capsys.readouterr().out
+    assert "AI model: " in prompts
+    assert not any(prompt.startswith("AI model [") for prompt in prompts)
+    assert ("There is no key to read Anthropic's list of AI models with (none given, "
+            "and ANTHROPIC_API_KEY not set), so type the AI model's name.") in out
+    assert load_choice().model == "claude-sonnet-5-5"
+
+
+def test_the_page_offers_no_written_anthropic_name_and_takes_none(monkeypatch, tmp_path):
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    from fastmdxplora.agent.models import load_choice
+    from fastmdxplora.gui.agent_panel import model_endpoint
+
+    anthropic = next(p for p in model_endpoint({})["providers"] if p["id"] == "anthropic")
+    assert (anthropic["default_model"], anthropic["models"]) == ("", [])
+    refused = model_endpoint({"provider": "anthropic", "model": ""})
+    assert refused["ok"] is False
+    assert refused["error"].startswith("There is no key to read Anthropic's list")
+    assert load_choice() is None
+
+
+def test_the_page_shows_no_written_anthropic_name_before_a_key(monkeypatch, tmp_path):
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_workspace_says_its_studies import _study
+
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path / "config"))
+    study = _study(tmp_path / "ubiquitin", system="1UBQ")
+    session = start_dashboard_session(output=str(study), host="127.0.0.1", port=0)
+    note = "#agent-model-other-field .builder-card-note"
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.set_default_timeout(60000)
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(session.url + "#overview", wait_until="domcontentloaded")
+            page.wait_for_function("() => window.FastMDXAgent && "
+                                   "document.querySelector('#agent-provider option')")
+            page.evaluate("() => window.FastMDXAgent.openSettings()")
+            page.select_option("#agent-provider", "openai")
+            page.select_option("#agent-provider", "anthropic")
+            shown = page.evaluate("""() => ({
+                names: Array.from(document.querySelectorAll('#agent-model option'))
+                    .map((o) => o.value).filter(Boolean),
+                typed: document.getElementById('agent-model-other').value,
+                field: !document.getElementById('agent-model-other-field').hidden})""")
+            said = page.text_content(note)
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert errors == []
+    assert "claude-sonnet-4-6" not in shown["names"]
+    assert shown["typed"] == "" and shown["field"]
+    assert said.startswith("No list read yet. Leave this empty and give the key")

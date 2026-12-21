@@ -68,18 +68,13 @@ PROVIDERS: dict[str, dict[str, Any]] = {
     "anthropic": {
         "label": "Anthropic",
         "url": "https://api.anthropic.com/v1/messages",
-        "default_model": "claude-sonnet-4-6",
-        #: What to offer before a key is set, and if the provider cannot
-        #: be reached. The real list comes from `list_models`, which asks
-        #: the provider -- a list written here is stale the week after it
-        #: is written, and an AI model released next month would be missing
-        #: with nothing to explain why.
-        #: One string, not a guessed list. `claude-opus-4-1` sat here and
-        #: 404s -- a name invented from a pattern rather than read from the
-        #: provider. Anything beyond the default comes from `list_models`,
-        #: which asks; a wrong name offered in a dropdown is worse than no
-        #: dropdown, because it looks chosen rather than typed.
-        "models": ("claude-sonnet-4-6",),
+        #: None written in, as for OpenAI: a name written here goes stale
+        #: the same way (`gpt-5` was shut down; `claude-opus-4-1` sat in
+        #: this list and 404s). The newest `claude-sonnet` is read from
+        #: Anthropic's list with the person's key (`list_models`), or the
+        #: name is typed.
+        "default_model": "",
+        "models": (),
         "models_url": "https://api.anthropic.com/v1/models",
         "env": "ANTHROPIC_API_KEY",
         "auth": "x-api-key",
@@ -202,13 +197,13 @@ def none_suggested(provider: str, listed: Any, *, key_known: bool) -> str:
 
 def default_model(provider: str, offered: Any = ()) -> str:
     """The AI model to offer first: the newest of the provider's family among
-    those it offers, or its written default where it offers none of them
-    (no key yet, or offline), which is ``""`` where none is written
-    (OpenAI: `gpt-5` sat there and was shut down).
+    those it offers, or ``""`` where it offers none of them (no key yet, or
+    offline): none is written in for Anthropic or OpenAI (`gpt-5` sat there
+    and was shut down).
 
-    A default written in (`claude-sonnet-4-6`) stays there as newer ones come
-    out; a new person was offered last year's AI model with nothing to say
-    there was another. The family is kept, not the newest of everything: a
+    A default written in (`claude-sonnet-4-6`) stayed there as newer ones
+    came out; a new person was offered last year's AI model with nothing to
+    say there was another. The family is kept, not the newest of everything: a
     provider's newest may be its largest and dearest, or its smallest."""
     spec = PROVIDERS.get(provider) or {}
     written = str(spec.get("default_model") or "")
@@ -390,8 +385,8 @@ def list_models(choice: ModelChoice | None = None, *,
 
     Returns the fallback in `PROVIDERS` when there is no key yet, when the
     provider cannot be reached, or when the answer is not the shape this
-    expects: the written default where there is one, nothing for OpenAI,
-    whose names are only read or typed. The panel's free-text option covers
+    expects: nothing for Anthropic and OpenAI, whose names are only read or
+    typed. The panel's free-text option covers
     anything neither source knows. ``key``, where given, is asked with in
     place of the environment's or the stored one: the key a person has just
     typed, before anything is saved.
