@@ -274,7 +274,7 @@ def test_a_list_is_read_with_the_key_given_before_any_is_stored(monkeypatch, tmp
 @pytest.mark.parametrize("listed, key, said", [
     ((), "", "There is no key to read OpenAI's list of AI models with"),
     ((), "sk-refused", "OpenAI's list of AI models could not be read (the key refused"),
-    (("gpt-6.1-terra", "gpt-6-luna"), "sk-ok", "OpenAI lists no `gpt-N`"),
+    (("gpt-6.1-terra", "gpt-6-luna"), "sk-ok", "OpenAI lists no gpt-N, gpt-N.M"),
 ])
 def test_the_page_says_why_none_was_taken(monkeypatch, tmp_path, listed, key, said):
     monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
@@ -753,3 +753,18 @@ def test_the_page_shows_no_written_anthropic_name_before_a_key(monkeypatch, tmp_
     assert "claude-sonnet-4-6" not in shown["names"]
     assert shown["typed"] == "" and shown["field"]
     assert said.startswith("No list read yet. Leave this empty and give the key")
+
+
+def test_the_page_s_refusal_carries_no_backticks(monkeypatch, tmp_path):
+    """The page shows its refusals as text: backticks would show as such."""
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    import fastmdxplora.agent.models as models
+    from fastmdxplora.agent.models import none_suggested
+    from fastmdxplora.gui.agent_panel import model_endpoint
+
+    monkeypatch.setattr(models, "list_models", lambda choice, **kw: ("o3", "gpt-4o"))
+    refused = model_endpoint({"provider": "openai", "model": "", "api_key": "sk-x"})
+    assert refused["error"] == ("OpenAI lists no gpt-N, gpt-N.M or gpt-N.M-sol AI model for "
+                                "this key, so type the AI model's name.")
+    # The command line keeps them, as code is marked there.
+    assert "`gpt-N`" in none_suggested("openai", ("o3",), key_known=True)
