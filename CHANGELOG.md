@@ -271,6 +271,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   is marked as doing nothing (`aria-disabled`). The Analysis
   page's empty quick-actions area and the payload that filled it are gone.
   (Prince Otegbulu, #70, #76 to #80)
+- The Overview's stopping card shows a change to the study's rule record
+  within seconds when the change is asked for while the card is reading:
+  the ask was dropped, and the card stayed on the old record until the
+  next half-minute poll.
 
 ## [2.6.1] - 2026-11-16
 
