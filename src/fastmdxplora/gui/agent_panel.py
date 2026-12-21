@@ -2654,6 +2654,12 @@ PREVIEW_LIMIT_BYTES = 200_000
 PREVIEW_KEEP_EACH_END = 80_000
 
 
+def _one_line_ending(text: str) -> str:
+    """Line endings as reading text in Python gives them: "\\r\\n" and a
+    lone "\\r" each one "\\n"."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def read_text_file(path: Any, *, within: Any = None,
                    limit: int = PREVIEW_LIMIT_BYTES) -> dict[str, Any]:
     """A text file, with what can be shown of it, and what it is.
@@ -2689,10 +2695,20 @@ def read_text_file(path: Any, *, within: Any = None,
         return {"ok": False, "error": f"Could not read {file.name}: {exc}"}
     digest = hashlib.sha256(raw).hexdigest()[:12]
     truncated = False
+    start_ends_mid_line = end_begins_mid_line = False
     keep = min(PREVIEW_KEEP_EACH_END, max(1, limit // 2))
     if len(raw) > limit:
-        head = raw[:keep].decode("utf-8", "replace")
-        tail = raw[-keep:].decode("utf-8", "replace")
+        # Whether the start's last line was cut short, and the end's first
+        # line is the rest of one: a reader of the text alone cannot tell a
+        # line cut just before its newline from a whole one.
+        start_ends_mid_line = raw[keep:keep + 1] not in (b"\n", b"\r")
+        end_begins_mid_line = raw[-keep - 1:-keep] not in (b"\n", b"\r")
+        # Each side's line endings made one before they are joined: a start
+        # cut between "\r" and "\n" kept its "\r", which the line below
+        # joined to the newline after it, and the start's last whole line
+        # read as cut.
+        head = _one_line_ending(raw[:keep].decode("utf-8", "replace"))
+        tail = _one_line_ending(raw[-keep:].decode("utf-8", "replace"))
         dropped = len(raw) - 2 * keep
         text = (head + f"\n\n[\u2026 {dropped:,} bytes from the middle of the file "
                        f"not shown \u2026]\n\n" + tail)
@@ -2703,13 +2719,15 @@ def read_text_file(path: Any, *, within: Any = None,
     # a file's \r\n, so on Windows the same report.md rendered one way on
     # the report page, which reads it as text, and another in the preview.
     # Size and digest stay those of the file as it is on disk.
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = _one_line_ending(text)
     if "\x00" in text[:4000]:
         return {"ok": False, "error": f"{file.name} looks binary; this reads text."}
     return {"ok": True, "name": file.name, "path": str(file),
             "suffix": file.suffix.lower().lstrip("."),
             "size": len(raw), "sha256": digest, "text": text,
-            "truncated": truncated, "lines": text.count("\n") + 1}
+            "truncated": truncated, "start_ends_mid_line": start_ends_mid_line,
+            "end_begins_mid_line": end_begins_mid_line,
+            "lines": text.count("\n") + 1}
 
 
 def read_attachment(path: Any) -> dict[str, Any]:

@@ -4043,6 +4043,7 @@ body.sidebar-collapsed .sidebar-expand { display: inline-flex; }
 /* The table, for CSV and friends: sortable, header stays. */
 .file-table th { cursor: pointer; user-select: none; }
 .file-table th.sorted { color: var(--accent-text); }
+.file-table-gap td { text-align: center; color: var(--text-muted); font-style: italic; }
 /* A Markdown file rendered in the preview uses the report's own styles. */
 .side-preview-body .report-document { font-size: var(--text-sm); }
 

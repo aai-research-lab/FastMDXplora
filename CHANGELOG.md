@@ -290,6 +290,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   Overview's last update in full, a study's last active time in All
   studies and a remote job's "Asked at"; the status bar's clock says 24
   hours with two figures ("09:05:07") in any browser.
+- The side panel's Files reader: the file list is no longer fetched on
+  every poll while its tab is not shown; a file asked for that the study
+  no longer holds is said so, where nothing was said; a table too long to
+  send whole shows its first and last rows whole, with one row between
+  saying how many bytes of its middle are not shown, where that line was a
+  row of its own and the rows either side were cut mid-row; a table of
+  words (.dat) whose lines start with spaces keeps its columns.
 
 ## [2.6.1] - 2026-11-16
 
