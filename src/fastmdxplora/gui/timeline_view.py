@@ -48,6 +48,30 @@ def _share(share: float) -> str:
     return f"{share:.1%}" if share >= 0.001 else "under 0.1%"
 
 
+def _frames_analysed(root: Path, folder: Path) -> int | None:
+    """How many frames the clustering was given, as its record says
+    (`findings.frames.n_frames_given`), else as many as the analysis saved
+    times for; None where neither says."""
+    import json
+
+    for path, read in ((folder / "options.json",
+                        lambda r: ((r.get("findings") or {}).get("frames") or {})
+                        .get("n_frames_given")),
+                       (root / "analysis" / "analysis_manifest.json",
+                        lambda r: len(r["frame_times_ps"])
+                        if isinstance(r.get("frame_times_ps"), list) and r["frame_times_ps"]
+                        else None)):
+        try:
+            with _records.open_text(path, encoding="utf-8") as handle:
+                record = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        given = read(record) if isinstance(record, dict) else None
+        if isinstance(given, int) and not isinstance(given, bool) and given > 0:
+            return given
+    return None
+
+
 def _medoids(root: Path) -> list[dict[str, Any]]:
     from fastmdxplora.gui.figure_data import _clock
 
@@ -55,6 +79,11 @@ def _medoids(root: Path) -> list[dict[str, Any]]:
     folder = root / "analysis" / "cluster"
     if not _records.is_dir(folder):
         return marks
+    # A medoid numbered past the frames analysed (a table from another
+    # analysis, or written by hand) is no frame of this trajectory: marked at
+    # the track's end, it disagreed with the States panel, which finds that
+    # state's representative again.
+    given = _frames_analysed(root, folder)
     for table in sorted(_records.glob(folder, "cluster_*_populations.csv")):
         named = _POPULATIONS.fullmatch(table.name)
         if not named:
@@ -68,7 +97,7 @@ def _medoids(root: Path) -> list[dict[str, Any]]:
         for row in rows:
             frame = _number(row.get("medoid_frame"))
             share = _number(row.get("fraction"))
-            if frame is None or frame < 0:
+            if frame is None or frame < 0 or (given is not None and frame >= given):
                 continue
             # Numbered among the frames analysed: the trajectory's frame, and
             # its time on production's clock where the run keeps one.

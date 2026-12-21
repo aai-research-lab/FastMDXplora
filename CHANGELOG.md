@@ -275,6 +275,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   within seconds when the change is asked for while the card is reading:
   the ask was dropped, and the card stayed on the old record until the
   next half-minute poll.
+- A remote job's "sent" time and the Agent's "Running version, started"
+  line follow Settings' 12 or 24 hours, as the other pages do; the
+  Viewer's timeline marks no medoid numbered past the frames analysed; the
+  States sentence says one state and one frame in the singular, and a
+  clustering with no state does not say its frames twice.
 
 ## [2.6.1] - 2026-11-16
 

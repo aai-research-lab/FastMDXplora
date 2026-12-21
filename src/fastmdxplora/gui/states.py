@@ -149,11 +149,14 @@ def states_of(root: str | Path, method: str | None = None) -> dict[str, Any]:
         said = (f"The cluster analysis's {chosen} found no state among the "
                 f"{len(labels):,} frames it {among}.")
     else:
-        said = (f"The {len(states)} states the cluster analysis's {chosen} found among the "
+        found_said = ("The one state" if len(states) == 1 else f"The {len(states)} states")
+        said = (f"{found_said} the cluster analysis's {chosen} found among the "
                 f"{len(labels):,} frames it {among}, "
                 + _how_shown(states, outside, selection))
-    if noise:
-        said += f" {noise:,} frames belonged to no state."
+    # With no state, every frame belonged to none: said once, above.
+    if noise and states:
+        said += (" 1 frame belonged to no state." if noise == 1
+                 else f" {noise:,} frames belonged to no state.")
     return {"ok": True, "method": chosen, "methods": found, "states": states,
             "unclustered": noise, "said": said,
             "of_played": [int(label) for label in of_played]}
@@ -222,9 +225,11 @@ def _how_shown(states: list[dict[str, Any]], outside: set[int], selection: str) 
     nearest = "the frame played nearest the one the analysis recorded"
     least = (f"the frame played with the least summed RMSD to the state's others, "
              f"on `{selection}`")
+    one = len(states) == 1
     if not ways:
-        return "none of them with a frame among those played."
-    shown = "each shown by its medoid: "
+        return ("none of its frames among those played." if one
+                else "none of them with a frame among those played.")
+    shown = "shown by its medoid: " if one else "each shown by its medoid: "
     if not all(state["found_by"] for state in states):
         shown = "each with a frame played shown by its medoid: "
     if ways == {"recorded"}:
