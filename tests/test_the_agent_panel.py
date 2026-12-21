@@ -1071,13 +1071,27 @@ class TestTheModelsComeFromTheProvider(unittest.TestCase):
         # So the dropdown fills from the provider the moment there is a key
         # to ask with, without a second round trip the panel has to know to
         # make.
+        import io
+        import json
+        import urllib.request
+        from unittest import mock
+
         from fastmdxplora.gui.agent_panel import model_endpoint
 
-        answer = model_endpoint({"provider": "anthropic",
-                                 "model": "claude-sonnet-4-6",
-                                 "api_key": "sk-not-real"})
+        asked = []
+
+        def provider(request, *args, **kwargs):
+            asked.append((request.full_url, request.get_header("X-api-key")))
+            return io.BytesIO(json.dumps(
+                {"data": [{"id": "claude-a"}, {"id": "claude-b"}]}).encode())
+
+        with mock.patch.object(urllib.request, "urlopen", provider):
+            answer = model_endpoint({"provider": "anthropic",
+                                     "model": "claude-sonnet-4-6",
+                                     "api_key": "sk-not-real"})
         self.assertTrue(answer["ok"])
-        self.assertTrue(answer["models"])
+        self.assertEqual(answer["models"], ["claude-a", "claude-b"])
+        self.assertIn(("https://api.anthropic.com/v1/models", "sk-not-real"), asked)
 
     def test_the_gui_says_what_to_do_about_a_missing_key(self):
         import pathlib
