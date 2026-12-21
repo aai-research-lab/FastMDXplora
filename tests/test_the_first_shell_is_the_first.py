@@ -469,7 +469,7 @@ class TestTheReasonFitsTheCurve:
     def test_a_frozen_shell_under_bulk_within_noise_is_not_told_to_run_longer(self):
         g = _curve(np.minimum(1.0, 0.75 + 0.2 * np.exp(-((_R - 0.3) / 0.02) ** 2)
                               + 0.25 * (_R > 0.36)))
-        noise = np.where(_R < 0.36, 0.08, 0.02)
+        noise = np.where(_R < 0.36, 0.06, 0.02)
         found = first_peak(_R, g, noise)
         said, kind = why_no_first_peak(_R, g, noise, found, frozen=True)
         assert said and kind == "frozen, under bulk"
@@ -488,7 +488,7 @@ class TestTheReasonFitsTheCurve:
         """A hill the curve falls from, its peak bin over the bar alone:
         unresolved, and said so without calling the shell noise."""
         g = _curve(np.ones_like(_R))
-        g[58:63] += 0.14
+        g[57:64] += 0.14
         g[60] = 1.35
         noise = np.full_like(g, 0.05)
         found = first_peak(_R, g, noise)
@@ -567,7 +567,7 @@ class TestAFlatShellUnderBulk:
             assert 0.42 < cut < 0.48, (level, said)
         # A shallow trough after a shell just under bulk, then a dip far out:
         # the cutoff is the near trough.
-        for level, depth in ((0.98, 0.05), (0.98, 0.09), (0.97, 0.09)):
+        for level, depth in ((0.98, 0.07), (0.98, 0.09), (0.97, 0.09)):
             g = np.where(r < 0.25, 0.0, np.where(r < 0.47, level, 1.0))
             g = g - depth * np.exp(-((r - 0.45) / 0.02) ** 2)
             g = g - 0.4 * np.exp(-((r - 1.2) / 0.03) ** 2)
@@ -633,7 +633,7 @@ class TestAPeakStandsAboveTheFarLevel:
         r = self.r
         g = 1.026 * np.clip((r - 0.25) / 0.55, 0.0, 1.0)
         volume = self._cell_holding(g, 1.026)
-        g = g + 0.008 * np.exp(-((r - 0.93) / 0.02) ** 2)
+        g = g + 0.010 * np.exp(-((r - 0.93) / 0.04) ** 2)
         noise = np.full_like(g, 0.003)
         found = first_peak(r, g, noise, volume=volume)
         assert not found[3]
@@ -682,3 +682,71 @@ class TestTheFarLevelIsReadPastTheLiquidsStructure:
         g = g + rng.normal(0.0, noise, g.size) * (g > 0)
         found = first_peak(r, g, np.full_like(g, noise), volume=125.0)
         assert found[3] and abs(r[found[0]] - sigma) < 0.05
+
+
+class TestAStretchOfNoiseIsNotCalledAShell:
+    """A hill's fall is the widest gap over the stretch it covers, which noise
+    widens the longer the stretch: a level stretch of noise under bulk was
+    told, in half of such curves, that it was a shell under bulk a longer run
+    would not change, and given a `cutoff` at a dip of its noise."""
+
+    def test_a_level_stretch_under_bulk_is_not_given_a_cutoff(self):
+        rng = np.random.default_rng(7)
+        r = np.arange(0.0, 1.5, 0.005) + 0.0025
+        base = np.where(r < 0.3, 0.0, 0.85)
+        told = 0
+        for _ in range(200):
+            spread = 0.01 * np.sqrt(np.maximum(base, 0.02))
+            g = np.maximum(0.0, base + np.where(base > 0, rng.normal(0.0, 1.0, r.size) * spread, 0.0))
+            noise = np.where(base > 0, spread, 0.01)
+            said, kind = why_no_first_peak(r, g, noise, first_peak(r, g, noise))
+            told += kind.startswith("under bulk") or "a `cutoff` of" in said
+        assert told <= 8
+
+    def test_a_trough_within_the_noise_of_its_stretch_is_not_a_shell(self):
+        """A shell just under bulk whose trough, 0.04 deep smoothed, is more
+        than two values differ by noise but not more than noise makes over
+        the 0.2 nm it covers."""
+        r = _R
+        g = np.where(r < 0.25, 0.0, np.where(r < 0.47, 0.98, 1.0))
+        g = g - 0.05 * np.exp(-((r - 0.45) / 0.02) ** 2)
+        g = g - 0.4 * np.exp(-((r - 1.2) / 0.03) ** 2)
+        noise = np.where(r < 0.25, 0.01, 0.02)
+        found = first_peak(r, g, noise)
+        assert found[4]
+        said, kind = why_no_first_peak(r, g, noise, found)
+        assert kind == "noise" and "a `cutoff` of" not in said, said
+        # Said of the hill first_peak stopped at, not of the bulk past it
+        # falling into the dip at 1.2 nm.
+        at = float(said.split("comes near a shell, at ")[1].split(" nm")[0])
+        fall = float(said.split("falls by ")[1].split(",")[0])
+        most = float(said.split("rarely makes one over ")[1].split(",")[0])
+        assert at < 0.47 and fall <= most, said
+
+    def test_a_lattice_s_first_hill_is_the_one_said(self, tmp_path):
+        """One frame of a simple cubic lattice: its first hill, at 0.28 nm,
+        falls by less than noise makes over its stretch; the reason was told
+        of a hill at 0.634 nm falling 0.990, where 0.172 was needed."""
+        analysis = RadialDistribution(selection_a="all", selection_b="all",
+                                      output_dir=str(tmp_path))
+        analysis.compute(_simple_cubic(0.03, 1))
+        said = analysis.findings["rdf"]["not_a_measurement"]
+        at = float(said.split("comes near a shell, at ")[1].split(" nm")[0])
+        assert at < 0.33, said
+
+    def test_the_bar_grows_with_the_stretch_and_never_falls_under_a_pairs(self):
+        from fastmdxplora.analysis.rdf import _ShellSearch
+
+        r = _R
+        g = _curve(np.ones_like(r))
+        g[r > 0.15] += 0.1 * np.exp(-((r[r > 0.15] - 0.3) / 0.02) ** 2)
+        g[r > 0.15] += 0.2 * np.exp(-((r[r > 0.15] - 0.6) / 0.02) ** 2)
+        curve = _ShellSearch(r, g, np.full_like(g, 0.02), None)
+        near = int(np.argmin(np.abs(r - 0.3)))
+        far = int(np.argmin(np.abs(r - 0.6)))
+        near = max((k for k in curve.hills if abs(k - near) <= 3), key=lambda k: curve.smooth[k])
+        far = max((k for k in curve.hills if abs(k - far) <= 3), key=lambda k: curve.smooth[k])
+        assert curve.fall_needed(near) >= curve.needed(near)
+        # The near hill's stretch ends at the taller one; the far one's runs
+        # to the end of the range.
+        assert curve.fall_needed(far) > curve.fall_needed(near)
