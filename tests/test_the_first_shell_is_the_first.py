@@ -750,3 +750,94 @@ class TestAStretchOfNoiseIsNotCalledAShell:
         # The near hill's stretch ends at the taller one; the far one's runs
         # to the end of the range.
         assert curve.fall_needed(far) > curve.fall_needed(near)
+
+
+class TestANoShellReasonSaysWhatIsMeasured:
+    """Where no first shell is read, the reason gives the curve's own
+    numbers: where it leaves 0, what it averages far out and from where it
+    stays above 90% of that, so a cutoff can be chosen from them, and only
+    where each can be read."""
+
+    @staticmethod
+    def _said(r, g, noise):
+        return why_no_first_peak(r, g, noise, first_peak(r, g, noise))[0]
+
+    def test_a_depleted_curve_is_given_its_numbers(self):
+        r = _R
+        g = np.clip((r - 0.3) / 0.4, 0.0, 1.0) * 0.95
+        said = self._said(r, g, np.where(g > 0, 0.004, 0.01))
+        assert "it first leaves 0 at 0.300 nm" in said, said
+        held = float(said.split("it averages ")[1].split(" ")[0])
+        assert abs(held - 0.95) < 0.005, said
+        stays = float(said.split("stays above 90% of that from ")[1].split(" nm")[0])
+        assert abs(stays - (0.3 + 0.9 * 0.4)) < 0.02, said
+
+    def test_a_curve_still_climbing_is_given_only_where_it_leaves_0(self):
+        r = np.arange(0.0, 0.9, 0.005) + 0.0025
+        g = np.clip((r - 0.3) / 1.0, 0.0, 1.0)
+        said = self._said(r, g, np.where(g > 0, 0.07, 0.01))
+        assert "still climbing" in said and "it first leaves 0 at 0.300 nm." in said, said
+        assert "it averages" not in said
+
+    def test_a_range_ending_before_0_8_nm_gives_no_far_value(self):
+        """Read short of 0.8 nm, the value followed the range into the
+        curve's rise (0.22 at r_max 0.5, 0.48 at 0.7, 1.09 at 1.5)."""
+        r = np.arange(0.0, 0.79, 0.005) + 0.0025
+        g = np.where(r < 0.2, 0.0, 0.6)
+        said = self._said(r, g, np.where(g > 0, 0.01, 0.01))
+        assert "it first leaves 0 at 0.200 nm." in said, said
+        assert "it averages" not in said
+
+    def test_a_drift_or_a_hump_in_the_last_widths_gives_no_far_value(self):
+        r = _R
+        drifting = np.clip((r - 0.3) / 1.2, 0.0, 1.0) * 0.95
+        said = self._said(r, drifting, np.where(drifting > 0, 0.004, 0.01))
+        assert "it averages" not in said, said
+        hump = (0.9 * np.clip((r - 0.3) / 0.3, 0.0, 1.0)
+                + 0.04 * np.exp(-((r - 1.445) / 0.02) ** 2))
+        said = self._said(r, hump, np.where(hump > 0, 0.02, 0.01))
+        assert "it averages" not in said, said
+        # A slow climb toward 1, rising across its last widths by four of
+        # their errors, averaged 0.80 at r_max 1.0, 0.94 at 1.5.
+        slow = np.where(r < 0.3, 0.0, 1.0 - np.exp(-(r - 0.3) / 0.4))
+        said = self._said(r, slow, np.where(slow > 0, 0.004, 0.01))
+        assert "it averages" not in said, said
+        # Level there, it is given.
+        level = np.clip((r - 0.3) / 0.4, 0.0, 1.0) * 0.95
+        said = self._said(r, level, np.where(level > 0, 0.004, 0.01))
+        assert "it averages 0.950" in said, said
+
+    def test_a_sparse_curve_is_not_said_to_stay_up_where_its_noise_dips(self):
+        """Pairs scattered thinly: 10% of the far value is within the noise,
+        and the last dip of that noise was given as where the curve stays
+        above 90% (an ideal gas of 20 atoms over 5 frames: 1.351 nm)."""
+        rng = np.random.default_rng(3)
+        r = _R
+        g = np.where(r < 0.15, 0.0, rng.poisson(3.0, r.size) / 3.0)
+        noise = np.where(r < 0.15, 0.01, np.sqrt(3.0) / 3.0)
+        said = self._said(r, g, noise)
+        assert "it averages" in said and "stays above 90%" not in said, said
+
+    def test_a_lone_pair_near_in_does_not_set_where_it_stays_up(self):
+        r = _R
+        g = np.clip((r - 0.3) / 0.2, 0.0, 1.0)
+        g[10] = 3.4
+        said = self._said(r, g, np.where(g > 0, 0.004, 0.01))
+        assert "it first leaves 0 at 0.050 nm" in said, said
+        assert "smoothed, stays above 90% of that from" in said, said
+        stays = float(said.split("stays above 90% of that from ")[1].split(" nm")[0])
+        assert stays > 0.45, said
+
+    def test_the_smoothing_width_said_is_the_one_used(self):
+        r = np.arange(0.0, 0.8, 0.01) + 0.005
+        g = np.clip((r - 0.3) / 0.6, 0.0, 1.0) * 0.95
+        noise = np.where(g > 0, 0.004, 0.01)
+        said, _kind = why_no_first_peak(r, g, noise, first_peak(r, g, noise))
+        assert "smoothed over 0.050 nm" in said, said
+
+    def test_a_curve_above_0_from_its_first_bin_is_not_said_to_leave_0(self):
+        r = _R
+        g = np.full_like(r, 0.5)
+        g[r > 0.15] = 0.5 + np.clip((r[r > 0.15] - 0.3) / 1.2, 0.0, 1.0) * 0.4
+        said = self._said(r, g, np.full_like(g, 0.004))
+        assert "it is above 0 from its first bin" in said and "leaves 0" not in said, said
