@@ -94,7 +94,7 @@
     all(root, "time[data-when]").forEach(function (el) {
       var at = new Date(parseFloat(el.getAttribute("data-when")) * 1000);
       if (isNaN(at.getTime())) return;
-      var options = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: hour12 };
+      var options = { day: "numeric", month: "short", hour: hour12 ? "numeric" : "2-digit", minute: "2-digit", hour12: hour12 };
       if (at.getFullYear() !== year) options.year = "numeric";
       el.textContent = at.toLocaleString(undefined, options);
       el.title = at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium", hour12: hour12 });

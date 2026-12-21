@@ -279,8 +279,9 @@
       }
       // A failure's first sentence in the row; the chip opens to the rest.
       // A sentence ends at a full stop: cut at a colon, "instantiation
-      // failed: <why>" read only "instantiation failed:" in the row.
-      var cut = what.search(/\.\s/);
+      // failed: <why>" read only "instantiation failed:" in the row. A
+      // stop after a short form ("e.g. ") does not end it.
+      var cut = what.search(/(?<!\b(?:[eE]\.g|[iI]\.e|[aA]pprox|vs|cf))\.\s/);
       var plain = key === "result" || key === "running" || key === "unread";
       var head = plain || cut < 0 ? what : what.slice(0, cut + 1);
       var rest = plain || cut < 0 ? "" : what.slice(cut + 1).trim();

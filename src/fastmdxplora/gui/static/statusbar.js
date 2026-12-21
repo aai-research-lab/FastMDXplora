@@ -114,7 +114,7 @@
     var option = select.options[select.selectedIndex];
     var said = option.text;
     setItem(item, "agent", "Agent · " + said,
-      "The Agent's mode: " + (option.title || said) + "\nOpen the Agent's settings");
+      "The Agent's mode is " + (option.title || said) + "\nOpen the Agent's settings");
     item.hidden = false;
   }
 

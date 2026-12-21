@@ -76,9 +76,11 @@ def test_the_mode_is_its_name_and_its_description_is_on_hover(browser, session):
     assert seeker["menu"] == ["Seeker", hover] and seeker["page"] == ["Seeker", hover]
     assert seeker["pageSaid"] == "Built-in, assisted. I show you each one first. Nothing runs until you say so."
     assert seeker["bar"][0] == "Agent · Seeker"
-    assert seeker["bar"][1].startswith("The Agent's mode: " + hover)
+    assert seeker["bar"][1].startswith("The Agent's mode is " + hover)
     assert [c[0] for c in seeker["choices"]] == ["Seeker", "Ranger", "Unvalidated"]
     assert seeker["choices"][1][1].startswith("Ranger: built-in, autonomous. I run it")
+    # Unvalidated's description says "outside the schema" once.
+    assert seeker["choices"][2][1].lower().count("outside the schema") == 1, seeker["choices"][2]
     assert seeker["note"] == "Built-in, assisted. I show you each one first. Nothing runs until you say so."
     assert ranger["footer"][0] == ranger["menu"][0] == ranger["page"][0] == "Ranger"
     assert ranger["bar"][0] == "Agent · Ranger"

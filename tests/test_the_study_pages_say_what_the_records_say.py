@@ -20,6 +20,7 @@ Each item is what a page said against what the records hold:
 from __future__ import annotations
 
 import json
+import re
 
 import numpy as np
 import pytest
@@ -194,6 +195,35 @@ def test_a_recorded_medoid_of_a_strided_clustering_is_placed_on_its_frame(tmp_pa
     assert after == wanted, (before, after)
 
 
+def test_the_states_sentence_names_only_how_they_were_found(tmp_path, request):
+    """Medoids recorded: the sentence says the recorded one alone; none
+    recorded, the least summed RMSD alone."""
+    pytest.importorskip("mdtraj")
+    import shutil
+
+    import pandas as pd
+
+    from fastmdxplora.gui.states import states_of
+
+    study = tmp_path / "study"
+    shutil.copytree(request.getfixturevalue("strided_study"), study)
+    said = states_of(study)["said"]
+    assert said.endswith("each shown by its medoid: the frame played nearest the one the "
+                         "analysis recorded."), said
+    table = study / "analysis" / "cluster" / "cluster_kmeans_populations.csv"
+    pd.read_csv(table).drop(columns=["medoid_frame"]).to_csv(table, index=False)
+    said = states_of(study)["said"]
+    assert "recorded" not in said and "least summed RMSD" in said, said
+    # A recorded medoid outside the frames analysed is found again by RMSD.
+    shutil.rmtree(study)
+    shutil.copytree(request.getfixturevalue("strided_study"), study)
+    populations = pd.read_csv(table)
+    populations["medoid_frame"] = 10**6
+    populations.to_csv(table, index=False)
+    said = states_of(study)
+    assert {s["found_by"] for s in said["states"]} == {"rmsd"}, said["states"]
+    assert "recorded" not in said["said"] and "least summed RMSD" in said["said"], said["said"]
+
 
 # --------------------------------------------------------------------------
 # In a browser
@@ -268,6 +298,8 @@ def test_files_says_its_times_in_the_hours_settings_says(browser, session):
     page.context.close()
     assert errors == [] and twelve
     assert all(" AM" in t or " PM" in t for t in twelve), twelve
+    # The hour as the status bar's clock says it: "3:47 PM", not "03:47 PM".
+    assert not any(re.search(r"\b0\d:\d\d [AP]M", t) for t in twelve), twelve
     assert not any(" AM" in t or " PM" in t for t in twenty_four), twenty_four
 
 
@@ -308,3 +340,27 @@ def test_a_failed_analysis_row_says_its_reason(browser, session):
     page.context.close()
     assert errors == []
     assert row == "instantiation failed: the selection matched no atoms.", row
+
+
+def test_a_failed_row_is_not_cut_after_a_short_form(browser, session):
+    page = browser.new_context(viewport={"width": 1440, "height": 900}).new_page()
+    page.set_default_timeout(60000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def failed(route):
+        answer = route.fetch()
+        said = answer.json()
+        said["rows"] = [{"analysis": "rmsd", "status": "failed", "quantities": [],
+                         "message": "no frame left to analyse, e.g. after a start of 900 ps. "
+                                    "Start it earlier."}]
+        route.fulfill(response=answer, json=said)
+
+    page.route("**/api/analysis-overview*", failed)
+    page.goto(session.url + "#analysis", wait_until="domcontentloaded")
+    page.wait_for_selector('tr[data-analysis="rmsd"][data-status="failed"]')
+    row = page.eval_on_selector('tr[data-analysis="rmsd"][data-status="failed"] '
+                                '.analysis-results-other', "td => td.textContent.trim()")
+    page.context.close()
+    assert errors == []
+    assert row == "no frame left to analyse, e.g. after a start of 900 ps.", row

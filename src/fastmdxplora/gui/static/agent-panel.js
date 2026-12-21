@@ -31,8 +31,8 @@
     assisted: "I show you each one first. Nothing runs until you say so.",
     autonomous: "I run it without showing it to you first, so a ceiling is " +
                 "required: it is the only thing left that can stop me.",
-    unvalidated: "I work outside the schema, so nothing validates the method. " +
-                 "Every figure I produce is stamped."
+    unvalidated: "Nothing validates the method I write, so every figure I " +
+                 "produce is stamped."
   };
   function modeOption(mode) {
     var select = el("agent-mode");
