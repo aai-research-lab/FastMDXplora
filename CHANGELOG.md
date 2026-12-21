@@ -193,6 +193,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   note was the header and the others rows. A .dat written as CSV
   (`cluster_<method>.dat`) is read as CSV, where it was one column, its
   notes out of its rows too.
+- A table in the side panel's reader is sorted from the keyboard: each
+  heading is a button, and says how its column is sorted.
 - A study switched while the page was reading the server is shown within
   seconds: the page took a poll asked before its change stream opened as
   having seen the switch, and the server looked at the study for the

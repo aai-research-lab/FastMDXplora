@@ -1033,20 +1033,33 @@
     }
     rows[0].forEach(function (c, i) {
       var th = document.createElement("th");
-      th.textContent = String(c).trim();
-      th.title = "Sort by " + th.textContent;
+      th.scope = "col";
+      th.setAttribute("aria-sort", "none");
+      // A button, so a column is sorted from the keyboard too.
+      var sort = document.createElement("button");
+      sort.type = "button";
+      sort.className = "file-table-sort";
+      sort.textContent = String(c).trim();
+      sort.title = "Sort by " + sort.textContent;
+      th.appendChild(sort);
+      // The whole heading sorts on a click, as it did, not only its words.
+      th.addEventListener("click", function (event) { if (event.target === th) sort.click(); });
       var asc = true;
-      th.addEventListener("click", function () {
+      sort.addEventListener("click", function () {
         data.sort(function (a, b) {
           var x = a[i], y = b[i];
           var nx = parseFloat(x), ny = parseFloat(y);
           var cmp = (!isNaN(nx) && !isNaN(ny)) ? nx - ny : String(x).localeCompare(String(y));
           return asc ? cmp : -cmp;
         });
+        Array.prototype.forEach.call(head.children, function (h) {
+          h.classList.remove("sorted");
+          h.setAttribute("aria-sort", "none");
+        });
+        th.classList.add("sorted");
+        th.setAttribute("aria-sort", asc ? "ascending" : "descending");
         asc = !asc;
         sorted = true;
-        Array.prototype.forEach.call(head.children, function (h) { h.classList.remove("sorted"); });
-        th.classList.add("sorted");
         fill();
       });
       head.appendChild(th);
