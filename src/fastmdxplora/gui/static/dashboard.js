@@ -500,6 +500,10 @@
   function onSettingsChanged() {
     readSettings();
     renderTopBar(state.status, state.health);
+    // The times it says, in the hours just chosen, now: from the next
+    // answer, a change made while a poll was in flight kept the old hours.
+    if (state.appState?.active_run) renderLiveProgress(state.status || {});
+    if (state.lastUpdateMs) updateRefreshedAt();
     emit("settings-updated", currentSettings());
     schedulePoll(0);
   }
