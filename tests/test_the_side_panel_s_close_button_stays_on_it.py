@@ -171,3 +171,88 @@ def test_the_menu_keeps_the_focus_as_the_panel_widens_and_closes_with_it(session
     assert errors == []
     assert widened[0] not in ("BODY", None) and widened[1], widened
     assert closed == "false" and reopened, (closed, reopened)
+
+
+def test_closing_and_opening_the_panel_keeps_the_focus(session):
+    """Closed from the keyboard, the panel took the focus with it to the
+    page; opened again from its button, the focus stayed on the button at
+    the page's edge. Now: the button that opens it, then the tab open in it."""
+    from playwright.sync_api import sync_playwright
+
+    focused = "() => document.activeElement && (document.activeElement.dataset.sideTab || " \
+              "document.activeElement.id || document.activeElement.tagName)"
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+        page = browser.new_page(viewport={"width": 1600, "height": 900})
+        page.set_default_timeout(60000)
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(session.url + "#overview", wait_until="domcontentloaded")
+        page.wait_for_selector("body.state-ready")
+        _panel_width(page, 400)
+        page.click(".side-panel-tabs .side-tab[data-side-tab='files']")
+        page.focus("#side-collapse")
+        page.keyboard.press("Enter")
+        page.wait_for_selector("body.panel-collapsed")
+        closed = page.evaluate(focused)
+        page.keyboard.press("Enter")
+        page.wait_for_selector("body:not(.panel-collapsed)")
+        page.wait_for_timeout(200)
+        opened = page.evaluate(focused)
+        # A tab focused as the panel is closed some other way.
+        page.focus(".side-panel-tabs .side-tab[data-side-tab='files']")
+        page.evaluate("() => window.FastMDXFrame.setCollapsed(true)")
+        page.wait_for_selector("body.panel-collapsed")
+        other = page.evaluate(focused)
+        browser.close()
+    assert errors == []
+    assert closed == "side-expand", closed
+    assert opened == "files", opened
+    assert other == "side-expand", other
+
+
+def test_the_focus_stays_with_the_panel_as_the_window_folds_it(session):
+    """Folded to fit a narrower window with the focus in it, the panel left
+    the focus to the page (each fit tried the panel shown again, hiding its
+    button); a peeked panel kept open by the pointer lost it on any fit."""
+    from playwright.sync_api import sync_playwright
+
+    focused = "() => document.activeElement && (document.activeElement.dataset.sideTab || " \
+              "document.activeElement.id || document.activeElement.tagName)"
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+        page = browser.new_page(viewport={"width": 1600, "height": 900})
+        page.set_default_timeout(60000)
+        errors: list[str] = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(session.url + "#overview", wait_until="domcontentloaded")
+        page.wait_for_selector("body.state-ready")
+        page.evaluate("() => window.FastMDXFrame.setCollapsed(false, false)")
+        page.wait_for_selector("body:not(.panel-collapsed)")
+        page.focus(".side-panel-tabs .side-tab[data-side-tab='log']")
+        page.set_viewport_size({"width": 1000, "height": 900})
+        page.wait_for_selector("body.panel-collapsed")
+        page.wait_for_timeout(300)
+        folded = page.evaluate(focused)
+        page.set_viewport_size({"width": 1001, "height": 900})
+        page.wait_for_timeout(300)
+        refitted = page.evaluate(focused)
+        page.set_viewport_size({"width": 1600, "height": 900})
+        page.wait_for_selector("body:not(.panel-collapsed)")
+        page.wait_for_timeout(300)
+        widened = page.evaluate(focused)
+        # A peek: the pointer on the button shows the panel; a fit while a
+        # tab in it has the focus leaves the focus there.
+        page.evaluate("() => window.FastMDXFrame.setCollapsed(true)")
+        page.wait_for_selector("body.panel-collapsed")
+        page.hover("#side-expand")
+        page.wait_for_selector("body.panel-peek")
+        page.focus(".side-panel-tabs .side-tab[data-side-tab='log']")
+        page.evaluate("() => window.FastMDXFrame.fitThePage()")
+        peeked = page.evaluate(focused), page.evaluate("() => document.body.classList.contains('panel-peek')")
+        browser.close()
+    assert errors == []
+    assert folded == "side-expand", folded
+    assert refitted == "side-expand", refitted
+    assert widened == "log", widened
+    assert peeked == ("log", True), peeked

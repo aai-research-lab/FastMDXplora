@@ -219,7 +219,45 @@
       - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
   }
 
+  /* The focus in the side panel, or on the button that opens it, as the
+   * columns are fitted: kept with the panel's own controls, never left to
+   * the page. Trial folds while fitting hide and show the button, so the
+   * focus is placed once the columns are decided. */
+  function focusInThePanel() {
+    var side = el("side-panel");
+    var active = document.activeElement;
+    if (side && side.contains(active)) return "panel";
+    if (active && active === el("side-expand")) return "button";
+    return null;
+  }
+  function keepTheFocus(had) {
+    if (!had) return;
+    var closed = document.body.classList.contains("panel-collapsed")
+      && !document.body.classList.contains("panel-peek");
+    var expand = el("side-expand");
+    if (closed && expand && !expand.hidden && focusInThePanel() !== "button") {
+      expand.focus({ preventScroll: true });
+    } else if (!closed && had === "button" && focusInThePanel() !== "panel"
+               && !document.body.classList.contains("panel-peek")) {
+      // Opened, not shown by the pointer: the button keeps a peek's focus.
+      focusTheOpenTab();
+    }
+  }
+  function focusTheOpenTab() {
+    var open = document.querySelector("#side-panel .side-tab[aria-selected='true']");
+    if (open && !open.hidden && open.offsetParent !== null) open.focus({ preventScroll: true });
+  }
+
   function fitThePage() {
+    var had = focusInThePanel();
+    try {
+      fitTheColumns();
+    } finally {
+      keepTheFocus(had);
+    }
+  }
+
+  function fitTheColumns() {
     var page = shownPage();
     fitFold = { sidebar: false, panel: false };
     agentFold = false;
@@ -305,6 +343,11 @@
     document.body.classList.toggle(which + "-peek", on);
     var button = el(which === "sidebar" ? "sidebar-expand" : "side-expand");
     var name = which === "sidebar" ? "sidebar" : "panel";
+    // A peek ended with the focus in the panel: to the button, not the page.
+    if (!on && which === "panel" && button && !button.hidden
+        && document.body.classList.contains("panel-collapsed") && focusInThePanel() === "panel") {
+      button.focus({ preventScroll: true });
+    }
     if (button) button.title = on ? "Keep the " + name + " open" : "Show " + name;
   }
   function peekWhilePointedAt(which, button, column, keep) {
@@ -1385,6 +1428,8 @@
       setCollapsed(true);
     });
     function keepThePanel() {
+      // Opened from its button, the focus goes to the tab open in it
+      // (fitThePage, as the button had it).
       panelChosen = true;
       setCollapsed(false);
     }
