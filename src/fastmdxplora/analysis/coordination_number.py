@@ -496,12 +496,15 @@ class CoordinationNumber(Analysis):
         bins = _smoothing_bins(radii)
 
         def read(frames):
+            # The cell's volume over the frames read, as g(frames) is
+            # normalised: a half of a run whose box changed has its own.
             found: dict[str, Any] = {}
             cutoff, reason = _first_minimum(
                 radii, histogram.g(frames), histogram.scatter(frames),
                 histogram.scatter(frames, window=bins), found,
                 frozen=histogram.frozen,
-                volume=histogram.n_frames / float(histogram.inverse_volume.sum()))
+                volume=float(histogram.sizes[frames].sum())
+                / float(histogram.inverse_volume[frames].sum()))
             return cutoff, reason, found
 
         cutoff, reason, found = read(slice(None))
