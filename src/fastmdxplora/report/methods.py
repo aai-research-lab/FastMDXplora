@@ -466,6 +466,75 @@ def _flatten(manifest: dict[str, Any]) -> dict[str, Any]:
     return flat
 
 
+def _ligand_protonation_said(records: list[Any]) -> list[str]:
+    """How each ligand component's protonation was decided, from setup's
+    record of each copy (:func:`fastmdxplora.setup.pipeline._auto_ligands`)."""
+    from fastmdxplora.setup.protonation import PROPKA_GROUP_TO_LABEL
+
+    def group_named(code: Any) -> str:
+        # PROPKA's class codes (OCO, N33) are its own; a reader is given the
+        # chemistry they stand for.
+        labels = PROPKA_GROUP_TO_LABEL.get(str(code).strip().upper())
+        if not labels:
+            return str(code)
+        if labels[0] == "carboxylic acid":
+            return "carboxyl"
+        # A class with several kinds (NAR: imidazole, tetrazole, any
+        # aromatic nitrogen) is said as its widest, not its first.
+        return labels[-1] if len(labels) > 1 else labels[0]
+
+    margins: set[float] = set()
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        if isinstance(record, dict) and record.get("resname"):
+            by_name.setdefault(str(record["resname"]), []).append(record)
+    said = []
+    for name, copies in by_name.items():
+        computed = [c for c in copies if c.get("computed")]
+        if not computed:
+            said.append(f"{name} has no ionizable group, so its protonation "
+                        "does not depend on pH.")
+            continue
+        several = len(computed) > 1
+
+        def copy_said(copy: dict[str, Any]) -> str:
+            values: dict[str, list[str]] = {}
+            for group in copy.get("groups") or []:
+                if isinstance(group, dict) and isinstance(group.get("pka"), (int, float)):
+                    values.setdefault(group_named(group.get("group")), []).append(
+                        f"{float(group['pka']):.1f}")
+            parts = [f"{label}, pKa " + (" and ".join([", ".join(found[:-1]), found[-1]])
+                                         if len(found) > 1 else found[0])
+                     for label, found in values.items()]
+            return " and ".join([", ".join(parts[:-1]), parts[-1]]) if len(parts) > 1 \
+                else (parts[0] if parts else "")
+
+        if several:
+            detail = "; ".join(
+                f"chain {c.get('chain')} residue {c.get('resseq')}: {copy_said(c)}"
+                for c in computed if copy_said(c))
+        else:
+            detail = copy_said(computed[0])
+        ph = computed[0].get("ph")
+        at = f" at pH {float(ph)}" if isinstance(ph, (int, float)) else ""
+        margin = computed[0].get("margin")
+        if isinstance(margin, (int, float)):
+            margins.add(float(margin))
+        said.append(
+            f"The protonation of {name}{at} was assigned from pKa values computed "
+            "with PROPKA for the protein-bound ligand"
+            + (f" ({detail})" if detail else "") + ".")
+    # Said once for every ligand whose pKa was computed.
+    if len(margins) == 1:
+        margin = margins.pop()
+        said.append(
+            f"Every pKa lay at least {margin:g} pH unit{'' if margin == 1 else 's'} "
+            "from the pH; a group closer to it would not have been assigned "
+            "automatically." if margin > 0 else
+            "No minimum separation between a pKa and the pH was required.")
+    return said
+
+
 def methods_paragraphs(
     project_root: Path,
     setup: dict[str, Any],
@@ -577,10 +646,59 @@ def methods_paragraphs(
                 f"independently of the path it was read from."
             )
         ph = _get(setup, "ph")
-        if ph is not None:
+        fixed = _get(setup, "fixed_pdb")
+        if fixed:
+            # PDBFixer is skipped for a prepared structure: its hydrogens,
+            # and so its protonation, are the file's.
             preparation.append(
-                f"Missing heavy atoms and hydrogens were added with PDBFixer at "
-                f"pH {ph}, which sets the protonation of ionizable side chains."
+                f"The prepared structure `{_file_named(fixed)}` was supplied and "
+                "used as given, with its own hydrogens and protonation states; "
+                "it was not repaired or reprotonated before solvation.")
+        elif ph is not None:
+            # How the states were chosen, not only that a pH was given:
+            # OpenMM's fixed per-residue thresholds (Modeller.addHydrogens,
+            # its hydrogens.xml), no computed pKa, which a reader should not
+            # take for a calculation on the protein.
+            states = _get(setup, "residue_states")
+            by_hand = ""
+            if isinstance(states, dict) and states:
+                # As setup reads them (chain, number, insertion code).
+                try:
+                    from fastmdxplora.setup.pdbfix import parse_residue_states
+
+                    read = [(f"{c}:{n}{i}", v) for (c, n, i), v
+                            in parse_residue_states(states).items()]
+                except Exception:  # noqa: BLE001 - said as written
+                    read = [(str(k).strip(), str(v).strip().upper())
+                            for k, v in states.items()]
+                listed = [f"{key} ({value})" for key, value in read]
+                named = (" and ".join([", ".join(listed[:-1]), listed[-1]])
+                         if len(listed) > 1 else listed[0])
+                by_hand = (f" The protonation state{'s' if len(listed) > 1 else ''} "
+                           f"of residue{'s' if len(listed) > 1 else ''} {named} "
+                           f"{'were' if len(listed) > 1 else 'was'} set by hand "
+                           "(chain:residue number in the input structure).")
+            kept = (" Hydrogens present in the input structure were retained "
+                    "except in residues that were mutated, replaced by a "
+                    "standard equivalent or set by hand, so any other residue "
+                    "already carrying a proton kept it regardless of the "
+                    "thresholds below; above pH 6.5, existing ring hydrogens "
+                    "set each histidine's form (HID, HIE, or HIP if both were "
+                    "present)."
+                    if _get(setup, "_input_hydrogens") else "")
+            preparation.append(
+                f"Missing heavy atoms were built and hydrogens added with "
+                f"PDBFixer at pH {ph}.{by_hand}{kept} "
+                + ("The other protein protonation states were" if by_hand or kept
+                   else "Protein protonation states were")
+                + " assigned from fixed per-residue thresholds rather than "
+                "computed pKa values: Asp and Glu deprotonated above pH 4.4, "
+                "Lys protonated at or below pH 10.0, Cys protonated at or below pH 8.5 "
+                "except where disulfide-bonded (CYX), Arg always protonated and "
+                "Tyr always neutral; histidines were doubly protonated (HIP) at "
+                "or below pH 6.5 and neutral above it, as "
+                "HIE where only an Nε2-H could donate a hydrogen bond and as HID "
+                "otherwise. Uncapped chain termini were charged (NH3+, COO-)."
             )
         heterogens = _get(setup, "heterogens")
         if heterogens:
@@ -644,12 +762,51 @@ def methods_paragraphs(
                     "parameters.")
         if parameterised and ligand_name and ligand_ff:
             charge = _get(setup, "ligand_net_charge")
+            several = (isinstance(ligand_name, (list, tuple))
+                       and len(set(map(str, ligand_name))) > 1)
+            if isinstance(ligand_name, (list, tuple)):
+                # One name per component, not per copy.
+                names = list(dict.fromkeys(str(n) for n in ligand_name))
+                ligand_said = (" and ".join([", ".join(names[:-1]), names[-1]])
+                               if len(names) > 1 else names[0])
+            else:
+                ligand_said = str(ligand_name)
             parameterisation.append(
-                f"The ligand {ligand_name} was parameterized with {ligand_ff}"
-                + (f" at a net charge of {charge:+d}"
-                   if isinstance(charge, int) else "")
+                f"The ligand{'s' if several else ''} {ligand_said} "
+                f"{'were' if several else 'was'} parameterized with {ligand_ff}"
+                + (f" at a net charge of {charge:+d}" if isinstance(charge, int) and charge
+                   else " at a net charge of 0" if isinstance(charge, int) else "")
                 + "."
             )
+            protonation = _get(setup, "_ligand_protonation")
+            # Found in the structure by setup (decided "simulate"), so its
+            # pKa was computed in the complex, by a version that may not have
+            # recorded it; beside a supplied ligand only ions are decided.
+            # Only the ligands parameterised: kept ions (coordinated by the
+            # protein, decided "simulate" beside a supplied ligand too) and
+            # kept water are not ligands whose pKa was computed.
+            ligands = {str(n).upper() for n in (
+                ligand_name if isinstance(ligand_name, (list, tuple)) else [ligand_name])}
+            found = [str(d.get("component")) for d in _get(setup, "_heterogen_decisions") or []
+                     if isinstance(d, dict) and str(d.get("action", "")).lower() == "simulate"
+                     and str(d.get("component", "")).upper() in ligands]
+            if isinstance(protonation, list) and protonation:
+                # Said from what setup recorded of each component, not from
+                # the pH: a ligand file supplied as it is, or one with no
+                # ionizable group, had no pKa computed.
+                parameterisation.extend(_ligand_protonation_said(protonation))
+            elif found:
+                parameterisation.append(
+                    f"The protonation of {' and '.join(dict.fromkeys(found))} was "
+                    "assigned from pKa values computed with PROPKA for any "
+                    "ionizable group of the ligand bound in the protein (the "
+                    "values were not recorded).")
+            else:
+                parameterisation.append(
+                    ("Their protonation was taken as given in the supplied "
+                     "files; no pKa was computed for them." if several else
+                     "Its protonation was taken as given in the supplied file; "
+                     "no pKa was computed for it."))
 
         padding = _get(setup, "solvent_padding_nm")
         box = _get(setup, "box_shape")
@@ -1047,6 +1204,13 @@ def methods_paragraphs(
             protocol.append(
                 f"Pressure was maintained at {pressure} bar during NPT "
                 f"equilibration{barostat}.")
+            if production and production_ensemble != NPT:
+                # Which volume constant-volume production held: the box as
+                # the NPT stage left it, not an average over that stage.
+                protocol.append(
+                    "Production at constant volume kept the box the NPT stage "
+                    "ended with (its final instantaneous dimensions, not an "
+                    "average over the stage).")
         if interval and timestep and production != 0:
             protocol.append(
                 f"Coordinates were written every "
