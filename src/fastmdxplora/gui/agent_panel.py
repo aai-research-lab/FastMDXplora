@@ -121,7 +121,7 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
             known = bool(given or os.environ.get(str(PROVIDERS[provider]["env"]))
                          or stored_key(ModelChoice(provider, "", base_url)))
             return {"ok": False,
-                    "error": none_suggested(provider, listed, key_known=known),
+                    "error": none_suggested(provider, listed, key_known=known, plain=True),
                     "code": "config.option.missing_companion"}
     cache = str(payload.get("cache_for") or "auto")
     if cache not in CACHE_FOR:
