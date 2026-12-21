@@ -97,6 +97,13 @@ PAIR_FRAMES = 100_000_000
 #: The most pairs taken, however short the run.
 MOST_PAIRS = 2_000_000
 
+#: Where, in nm, a curve's outer third must start for its level to be taken
+#: as the far level a first peak is measured from (:class:`_ShellSearch`):
+#: past aqueous structure, which has died away by about 0.8 nm. Liquids of
+#: larger molecules or coarse beads (a second shell at 1 nm or beyond) can
+#: have a crest there that noise hides, taken as a level.
+FAR_FROM_NM = 0.8
+
 
 def pairs_for(n_frames: int, least: int) -> int:
     """How many pairs to draw for a run of ``n_frames``: :data:`PAIR_FRAMES`
@@ -374,7 +381,11 @@ def first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     a shell when the curve then falls away from it, before climbing as high
     again, by more than two smoothed values differ by noise (the smoothed
     bar, on root two of the smoothed scatter ``smooth_noise``). The first
-    shell is the first peak: resolved where its peak stands above bulk by
+    shell is the first peak: resolved where its peak stands above bulk (or
+    above the level the curve holds over its outer third, where that third
+    starts past :data:`FAR_FROM_NM`, is flat within noise and stands over
+    bulk by more than its noise, as anything taking up room in a finite box
+    can leave it) by
     ``bar`` of its own scatter (``noise``, :meth:`PairHistogram.scatter`)
     and, where bins are narrower than 0.0175 nm, a bin beside it stands three
     scatters clear too or it clears twice the bar alone (a shell spans
@@ -401,11 +412,11 @@ def first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     def judged(k: int) -> tuple[int, float, int, bool, bool]:
         low, high = max(0, k - bins // 2), min(n, k + bins // 2 + 1)
         top = low + int(np.argmax(np.where(searchable[low:high], g[low:high], -np.inf)))
-        height = float(g[top]) - 1.0
+        height = float(g[top]) - curve.level
         beside = np.delete(np.arange(low, high), top - low)
         beside = beside[searchable[beside]]
         backed = (one_bin_shells or height > 2.0 * bar * scatter[top]
-                  or bool(np.any(g[beside] - 1.0 > 3.0 * scatter[beside])))
+                  or bool(np.any(g[beside] - curve.level > 3.0 * scatter[beside])))
         return top, bar, curve.searched, bool(height > bar * scatter[top] and backed), True
 
     for k in curve.hills:
@@ -450,6 +461,40 @@ class _ShellSearch:
         self.hills = [k for k in range(n) if self.searchable[k]
                       and (k == 0 or smooth[k] > smooth[k - 1])
                       and (k == n - 1 or smooth[k] >= smooth[k + 1])]
+        # The level a peak must stand above: bulk, or the level the curve
+        # holds far out where that is higher. A solute taking up room in a
+        # finite box leaves the far curve above 1 (1.026 with eight solutes
+        # depleting their water to 0.8 nm in a 3 nm box), and a wiggle on
+        # that level, 0.007 above it, was named a first peak at 0.93 nm.
+        # Only a level: the outer third flat within what noise makes two
+        # smoothed values differ, and over 1 by more than the median's own
+        # scatter. Where a range ends on a later shell (water O-H at r_max
+        # 0.4 nm), its outer third is that shell, not a level, and bulk
+        # stays the mark.
+        self.level = 1.0
+        if self.searched:
+            where = np.flatnonzero(self.searchable)[-max(1, self.searched // 3):]
+            outer = smooth[where]
+            spread = self.smooth_scatter[where]
+            far = float(np.median(outer))
+            mean_spread = float(np.mean(spread[np.isfinite(spread)])) if np.isfinite(spread).any() else np.inf
+            flat = False
+            # Far out: the outer third past 0.8 nm, where liquid structure has
+            # died away (a broad second shell at 0.52 nm, its range ending at
+            # 0.6 nm, passed a flatness test loosened by its noise).
+            if (np.isfinite(far) and np.isfinite(mean_spread) and outer.size >= 3
+                    and float(radii[where[0]]) >= FAR_FROM_NM):
+                # A line over it: no slope beyond what noise makes two
+                # smoothed values differ, and no wave about it beyond twice
+                # the smoothed scatter (a later shell is such a wave).
+                x = radii[where] - radii[where].mean()
+                slope, intercept = np.polyfit(x, outer, 1)
+                waves = float(np.sqrt(np.mean((outer - slope * x - intercept) ** 2)))
+                flat = (abs(slope) * float(np.ptp(x)) <= self.smooth_bar * np.sqrt(2.0) * mean_spread
+                        and waves <= 2.0 * mean_spread)
+            own = mean_spread / np.sqrt(max(1.0, outer.size / self.bins))
+            if flat and far - 1.0 > self.smooth_bar * own:
+                self.level = far
 
     def needed(self, k: int) -> float:
         """The fall a hill at ``k`` needs to be a shell: the smoothed bar on
@@ -478,8 +523,10 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     its scatter, with where the curve falls to; ``"under bulk, not clear"``
     within it), ``"frozen"``, ``"frozen, climbing"`` and ``"frozen, under
     bulk"`` (frames of one configuration, in place of any kind a longer run
-    would change), ``"none in range"`` (g is 0 past 0.15 nm), ``"noise"`` (a longer run would tell) or
-    ``"empty"``. Empty where a first peak is named."""
+    would change), ``"none in range"`` (g is 0 past 0.15 nm), ``"under the
+    far level"`` (a shell at or over 1 but under the flat level the curve
+    holds past :data:`FAR_FROM_NM`), ``"noise"`` (a longer run would tell)
+    or ``"empty"``. Empty where a first peak is named."""
     peak, bar, searched, resolved, shell = found
     if resolved:
         return "", ""
@@ -532,9 +579,14 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
                "and does not climb as high again")
             + f", where {curve.needed(k):.3f} is needed to tell it from the "
             "noise there, so no first shell is resolved in it." + one), kind
-    height = float(g[peak]) - 1.0
     scatter = float(curve.scatter[peak])
-    if height < 0.0:
+    level = curve.level
+    above = ("bulk" if level <= 1.0 else
+             f"the level the curve holds far out ({level:.3f}, flat and over "
+             "bulk, as anything taking up room in a finite box, a solute or a "
+             "gap, can leave it)")
+    if float(g[peak]) < 1.0:
+        height = float(g[peak]) - 1.0
         top = peak
         while top + 1 < n and smooth[top + 1] > smooth[top]:
             top += 1
@@ -577,20 +629,26 @@ def why_no_first_peak(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             f"clear of its noise (a scatter of {scatter:.3f}), so no peak is "
             f"named.{falls_to}{one}"), \
             "frozen, under bulk" if frozen else "under bulk, not clear"
+    height = float(g[peak]) - level
+    if height < 0.0:
+        return (
+            f"g(r)'s first shell, at {radii[peak]:.3f} nm, peaks at "
+            f"{float(g[peak]):.3f} in its tallest bin, under {above}, so no "
+            f"peak above it is named.{one}"), "under the far level"
     if height > bar * scatter:
         return (
             f"The first hill g(r) falls away from as a shell does, at "
             f"{radii[peak]:.3f} nm, "
-            f"stands {height:+.3f} from bulk in one bin, "
+            f"stands {height:+.3f} from {above} in one bin, "
             f"{height / scatter:.1f} times its scatter of {scatter:.3f}, over "
             f"the {bar:.1f} needed, but no bin beside it stands three scatters "
-            "clear of bulk and it is short of twice that bar, and a shell "
+            "clear of that mark and it is short of twice that bar, and a shell "
             "spans several bins, so it is not resolved as a shell."
             f"{one}"), kind
     return (
         f"The first hill g(r) falls away from as a shell does, at "
         f"{radii[peak]:.3f} nm, "
-        f"stands {height:+.3f} from bulk against a scatter of {scatter:.3f} at "
+        f"stands {height:+.3f} from {above} against a scatter of {scatter:.3f} at "
         "that separation, from its own counts and from how much they vary "
         f"over the run, and {bar:.1f} times that is needed with {searched} "
         "bins searched, so it is not distinguishable from the noise of this "
@@ -620,6 +678,9 @@ WHAT_WOULD_CHANGE_IT = {
                            "it stands clear of its noise; a `cutoff` near where "
                            "the curve falls to gives a count meanwhile."),
     "empty": "",
+    "under the far level": ("Where a solute or a gap raises the far curve, a "
+                            "larger box brings it nearer bulk; a `cutoff` "
+                            "gives a count meanwhile."),
     "noise": "A longer run, or more of these atoms, would tell a shell from none.",
 }
 
