@@ -50,6 +50,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - The States sentence gives only the reason a recorded medoid was not used,
   and a clustering that found no state says so; the Overview's last update
   and the Timeline say 12-hour times as the status bar does ("7:05 AM").
+- Tests: the 12-hour time tests read the pages in an en-US browser, so they
+  pass where the machine's locale says "am" (en-GB), and across midnight.
 
 ## [2.6.1] - 2026-11-16
 

@@ -3,7 +3,8 @@
 Files said its times "03:47 PM" while the status bar's clock said "3:53:16
 PM"; Files was put right, and the Overview's last update and the Timeline's
 steps still said the hour with a leading zero. Each now says it as the clock
-does, and the 24-hour time is unchanged ("07:00").
+does, and the 24-hour time is unchanged ("07:00"). Each page is read in an
+en-US browser, as the words "AM" and "PM" are that locale's.
 """
 
 from __future__ import annotations
@@ -48,7 +49,8 @@ def test_the_overview_s_last_update_says_the_hour_as_the_clock(tmp_path):
     try:
         with sync_playwright() as pw:
             browser = pw.chromium.launch()
-            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page = browser.new_context(viewport={"width": 1440, "height": 900},
+                                       locale="en-US").new_page()
             page.set_default_timeout(60000)
             errors: list[str] = []
             page.on("pageerror", lambda error: errors.append(str(error)))
@@ -65,8 +67,9 @@ def test_the_overview_s_last_update_says_the_hour_as_the_clock(tmp_path):
     finally:
         session.server.shutdown()
     assert errors == []
-    assert re.fullmatch(r"7:05\s?AM", twelve), twelve
-    assert twenty_four == "07:05", twenty_four
+    # Read just after midnight, the time is said with its day: "Dec 20, 7:05 AM".
+    assert re.search(r"(^|\s)7:05\s?AM$", twelve), twelve
+    assert re.search(r"(^|\s)07:05$", twenty_four), twenty_four
 
 
 def test_the_timeline_says_the_hour_as_the_clock(study, tmp_path):  # noqa: F811
@@ -80,7 +83,7 @@ def test_the_timeline_says_the_hour_as_the_clock(study, tmp_path):  # noqa: F811
             browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
             # The steps were taken at 07:00 to 09:00 UTC; read on a UTC clock.
             context = browser.new_context(viewport={"width": 1600, "height": 900},
-                                          timezone_id="UTC")
+                                          timezone_id="UTC", locale="en-US")
             page = context.new_page()
             page.set_default_timeout(60000)
             errors: list[str] = []

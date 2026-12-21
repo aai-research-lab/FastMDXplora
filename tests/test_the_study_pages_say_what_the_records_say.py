@@ -225,7 +225,6 @@ def test_the_states_sentence_names_only_how_they_were_found(tmp_path, request):
     assert "recorded" not in said["said"] and "least summed RMSD" in said["said"], said["said"]
 
 
-
 def test_the_states_sentence_names_only_the_reason_a_medoid_was_not_used(tmp_path, request):
     """One state's recorded medoid out of the frames analysed, the other's
     used: the sentence gives that reason alone, not "none is recorded"; one
@@ -302,7 +301,9 @@ def session(tmp_path):
 
 
 def _open(browser, url, where, width=1440, height=900):
-    page = browser.new_context(viewport={"width": width, "height": height}).new_page()
+    # en-US, so a 12-hour time says "AM" and "PM" whatever this machine's locale.
+    page = browser.new_context(viewport={"width": width, "height": height},
+                               locale="en-US").new_page()
     page.set_default_timeout(60000)
     page.errors = []
     page.on("pageerror", lambda error: page.errors.append(str(error)))
