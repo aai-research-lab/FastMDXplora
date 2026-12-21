@@ -17,6 +17,17 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Where `rdf` or `coordination_number` reads no first shell and the curve
+  has no shell to describe (still climbing, no hill near one, or a hill
+  short of one), the reason gives what the curve measures: where it first
+  leaves 0 and, where they can be read, what it averages over its last
+  three smoothing widths, with its standard error (where the curve past
+  0.8 nm fills them and a line fitted to it there is level within noise),
+  and from where, smoothed, it stays above 90% of that (where 10% of it is
+  clear of noise), so a `cutoff` can be chosen from its own numbers. A
+  curve still climbing is given only where it leaves 0. The smoothing
+  width said is the one used (0.050 nm at bins of 0.01 nm; it was always
+  said to be 0.035 nm).
 - An OpenAI or Anthropic key could be sent to another server: with an
   OpenAI-compatible server saved on the Agent's settings, choosing OpenAI or
   Anthropic there left that server's address saved with the choice, and
