@@ -684,8 +684,11 @@ def _builder_look(hints: dict[str, Any]) -> list[str]:
     found = _setting_named(str(field)) if field else None
     if found:
         block, setting = found
-        said = [f"{block}.{setting.name}" if block != "(top-level)" else setting.name,
-                f"default {setting.default!r}"]
+        said = [f"{block}.{setting.name}" if block != "(top-level)" else setting.name]
+        # A setting with no default of its own (the form or the run fills
+        # it in) says none, rather than "default None" beside its help.
+        if setting.default is not None:
+            said.append(f"default {setting.default!r}")
         if setting.choices:
             said.append("choices " + ", ".join(setting.choices))
         if setting.minimum is not None:
