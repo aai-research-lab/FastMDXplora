@@ -15,6 +15,7 @@ import json
 import pytest
 import yaml
 
+from tests._launch import keyed
 from tests.test_the_workspace_says_its_studies import _study
 
 
@@ -32,6 +33,8 @@ def _ask(study, hosting, method="GET", body=None, secret="s" * 40):
     runtime.hosting = hosting
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
         study.parent, runtime=runtime, allow_control=True, hosting=hosting))
+    if hosting is None:
+        keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     headers = {SECRET_HEADER: secret, "Host": "app.example.org"} if hosting else {}
     data = None
@@ -98,6 +101,7 @@ def _schema(study, *, allow_control):
     # Bound to loopback either way: the flag is what the gate reads.
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
         study.parent, runtime=runtime, allow_control=allow_control))
+    keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         with urllib.request.urlopen(
@@ -164,6 +168,7 @@ def test_beyond_loopback_the_config_handed_back_neither_shows_nor_says_the_folde
         runtime = DashboardRuntime(workspace_root=study.parent, exploration_root=study.parent)
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
             study.parent, runtime=runtime, allow_control=allow_control))
+        keyed(httpd)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
             return _config(f"http://127.0.0.1:{httpd.server_address[1]}", body)

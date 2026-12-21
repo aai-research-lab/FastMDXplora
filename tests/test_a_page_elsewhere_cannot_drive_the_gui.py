@@ -22,9 +22,11 @@ from pathlib import Path
 
 import pytest
 
+from fastmdxplora.gui import launch_key
 from fastmdxplora.gui import server as dashboard
 from fastmdxplora.gui.exploration import DashboardRuntime
 from fastmdxplora.gui.server import make_handler
+from tests._launch import keyed
 
 
 @pytest.fixture()
@@ -48,6 +50,7 @@ def _serving(runtime: DashboardRuntime, *, allow_control: bool = True):
     handler = make_handler(runtime.workspace_root, runtime=runtime,
                            allow_control=allow_control)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         yield f"127.0.0.1:{httpd.server_address[1]}"
@@ -157,7 +160,8 @@ class TestAGetFromAnotherSite:
 
 class TestInTheBrowser:
     """A page served from another address posts to the GUI the way a form
-    or a no-cors fetch can, without a preflight."""
+    or a no-cors fetch can, without a preflight, from a browser that has
+    opened the GUI and so holds its launch cookie."""
 
     def test_the_post_does_not_land(self, runtime, elsewhere) -> None:
         pytest.importorskip("playwright.sync_api")
@@ -167,7 +171,7 @@ class TestInTheBrowser:
             attack = (
                 "<!doctype html><body><script>"
                 f"fetch('http://{address}/api/explore/switch', {{method: 'POST',"
-                " mode: 'no-cors', headers: {'Content-Type': 'text/plain'},"
+                " mode: 'no-cors', credentials: 'include', headers: {'Content-Type': 'text/plain'},"
                 f" body: JSON.stringify({{folder: {json.dumps(str(elsewhere))}}})}})"
                 ".finally(() => { document.body.dataset.done = '1'; });"
                 "</script></body>").encode()
@@ -189,9 +193,14 @@ class TestInTheBrowser:
                 with sync_playwright() as pw:
                     browser = pw.chromium.launch()
                     page = browser.new_page()
-                    # Another port is another origin, and the same site:
-                    # the case of a second local tool's page.
-                    page.goto(f"http://localhost:{other.server_address[1]}/")
+                    key = launch_key.for_port(int(address.rsplit(":", 1)[1]))
+                    page.context.add_cookies([{
+                        "name": key.cookie_name, "value": key.key,
+                        "url": f"http://{address}/", "httpOnly": True, "sameSite": "Lax"}])
+                    # Another port is another origin, and the same site, so
+                    # the cookie goes with the post: the case of a second
+                    # local tool's page in the browser the GUI was opened in.
+                    page.goto(f"http://127.0.0.1:{other.server_address[1]}/")
                     page.wait_for_selector("body[data-done='1']", state="attached",
                                            timeout=20000)
                     browser.close()
