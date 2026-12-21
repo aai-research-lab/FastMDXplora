@@ -4042,6 +4042,8 @@ body.sidebar-collapsed .sidebar-expand { display: inline-flex; }
 .tree-val.null { color: var(--text-muted); font-style: italic; }
 /* The table, for CSV and friends: sortable, header stays. */
 .file-table th { cursor: pointer; user-select: none; }
+.file-table-sort { all: unset; cursor: pointer; }
+.file-table-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .file-table th.sorted { color: var(--accent-text); }
 .file-table-gap td { text-align: center; color: var(--text-muted); font-style: italic; }
 .file-table-notes { margin: 0 0 8px; font-size: var(--text-xs); color: var(--text-muted); }
