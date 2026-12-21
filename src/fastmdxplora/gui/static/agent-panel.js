@@ -3361,8 +3361,11 @@
     var said = document.createElement("span");
     said.className = "agent-running-said";
     var when = started ? new Date(started) : null;
+    // Settings' Time choice, as every time on the page follows it.
+    var twelve = !!el("setting-time-format") && el("setting-time-format").value === "12h";
     var at = when && !isNaN(when.getTime())
-      ? when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+      ? when.toLocaleTimeString([], { hour: twelve ? "numeric" : "2-digit", minute: "2-digit",
+                                      hour12: twelve }) : "";
     said.textContent = (live ? "Running version " : "Started version ") + (number || "")
       + (at ? (live ? ", started " : " at ") + at : "");
     line.append(light, said);

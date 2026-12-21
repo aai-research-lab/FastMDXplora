@@ -270,7 +270,31 @@ def test_a_clustering_with_no_state_says_it_found_none(tmp_path, request):
     assert said["ok"] and said["states"] == [], said
     assert said["said"].startswith("The cluster analysis's kmeans found no state among the 10 "
                                    "frames it clustered"), said["said"]
-    assert "medoid" not in said["said"] and "10 frames belonged to no state" in said["said"]
+    # Every frame belonged to none: said once, not again after it.
+    assert "medoid" not in said["said"] and "belonged to no state" not in said["said"]
+
+
+def test_one_state_and_one_frame_of_none_are_said_in_the_singular(tmp_path, request):
+    pytest.importorskip("mdtraj")
+    import shutil
+
+    import pandas as pd
+
+    from fastmdxplora.gui.states import states_of
+
+    study = tmp_path / "study"
+    shutil.copytree(request.getfixturevalue("strided_study"), study)
+    labels = study / "analysis" / "cluster" / "cluster_kmeans.dat"
+    table = pd.read_csv(labels)
+    table["cluster"] = 0
+    table.loc[table.index[-1], "cluster"] = -1
+    table.to_csv(labels, index=False)
+    said = states_of(study)
+    assert said["ok"] and len(said["states"]) == 1, said
+    assert said["said"].startswith("The one state the cluster analysis's kmeans found among "
+                                   "the 10 frames it clustered"), said["said"]
+    assert ", shown by its medoid: " in said["said"], said["said"]
+    assert said["said"].endswith(" 1 frame belonged to no state."), said["said"]
 
 
 # --------------------------------------------------------------------------
