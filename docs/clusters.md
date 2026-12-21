@@ -320,13 +320,19 @@ ssh -L 8765:localhost:8765 cluster
 fastmdx gui --output runs/study
 ```
 
-Then open `http://localhost:8765` at home. Check your site's policy first; some
-clusters forbid listening sockets on compute nodes and expect this from a login
-node instead.
+Then open the address the GUI printed, with `localhost` in place of
+`127.0.0.1`: it carries the launch's key, and anything without it is refused.
+In a batch job, whose output file other accounts can often read, the key is
+not printed: the output names the file in your settings folder
+(`gui-keys/<port>.url`) that holds the address.
+Check your site's policy first; some clusters forbid listening sockets on
+compute nodes and expect this from a login node instead.
 
 **Do not run the GUI on a shared login node**: on a machine where other people
-hold shell accounts, `127.0.0.1` means every logged-in user, and there is no
-authentication. Take an interactive job and tunnel through the login node:
+hold shell accounts, `127.0.0.1` means every logged-in user. The key keeps
+their requests out, but a browser of yours on that machine can be sent, by
+any website, to a server of theirs there, and it sends the GUI's cookie
+with it. Take an interactive job and tunnel through the login node:
 
 ```bash
 salloc --gres=gpu:1 --time=4:00:00
