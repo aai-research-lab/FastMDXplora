@@ -552,6 +552,18 @@ def _texts(workspace, part):
     return [e.get("text") for path, entries in kept.items() if part in path for e in entries]
 
 
+def _until_saved(workspace, part, text, seconds=30.0):
+    """Once the thread saved under ``part`` holds ``text``; fails where it
+    does not within ``seconds``. A save goes after those queued before it,
+    and the page closed before it landed left the words unsaved."""
+    deadline = time.monotonic() + seconds
+    while text not in _texts(workspace, part):
+        assert time.monotonic() < deadline, (
+            f"{text!r} not saved within {seconds:.0f} s under {part}: "
+            f"{_texts(workspace, part)}")
+        time.sleep(0.1)
+
+
 def _asking(page, asked):
     page.on("request", lambda r: asked.append(json.loads(r.post_data or "{}"))
             if "/api/agent/propose" in r.url else None)
@@ -1121,6 +1133,7 @@ def test_a_stale_read_of_the_start_study_leaves_the_words_with_the_run(tmp_path,
         _shows(page, study_key(workspace / "run1"))
         _send_when_offered(page)
         page.wait_for_selector("#agent-thread .agent-answer:has-text('Answered.')", timeout=30000)
+        _until_saved(workspace, "run1/agent", "Answered.")
         kept = _unsent(page)
     finally:
         close()
