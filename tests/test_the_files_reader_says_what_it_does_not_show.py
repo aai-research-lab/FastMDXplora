@@ -368,3 +368,32 @@ def test_a_table_of_words_says_its_notes_above_it(page, study, lines, notes, sho
     assert said.split("\n") == notes, said
     count = page.evaluate("(b) => b.querySelector('summary').textContent", box)
     assert count == ("1 note in the file" if len(notes) == 1 else f"{len(notes)} notes in the file")
+
+
+def test_a_table_is_sorted_from_the_keyboard(page, study):
+    """A column was sorted only by a click on its heading, which took no
+    focus: now each heading is a button, and says how it is sorted."""
+    (study / "analysis" / "keys.csv").write_text("frame,rmsd\n0,0.3\n1,0.1\n2,0.2\n", encoding="utf-8")
+    _table(page, "keys.csv")
+    button = "#side-preview-body table.file-table thead th:nth-child(2) button"
+    page.focus(button, timeout=10000)
+    page.keyboard.press("Enter")
+    column = page.evaluate("""() => [...document.querySelectorAll(
+        '#side-preview-body table.file-table tbody tr')].map((tr) => tr.cells[1].textContent)""")
+    sort = page.get_attribute("#side-preview-body table.file-table thead th:nth-child(2)", "aria-sort")
+    assert column == ["0.1", "0.2", "0.3"], column
+    assert sort == "ascending"
+    page.keyboard.press("Space")
+    column = page.evaluate("""() => [...document.querySelectorAll(
+        '#side-preview-body table.file-table tbody tr')].map((tr) => tr.cells[1].textContent)""")
+    sorts = page.evaluate("""() => [...document.querySelectorAll(
+        '#side-preview-body table.file-table thead th')].map((th) => th.getAttribute('aria-sort'))""")
+    assert column == ["0.3", "0.2", "0.1"], column
+    assert sorts == ["none", "descending"], sorts
+    # A click beside the heading's words, at the cell's right edge, still sorts.
+    box = page.query_selector("#side-preview-body table.file-table thead th:nth-child(1)").bounding_box()
+    page.mouse.click(box["x"] + box["width"] - 3, box["y"] + box["height"] / 2)
+    sorts = page.evaluate("""() => [...document.querySelectorAll(
+        '#side-preview-body table.file-table thead th')].map((th) => th.getAttribute('aria-sort'))""")
+    assert sorts == ["ascending", "none"], sorts
+    assert page.errors == []
