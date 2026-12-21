@@ -99,14 +99,74 @@ def load_config_file(path: str | Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
-def _suggest(key: str, valid: set[str]) -> str:
+#: Names other MD programs or common habit give a setting (OpenMM, GROMACS,
+#: AMBER), with the setting they mean here, as `block.name`, and what to know
+#: of it. Looked up before spelling, which matched some to the wrong setting
+#: (`collision_frequency` to `barostat_frequency`, `gen_temp` to `agent`)
+#: and others to none (`deltaT`, `dt`, `gamma`, `ref_t`). A thermostat's
+#: temperature is the run's, in `simulation`; `setup.temperature_K` only
+#: gives the starting velocities.
+_DRAWN_AT = "the temperature the starting velocities are drawn at, in kelvin"
+_MEANT_ELSEWHERE: dict[str, tuple[str, str]] = {
+    "frictioncoeff": ("simulation.friction_per_ps", "in 1/ps"),
+    "friction": ("simulation.friction_per_ps", "in 1/ps"),
+    "collision_frequency": ("simulation.friction_per_ps", "in 1/ps"),
+    "collision_per_ps": ("simulation.friction_per_ps", "in 1/ps"),
+    "gamma": ("simulation.friction_per_ps", "in 1/ps"),
+    "gamma_ln": ("simulation.friction_per_ps", "in 1/ps"),
+    "temp": ("simulation.temperature_K", "the thermostat's, in kelvin"),
+    "temp0": ("simulation.temperature_K", "the thermostat's, in kelvin"),
+    "ref_t": ("simulation.temperature_K", "the thermostat's, in kelvin"),
+    "ref-t": ("simulation.temperature_K", "the thermostat's, in kelvin"),
+    "gen_temp": ("setup.temperature_K", _DRAWN_AT),
+    "gen-temp": ("setup.temperature_K", _DRAWN_AT),
+    "tempi": ("setup.temperature_K", _DRAWN_AT),
+    "deltat": ("simulation.timestep_fs", "in fs, not ps: 0.002 ps is 2 fs"),
+    "dt": ("simulation.timestep_fs",
+           "in fs, where OpenMM, GROMACS and AMBER give ps: 0.002 ps is 2 fs"),
+    "stepsize": ("simulation.timestep_fs", "in fs, where OpenMM gives ps: 0.002 ps is 2 fs"),
+}
+#: Names matched only as written: a lower-case `t` is a time, not a
+#: temperature.
+_MEANT_AS_WRITTEN: dict[str, tuple[str, str]] = {
+    "T": ("simulation.temperature_K", "the thermostat's, in kelvin"),
+}
+
+
+def meant_elsewhere(key: str, valid: set[str], context: str = "") -> tuple[str, str] | None:
+    """The setting another program's name ``key`` means, as it is named
+    where ``key`` was given (bare in its own block, `block.name` from
+    another), and what to know of it; None where none is meant or the
+    setting is not offered there."""
+    meant = _MEANT_AS_WRITTEN.get(key) or _MEANT_ELSEWHERE.get(key.lower())
+    if not meant:
+        return None
+    block, name = meant[0].split(".", 1)
+    here = context.split()[-1] if context else ""
+    if here == block and name in valid:
+        return name, meant[1]
+    # Only between the two blocks a run's settings are split across: in
+    # `analysis`, `dt` is more likely the time between frames.
+    if here in ("setup", "simulation") and here != block:
+        return meant[0], meant[1]
+    if not here and name in valid:
+        return name, meant[1]
+    return None
+
+
+def _suggest(key: str, valid: set[str], context: str = "") -> str:
     """Return a ' (did you mean X?)' suffix if a close match exists.
 
-    Case-insensitive: a pure case mismatch (``pH`` vs ``ph``) is one of
+    A name another MD program gives the setting is said with what it means
+    here, and its unit where that differs (`_MEANT_ELSEWHERE`). Then
+    case-insensitive: a pure case mismatch (``pH`` vs ``ph``) is one of
     the most common config typos and short keys fall below difflib's
     default ratio when case differs, so case-folded matches are checked
     first, then fall back to fuzzy matching.
     """
+    meant = meant_elsewhere(key, valid, context)
+    if meant:
+        return f" (did you mean '{meant[0]}', {meant[1]}?)"
     # Exact case-insensitive match first (handles pH -> ph, PH -> ph, etc.)
     lower_map = {v.lower(): v for v in valid}
     if key.lower() in lower_map and lower_map[key.lower()] != key:
@@ -140,7 +200,7 @@ def _rewrapped(exc: Exception) -> dict[str, Any]:
     return {"code": inner.code, **inner.details}
 
 
-def _suggestion_only(key: str, valid: set[str]) -> str | None:
+def _suggestion_only(key: str, valid: set[str], context: str = "") -> str | None:
     """The nearest valid name, without the sentence `_suggest` wraps it in.
 
     `_suggest` returns " (did you mean 'ph'?)" because that is what belongs
@@ -149,7 +209,7 @@ def _suggestion_only(key: str, valid: set[str]) -> str | None:
     sentence. Both read the same matcher, so they cannot disagree about
     what the nearest name is.
     """
-    suffix = _suggest(key, valid)
+    suffix = _suggest(key, valid, context)
     if not suffix:
         return None
     return suffix.split("'")[1]
@@ -321,11 +381,11 @@ def _validate_block(
     for key, value in block.items():
         if key not in valid:
             raise ConfigError(
-                f"Unknown {context} option '{key}'{_suggest(key, valid)}. "
+                f"Unknown {context} option '{key}'{_suggest(key, valid, context)}. "
                 f"Valid options: {', '.join(sorted(valid))}.",
                 code="config.option.unknown",
                 option=key, context=context, permitted=sorted(valid),
-                suggestion=_suggestion_only(key, valid),
+                suggestion=_suggestion_only(key, valid, context),
             )
         fld = schema.get(key)
         assert fld is not None  # guaranteed by the membership check

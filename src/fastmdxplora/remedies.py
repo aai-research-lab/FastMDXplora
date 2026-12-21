@@ -289,6 +289,25 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
             fix = (f"Rename `{settings[0]}` to `{near}`." if near and near in (permitted or ())
                    else f"Use one of the {_whose_keys(found)}: "
                         f"{', '.join(map(str, permitted or ()))}.")
+            # Another program's name: its meaning here goes with the fix,
+            # the unit above all (`dt: 0.002` renamed alone is 0.002 fs).
+            from fastmdxplora.config.loader import meant_elsewhere
+
+            option = str(found.details.get("option") or "")
+            context = str(found.details.get("context") or "")
+            offered = set(map(str, permitted or ()))
+            if context == "sweep" and "." in option:
+                # A sweep's axis names its block, and offers whole names.
+                context, option = option.split(".", 1)
+                offered = {name.split(".", 1)[-1] for name in offered}
+            meant = meant_elsewhere(option, offered, context)
+            if meant and context in ("setup", "simulation") and "." not in meant[0] \
+                    and found.details.get("context") == "sweep":
+                meant = (f"{context}.{meant[0]}", meant[1])
+            if meant:
+                if meant[0] not in (permitted or ()):
+                    fix = f"Move it to `{meant[0]}`."
+                fix = fix[:-1] + f": it is {meant[1]}."
         elif permitted and settings:
             fix = f"Set `{settings[0]}` to one of: {', '.join(map(str, permitted))}."
         elif permitted:
