@@ -180,12 +180,17 @@ def reads_newest(provider: str) -> bool:
     return provider in _FAMILIES
 
 
-def none_suggested(provider: str, listed: Any, *, key_known: bool) -> str:
+def none_suggested(provider: str, listed: Any, *, key_known: bool,
+                   plain: bool = False) -> str:
     """Why no AI model is offered for ``provider``, as a person reads it:
-    no key to ask with, the list not read, or none of the family in it."""
+    no key to ask with, the list not read, or none of the family in it.
+    ``plain`` leaves out the backticks, for a page that shows text as it is."""
     label = PROVIDERS[provider]["label"]
     if listed:
-        return (f"{label} lists no {_FAMILY_SAID.get(provider, 'such')} AI model "
+        family = _FAMILY_SAID.get(provider, "such")
+        if plain:
+            family = family.replace("`", "")
+        return (f"{label} lists no {family} AI model "
                 "for this key, so type the AI model's name.")
     if not key_known:
         return (f"There is no key to read {label}'s list of AI models with (none "
