@@ -305,6 +305,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   note was the header and the others rows. A .dat written as CSV
   (`cluster_<method>.dat`) is read as CSV, where it was one column, its
   notes out of its rows too.
+- The side panel closed with the focus in it gives the focus to the
+  button that opens it, and opened from that button gives it to the open
+  tab, where it fell to the page.
 - A table in the side panel's reader is sorted from the keyboard: each
   heading is a button, and says how its column is sorted.
 - A study switched while the page was reading the server is shown within
