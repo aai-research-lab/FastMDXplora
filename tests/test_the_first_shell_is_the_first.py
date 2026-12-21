@@ -841,3 +841,32 @@ class TestANoShellReasonSaysWhatIsMeasured:
         g[r > 0.15] = 0.5 + np.clip((r[r > 0.15] - 0.3) / 1.2, 0.0, 1.0) * 0.4
         said = self._said(r, g, np.full_like(g, 0.004))
         assert "it is above 0 from its first bin" in said and "leaves 0" not in said, said
+
+
+class TestEachHalfIsReadInItsOwnCell:
+
+    def test_a_half_of_a_run_whose_box_changed_has_its_own_volume(self, tmp_path, monkeypatch):
+        """Each half's g(r) is normalised by its own frames' cells, and the
+        level its pairs predict was taken from the whole run's volume."""
+        from fastmdxplora.analysis import coordination_number as module
+
+        traj = md.join([_simple_cubic(0.01, 4)] * 2)
+        lengths = np.array([0.278, 0.286, 0.278, 0.286, 0.286, 0.294, 0.286, 0.294]) * 8
+        traj.unitcell_vectors = (np.eye(3)[None] * lengths[:, None, None]).astype(np.float32)
+        told = []
+        real = module._first_minimum
+
+        def spy(*args, **kwargs):
+            told.append(kwargs.get("volume"))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(module, "_first_minimum", spy)
+        CoordinationNumber(selection_a="all", selection_b="all",
+                           output_dir=str(tmp_path)).compute(traj)
+        whole, first, second = told[0], told[1], told[2]
+        volumes = lengths ** 3
+        # The harmonic mean of each half's cells, as its g(r) is normalised.
+        assert first == pytest.approx(4 / np.sum(1 / volumes[:4]), rel=1e-5)
+        assert second == pytest.approx(4 / np.sum(1 / volumes[4:]), rel=1e-5)
+        assert first != pytest.approx(float(np.mean(volumes[:4])), rel=1e-5)
+        assert first < whole < second

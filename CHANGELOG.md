@@ -48,6 +48,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- `coordination_number`'s `cutoff: rdf` reads each half of a run in that
+  half's own cell: the level its pairs predict far out took the whole
+  run's volume, though each half's g(r) is normalised by its own frames'
+  (a run whose box changes, as under constant pressure).
 - Where `rdf` or `coordination_number` reads no first shell and the curve
   has no shell to describe (still climbing, no hill near one, or a hill
   short of one), the reason gives what the curve measures: where it first
