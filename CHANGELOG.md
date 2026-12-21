@@ -146,6 +146,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - The States sentence gives only the reason a recorded medoid was not used,
   and a clustering that found no state says so; the Overview's last update
   and the Timeline say 12-hour times as the status bar does ("7:05 AM").
+- Eight tests no longer fail on a slow runner: the `ulimit -v` 600000
+  clustering test holds what glibc's malloc has in use to its bound, not
+  the size of its heap, whose free part is the allocator's own; four tests
+  of words typed as a run starts read the run's thread once its save has
+  landed; the overlay's zoom is pressed again on a plot drawn anew; and two
+  tests of a parallel study stopped now send the second SIGTERM once the
+  study has said it heard the first.
 
 ## [2.6.1] - 2026-11-16
 
