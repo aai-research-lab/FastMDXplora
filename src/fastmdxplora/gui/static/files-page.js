@@ -97,7 +97,10 @@
       var options = { day: "numeric", month: "short", hour: hour12 ? "numeric" : "2-digit", minute: "2-digit", hour12: hour12 };
       if (at.getFullYear() !== year) options.year = "numeric";
       el.textContent = at.toLocaleString(undefined, options);
-      el.title = at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium", hour12: hour12 });
+      // In full on hover, the hour as the cell says it ("dateStyle" said
+      // "0:05:05" in ja-JP at 24 hours and "09:05:05 am" in en-GB at 12).
+      el.title = at.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric",
+        hour: hour12 ? "numeric" : "2-digit", minute: "2-digit", second: "2-digit", hour12: hour12 });
     });
   }
   document.addEventListener("change", function (e) {

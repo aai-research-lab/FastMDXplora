@@ -123,3 +123,240 @@ def test_the_status_bar_s_clock_follows_the_setting_in_an_en_gb_browser(tmp_path
     assert errors == []
     assert re.fullmatch(r"([1-9]|1[0-2]):\d\d:\d\d\s?[ap]m", twelve, re.I), twelve
     assert re.fullmatch(r"\d\d:\d\d:\d\d", twenty_four), twenty_four
+
+
+def _a_page(pw, url: str, where: str, *, locale: str, at=None):
+    browser = pw.chromium.launch()
+    context = browser.new_context(viewport={"width": 1400, "height": 900}, locale=locale,
+                                  timezone_id="UTC")
+    page = context.new_page()
+    if at is not None:
+        # The page's clock held at a morning hour, one figure in 12 hours.
+        page.clock.install(time=at)
+    page.set_default_timeout(60000)
+    page.errors = []
+    page.on("pageerror", lambda error: page.errors.append(str(error)))
+    page.goto(url + where, wait_until="domcontentloaded")
+    return browser, page
+
+
+def test_the_clock_says_24_hours_with_two_figures_in_any_browser(tmp_path):
+    """At 24 hours a ja-JP browser said the status bar's clock "9:05:07"
+    while every other time on the page said "09:05"."""
+    from datetime import datetime, timezone
+
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_workspace_says_its_studies import _study
+
+    study = _study(tmp_path / "ubiquitin", system="1UBQ")
+    session = start_dashboard_session(output=str(study), host="127.0.0.1", port=0)
+    try:
+        with sync_playwright() as pw:
+            browser, page = _a_page(pw, session.url, "#overview", locale="ja-JP",
+                                    at=datetime(2026, 12, 21, 9, 5, 7, tzinfo=timezone.utc))
+            clock = "document.getElementById('refreshed-at').textContent"
+            page.wait_for_function(f"() => /\\d:\\d\\d/.test({clock})")
+            _hours(page, "24h")
+            page.wait_for_timeout(300)
+            said = page.evaluate(f"() => {clock}")
+            errors = page.errors
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert errors == []
+    assert re.fullmatch(r"09:05:\d\d", said), said
+
+
+def test_the_overview_s_last_update_in_full_follows_the_setting(tmp_path):
+    """The Overview's last update said its time in the setting's hours and,
+    on hover, in the browser's: "12/20/2026, 11:53:46 PM" at 24 hours."""
+    from datetime import datetime, timezone
+
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_drawing_scripts_run_in_a_browser import _write_study
+
+    root = _write_study(tmp_path / "study")
+    at = datetime.now(timezone.utc).replace(hour=19, minute=5, second=0, microsecond=0)
+    (root / "simulation" / "live_status.json").write_text(json.dumps({
+        "status": "completed", "stage": "production", "current_step": 2500,
+        "total_planned_steps": 2500, "last_update_timestamp": at.isoformat()}),
+        encoding="utf-8")
+    session = start_dashboard_session(output=str(root), host="127.0.0.1", port=0)
+    seen = {}
+    try:
+        with sync_playwright() as pw:
+            for locale, hours in (("en-US", "24h"), ("en-GB", "12h")):
+                browser, page = _a_page(pw, session.url, "#overview", locale=locale)
+                cell = "document.getElementById('live-lastupdate-cell')"
+                page.wait_for_function(f"() => /\\d:\\d\\d/.test({cell}.textContent)")
+                _hours(page, hours)
+                shown = "/19:05/" if hours == "24h" else "/7:05\\s?pm/i"
+                page.wait_for_function(f"() => {shown}.test({cell}.textContent)")
+                page.wait_for_timeout(300)
+                seen[hours] = page.evaluate(f"() => {cell}.title"), page.errors
+                browser.close()
+    finally:
+        session.server.shutdown()
+    title, errors = seen["24h"]
+    assert errors == [] and re.search(r"19:05:00", title), title
+    assert not re.search(r"[ap]m", title, re.I), title
+    title, errors = seen["12h"]
+    assert errors == [] and re.search(r"(^|\D)7:05:00\s?pm", title, re.I), title
+
+
+def test_a_study_s_last_active_in_full_follows_the_setting(tmp_path):
+    """All studies said a study's last active time, on hover, in the
+    browser's hours whatever Settings said."""
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_workspace_says_its_studies import _study
+
+    _study(tmp_path / "helix", system="1UAO", started="2026-09-03T19:05:00+00:00")
+    session = start_dashboard_session(output=str(tmp_path / "helix"), host="127.0.0.1", port=0)
+    seen = {}
+    try:
+        with sync_playwright() as pw:
+            for locale, hours in (("en-US", "24h"), ("en-GB", "12h")):
+                browser, page = _a_page(pw, session.url, "#studies", locale=locale)
+                _hours(page, hours)
+                page.evaluate(f"() => window.FastMDXStudies.load({str(tmp_path)!r})")
+                page.wait_for_selector("#studies-table tbody tr.studies-row td.studies-active")
+                seen[hours] = page.get_attribute(
+                    "#studies-table tbody tr.studies-row td.studies-active", "title"), page.errors
+                browser.close()
+    finally:
+        session.server.shutdown()
+    title, errors = seen["24h"]
+    assert errors == [] and "begun Sep 3, 2026, 19:05:00" in title, title
+    assert not re.search(r"[ap]m", title, re.I), title
+    title, errors = seen["12h"]
+    assert errors == [] and re.search(r"begun 3 Sept? 2026, 7:05:00\s?pm", title, re.I), title
+
+
+def test_a_remote_job_s_asked_at_follows_the_setting(tmp_path):
+    """"Asked at" said the browser's own hours after asking a machine."""
+    from datetime import datetime, timezone
+
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+
+    session = start_dashboard_session(output=str(tmp_path / "workspace"), host="127.0.0.1",
+                                      port=0, home_mode=True)
+    seen = {}
+    try:
+        with sync_playwright() as pw:
+            for locale, hours in (("en-US", "24h"), ("en-GB", "12h")):
+                browser = pw.chromium.launch()
+                page = browser.new_context(viewport={"width": 1400, "height": 900},
+                                           locale=locale, timezone_id="UTC").new_page()
+                page.clock.install(time=datetime(2026, 12, 21, 9, 5, 7, tzinfo=timezone.utc))
+                page.set_default_timeout(60000)
+                errors: list[str] = []
+                page.on("pageerror", lambda error, into=errors: into.append(str(error)))
+                page.route("**/api/remote/machines*", lambda route: route.fulfill(
+                    status=200, content_type="application/json", body=json.dumps(JOBS)))
+                page.route("**/api/remote/job?*", lambda route: route.fulfill(
+                    status=200, content_type="application/json",
+                    body=json.dumps({"ok": True, "job": JOBS["jobs"][0]})))
+                page.goto(session.url + "#studies", wait_until="domcontentloaded")
+                _hours(page, hours)
+                row = "#remote-jobs .remote-job[data-job='trp-cage-1']"
+                page.wait_for_selector(row)
+                page.click(f"{row} button:has-text('Ask how it is doing')")
+                page.wait_for_function(
+                    f"() => /Asked at/.test(document.querySelector(\"{row}\").textContent)")
+                seen[hours] = page.text_content(f"{row} .remote-job-said"), errors
+                browser.close()
+    finally:
+        session.server.shutdown()
+    said, errors = seen["24h"]
+    assert errors == [] and re.search(r"Asked at 09:05:\d\d\.", said), said
+    said, errors = seen["12h"]
+    assert errors == [] and re.search(r"Asked at 9:05:\d\d\s?am\.", said, re.I), said
+
+
+def test_the_log_and_the_notices_follow_the_setting(tmp_path):
+    """The side panel's log said every time in 24 hours ("19:04:07") beside a
+    clock saying 7:04 PM; the notices list did too."""
+    from datetime import datetime, timezone
+
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_workspace_says_its_studies import _study
+
+    study = _study(tmp_path / "ubiquitin", system="1UBQ")
+    events = {"events": [{"timestamp": "2026-12-21T19:04:07+00:00", "level": "info",
+                          "message": "Production began"}]}
+    session = start_dashboard_session(output=str(study), host="127.0.0.1", port=0)
+    seen = {}
+    try:
+        with sync_playwright() as pw:
+            browser, page = _a_page(pw, session.url, "#overview", locale="en-GB",
+                                    at=datetime(2026, 12, 21, 19, 4, 30, tzinfo=timezone.utc))
+            page.route("**/api/events*", lambda route: route.fulfill(
+                status=200, content_type="application/json", body=json.dumps(events)))
+            page.reload(wait_until="domcontentloaded")
+            page.evaluate("() => window.FastMDXFrame.setCollapsed(false)")
+            page.evaluate("() => window.FastMDXFrame.showTab('log')")
+            stamp = "document.querySelector('#side-log .side-log-ts')"
+            page.wait_for_function(f"() => {stamp} && /19:04/.test({stamp}.textContent)")
+            page.evaluate("() => window.FastMDXNotices.add('info', 'A study was saved.')")
+            page.evaluate("() => window.FastMDXNotices.open()")
+            when = "document.querySelector('.notice-when')"
+            page.wait_for_function(f"() => {when} && /\\d:\\d\\d/.test({when}.textContent)")
+            seen["24h"] = page.evaluate(f"() => [{stamp}.textContent, {when}.textContent]")
+            _hours(page, "12h")
+            page.wait_for_function(f"() => /pm/i.test({stamp}.textContent)", timeout=10000)
+            seen["12h"] = page.evaluate(f"() => [{stamp}.textContent, {when}.textContent]")
+            errors = page.errors
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert errors == []
+    assert seen["24h"][0] == "19:04:07" and re.fullmatch(r"19:04", seen["24h"][1]), seen
+    assert re.fullmatch(r"7:04:07\s?pm", seen["12h"][0], re.I), seen
+    assert re.fullmatch(r"7:04\s?pm", seen["12h"][1], re.I), seen
+
+
+def test_files_says_a_time_in_full_as_its_cell_says_it(tmp_path):
+    """Files' hover title said "0:05:05" in ja-JP at 24 hours and "09:05:05 am"
+    in en-GB at 12, while its cell said "00:05" and "9:05 am"."""
+    from datetime import datetime, timezone
+
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_workspace_says_its_studies import _study
+
+    study = _study(tmp_path / "ubiquitin", system="1UBQ")
+    for path in study.rglob("*"):
+        stamp = datetime(2026, 12, 21, 0, 5, 5, tzinfo=timezone.utc).timestamp()
+        __import__("os").utime(path, (stamp, stamp))
+    session = start_dashboard_session(output=str(study), host="127.0.0.1", port=0)
+    seen = {}
+    try:
+        with sync_playwright() as pw:
+            for locale, hours in (("ja-JP", "24h"), ("en-GB", "12h")):
+                browser, page = _a_page(pw, session.url, "#files", locale=locale)
+                page.wait_for_selector("#files-page time[data-when]", state="attached")
+                _hours(page, hours)
+                page.evaluate("() => window.FastMDXDashboard.navigate('files')")
+                page.wait_for_timeout(300)
+                seen[hours] = page.evaluate(
+                    "() => [...document.querySelectorAll('#files-page time[data-when]')]"
+                    ".map((t) => t.title)"), page.errors
+                browser.close()
+    finally:
+        session.server.shutdown()
+    titles, errors = seen["24h"]
+    assert errors == [] and titles and all("00:05:05" in t for t in titles), titles
+    titles, errors = seen["12h"]
+    assert errors == [] and titles and all(re.search(r"(^|\D)12:05:05\s?am", t, re.I)
+                                           for t in titles), titles

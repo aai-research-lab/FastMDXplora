@@ -889,10 +889,12 @@
     // A time is enough for "updated at": the page is open today.
     // 12 hours asked for in so many words: left to the browser, an en-GB
     // locale said "15:53:16" with Settings at 12 hours.
-    const text = use24
-      ? date.toLocaleTimeString([], {hour12: false})
-      : date.toLocaleTimeString([], {hour: "numeric", minute: "2-digit", second: "2-digit",
-                                     hour12: true});
+    // The hour's form asked for in so many words, as every time on the
+    // page: left to the browser, an en-GB locale said "15:53:16" at 12
+    // hours and a ja-JP one "9:05:07" at 24.
+    const text = date.toLocaleTimeString([], {hour: use24 ? "2-digit" : "numeric",
+                                              minute: "2-digit", second: "2-digit",
+                                              hour12: !use24});
     setText("refreshed-at", text);
   }
 
@@ -2930,10 +2932,15 @@
     return date.toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"});
   }
 
+  /* A moment in full (a title), in Settings' hours as the cell under it. */
   function formatTimestamp(value) {
     if (!value) return "—";
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+    if (Number.isNaN(date.getTime())) return String(value);
+    const use24 = uses24Hours();
+    return date.toLocaleString([], {year: "numeric", month: "short", day: "numeric",
+                                    hour: use24 ? "2-digit" : "numeric", minute: "2-digit",
+                                    second: "2-digit", hour12: !use24});
   }
 
   /* Settings' Time choice, which the log's times and the last update now
@@ -2948,7 +2955,9 @@
     const date = new Date(value);
     return Number.isNaN(date.getTime())
       ? String(value)
-      : date.toLocaleTimeString([], {hour12: !uses24Hours()});
+      : date.toLocaleTimeString([], {hour: uses24Hours() ? "2-digit" : "numeric",
+                                     minute: "2-digit", second: "2-digit",
+                                     hour12: !uses24Hours()});
   }
 
   /* A simulated length in the unit it reads in: picoseconds under one
