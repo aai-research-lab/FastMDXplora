@@ -49,6 +49,8 @@ def test_the_builder_s_step_setting_and_changes_are_said_with_the_schema_s_facts
     # The setting as the schema declares it, not as the page says.
     assert "Factual evidence from the config schema: simulation.duration_ns" in said
     assert "at least 0.0" in said and "Production length in ns" in said
+    # No default of its own (the run fills it in): none said beside the help's.
+    assert "default None" not in said
     # A builder look reads no study.
     assert "read_study" not in said
 
@@ -280,6 +282,7 @@ def test_the_three_pages_hints_and_ask_about_in_a_browser(tmp_path, monkeypatch)
               window.dispatchEvent(new CustomEvent("dashboard:selection-changed"));
             }""")
             page.wait_for_selector("#viewer-ask:not([hidden])")
+            spoken = page.get_attribute("#viewer-ask", "aria-label")
             # Dark on the canvas in either scheme.
             page.evaluate("document.documentElement.setAttribute('data-theme', 'light')")
             light = page.evaluate(
@@ -313,6 +316,58 @@ def test_the_three_pages_hints_and_ask_about_in_a_browser(tmp_path, monkeypatch)
     assert "changed" not in after_reset and "unsaved" not in after_reset
     assert "field" not in after_reset
     assert hidden_before is True and hidden_after is True
+    assert spoken == "Ask the Agent about ALA 3 (chain A)"
     assert box == again == "About ALA 3 (chain A): is it buried?"
     assert beside is True and focused == "agent-request"
     assert errors == []
+
+
+_TO_THE_END = """() => { for (const s of [document.querySelector('.main'),
+                                         document.scrollingElement, document.body]) {
+                             if (s) s.scrollTop = s.scrollHeight; } }"""
+
+
+@pytest.mark.parametrize("width, height", [(1440, 900), (390, 1600)])
+def test_the_last_section_is_named_once_the_page_is_scrolled_to_its_end(
+        tmp_path, monkeypatch, width, height):
+    """The last sections of the page cannot reach the top of the window, so
+    the one before them was named while the last was read; and opening the
+    Agent beside the page, which reflows it a little short of its end, named
+    it again. At a phone's width the body scrolls."""
+    pytest.importorskip("playwright.sync_api")
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", tempfile.mkdtemp())
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_an_analysis_is_drawn_from_its_numbers import _analysis, _manifest, _series
+    from tests.test_the_agent_and_the_picker_are_driven_in_a_browser import _browser
+    from tests.test_the_drawing_scripts_run_in_a_browser import FRAMES, _write_study
+
+    root = _write_study(tmp_path / "study")
+    _manifest(root, saving_interval_ps=2.0)
+    for name in ("rmsd", "rg", "rmsf", "sasa"):
+        _analysis(root, name, _series(FRAMES), {
+            "mean": 0.112, "standard_error": 0.002, "effective_samples": 11.0, "discard": 5,
+            "n_frames": FRAMES, "unit": "nm"})
+    session = start_dashboard_session(output=str(root), host="127.0.0.1", port=0)
+    try:
+        with sync_playwright() as pw:
+            browser, page = _browser(pw)
+            page.set_viewport_size({"width": width, "height": height})
+            page.goto(session.url + "#analysis", wait_until="domcontentloaded")
+            page.wait_for_selector('.page[data-page="analysis"] [data-analysis="sasa"]')
+            page.wait_for_timeout(300)
+            page.evaluate(_TO_THE_END)
+            page.wait_for_timeout(300)
+            end = page.evaluate("window.FastMDXPageHints.analysis()")
+            beside = None
+            if width > 800:
+                page.evaluate("window.FastMDXAgentBeside.open()")
+                page.wait_for_timeout(500)
+                beside = page.evaluate("window.FastMDXPageHints.analysis()")
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert end["analysis"] == "sasa", end
+    if beside is not None:
+        assert beside["analysis"] == "sasa", beside

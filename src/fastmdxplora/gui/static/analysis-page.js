@@ -889,18 +889,37 @@
   });
 
   /* For the Agent: the section of the Analysis page being read, the last
-   * one scrolled to the top of the window, else the first in the window,
-   * else the one the address names; its heading, and the analysis its
+   * one scrolled to its reading line (`readingLine`), else the first in the
+   * window, else the one the address names; its heading, and the analysis its
    * first figure is from. Where to look, never what is so (`current_view`,
    * `agent/tools.py`). */
+  /* How far below the window's top a section is read from: 160 px, moved
+   * down to the window's foot over the last window's height of scrolling,
+   * so the last sections, which cannot reach the top, are read as they come
+   * up (and still once the page reflows a few pixels short of its end). */
+  function readingLine() {
+    // The column scrolls; at a phone's width the page does, by the body.
+    var scrollers = [document.querySelector(".main"), document.scrollingElement, document.body];
+    var height = window.innerHeight;
+    for (var i = 0; i < scrollers.length; i++) {
+      var s = scrollers[i];
+      if (s && s.scrollHeight > s.clientHeight + 1) {
+        var left = Math.max(0, s.scrollHeight - s.scrollTop - s.clientHeight);
+        if (left >= height) return 160;
+        return 160 + (height - 160) * (1 - left / height);
+      }
+    }
+    return 160;
+  }
   function sectionInView() {
     var page = document.querySelector('.page[data-page="analysis"]');
     if (!page || page.hidden) return null;
+    var line = readingLine();
     var reading = null, first = null;
     page.querySelectorAll(".analysis-section").forEach(function (section) {
       if (section.hidden) return;
       var top = section.getBoundingClientRect().top;
-      if (top <= 160) reading = section;
+      if (top <= line) reading = section;
       else if (!first && top < window.innerHeight) first = section;
     });
     if (reading || first) return reading || first;

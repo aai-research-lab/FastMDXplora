@@ -1409,7 +1409,12 @@
   }
   function offerToAsk() {
     const ask = document.getElementById("viewer-ask");
-    if (ask) ask.hidden = !chosenSaid();
+    if (!ask) return;
+    const said = chosenSaid();
+    ask.hidden = !said;
+    // Its spoken name says what will be asked about.
+    if (said) ask.setAttribute("aria-label", `Ask the Agent about ${said}`);
+    else ask.removeAttribute("aria-label");
   }
   let askedAs = "";
   function askAboutTheChosen() {
