@@ -9,6 +9,20 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- The GUI answers only the launch whose key it was given. Each launch makes
+  a key and prints its address once with it (`/?key=...`); `fastmdx gui`
+  opens that address. The first request trades the key for a cookie named
+  for the launch and the address bar shows the bare address; a script sends
+  the key in the `X-FastMDX-Key` header. Every other request, from any
+  account or program, is refused with a page saying to open the printed
+  address, which is also saved for your account alone in
+  `gui-keys/<port>.url` in your settings folder until the GUI stops. On a
+  shared machine another account was answered in full on loopback. A
+  bookmark of the bare address shows that page after the browser closes:
+  open the printed address again. Hosted, the proxy's secret stays the trust
+  and no key is made. A study's own HTML document no longer loads files it
+  names beside it in the study (shown in a sandbox, it sends no cookie); the
+  documents FastMDXplora writes carry their images inside them.
 - The Agent's mode is shown by its name alone (Seeker, Ranger) under the
   composer, in the settings menu, on the Settings page and in the status bar;
   what it is and does ("built-in, assisted" and its note) is said under the

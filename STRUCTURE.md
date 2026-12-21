@@ -202,6 +202,7 @@ FastMDXplora/
 │       │   ├── citations.py       # What an Agent's answer drew on, as the study recorded it
 │       │   ├── stream.py          # Telling an open page when the study it shows has changed
 │       │   ├── hosting.py         # The GUI served to someone else, behind a signing-in proxy
+│       │   ├── launch_key.py      # A key for each launch of the GUI: its cookie, its private file
 │       │   ├── route_imports.py   # The package's modules the GUI's routes can reach
 │       │   ├── files_page.py      # The Files page: the study's files in the order it ran, for the GUI and the report
 │       │   ├── settings_page.py   # Settings' This folder: the workspace's defaults file, shown and changed

@@ -470,7 +470,8 @@ def test_stopping_the_server_says_what_is_still_running(tmp_path: Path, monkeypa
     for still_going, pid in ((True, 4242), (False, 4243)):
         process = SimpleNamespace(pid=pid, poll=lambda _g=still_going: None if _g else 0)
         session = SimpleNamespace(
-            url="http://127.0.0.1:1/", port_was_changed=False, root=tmp_path,
+            url="http://127.0.0.1:1/", keyed_url="http://127.0.0.1:1/", key=None,
+            port_was_changed=False, root=tmp_path,
             runtime=SimpleNamespace(process=process, running_root=tmp_path / "study",
                                     active_root=None),
             wait_forever=lambda: (_ for _ in ()).throw(KeyboardInterrupt()), stop=lambda: None)
