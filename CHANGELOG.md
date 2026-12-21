@@ -31,6 +31,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The Config Builder refuses before it starts a run what the command line
+  would refuse: a structure file not there, or an id no source could have,
+  is said under the form and Run starts nothing; it said "Checks pass" and
+  launched a study that exited at once, leaving its folder. "Run as it
+  stands" refuses a file whose chemistry stack is not installed, as the
+  form's Run does.
 - An OpenAI or Anthropic key could be sent to another server: with an
   OpenAI-compatible server saved on the Agent's settings, choosing OpenAI or
   Anthropic there left that server's address saved with the choice, and

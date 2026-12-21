@@ -458,11 +458,13 @@ def _system_entry(raw: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def config_yaml(state: dict[str, Any], *, full: bool = False,
-                defaults: Any = None) -> dict[str, Any]:
+                defaults: Any = None, base: Any = None) -> dict[str, Any]:
     """The config as text, from the builder's form state. A sweep row that
     cannot be read is said under the form rather than failing the request.
     ``defaults``: your fastmdx-defaults.yml that applies where the study
-    will run, for :func:`build_config` and the plan."""
+    will run, for :func:`build_config` and the plan. ``base``: the folder a
+    relative structure is read from, as Run reads it, for
+    :func:`render_config`'s check of what can be seen before a run."""
     from fastmdxplora.batch.sweep import SweepError
 
     from fastmdxplora.config.loader import ConfigError
@@ -474,7 +476,7 @@ def config_yaml(state: dict[str, Any], *, full: bool = False,
         # A row that cannot be read, or the phase lists given in both
         # spellings and differing: said under the form, not a failed request.
         return {"ok": False, "error": str(exc), "yaml": "", **refused(exc)}
-    answer = render_config(config, full=full, short=short, defaults=defaults)
+    answer = render_config(config, full=full, short=short, defaults=defaults, base=base)
     if answer.get("ok"):
         from fastmdxplora.gui.applicable import not_applicable
 
@@ -562,7 +564,7 @@ def _without_yours_reasons(config: dict[str, Any]) -> dict[str, Any]:
 def render_config(config: dict[str, Any], *, full: bool = False,
                   short: dict[str, Any] | None = None,
                   keep_choices: bool = False,
-                  defaults: Any = None) -> dict[str, Any]:
+                  defaults: Any = None, base: Any = None) -> dict[str, Any]:
     """The config as text, validated, from a config -- the one source.
 
     Everything that renders a config to YAML goes through here: the form,
@@ -580,6 +582,11 @@ def render_config(config: dict[str, Any], *, full: bool = False,
     With ``defaults`` (your fastmdx-defaults.yml), the plan says the values
     the run will take with them filled in, marked as yours, and a study
     they would make refused is refused here, naming the file.
+
+    With ``base`` (the folder Run reads a relative structure from), what can
+    be seen before a run is judged too, as `fastmdx explore` judges it: a
+    structure file not there, or an id no source could have. The form said
+    "Checks pass" and Run launched a study the command line refuses.
     """
     import copy
 
@@ -665,6 +672,16 @@ def render_config(config: dict[str, Any], *, full: bool = False,
         caused = refused_with(decided, with_yours, defaults)
         if caused is not None:
             return refusal(caused)
+    if base is not None and decided.get("systems"):
+        from pathlib import Path
+
+        from fastmdxplora.config.before_run import refused_before_a_run
+
+        caught = refused_before_a_run(
+            decided, with_yours, defaults if with_yours is not decided else None,
+            base=Path(base))
+        if caught is not None:
+            return refusal(caught)
     try:
         command = cli_command(_without_yours_reasons(decided))
         header += (

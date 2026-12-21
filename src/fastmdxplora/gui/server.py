@@ -2892,8 +2892,14 @@ def make_handler(
                         yours = your_defaults(app_runtime)
                     except ConfigError:
                         yours = None
+                # On a person's own machine what can be seen before a run is
+                # judged too (a structure file not there); beyond loopback,
+                # and hosted, this route reads no file, so it is not.
+                judged_from = (app_runtime.exploration_root
+                               if allow_control and hosting is None else None)
                 self._send_json(
-                    config_yaml(request, full=bool(request.get("full")), defaults=yours)
+                    config_yaml(request, full=bool(request.get("full")), defaults=yours,
+                                base=judged_from)
                 )
                 return
             if path == "/api/explore/stop":
