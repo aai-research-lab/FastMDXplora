@@ -917,7 +917,7 @@ class TestTheModelFollowsTheProvider(unittest.TestCase):
                     self.assertIn(provider["default_model"],
                                   provider["models"])
                 else:
-                    # None written in (OpenAI): offered only once its own
+                    # None written in (Anthropic, OpenAI): offered only once its own
                     # list is read with a key, never a name that retires.
                     self.assertEqual(provider["models"], [])
 
@@ -1054,12 +1054,12 @@ class TestTheModelsComeFromTheProvider(unittest.TestCase):
         self.assertEqual(list_models(), ("llama3.1", "qwen2.5-coder"))
         self.assertEqual(asked["path"], "/v1/models")
 
-    def test_an_unreachable_provider_falls_back_rather_than_emptying(self):
+    def test_an_unreachable_provider_offers_no_written_name(self):
         from fastmdxplora.agent import ModelChoice
-        from fastmdxplora.agent.models import PROVIDERS, list_models
+        from fastmdxplora.agent.models import list_models
 
         found = list_models(ModelChoice("anthropic", "claude-sonnet-4-6"))
-        self.assertEqual(found, PROVIDERS["anthropic"]["models"])
+        self.assertEqual(found, ())
 
     def test_a_provider_with_no_way_to_ask_gives_nothing(self):
         from fastmdxplora.agent import ModelChoice

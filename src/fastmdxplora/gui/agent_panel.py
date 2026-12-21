@@ -107,8 +107,8 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
                 "code": "config.option.missing_companion"}
     if not model:
         # None named: the newest of the family the provider lists for the
-        # key given (or the one in the environment or stored), else the
-        # written default where there is one.
+        # key given (or the one in the environment or stored), else
+        # refused with why: none is written in.
         from fastmdxplora.agent.models import list_models, none_suggested, stored_key
 
         given = str(payload.get("api_key") or "")
@@ -132,7 +132,7 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
                 key=str(payload.get("api_key") or ""))
     save_cache_for(cache)
     # Ask the provider what it actually has, now that there is a key to ask
-    # with. The written list is what to show before this can be answered.
+    # with. Before it can be answered nothing is listed: none is written in.
     from fastmdxplora.agent.models import list_models
 
     try:
