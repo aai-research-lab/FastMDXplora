@@ -229,3 +229,40 @@ def _this_computer_reads_no_gpu(monkeypatch):
     from fastmdxplora import gpu_here
 
     monkeypatch.setattr(gpu_here, "nvidia_smi_here", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def _no_test_asks_a_hosted_ai_provider(monkeypatch):
+    """No test reads a person's AI key or asks a hosted provider. Saving a
+    choice or opening Settings asks the provider for its list, so tests
+    that only meant to save one sent their stand-in key to Anthropic, and
+    on a computer with ANTHROPIC_API_KEY set they sent that key, and read a
+    live list where they expected the written one. Each provider's key
+    variable is unset here, and a request to a hosted provider's address is
+    refused as if it could not be reached. Tests of what a provider answers
+    serve it from 127.0.0.1 or stand in for ``urlopen`` themselves."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    from fastmdxplora.agent.models import PROVIDERS
+
+    hosts = set()
+    for spec in PROVIDERS.values():
+        monkeypatch.delenv(spec["env"], raising=False)
+        addresses = [spec.get("url"), spec.get("models_url")]
+        addresses += [example[1] for example in spec.get("examples", ())]
+        for address in addresses:
+            host = urllib.parse.urlsplit(address or "").hostname
+            if host and host != "localhost":
+                hosts.add(host)
+    real = urllib.request.urlopen
+
+    def urlopen(request, *args, **kwargs):
+        url = getattr(request, "full_url", request)
+        host = urllib.parse.urlsplit(str(url)).hostname
+        if host in hosts:
+            raise urllib.error.URLError(f"a test asked {host}, which no test asks")
+        return real(request, *args, **kwargs)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
