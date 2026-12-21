@@ -2919,7 +2919,7 @@
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return String(value);
     const now = new Date();
-    const time = {hour: "2-digit", minute: "2-digit", hour12: !uses24Hours()};
+    const time = {hour: uses24Hours() ? "2-digit" : "numeric", minute: "2-digit", hour12: !uses24Hours()};
     if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString([], time);
     if (date.getFullYear() === now.getFullYear()) {
       return date.toLocaleString([], {day: "numeric", month: "short", ...time});

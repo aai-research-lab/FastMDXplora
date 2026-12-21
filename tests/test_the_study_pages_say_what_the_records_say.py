@@ -225,6 +225,55 @@ def test_the_states_sentence_names_only_how_they_were_found(tmp_path, request):
     assert "recorded" not in said["said"] and "least summed RMSD" in said["said"], said["said"]
 
 
+
+def test_the_states_sentence_names_only_the_reason_a_medoid_was_not_used(tmp_path, request):
+    """One state's recorded medoid out of the frames analysed, the other's
+    used: the sentence gives that reason alone, not "none is recorded"; one
+    state with none recorded: that reason alone."""
+    pytest.importorskip("mdtraj")
+    import shutil
+
+    import pandas as pd
+
+    from fastmdxplora.gui.states import states_of
+
+    study = tmp_path / "study"
+    shutil.copytree(request.getfixturevalue("strided_study"), study)
+    table = study / "analysis" / "cluster" / "cluster_kmeans_populations.csv"
+    populations = pd.read_csv(table)
+    populations.loc[0, "medoid_frame"] = 10**6
+    populations.to_csv(table, index=False)
+    said = states_of(study)["said"]
+    assert ("nearest the one the analysis recorded, or where the one recorded is not among "
+            "the frames analysed, the frame played with the least summed RMSD") in said, said
+    assert "none is recorded" not in said, said
+    populations.iloc[1:].to_csv(table, index=False)
+    said = states_of(study)["said"]
+    assert ("nearest the one the analysis recorded, or where none is recorded, the frame "
+            "played with the least summed RMSD") in said, said
+
+
+def test_a_clustering_with_no_state_says_it_found_none(tmp_path, request):
+    pytest.importorskip("mdtraj")
+    import shutil
+
+    import pandas as pd
+
+    from fastmdxplora.gui.states import states_of
+
+    study = tmp_path / "study"
+    shutil.copytree(request.getfixturevalue("strided_study"), study)
+    labels = study / "analysis" / "cluster" / "cluster_kmeans.dat"
+    table = pd.read_csv(labels)
+    table["cluster"] = -1
+    table.to_csv(labels, index=False)
+    said = states_of(study)
+    assert said["ok"] and said["states"] == [], said
+    assert said["said"].startswith("The cluster analysis's kmeans found no state among the 10 "
+                                   "frames it clustered"), said["said"]
+    assert "medoid" not in said["said"] and "10 frames belonged to no state" in said["said"]
+
+
 # --------------------------------------------------------------------------
 # In a browser
 # --------------------------------------------------------------------------
