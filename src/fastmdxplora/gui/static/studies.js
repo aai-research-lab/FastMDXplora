@@ -61,6 +61,18 @@
     return said + (unit ? " " + unit : "");
   }
 
+  /* A moment in full (a title), in Settings' 12 or 24 hours as every time
+   * on the page: it was said in the browser's own hours. */
+  function momentSaid(when) {
+    var date = new Date(when);
+    if (isNaN(date.getTime())) return String(when);
+    var choice = document.getElementById("setting-time-format");
+    var twelve = !!choice && choice.value === "12h";
+    return date.toLocaleString([], { year: "numeric", month: "short", day: "numeric",
+      hour: twelve ? "numeric" : "2-digit", minute: "2-digit", second: "2-digit",
+      hour12: twelve });
+  }
+
   /* A time within the day said as how long ago; earlier, its date. */
   function timeSaid(when) {
     var date = new Date(when);
@@ -1105,8 +1117,8 @@
     }
     if (shownColumn("active")) {
       var active = make("td", "studies-active muted", timeSaid(study.last_active || study.when));
-      if (study.last_active) active.title = "Last active " + new Date(study.last_active).toLocaleString() +
-        (study.when ? "; begun " + new Date(study.when).toLocaleString() : "");
+      if (study.last_active) active.title = "Last active " + momentSaid(study.last_active) +
+        (study.when ? "; begun " + momentSaid(study.when) : "");
       tr.appendChild(active);
     }
     var acts = make("div", "studies-actions");
