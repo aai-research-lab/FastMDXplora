@@ -349,6 +349,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   peek counts as shown); a table's sorted column alone says how it is
   sorted, with an arrow shown (not read out); More's tabs are one
   stop for Tab, and Shift+Tab from them goes back to More, the menu closed.
+- All studies' table says only its sorted column's sort, and its arrow is
+  shown, not read out as part of the heading's name.
 
 ## [2.6.1] - 2026-11-16
 

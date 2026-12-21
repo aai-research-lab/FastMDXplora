@@ -202,3 +202,49 @@ def test_a_mean_not_determined_is_not_cut_under_open_and_tag(tmp_path) -> None:
     assert cell["fits"] and cell["apart"] and cell["shown"] == "1"
     # The whole row fits: nothing hidden to the right.
     assert more == ""
+
+
+def test_only_the_sorted_column_says_how_and_its_arrow_is_not_read(tmp_path) -> None:
+    """Every column said aria-sort, "none" where unsorted, and the arrow
+    after the sorted one's heading was read as part of its name ("Study
+    upwards arrow, sorted ascending"): now only the sorted column says it,
+    and the arrow is shown, not read, as in the side panel's tables."""
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+
+    _study(tmp_path / "small", system="1UAO", means={"rmsd": (0.05, 0.01)},
+           started="2026-09-03T10:00:00+00:00")
+    _study(tmp_path / "large", system="1AKE", means={"rmsd": (0.30, 0.02)},
+           started="2026-09-01T10:00:00+00:00")
+    session = start_dashboard_session(output=str(tmp_path / "small"), host="127.0.0.1", port=0)
+    said = """() => [...document.querySelectorAll('#studies-table thead th')]
+        .filter((th) => th.querySelector('.studies-sort'))
+        .map((th) => [th.querySelector('.studies-sort').textContent.trim(),
+                      th.getAttribute('aria-sort'),
+                      getComputedStyle(th.querySelector('.studies-sort'), '::after').content])"""
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.set_default_timeout(60000)
+            errors: list[str] = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(session.url + "#studies", wait_until="domcontentloaded")
+            page.evaluate(f"() => window.FastMDXStudies.load({str(tmp_path)!r})")
+            page.wait_for_selector("#studies-table tbody tr.studies-row")
+            page.click('#studies-table thead .studies-sort:text-is("Study")')
+            up = page.evaluate(said)
+            page.click('#studies-table thead .studies-sort:text-is("Study")')
+            down = page.evaluate(said)
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert errors == []
+    for heads, way, arrow in ((up, "ascending", '" \u2191" / ""'),
+                              (down, "descending", '" \u2193" / ""')):
+        study = [h for h in heads if h[0] == "Study"]
+        others = [h for h in heads if h[0] != "Study"]
+        assert study == [["Study", way, arrow]], heads
+        assert others and all(h[1] is None and h[2] == "none" for h in others), heads
