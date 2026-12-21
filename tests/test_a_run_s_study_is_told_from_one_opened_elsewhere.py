@@ -957,6 +957,7 @@ def test_enter_during_a_launch_sends_nothing_until_the_person_sends_again(tmp_pa
         before, note = _requests(asked), _note(page)
         _send_when_offered(page)
         page.wait_for_selector("#agent-thread .agent-answer:has-text('Answered.')", timeout=15000)
+        _until_saved(workspace, "run1/agent", "Answered.")
     finally:
         close()
         session.server.shutdown()
@@ -1038,6 +1039,7 @@ def test_words_that_follow_the_thread_are_sent_only_by_the_person(tmp_path, monk
         before, box = _requests(asked), page.input_value("#agent-request")
         _send_when_offered(page)
         page.wait_for_selector("#agent-thread .agent-answer:has-text('Answered.')", timeout=15000)
+        _until_saved(workspace, "run1/agent", "Answered.")
         note = _note(page)
     finally:
         close()
@@ -1087,6 +1089,7 @@ def test_an_unreadable_answer_sends_nothing_by_itself(tmp_path, monkeypatch):
         before = [a.get("request") for a, _ in asked]
         _send_when_offered(page)
         page.wait_for_selector("#agent-thread .agent-answer:has-text('Answered.')", timeout=30000)
+        _until_saved(workspace, "run1/agent", "Answered.")
     finally:
         close()
         session.server.shutdown()
