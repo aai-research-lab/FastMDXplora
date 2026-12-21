@@ -478,6 +478,28 @@ _ION_NAMED = {
 }
 
 
+def _series(items: list[str]) -> str:
+    """Items that may hold an "and" of their own, joined so a descriptor at
+    an item's end is not read across the others: semicolons for three or
+    more; for two, in their order, ", and" where either has its own "and"
+    (moved first, a group's trailing "coordinated by the protein" read on
+    into the ligand after it)."""
+    if len(items) > 2:
+        return "; ".join(items[:-1]) + "; and " + items[-1]
+    if len(items) == 2:
+        first, second = items
+        return first + (", and " if " and " in first or " and " in second else " and ") \
+            + second
+    return items[0] if items else ""
+
+
+def _count_said(count: int) -> str:
+    """A count as a methods section writes it: in words up to ten."""
+    words = ("zero", "one", "two", "three", "four", "five", "six", "seven",
+             "eight", "nine", "ten")
+    return words[count] if 0 <= count <= 10 else f"{count:,}"
+
+
 def _and(items: list[str]) -> str:
     return (" and ".join([", ".join(items[:-1]), items[-1]])
             if len(items) > 1 else items[0])
@@ -493,12 +515,13 @@ def _component_said(decision: dict[str, Any]) -> str:
     count = len(copies) if isinstance(copies, list) and copies else None
     if code in WATER_NAMES:
         return ("a crystallographic water molecule" if count == 1
-                else f"{count:,} crystallographic water molecules" if count
+                else f"{_count_said(count)} crystallographic water molecules" if count
                 else "crystallographic water")
     if code in _ION_NAMED:
         ion = _ION_NAMED[code]
         return (f"a {ion} ion ({code})" if count == 1
-                else f"{count} {ion} ions ({code})" if count else f"{ion} ions ({code})")
+                else f"{_count_said(count)} {ion} ions ({code})" if count
+                else f"{ion} ions ({code})")
     return code
 
 
@@ -512,8 +535,21 @@ def _coordinated_by(reason: str) -> str:
     if "link record to " in text:
         partner = reason[text.index("link record to ") + len("link record to "):]
         partner = partner.split(")")[0].split(";")[0].strip()
-        if partner:
-            return f"coordinated by {partner}"
+        named = [p.strip() for p in partner.split(",") if p.strip()]
+        if named and "?" not in named:
+            # Standard residues are the protein's: "by GNP, SER and THR"
+            # read as three components side by side.
+            residues = {"ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS",
+                        "ILE", "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP",
+                        "TYR", "VAL", "HID", "HIE", "HIP", "CYX", "ASH", "GLH", "LYN"}
+            protein = [n for n in named if n.split()[0].upper() in residues]
+            others = [n for n in named if n not in protein]
+            parts = others + ([f"protein residue{'s' if len(protein) > 1 else ''} "
+                               f"{_and(protein)}"] if protein else [])
+            if not protein:
+                return f"coordinated by {_and(others)}"
+            return "coordinated by " + " and ".join(
+                ([", ".join(others)] if others else []) + parts[len(others):])
     return "coordinated in the structure"
 
 
@@ -555,14 +591,15 @@ def _heterogens_said(decisions: list[dict[str, Any]]) -> str:
             codes = True
             copies = decision.get("copies")
             if group == "ligand" and isinstance(copies, list) and len(copies) > 1:
-                said = f"{code} ({len(copies)} copies)"
+                said = f"{code} ({_count_said(len(copies))} copies)"
         if group == "glycan":
             # The site up to its own note: "ASN A314 (bonded by distance,
             # 2.45 A; ...)" stopped at the decimal point.
             where = str(decision.get("reason") or "").split("attached to", 1)
             if len(where) > 1:
                 site = where[1].split(" (")[0].split(". ")[0].strip().rstrip(".")
-                said += f" attached to {site}" if site else ""
+                sites = [x.strip() for x in site.split(",") if x.strip()]
+                said += f" (on {_and(sites)})" if sites else ""
         if said not in target.setdefault(group, []):
             target[group].append(said)
 
@@ -570,11 +607,17 @@ def _heterogens_said(decisions: list[dict[str, Any]]) -> str:
         several = len(names) > 1
         listed = _and(names)
         if group == "ligand":
+            # One ligand in several copies is "two copies of the ligand X"
+            # (a singular subject with a plural count read "the ligand X (2
+            # copies) were"); several are named with their copies after.
+            if not several and names[0].endswith(" copies)"):
+                code, count = names[0][:-len(" copies)")].split(" (")
+                return f"{count} copies of the ligand {code}"
             return f"the ligand{'s' if several else ''} {listed}"
         if group == "additive":
             return f"the crystallization additive{'s' if several else ''} {listed}"
         if group == "glycan":
-            return f"the glycan{'s' if several else ''} {listed}"
+            return f"the glycan residue{'s' if several else ''} {listed}"
         if group == "uncoordinated":
             return f"{listed} not coordinated by the protein"
         if group.startswith("coordinated"):
@@ -584,13 +627,12 @@ def _heterogens_said(decisions: list[dict[str, Any]]) -> str:
     def sentence(groups: dict[str, list[str]], verb: str) -> str:
         keys = sorted(groups, key=lambda g: (g not in order, list(groups).index(g)))
         items = [group_said(g, groups[g]) for g in keys]
-        count = sum(len(groups[g]) for g in keys)
-        single = (count == 1 and not any(
-            ch.isdigit() for ch in items[0].split(" ")[0]) and "copies" not in items[0])
-        # Groups apart from the names within each ("by the protein and the
-        # ligand" read as one coordination).
-        joined = (", ".join(items[:-1]) + ", as well as " + items[-1] + ","
-                  if len(items) > 1 else items[0])
+        names = [n for g in keys for n in groups[g]]
+        plural = (" copies ", " copies) ", " ions ", " molecules")
+        single = len(names) == 1 and not any(word in f" {names[0]} " for word in plural)
+        # Groups apart by semicolons, the names within each by "and" ("by
+        # the protein and the ligand" read as one coordination).
+        joined = _series(items)
         return f"{joined} {'was' if single else 'were'} {verb}"
 
     parts = []
@@ -602,7 +644,16 @@ def _heterogens_said(decisions: list[dict[str, Any]]) -> str:
         return ""
     text = "Of the non-polymer components in the structure, " + parts[0] + "."
     if len(parts) > 1:
-        text += " " + parts[1][0].upper() + parts[1][1:] + "."
+        # Never opening a sentence with a figure.
+        second = parts[1]
+        if not second[0].isdigit():
+            text += " " + second[0].upper() + second[1:] + "."
+        elif ";" not in parts[0] and ";" not in second:
+            text = text[:-1] + "; " + second + "."
+        elif second.endswith(" were removed"):
+            text += " Removed were " + second[:-len(" were removed")] + "."
+        else:
+            text += " The component " + second + "."
     return (text + (" Components not named in words are given by their PDB "
                     "Chemical Component Dictionary codes." if codes else "")
             + " Each decision, with its reason, is recorded in `setup_parameters.json`.")
@@ -863,11 +914,11 @@ def methods_paragraphs(
             # every other component, water too unless asked to keep it.
             ions = [d for d in decisions if str(d.get("action", "")).lower() == "simulate"]
             preparation.append(
-                ("Beside the supplied ligand, "
-                 + _and([f"{_component_said(d)} {_coordinated_by(str(d.get('reason') or ''))}"
-                         for d in ions])
+                ("In addition to the supplied ligand, "
+                 + _series([f"{_component_said(d)} {_coordinated_by(str(d.get('reason') or ''))}"
+                            for d in ions])
                  + (" was" if len(ions) == 1 and _component_said(ions[0]).startswith("a ")
-                    else " were") + " kept; all" if ions else "Beside the supplied ligand, all")
+                    else " were") + " kept. All" if ions else "In addition to the supplied ligand, all")
                 + " other non-standard residues"
                 + (" were removed, crystallographic water retained on request."
                    if water_kept else ", crystallographic water included, were removed."))
