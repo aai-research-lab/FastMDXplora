@@ -17,7 +17,7 @@ from typing import Any
 
 from fastmdxplora.refusals import StudyError
 
-__all__ = ["redacted", "sendable", "shown_address", "usable_address"]
+__all__ = ["is_a_key", "redacted", "sendable", "shown_address", "usable_address"]
 
 
 def sendable(secret: object, *, named: str, then: str = "") -> str:
@@ -93,16 +93,27 @@ def usable_address(url: object, *, then: str = "") -> str:
 
 
 def shown_address(url: str) -> str:
-    """``url`` as it can be said: as it is where it can be used, and one
-    that cannot (saved by an earlier version) without what is before an @."""
+    """``url`` as it can be said: as it is where it can be used. One that
+    cannot (saved by an earlier version) may hold a password anywhere, so
+    nothing of it is shown."""
     try:
         return usable_address(url)
     except StudyError:
-        pass
-    return re.sub(r"(?is)^(https?://)?.*@", lambda found: found.group(1) or "", str(url))
+        return "(an address that cannot be used)"
 
 
 _KEY_SHAPED = re.compile(r"\b(?:sk|key|api|pk)[-_][A-Za-z0-9_\-]{12,}")
+
+
+def is_a_key(name: str, given: str = "") -> bool:
+    """Whether what was given as an AI model's name is a key: the one just
+    given, one by its whole shape, or one with what is copied beside it
+    ("Bearer", a variable's name, quotes). A part shaped so is a name's own
+    (`acme/mistral-sk-7b-instruct`)."""
+    bare = re.sub(r"(?i)^(?:(?:export|set)\s+)?(?:bearer\s+|[a-z_][a-z0-9_]*\s*=\s*)", "",
+                  name.strip()).strip("\"'`,;. ")
+    return bool((len(given) >= 16 and given in name) or re.fullmatch(
+        r"(?:sk|pk|gsk)[-_][A-Za-z0-9_.\-]{12,}|AIza[A-Za-z0-9_\-]{20,}", bare))
 
 
 def redacted(detail: str, secrets: Any = ()) -> str:

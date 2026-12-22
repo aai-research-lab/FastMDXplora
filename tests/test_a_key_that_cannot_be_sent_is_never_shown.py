@@ -234,9 +234,14 @@ def test_an_address_that_cannot_be_used_is_refused_before_it_is_saved(monkeypatc
         assert MARK not in str(caught.value) + str(caught.value.refusal)
         assert caught.value.__context__ is None
     assert list_models(_choice(address), key=KEY) == ()
-    if "@" in address:
-        assert MARK not in describe_choice() + capsys.readouterr().out
-        assert MARK not in json.dumps(model_endpoint({}))
+    assert MARK not in describe_choice() + capsys.readouterr().out
+    shown = model_endpoint({})["current"]["base_url"]
+    assert MARK not in shown
+    # Saved again as the page shows it, it is refused: the key saved is kept.
+    kept = model_path().read_text()
+    assert model_endpoint({"provider": "compatible", "model": "m",
+                           "base_url": shown})["ok"] is False
+    assert model_path().read_text() == kept
 
 
 @pytest.mark.parametrize("address", [
@@ -263,6 +268,18 @@ def test_the_page_saves_neither_no_address_nor_a_key_as_the_model(settings, payl
     said = model_endpoint({"provider": "compatible", "api_key": KEY, **payload})
     assert said["ok"] is False and words in said["error"] and MARK not in json.dumps(said)
     assert model_path().read_text() == before
+
+
+@pytest.mark.parametrize("name, key", [
+    ("sk-" + "a1" * 10, True), ("gsk_" + "a1" * 10, True), ("AIza" + "a1" * 16, True),
+    ("Bearer sk-" + "a1" * 10, True), ("OPENAI_API_KEY=sk-" + "a1" * 10, True),
+    ("'sk-" + "a1" * 10 + "'", True), ("ft:gpt-4o-mini:lab::a1b2c3", False),
+    ("f" * 32, True), ("acme/mistral-sk-7b-instruct-v0.3", False), ("m", False),
+    ("acme/my-key-value-transformer-7b", False), ("api-gpt-oss-120b-instruct", False)])
+def test_a_key_given_as_the_model_s_name_and_a_name_that_only_holds_a_shape(name, key):
+    from fastmdxplora.credentials import is_a_key
+
+    assert is_a_key(name, "f" * 32) is key
 
 
 @pytest.mark.parametrize("status, path", [

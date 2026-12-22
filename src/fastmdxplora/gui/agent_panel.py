@@ -107,7 +107,7 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
                 "code": "config.option.missing_companion"}
 
     from fastmdxplora.agent.models import environment_key
-    from fastmdxplora.credentials import redacted, sendable, usable_address
+    from fastmdxplora.credentials import is_a_key, sendable, usable_address
     from fastmdxplora.refusals import StudyError, refusal_of
 
     try:
@@ -119,7 +119,7 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
                 "code": found.code}
 
     model = str(payload.get("model") or "").strip()
-    if redacted(model) != model:
+    if is_a_key(model, given):
         return {"ok": False, "code": "environment.credentials.malformed",
                 "error": "What was given as the AI model's name looks like a key. Nothing is "
                          "saved."}

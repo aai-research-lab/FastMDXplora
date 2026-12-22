@@ -4158,7 +4158,7 @@ def _choose_model() -> int:
         default_model, environment_key, list_models, none_suggested, reads_newest,
         save_cache_for, stored_key,
     )
-    from fastmdxplora.credentials import redacted, sendable, shown_address, usable_address
+    from fastmdxplora.credentials import is_a_key, sendable, shown_address, usable_address
     from fastmdxplora.refusals import StudyError
 
     # What is in use first, so a look at the choice is not a change to it:
@@ -4239,7 +4239,7 @@ def _choose_model() -> int:
     if not model:
         print("An AI model name is needed.")
         return 1
-    if redacted(model) != model:
+    if is_a_key(model, key):
         print("What was given as the AI model's name looks like a key. Nothing is saved.")
         return 1
 
