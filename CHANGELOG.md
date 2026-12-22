@@ -667,6 +667,15 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   frame and writes frames at the whole study's spacing, and segments after
   the first start from the first one's prepared system rather than each
   preparing its own.
+- The documentation no longer says that protein-ligand counts agree with
+  ProLIF once the settings are matched. Hydrogen bonds did on the system
+  checked, though some acceptors differ. Hydrophobic contacts do not at any
+  distance: ProLIF leaves out methyl carbons and takes a thioether's sulfur,
+  where FastMDXplora takes PLIP's atoms (every carbon bonded only to carbon
+  or hydrogen). `docs/interactions_design.md` sets out the atoms, and how to
+  give ProLIF the same ones. The hydrogen-bond criterion is no longer credited
+  to McDonald and Thornton there or in `docs/interactions.md`; their limits
+  are wider. No result changes.
 
 ## [2.6.1] - 2026-11-16
 
