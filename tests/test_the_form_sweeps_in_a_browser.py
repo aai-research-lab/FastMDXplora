@@ -17,7 +17,7 @@ except ImportError:
     _HAVE_PLAYWRIGHT = False
 
 SWEEP = {"simulation.temperature_K": [300.0, 310.0],
-         "analysis.select_atoms": ["name CA, name CB", "protein"]}
+         "analysis.select_atoms": ["name CA or name CB", "protein"]}
 
 
 @unittest.skipUnless(_HAVE_PLAYWRIGHT, "playwright not installed")
