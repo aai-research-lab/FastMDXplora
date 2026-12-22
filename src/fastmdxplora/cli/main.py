@@ -2028,13 +2028,19 @@ def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0
     # A Ctrl-C ends the wait, whatever the study left it as; a job's end
     # (SIGTERM) or a closed terminal stops it too, its key file removed.
     _listening_as_the_command_began()
-    from fastmdxplora.gui.server import _stopping_on_hangup_and_terminate
+    from fastmdxplora.gui.server import (
+        _said_stopped_by_a_signal,
+        _stopping_on_hangup_and_terminate,
+    )
 
     restore = _stopping_on_hangup_and_terminate()
     try:
         session.wait_forever()
     except KeyboardInterrupt:
         print("\nGUI stopped.")
+    except SystemExit as stop:
+        _said_stopped_by_a_signal(stop)
+        raise
     finally:
         session.stop()
         restore()

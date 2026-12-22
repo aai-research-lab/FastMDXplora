@@ -4185,6 +4185,22 @@ def _stopping_on_hangup_and_terminate() -> Callable[[], None]:
     return restore
 
 
+def _said_stopped_by_a_signal(stop: SystemExit) -> None:
+    """"GUI stopped." for a SIGTERM or SIGHUP as for a Ctrl-C, with the
+    signal named; a terminal already closed is not written to."""
+    import signal
+
+    named = {128 + int(getattr(signal, name)): name
+             for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)}
+    name = named.get(stop.code) if isinstance(stop.code, int) else None
+    if name is None:
+        return
+    try:
+        print(f"\nGUI stopped ({name}).", flush=True)
+    except (OSError, ValueError):
+        pass
+
+
 def serve_dashboard(
     *,
     output: str | Path,
@@ -4275,6 +4291,9 @@ def _serve_until_stopped(
         # On its own line: the terminal has just echoed ^C, and without a
         # newline the shell's next prompt starts where it left off.
         print("\nGUI stopped.")
+    except SystemExit as stop:
+        _said_stopped_by_a_signal(stop)
+        raise
     finally:
         session.stop()
         # The run is its own session and is not stopped by stopping the
@@ -4284,10 +4303,15 @@ def _serve_until_stopped(
         proc = getattr(runtime, "process", None)
         if proc is not None and proc.poll() is None:
             where = getattr(runtime, "running_root", None) or getattr(runtime, "active_root", None)
-            print(
-                f"\nThe study in {where} is still running (pid {proc.pid}).\n"
-                f"Reopen the GUI on it to watch, or stop it with:  kill {proc.pid}"
-            )
+            try:
+                print(
+                    f"\nThe study in {where} is still running (pid {proc.pid}).\n"
+                    f"Reopen the GUI on it to watch, or stop it with:  kill {proc.pid}",
+                    flush=True,
+                )
+            except (OSError, ValueError):
+                # Its terminal closed (SIGHUP): the stop goes on unsaid.
+                pass
 
 
 def start_dashboard_session(

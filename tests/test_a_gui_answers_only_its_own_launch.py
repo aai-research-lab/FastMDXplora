@@ -430,6 +430,66 @@ class TestEdges:
         assert stopped.value.code == 128 + signal.SIGTERM
         assert files and not files[0].exists()
 
+    @pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+    def test_a_signal_that_stops_the_gui_is_said(self, tmp_path, config_dir, monkeypatch,
+                                                 capsys, name):
+        """Stopped by Ctrl-C the GUI said "GUI stopped."; stopped by a job's
+        end or a closed terminal it said nothing. Now it says which."""
+        import signal
+
+        if threading.current_thread() is not threading.main_thread():
+            pytest.skip("signals are handled in the main thread only")
+        number = getattr(signal, name)
+        if signal.getsignal(number) is signal.SIG_IGN:
+            pytest.skip(f"{name} is ignored here (nohup): the GUI leaves it so")
+
+        def signalled(self) -> None:
+            os.kill(os.getpid(), number)
+            time.sleep(5)
+
+        monkeypatch.setattr(DashboardSession, "wait_forever", signalled)
+        with pytest.raises(SystemExit) as stopped:
+            serve_dashboard(output=str(_study(tmp_path / "study")), host="127.0.0.1", port=0)
+        assert stopped.value.code == 128 + number
+        assert f"GUI stopped ({name})." in capsys.readouterr().out
+
+
+def test_a_gui_kept_after_its_study_says_the_signal_that_stopped_it(capsys, monkeypatch):
+    """The GUI kept after a `--dashboard` study, stopped by SIGTERM, says so;
+    a terminal already gone is not written to."""
+    import argparse
+    import io
+    import signal
+    import sys
+
+    from fastmdxplora.cli.main import _finish_dashboard_for_command
+
+    class Session:
+        url = "http://127.0.0.1:9"
+        stopped = False
+
+        def wait_forever(self):
+            raise SystemExit(128 + signal.SIGTERM)
+
+        def stop(self):
+            Session.stopped = True
+
+    args = argparse.Namespace(dashboard_stop_on_complete=False)
+    with pytest.raises(SystemExit):
+        _finish_dashboard_for_command(Session(), args)
+    assert "GUI stopped (SIGTERM)." in capsys.readouterr().out and Session.stopped
+
+    class Gone(io.StringIO):
+        def write(self, _text):
+            raise BrokenPipeError()
+
+    # Its terminal closed (SIGHUP): nothing written, and no error in place
+    # of the stop.
+    from fastmdxplora.gui.server import _said_stopped_by_a_signal
+
+    monkeypatch.setattr(sys, "stdout", Gone())
+    _said_stopped_by_a_signal(SystemExit(128 + signal.SIGHUP))
+
 
 def test_beyond_loopback_the_key_is_needed_and_the_list_still_holds(tmp_path, config_dir):
     """Bound to every address, the read-only list answers only with the key;
@@ -589,3 +649,81 @@ def test_in_a_browser_the_keyed_address_lands_on_its_page_and_study_files_open(t
     assert "frame,rmsd" in in_tab
     assert svg is not None and svg.status == 200
     assert errors == [], errors
+
+
+def test_fastmdx_gui_stopped_by_sigterm_says_so_and_leaves_no_key(tmp_path):
+    """`fastmdx gui` ended by a job's end (SIGTERM): it says it stopped, as
+    after a Ctrl-C, exits 143 and leaves no key file."""
+    import signal
+    import subprocess
+    import sys
+
+    settings = tmp_path / "settings"
+    env = {**os.environ, "FASTMDXPLORA_CONFIG_DIR": str(settings), "PYTHONUNBUFFERED": "1"}
+    gui = subprocess.Popen(
+        [sys.executable, "-m", "fastmdxplora", "gui", "--output", str(tmp_path),
+         "--no-browser", "--port", "0"],
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    lines = []
+    # Ended if it never says it is ready, so the read below cannot hang.
+    deadline = threading.Timer(120, gui.kill)
+    deadline.start()
+    try:
+        for line in gui.stdout:
+            lines.append(line)
+            if line.startswith("Press Ctrl+C"):
+                break
+        keys = list((settings / "gui-keys").glob("*.url"))
+        gui.send_signal(signal.SIGTERM)
+        said, _ = gui.communicate(timeout=30)
+    finally:
+        deadline.cancel()
+        if gui.poll() is None:
+            gui.kill()
+    assert keys, "".join(lines)
+    assert gui.returncode == 128 + signal.SIGTERM, said
+    assert said.endswith("\nGUI stopped (SIGTERM).\n"), said[-200:]
+    assert not any(key.exists() for key in keys)
+
+
+def test_a_closed_terminal_with_a_study_still_running_ends_as_the_signal_says(monkeypatch):
+    """Its terminal closed (SIGHUP) with a study still running, the GUI's
+    word that the study goes on raised on the dead terminal: a traceback,
+    and exit 1 in place of 129."""
+    import io
+    import signal
+    import sys
+
+    from fastmdxplora.gui import server
+
+    class Running:
+        pid = 4242
+
+        def poll(self):
+            return None
+
+    class Session:
+        url = keyed_url = "http://127.0.0.1:9"
+        key = None
+        port_was_changed = False
+        root = "study"
+        runtime = type("Runtime", (), {"process": Running(), "running_root": "study"})()
+
+        def wait_forever(self):
+            # The terminal goes, and with it the SIGHUP.
+            monkeypatch.setattr(sys, "stdout", Gone())
+            raise SystemExit(128 + signal.SIGHUP)
+
+        def stop(self):
+            pass
+
+    class Gone(io.StringIO):
+        def write(self, _text):
+            raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(server, "start_dashboard_session", lambda **_: Session())
+    with pytest.raises(SystemExit) as stopped:
+        server._serve_until_stopped(output="study", host="127.0.0.1", port=0, config=None,
+                                    home_mode=False, exploration_root=None, on_ready=None,
+                                    hosting=None)
+    assert stopped.value.code == 128 + signal.SIGHUP

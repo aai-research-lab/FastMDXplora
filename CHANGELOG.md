@@ -405,6 +405,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - The Overview's last update has no hover text when its record gives no
   time, where it said a dash; a study switched to with no live record yet
   keeps none of the study left's checkpoint or time in its hidden cells.
+- The GUI stopped by SIGTERM (a job's end) or SIGHUP (a closed terminal)
+  says "GUI stopped (SIGTERM)." or "(SIGHUP)." as it says "GUI stopped."
+  after a Ctrl-C, where it said nothing; with its terminal gone, a study
+  still running is no longer said in a traceback that ended it with exit 1.
 
 ## [2.6.1] - 2026-11-16
 
