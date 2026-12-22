@@ -793,6 +793,12 @@ CODES: tuple[Code, ...] = (
          "other.",
          Kind.SEMANTIC, Disclosure.ACTION,
          detail_keys=("path", "written_fs", "requested_fs")),
+    Code("simulation.resume.frames_missing",
+         "A piece of a study holds fewer frames than its run recorded, its "
+         "trajectory file cut short or gone since, so nothing can be joined "
+         "after it without a jump.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("path",)),
     Code("simulation.resume.ensemble_differs",
          "A production checkpoint was to be continued in another ensemble "
          "than the one that wrote it, with none stated: an NPT run carried "

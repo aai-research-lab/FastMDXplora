@@ -38,6 +38,9 @@ from typing import Any
 
 from fastmdxplora import record_access as _records
 from fastmdxplora.refusals import MissingResultError, StudyError
+from fastmdxplora.utils.logging import get_logger
+
+logger = get_logger("analysis.joining")
 
 __all__ = ["SegmentPiece", "survey_segments", "join_segments",
            "joins_beside"]
@@ -365,6 +368,28 @@ def join_segments(
             code="simulation.resume.unsealed",
             path=str(base))
 
+    # Before anything is written: a trajectory shorter than its run's record
+    # (a full disk, a power failure, a copy cut short) is a gap too, and the
+    # pieces either side of it join as perfectly as over a missing segment.
+    short = _shorter_than_recorded(pieces, limits)
+    refused = _in_the_way(short, pieces[-1].index)
+    if refused:
+        raise MissingResultError(_frames_missing_said(refused, more=False),
+                                 code=FRAMES_MISSING, path=str(base))
+    if short:
+        whole = _joined_while_whole(Path(destination), found, limits)
+        if whole is not None:
+            logger.warning(
+                "%s holds %s frames where its run recorded %s. The study was joined "
+                "while it was whole, and that trajectory is kept.",
+                short[0].trajectory.as_posix(), f"{short[0].held:,}",
+                f"{short[0].recorded:,}")
+            return whole
+        logger.warning(
+            "%s holds %s frames where its run recorded %s: the joined "
+            "trajectory ends where the file does.", short[0].trajectory.as_posix(),
+            f"{short[0].held:,}", f"{short[0].recorded:,}")
+
     without_trajectory = [p.index for p in pieces if p.trajectory is None]
     if without_trajectory:
         raise MissingResultError(
@@ -459,6 +484,9 @@ def join_segments(
         # was cut back to its checkpoint without opening the file.
         "trimmed": {str(index): count for index, count in sorted(limits.items())},
         "joins": joins,
+        # Frames its run recorded that the last segment's file no longer
+        # holds, 0 for a whole one.
+        "missing_at_the_end": sum(p.recorded - p.held for p in short),
         # The spacing every segment was written at, and the time a frame
         # represents, so what is analysed from this file is labelled in
         # time. None where a segment's spacing is not recorded.
@@ -474,6 +502,219 @@ def join_segments(
     (out.with_suffix(out.suffix + ".join.json")).write_text(
         json.dumps(record, indent=2), encoding="utf-8")
     return record
+
+
+def _joined_while_whole(joined: Path, segments: list[int],
+                        limits: dict[int, int]) -> dict[str, Any] | None:
+    """The record of the join already at ``joined``, where it is of these
+    segments, cut as these are, with every frame it was given still in it:
+    joined again after a piece lost frames, the only whole copy of them was
+    written over."""
+    from fastmdxplora.analysis.loading import _frames_in
+
+    try:
+        record = json.loads(_records.read_text(
+            joined.with_suffix(joined.suffix + ".join.json"), encoding="utf-8"))
+        same = (record["segments"] == segments and not record.get("missing_at_the_end")
+                and record.get("trimmed", {}) == {
+                    str(index): count for index, count in limits.items()})
+        return record if same and _frames_in(joined, None) == record["frames"] else None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+
+
+#: The refusal of a study a piece of which lost frames after it ran.
+FRAMES_MISSING = "simulation.resume.frames_missing"
+
+
+@dataclass(frozen=True)
+class ShortPiece:
+    """A piece whose trajectory holds fewer frames than its run recorded."""
+
+    index: int
+    trajectory: Path
+    held: int
+    recorded: int
+
+
+def _frames_missing_said(short: list[ShortPiece], *, pieces: int = 2,
+                         more: bool = True) -> str:
+    """What is missing and from which file, and what to do of it: where
+    ``more`` production is to follow, or the study's ``pieces`` are to be
+    joined or analysed as they are."""
+    import shlex
+
+    from fastmdxplora.batch.explorer import campaign_of
+
+    def frames(count: int) -> str:
+        return f"{count:,} frame{'' if count == 1 else 's'}"
+
+    def one(piece: ShortPiece) -> str:
+        name = piece.trajectory.as_posix()
+        if not _records.is_file(piece.trajectory):
+            return f"{name} is not there; its run recorded {frames(piece.recorded)}"
+        if not piece.held:
+            return (f"{name} holds no frame that can be read; its run recorded "
+                    f"{piece.recorded:,}")
+        return f"{name} holds {frames(piece.held)}; its run recorded {piece.recorded:,}"
+
+    def command(*words: str) -> str:
+        return f"`{shlex.join(['fastmdx', *words])}`"
+
+    first = min(short, key=lambda piece: piece.index)
+    folder = first.trajectory.parent.parent
+    study = folder if first.index == 0 else folder.parent
+    several = campaign_of(study) if first.index == 0 else None
+    if several is not None:
+        otherwise = (f"move {folder.name} out of the study's `runs` folder and run "
+                     f"{command('resume', several.as_posix())}, which runs it again")
+    elif first.index == 0:
+        otherwise = "run the study again in a new folder"
+    else:
+        otherwise = (
+            f"move {folder.name} and any segment after it out of {study.as_posix()} and "
+            f"run {command('resume', study.as_posix())}; if that says it finished, extend "
+            "it again (`simulation.resume_from` naming it, `duration_ns` the total it had)")
+    joined = study / "joined" / "production.dcd"
+    analyse = command("analyze", "--rerun", "--output", study.as_posix())
+    kept = ""
+    if _records.is_file(joined) and _records.is_file(joined.with_name("joined.json")):
+        kept = (f" What was joined before is still in {joined.as_posix()}, and "
+                f"{analyse} analyses it.")
+    elif pieces == 1 and first.held:
+        kept = f" The frames still there can be analysed as they are, with {analyse}."
+    return ("; ".join(one(piece) for piece in short) + ". "
+            + ("More production cannot be joined after a gap. " if more else
+               "The pieces cannot be joined over a gap. " if pieces > 1 else "")
+            + ("Put the whole file back, or, where there is none, " if len(short) == 1 else
+               "Put the whole files back, or, where there are none, ")
+            + f"{otherwise}.{kept}")
+
+
+def _in_the_way(short: list[ShortPiece], last: int) -> list[ShortPiece]:
+    """Those of ``short`` a join of the study's pieces is refused for: every
+    one but the ``last``, after which nothing follows, and that one too
+    where it holds nothing to join."""
+    return [piece for piece in short if piece.index != last or not piece.held]
+
+
+def missing_at_the_end(root: Path | str) -> int:
+    """Frames its last piece ran and the study's joined trajectory does not
+    hold, as the join recorded; 0 for a study not joined."""
+    try:
+        record = json.loads(_records.read_text(
+            Path(root) / "joined" / "joined.json", encoding="utf-8"))
+        missing = record.get("missing_at_the_end")
+    except (OSError, ValueError, AttributeError):
+        return 0
+    return missing if isinstance(missing, int) and not isinstance(missing, bool) else 0
+
+
+def frames_missing(root: Path | str, keep_frames: dict[int, int] | None = None, *,
+                   but_the_last: bool = False) -> str | None:
+    """Why no piece can be joined after those of the study under ``root``:
+    one of them holds fewer frames than it recorded. None where none does.
+
+    Asked before an extension runs or anything of the study is moved, which
+    the join would refuse after. ``but_the_last`` for a join of what is
+    there, with nothing run after its last piece (:func:`_in_the_way`)."""
+    base = Path(root)
+    pieces = survey_segments(base)
+    if not any(piece.index == 0 for piece in pieces):
+        # Its own trajectory gone, the study's first run is no piece.
+        own = base / "simulation"
+        if _records.is_file(own / "checkpoint.chk"):
+            pieces.insert(0, SegmentPiece(index=0, directory=base, trajectory=None,
+                                          finished=_finished(own), config_digest=""))
+    short = _shorter_than_recorded(pieces, keep_frames or {})
+    if but_the_last and pieces:
+        short = _in_the_way(short, pieces[-1].index)
+    return _frames_missing_said(short, pieces=len(pieces),
+                                more=not but_the_last) if short else None
+
+
+def frames_held(root: Path | str) -> int:
+    """Frames the study's own first piece holds now."""
+    from fastmdxplora.analysis.loading import _frames_in
+
+    return _frames_in(Path(root) / "simulation" / "production.dcd", None) or 0
+
+
+def frames_cut(root: Path | str) -> int:
+    """Frames a study of one piece ran and its trajectory does not hold."""
+    pieces = survey_segments(Path(root))
+    if len(pieces) != 1:
+        return 0
+    return sum(piece.recorded - piece.held for piece in _shorter_than_recorded(pieces, {}))
+
+
+def _frames_of_an_older_record(folder: Path) -> int:
+    """Its frames up to its checkpoint, where the checkpoint's record is from
+    before it named its interval: its step may then count the equilibration
+    too, which `continuation_of` takes off."""
+    from fastmdxplora.simulation.resume import (
+        _read_config,
+        continuation_of,
+        trajectory_interval_of,
+    )
+
+    config, _why = _read_config(folder / "resolved_config.yml")
+    simulation = (config or {}).get("simulation") or {}
+    step_ns = float(simulation.get("timestep_fs") or 2.0) * 1e-6
+    interval = trajectory_interval_of(folder)
+    if not interval:
+        return 0
+    return int(round(continuation_of(folder).production_done_ns / step_ns)) // int(interval)
+
+
+def _frames_it_ended_with(folder: Path) -> int | None:
+    """The frames a run said it wrote as it ended, where its checkpoint left
+    no record of itself to count from."""
+    try:
+        record = json.loads(_records.read_text(
+            folder / "simulation" / "simulation_parameters.json", encoding="utf-8"))
+        frames = record.get("n_production_frames")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return frames if isinstance(frames, int) and not isinstance(frames, bool) else None
+
+
+#: The formats whose frames are counted from the file alone.
+_COUNTED = (".dcd", ".xtc", ".trr", ".nc")
+
+
+def _shorter_than_recorded(pieces: list[SegmentPiece],
+                           limits: dict[int, int]) -> list[ShortPiece]:
+    """Each piece whose trajectory holds fewer frames than its run recorded:
+    those ``limits`` keeps of it, else those up to its last checkpoint. A
+    frame is on disk before the checkpoint of its step is written, so a run
+    that was killed is never short; a file that is gone, or that holds no
+    whole frame, holds 0. A piece whose step or interval is not recorded has
+    nothing to compare."""
+    from fastmdxplora.analysis.loading import _frames_in
+    from fastmdxplora.simulation.resume import frames_before_checkpoint
+    from fastmdxplora.simulation.runner import read_checkpoint_sidecar
+
+    short = []
+    for piece in pieces:
+        due = limits.get(piece.index)
+        if due is None:
+            side = read_checkpoint_sidecar(
+                piece.directory / "simulation" / "checkpoint.chk") or {}
+            due = frames_before_checkpoint(piece.directory)
+            if due is None and piece.finished:
+                due = _frames_it_ended_with(piece.directory)
+            elif due and "trajectory_interval_steps" not in side:
+                due = min(due, _frames_of_an_older_record(piece.directory))
+        if not due:
+            continue
+        where = piece.trajectory or piece.directory / "simulation" / "production.dcd"
+        if Path(where).suffix.lower() not in _COUNTED:
+            continue
+        held = (_frames_in(Path(where), None) if piece.trajectory is not None else 0) or 0
+        if held < due:
+            short.append(ShortPiece(piece.index, Path(where), held, due))
+    return short
 
 
 def joins_beside(trajectory: Path | str) -> list[int]:

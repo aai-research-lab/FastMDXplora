@@ -101,6 +101,8 @@ def test_a_resume_gives_before_and_after_by_the_clock(tmp_path, monkeypatch, cap
     from fastmdxplora.cli.main import main
     from fastmdxplora.simulation import resume
 
+    # Its frames are stood in for by a file that is no trajectory.
+    monkeypatch.setattr("fastmdxplora.analysis.loading._frames_in", lambda *_: 10**6)
     root = _stopped(tmp_path)
     # Steps times the timestep, as the plan counts them: 1,500 x 2 fs.
     monkeypatch.setattr(resume, "extension_of", lambda study, **_: resume.Continuation(

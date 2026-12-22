@@ -429,6 +429,199 @@ class Continuation:
                 f"with no minimisation and no equilibration")
 
 
+def _missing_as_refused(missing: str, root: Path) -> dict[str, Any]:
+    """`joining.frames_missing`'s words as an answer's error and refusal."""
+    from fastmdxplora.analysis.joining import FRAMES_MISSING
+    from fastmdxplora.refusals import MissingResultError, refusal_of
+
+    return {"error": missing, "refusal": refusal_of(MissingResultError(
+        missing, code=FRAMES_MISSING, path=str(root))).as_dict()}
+
+
+def _frames_in_the_way(root: Path) -> str | None:
+    """Why frames lost since a piece ran stop a resume of this study, or
+    None. Its last piece's count where production is still to run after
+    them; a study whose production is whole joins what is there; one whose
+    analysis the person chose after the join is not joined again; and one of
+    a single piece is not joined at all, its frames asked for only where its
+    analyses are to read them (not where the person's read another file, the
+    piece's own converted and gone)."""
+    from fastmdxplora.analysis.joining import frames_missing, survey_segments
+
+    # A record from before the interval was written beside the checkpoint is
+    # counted as the join counts it.
+    keep = _frames_to_keep(root)[0]
+    missing = frames_missing(root, keep)
+    if missing is None:
+        # Nothing lost, which every page's reading ends at: no plan is made.
+        return None
+    if _the_analysis_begun(root) is not None:
+        # Asked first: its pieces may be gone, converted, and count nothing.
+        return None
+    if not _production_whole(root):
+        return missing
+    if (_the_analysis_chosen(root) if any(p.index for p in survey_segments(root))
+            else _another_trajectory_named(root)):
+        return None
+    return frames_missing(root, keep, but_the_last=True)
+
+
+def _in_the_study_now(root: Path, named: str, output: Any) -> Path:
+    """Where a path in the study's record is now: a file of the study by its
+    place in it, wherever the study was when it ran, or a link it was run
+    through; any other as named, a relative one from the study."""
+    import os
+
+    root = root.resolve()
+    place = Path(os.path.abspath(root / Path(named).expanduser()))
+    homes = [root]
+    if output:
+        ran_in = Path(os.path.abspath(Path(str(output)).expanduser()))
+        homes += [ran_in, ran_in.resolve()]
+    for path in (place, place.resolve()):
+        for home in homes:
+            if path.is_relative_to(home):
+                return root / path.relative_to(home)
+    return place
+
+
+def _another_trajectory_named(root: Path) -> str | None:
+    """The first of :func:`_trajectories_named`, or None."""
+    return next(iter(_trajectories_named(root)), None)
+
+
+def _two_files_of_the_name(root: Path) -> str | None:
+    """Why the study's analysis, where that is what is left to run, is not
+    finished: two different files are now what its config names, one beside
+    the study, moved since, and one where the name was typed."""
+    import filecmp
+
+    from fastmdxplora.analysis.joining import survey_segments
+    from fastmdxplora.simulation.pipeline import _may_look
+
+    found = [Path(path) for path in _trajectories_named(root)]
+    if len(found) < 2:
+        return None
+    if _the_analysis_begun(root) is None and (
+            any(piece.index for piece in survey_segments(root)) or not _production_whole(root)):
+        return None
+    if not all(_may_look(path) for path in found) or all(
+            filecmp.cmp(found[0], other, shallow=False) for other in found[1:]):
+        return None
+    config, _why = _read_config(root / "resolved_config.yml")
+    given = ((config or {}).get("analysis") or {}).get("topology")
+    return (f"The study's analysis reads {found[0].name}, and different files have that "
+            f"name: {' and '.join(str(path) for path in found)}. Say which with "
+            f"`fastmdx analyze --rerun --output {root} --trajectory` and its path"
+            + (", and `--topology` with its topology's." if given else "."))
+
+
+def _trajectories_named(root: Path) -> list[str]:
+    """The trajectory the study's analysis read or is to read, where its
+    config names one that is there and is not the study's own production:
+    each file it may be now, the likeliest first.
+
+    A file of the study is looked for in the study where it is now
+    (:func:`_in_the_study_now`): a copy's record names the original's folder,
+    whose files are not the copy's. A relative name is looked for in the
+    study, then where the study's records say it was read, never only where the
+    resume is run, whose file of that name may be another study's. A read
+    held to the study does not look outside it, and takes the name as
+    given."""
+    import json
+    import os
+
+    from fastmdxplora.config.generate import folders_names_were_read_from
+    from fastmdxplora.simulation.pipeline import _may_look
+
+    config, _why = _read_config(root / "resolved_config.yml")
+    analysis = (config or {}).get("analysis")
+    named = analysis.get("trajectory") if isinstance(analysis, dict) else None
+    if not isinstance(named, str) or not named:
+        return []
+    root = root.resolve()
+    output = (config or {}).get("output")
+    places = [_in_the_study_now(root, named, output)]
+    if not Path(named).expanduser().is_absolute():
+        try:
+            # Said as the run began, so also of an analysis stopped part-way.
+            header = _records.read_text(root / "resolved_config.yml", encoding="utf-8")
+            places += [Path(os.path.abspath(folder / Path(named).expanduser()))
+                       for folder in folders_names_were_read_from(header, root)]
+        except (OSError, ValueError):
+            pass
+        try:
+            record = json.loads(_records.read_text(
+                root / "analysis" / "analysis_manifest.json", encoding="utf-8"))
+            if record.get("trajectory_input") == named:
+                if isinstance(record.get("trajectory_read_at"), str):
+                    places.append(_in_the_study_now(
+                        root, record["trajectory_read_at"], output))
+                elif _holds(Path(named), record.get("n_frames")):
+                    # A record from before it said where: from here, only a
+                    # file of as many frames as it analysed.
+                    places.append(Path(named).resolve())
+        except (OSError, ValueError, AttributeError):
+            pass
+    own = {root / folder / "production.dcd" for folder in ("simulation", "joined")}
+    own |= {place.resolve() for place in own}
+    found: dict[Path, str] = {}
+    for place in places:
+        if place not in own and (not _may_look(place) or (
+                _records.is_file(place) and place.resolve() not in own)):
+            found.setdefault(place.resolve(), str(place))
+    return list(found.values())
+
+
+def _holds(trajectory: Path, frames: Any) -> bool:
+    from fastmdxplora.analysis.loading import _frames_in
+    from fastmdxplora.simulation.pipeline import _may_look
+
+    return (isinstance(frames, int) and _may_look(trajectory.resolve())
+            and _records.is_file(trajectory) and _frames_in(trajectory, None) == frames)
+
+
+def _say_what_is_cut(root: Path) -> None:
+    """Say that the frames about to be analysed are fewer than the run wrote:
+    a study of one piece cut short was analysed as whole."""
+    from fastmdxplora.analysis.joining import (
+        _shorter_than_recorded,
+        survey_segments,
+    )
+    from fastmdxplora.utils.logging import get_logger
+
+    for piece in _shorter_than_recorded(survey_segments(root), {}):
+        get_logger("simulation.resume").warning(
+            "%s holds %s frames where its run recorded %s: the analyses are of the "
+            "frames there.", piece.trajectory.as_posix(), f"{piece.held:,}",
+            f"{piece.recorded:,}")
+
+
+def _production_whole(root: Path) -> bool:
+    """Whether every step this study was asked for is run, an extension's
+    past its plan included."""
+    plan = extension_of(root)
+    planned = plan.production_planned_ns
+    return (not plan.possible and bool(planned)
+            and plan.production_done_ns >= planned - 1e-9
+            and _owed_by_the_last_piece(root) is None)
+
+
+def why_not_carried_on(study: str | Path) -> str | None:
+    """Why `fastmdx resume` would refuse this stopped study of one run, or
+    None: for frames lost since it ran, two files its analysis may read, or
+    dynamics with no thermostat. What offers that command asks first, so it
+    is not offered straight after refusing. The study's plan is worked out
+    only where one of them may hold."""
+    root = Path(study)
+    missing = _frames_in_the_way(root) or _two_files_of_the_name(root)
+    if missing is not None:
+        return missing
+    config, _why = _read_config(root / "resolved_config.yml")
+    unheld = _ran_with_no_thermostat(config, root) if config else None
+    return None if unheld is None or _production_whole(root) else unheld
+
+
 def _ran_with_no_thermostat(config: dict[str, Any], root: Path) -> str | None:
     """Why no more of this study's dynamics is run, where it had no
     thermostat; None for every other study. A new study with such settings
@@ -680,6 +873,30 @@ def last_segment(study: str | Path) -> Path:
     return max(pieces, key=lambda piece: piece.index).directory if pieces else Path(study)
 
 
+def _stopped_in_production(folder: Path) -> bool:
+    """Whether a piece reached a checkpoint of its production, which is as far
+    as it counts (`production_done_ns`)."""
+    from fastmdxplora.simulation.runner import read_checkpoint_sidecar
+
+    checkpoint = folder / "simulation" / "checkpoint.chk"
+    return _records.is_file(checkpoint) and str(
+        (read_checkpoint_sidecar(checkpoint) or {}).get("stage") or "") == "production"
+
+
+def _pieces_that_ran(root: Path) -> list[Any]:
+    """The study's pieces, its first run among them where its trajectory was
+    converted and deleted: gone from the folder, it still ran."""
+    from fastmdxplora.analysis.joining import SegmentPiece, _finished, survey_segments
+
+    pieces = survey_segments(root)
+    own = root / "simulation"
+    if (pieces and pieces[0].index > 0 and not _records.is_dir(root / "segment-000")
+            and _records.is_file(own / "checkpoint.chk")):
+        pieces.insert(0, SegmentPiece(index=0, directory=root, trajectory=None,
+                                      finished=_finished(own), config_digest=""))
+    return pieces
+
+
 def extended_production(study: str | Path) -> tuple[float, int] | None:
     """Production across an extended study's pieces, and how many pieces
     ran; None for a study that ran in one, and for one where a piece's
@@ -692,7 +909,6 @@ def extended_production(study: str | Path) -> tuple[float, int] | None:
     10 ns to 40 ns said "Production dynamics were run for 10 ns" in its
     methods while its analyses averaged 40.
     """
-    from fastmdxplora.analysis.joining import survey_segments
     from fastmdxplora.refusals import OutsideWorkspace
 
     try:
@@ -707,7 +923,9 @@ def extended_production(study: str | Path) -> tuple[float, int] | None:
         # nothing is summed (`production_unreadable` says why).
         if production_unreadable(study) is not None:
             return None
-        ran = [piece for piece in survey_segments(study) if piece.trajectory is not None]
+        ran = [piece for piece in _pieces_that_ran(Path(study))
+               if piece.trajectory is not None or piece.finished
+               or _stopped_in_production(piece.directory)]
     except OutsideWorkspace:
         raise
     except OSError:
@@ -817,7 +1035,6 @@ def production_done_ns(study: str | Path) -> float:
     """Production across the pieces of this study: each finished piece at
     its length, each stopped one as far as its checkpoint, and a piece
     stopped before its first checkpoint not at all."""
-    from fastmdxplora.analysis.joining import survey_segments
     from fastmdxplora.simulation.runner import read_checkpoint_sidecar
 
     root = Path(study)
@@ -828,7 +1045,7 @@ def production_done_ns(study: str | Path) -> float:
     _refuse_pieces(root)
     # Each piece's own folder, as found. Rebuilt from its number as
     # segment-NNN, a folder named segment-1 was never read.
-    for found in survey_segments(root):
+    for found in _pieces_that_ran(root):
         folder = found.directory
         checkpoint = folder / "simulation" / "checkpoint.chk"
         resolved = folder / "resolved_config.yml"
@@ -955,6 +1172,12 @@ def _extend_study(study: str | Path, *, total_ns: float | None = None,
     import yaml
 
     root = Path(study).expanduser().resolve()
+    # Frames lost since a piece ran: said before anything is moved or run.
+    from fastmdxplora.analysis.joining import frames_missing
+
+    missing = frames_missing(root, _frames_to_keep(root)[0])
+    if missing is not None:
+        return {"ok": False, "stage": "planning", **_missing_as_refused(missing, root)}
     # An extension stopped before its first checkpoint has nothing to go on
     # from: set aside, as a resume does, so the next is carried on from the
     # piece before it rather than refused for it.
@@ -1437,13 +1660,60 @@ def _the_analysis_chosen(root: Path) -> bool:
     return _records.is_file(joined) and _chosen_by_the_person(root, given, joined)
 
 
-def _report_of_the_chosen(root: Path) -> dict[str, Any]:
+def _the_analysis_begun(root: Path) -> str | None:
+    """The trajectory of an analysis the person chose after the join and that
+    was stopped before it wrote its record: the join was analysed instead."""
+    if (_records.is_file(root / "joined" / ANALYSIS_OWED)
+            or _records.is_file(root / "analysis" / "analysis_manifest.json")):
+        return None
+    import json
+
+    from fastmdxplora.analysis.joining import survey_segments
+
+    try:
+        joined = json.loads(_records.read_text(root / "joined" / "joined.json",
+                                               encoding="utf-8")).get("segments") or []
+    except (OSError, ValueError, AttributeError):
+        return None
+    pieces = survey_segments(root)
+    if not pieces or not pieces[-1].finished or any(
+            piece.index not in joined for piece in pieces):
+        # More to run, or a piece run since the join: the next join's.
+        return None
+    return _another_trajectory_named(root)
+
+
+def _its_topology_now(root: Path, config: dict[str, Any], trajectory: str) -> dict[str, str]:
+    """The topology a study's analysis names, where it is now: in the study,
+    or in the folder its ``trajectory`` was found in, never another's of that
+    name. Nothing where it names none or it is not there."""
+    from fastmdxplora.config.generate import folders_names_were_read_from
+
+    analysis = config.get("analysis") or {}
+    given, named = analysis.get("topology"), analysis.get("trajectory")
+    if not given:
+        return {}
+    given, named = Path(str(given)).expanduser(), Path(str(named)).expanduser()
+    header = _records.read_text(root / "resolved_config.yml", encoding="utf-8")
+    beside = [folder for folder in folders_names_were_read_from(header, root)
+              if (folder / named).resolve() == Path(trajectory).resolve()]
+    for place in (*(folder / given for folder in beside),
+                  _in_the_study_now(root, str(given), config.get("output"))):
+        if _records.is_file(place):
+            return {"topology": str(place.resolve())}
+    # Not left as typed, which names a file of the folder this is run from.
+    return {} if given.is_absolute() else {"topology": None}
+
+
+def _report_of_the_chosen(root: Path, *, analyse: str | None = None) -> dict[str, Any]:
     """The study's report written over the analysis the person chose, as
     `fastmdx report --output` writes it, from the study's config as the
     join's analyses run from it (`_keep_the_study_s_config`): its whole
     length, never a step count beside a duration it disagrees with, which
     an analyze of an extended study by an earlier version wrote and the
-    config's check refuses. A refusal is the answer, never a traceback."""
+    config's check refuses. A refusal is the answer, never a traceback.
+    ``analyse`` is the trajectory to analyse first, where that analysis was
+    stopped part-way (:func:`_the_analysis_begun`)."""
     from fastmdxplora import FastMDXplora
     from fastmdxplora.refusals import refusal_of
 
@@ -1460,11 +1730,21 @@ def _report_of_the_chosen(root: Path) -> dict[str, Any]:
                 "error": "The study's resolved_config.yml does not read as a config, so "
                          "its report is not written: correct it and resume."}
     joined_dir = root / "joined"
+    if analyse is not None:
+        # In the study's config by the name its record will have, by which
+        # it is known as the person's (`_chosen_by_the_person`).
+        own["analysis"] = {**(own.get("analysis") or {}), "trajectory": analyse,
+                           **_its_topology_now(root, own, analyse)}
+        whole_text = "".join(line for line in whole_text.splitlines(keepends=True)
+                             if line.startswith("#")) + yaml.safe_dump(
+                                 own, sort_keys=False, default_flow_style=False)
     _write_atomically(joined_dir / STUDY_CONFIG_COPY, whole_text)
     whole = dict(own)
     whole["output"] = str(root)
     whole["include_phase"] = ["report"]
     whole.pop("exclude_phase", None)
+    if analyse is not None:
+        whole["include_phase"] = ["analysis", "report"]
     try:
         ran = FastMDXplora(config_data=whole, output_dir=str(root)).explore(force=True)
     except Exception as exc:  # noqa: BLE001 - said as the answer, as every stage's
@@ -1480,8 +1760,10 @@ def _report_of_the_chosen(root: Path) -> dict[str, Any]:
                 "refusal": said.as_dict()}
     failed = [result for result in ran if result.status != "ok"]
     if failed:
-        return {"ok": False, "stage": "report",
+        return {"ok": False, "stage": "report" if analyse is None else "analysis",
                 "error": failed[0].message or "The report did not finish."}
+    if analyse is not None:
+        return {"ok": True, "analysed": True, "trajectory": analyse}
     return {"ok": True, "reported_only": True,
             "detail": "Production was complete and its analysis is the one chosen "
                       "after the join (fastmdx analyze --rerun --trajectory); its report "
@@ -3075,6 +3357,20 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
                 **_production_now(root, {"ok": True}),
                 "detail": NOTHING_TO_CARRY_ON}
 
+    # Before anything of the study is moved: a join would be refused.
+    missing = _frames_in_the_way(root)
+    if missing is not None:
+        return {**base, "ok": False, "did": RESUMED_NOTHING, "stage": "planning",
+                **_missing_as_refused(missing, root)}
+    two = _two_files_of_the_name(root)
+    if two is not None:
+        return {**base, "ok": False, "did": RESUMED_NOTHING, "stage": "planning", "error": two}
+    begun = _the_analysis_begun(root)
+    if begun is not None:
+        answer = _report_of_the_chosen(root, analyse=begun)
+        if answer.get("ok"):
+            _phases_after_ended_well(root)
+        return {**base, **answer, "did": RESUMED_ANALYSIS, **_production_now(root, answer)}
     # An extension stopped before its first checkpoint left nothing to go
     # on from: the piece before it is carried on instead.
     aside = _set_aside_a_segment_never_checkpointed(root)
@@ -3172,6 +3468,15 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
         leave_the_study_s_own_files(analysis, config.get("output"), root)
         simulation_dir = root / "simulation"
         analysis.setdefault("trajectory", str(simulation_dir / "production.dcd"))
+        chosen = _another_trajectory_named(root)
+        if chosen is None:
+            _say_what_is_cut(root)
+        elif analysis["trajectory"] != chosen:
+            # The person's, kept in the study's folder, is not its own frames.
+            analysis["trajectory"] = chosen
+            analysis.update(_its_topology_now(root, config, chosen))
+            if analysis.get("topology") is None:
+                analysis.pop("topology", None)
         topology = simulation_dir / "trajectory_topology.pdb"
         if topology.is_file():
             analysis.setdefault("topology", str(topology))

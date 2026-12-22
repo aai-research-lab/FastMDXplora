@@ -742,6 +742,16 @@ def _interrupted(root: Path) -> Remedy | None:
     ended = stands.get("ended_by")
     from fastmdxplora.gui.telemetry import ANALYSIS_OWED
 
+    if ended == ANALYSIS_OWED or stands.get("join_owed"):
+        # What these say in place of a resume's own words would hide why a
+        # resume is refused.
+        barred = _not_to_be_resumed([root], root)
+        if barred is not None:
+            return Remedy(
+                code=(JOIN_FAILED_CODE if stands.get("status") == "failed"
+                      else INTERRUPTED_CODE), where="the study",
+                why="Its pieces are not yet joined and analysed.", fix=barred,
+                decision=True)
     if ended == ANALYSIS_OWED:
         # Its simulation ended and was joined; what is owed runs here, and
         # nothing is carried on from a checkpoint. The card names its
@@ -825,8 +835,8 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
             continue
         if run.get("status") != "error":
             continue
-        from fastmdxplora.batch.explorer import (CUT_IN_THE_ROUNDS, STOPPED_IN_THE_ROUNDS,
-                                                 WORKER_ENDED)
+        from fastmdxplora.batch.explorer import (CUT_IN_THE_ROUNDS, RESUME_REFUSED,
+                                                 STOPPED_IN_THE_ROUNDS, WORKER_ENDED)
 
         if run.get("error_type") in (STOPPED_IN_THE_ROUNDS, CUT_IN_THE_ROUNDS):
             # Stopped or cut in its study's round: fixed as the round's own
@@ -849,6 +859,18 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
         if index is not None:
             windows[index] = (run_id, folder, refusal)
             continue
+        if run.get("error_type") == RESUME_REFUSED:
+            # Its resume refused it, with what to do, which a refusal with no
+            # code of its own said the software did not know.
+            barred = _not_to_be_resumed([folder], root)
+            if barred is not None:
+                from fastmdxplora.analysis.joining import FRAMES_MISSING
+
+                remedies.append(Remedy(
+                    code=FRAMES_MISSING if "its run recorded" in barred else refusal.get(
+                        "code", ""), where=run_id, why="It was not carried on.",
+                    fix=barred, decision=True))
+                continue
         remedies.append(remedy_for(refusal, study=folder, where=run_id))
     if stopped or unstarted or ended:
         # A run ended with its worker is carried on from its last checkpoint,
@@ -1005,6 +1027,9 @@ def _resume(code: str, why: str, where: str, folders: list[Path],
 
     ``reason`` is the stop's whole message where ``why`` is only its first
     sentence; what the fix says of a checkpoint is not said twice."""
+    barred = _not_to_be_resumed(folders, study) if not unstarted else None
+    if barred is not None:
+        return Remedy(code=code, where=where, why=why, fix=barred, decision=True)
     said = next((fix for prefix, fix in _RETRY_AFTER.items()
                  if code == prefix or code.startswith(prefix + ".")), _RETRY_OTHERWISE)
     carried = len(folders) - unstarted
@@ -1078,6 +1103,36 @@ def _resume(code: str, why: str, where: str, folders: list[Path],
                        "analyses run over the whole." if written or not folders
                        else family) + rounds + unpriced,
                   **said, price=cost)
+
+
+#: How a run that `fastmdx resume` would refuse is said, before why.
+NOT_CARRIED_ON = "It cannot be carried on as it is: "
+
+
+def _not_to_be_resumed(folders: list[Path], study: Path | None) -> str | None:
+    """What to say in place of `fastmdx resume` where it would refuse the
+    study of one run: offered all the same, it was the last line on the
+    screen after its own refusal. For runs of a study of several, only where
+    none of ``folders`` can be: its resume carries the others on."""
+    from fastmdxplora.simulation.resume import why_not_carried_on
+
+    if study is None or not folders:
+        return None
+    whys = []
+    try:
+        for folder in folders:
+            # A piece of a study is carried on by its study's resume.
+            of = (folder.parent if folder.name.startswith("segment-")
+                  and (folder.parent / "simulation").is_dir() else folder)
+            why = why_not_carried_on(of)
+            if why is None:
+                return None
+            whys.append(why.rstrip("."))
+    except Exception:  # noqa: BLE001 - a record, not a verdict
+        return None
+    if len(whys) == 1:
+        return f"{NOT_CARRIED_ON}{whys[0]}."
+    return "None of them can be carried on as it is. " + " ".join(f"{why}." for why in whys)
 
 
 def _the_rule_may_extend(study: Path) -> float | None:

@@ -106,6 +106,8 @@ def test_production_off_the_frame_grid_is_not_run_again_from_its_start(monkeypat
     from fastmdxplora.simulation.resume import continuation_of, resume_study
     from fastmdxplora.simulation.runner import write_checkpoint_sidecar
 
+    # Its frames are stood in for by a file that is no trajectory.
+    monkeypatch.setattr("fastmdxplora.analysis.loading._frames_in", lambda *_: 10**6)
     root = _study(finished=False)
     write_checkpoint_sidecar(root / "simulation" / "checkpoint.chk", stage="production",
                              step=100_100, ensemble="npt", temperature_K=300.0,

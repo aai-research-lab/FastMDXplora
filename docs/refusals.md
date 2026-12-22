@@ -356,6 +356,7 @@ A few you are likely to meet, and what each means.
 | `analysis.option.inapplicable` | A per-analysis option that analysis does not take |
 | `analysis.data.absent` | The trajectory or prepared system named is not there. Every candidate path is listed |
 | `simulation.resume.segment_named_twice` | Two segment folders of one study read as the same number (`segment-1` and `segment-001`). Both are named |
+| `simulation.resume.frames_missing` | A piece of a study (its first run or a segment) holds fewer frames than its run recorded: its trajectory was cut short or removed after it ran. The file is named. Put it back whole, or, for a segment, move it and those after it out of the study's folder and resume or extend again, or, for one run of a study of several, move it out of `runs` and resume the study, which runs it again |
 | `simulation.resume.ensemble_differs` | A checkpoint written during production at constant pressure was to be carried on with no NPT stage and no `ensemble` stated, which is constant volume. State the ensemble: `npt` to carry the run on as it was |
 | `analysis.data.not_this_system` | The prepared system where a run's record points is not the one it simulated (its `system.xml` differs). Both paths are named |
 | `analysis.frame.outside` | A frame opened by its number (from a chart, a saved view or a scene) is past the end of the study's production trajectory |

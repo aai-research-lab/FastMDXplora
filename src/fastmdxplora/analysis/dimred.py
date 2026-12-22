@@ -212,7 +212,9 @@ class DimRed(Analysis):
         # Mean-center: each feature should have zero mean before linear
         # decomposition. (PCA does this internally, but it's also needed
         # for t-SNE/UMAP to be scale-invariant.)
-        coords = coords - coords.mean(axis=0)
+        # Summed in double precision: a single-precision sum over 400,000
+        # frames of coordinates near 8 nm was 0.03 nm off.
+        coords = coords - coords.mean(axis=0, dtype=np.float64).astype(coords.dtype)
 
         # A structure that does not move has no variance to decompose. PCA
         # divides the variance of each component by the total, which is zero
@@ -281,7 +283,7 @@ class DimRed(Analysis):
             # The motions themselves, kept beside the projections: the
             # projections alone say when the study moved, not how.
             self._modes = {
-                "mean": aligned.xyz[:, atom_idx, :].mean(axis=0).astype(np.float64),
+                "mean": aligned.xyz[:, atom_idx, :].mean(axis=0, dtype=np.float64),
                 "vectors": np.asarray(model.components_, dtype=np.float64).reshape(
                     len(model.components_), len(atom_idx), 3),
                 "variance": np.asarray(model.explained_variance_, dtype=np.float64),
@@ -380,6 +382,7 @@ class DimRed(Analysis):
         options_path = self._write_options_manifest()
 
         try:
+            traj = self._with_its_molecules_whole(traj)
             self.result = self.compute(traj)
             # Written again, as the base class does, so what the projection
             # found out about its own run is kept beside what it was told.
@@ -407,7 +410,8 @@ class DimRed(Analysis):
                     )
                     _plot_dimred_scatter(
                         ax, embedding, method,
-                        self._explained_variance if method == "pca" else None)
+                        self._explained_variance if method == "pca" else None,
+                        first_frame=self._first_frame)
                     if self.findings.get("methods_refused"):
                         # Said on the figure too, below it: one looked at
                         # alone, or opened from the card, said nothing of it.
@@ -455,12 +459,14 @@ class DimRed(Analysis):
             close_figures_opened_since(opened)
             finished = datetime.now(timezone.utc).isoformat()
             code = getattr(exc, "code", None)
-            if code and self.findings:
+            if self.findings:
                 # The memory it checked, and the refusal's numbers with it,
                 # as clustering keeps them, and whether it was refused before
                 # it ran.
-                self.findings["refused"] = {"code": code, "said": str(exc),
-                                            "before_it_ran": self._refused_before_it_ran}
+                if code:
+                    self.findings["refused"] = {
+                        "code": code, "said": str(exc),
+                        "before_it_ran": self._refused_before_it_ran}
                 try:
                     options_path = self._write_options_manifest()
                 except Exception:  # noqa: BLE001 -- the refusal matters more
@@ -571,6 +577,7 @@ class DimRed(Analysis):
         _plot_dimred_scatter(
             ax, result[primary], primary,
             self._explained_variance if primary == "pca" else None,
+            first_frame=self._first_frame,
         )
 
     _explained_variance: np.ndarray | None = None
@@ -666,16 +673,19 @@ def _plot_dimred_scatter(
     embedding: np.ndarray,
     method: str,
     explained_variance: np.ndarray | None,
+    first_frame: int = 0,
 ) -> None:
-    """2-D scatter of the embedding, colored by frame index ("trajectory trace")."""
+    """2-D scatter of the embedding, colored by frame ("trajectory trace"):
+    its number in the trajectory given, from ``first_frame``, as the data
+    file numbers it."""
+    frames = first_frame + np.arange(embedding.shape[0])
     if embedding.shape[1] < 2:
         # 1-D fallback: just plot vs frame
-        ax.plot(embedding[:, 0])
+        ax.plot(frames, embedding[:, 0])
         ax.set_xlabel("Frame")
         ax.set_ylabel("Component 1")
         return
 
-    frames = np.arange(embedding.shape[0])
     sc = ax.scatter(
         embedding[:, 0],
         embedding[:, 1],

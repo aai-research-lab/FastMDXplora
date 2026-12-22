@@ -614,6 +614,32 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   padding it advises is rounded up. The estimate of the box counts crystal
   water kept with `keep_water`. Setup's own line on growing the padding gives
   the width it needs, the barostat's 10% included.
+- Segments are not joined, nor a study extended or resumed, after a piece
+  whose trajectory file is gone or holds fewer frames than its run recorded
+  (a full disk, a power failure, a copy cut short;
+  `simulation.resume.frames_missing`). The missing frames left a jump at the
+  join and every later frame a time too early, with nothing said. The file
+  is named, with what to do, before anything runs or is moved. A last
+  segment cut short is joined as it is, with a warning, and the report says
+  how many frames are missing. A study of one piece whose production is whole
+  is carried on: nothing is joined, its analysis may read another file, and
+  frames missing from its own are said, on the console and in the report.
+  `resolved_config.yml` says in its header which folder a trajectory named by
+  a relative path was named from, so an analysis stopped part-way is finished
+  on it, an extended study's too.
+- `fastmdx resume` is no longer offered as the fix for a run it
+  refuses for missing frames or for a run with no thermostat.
+- `Cluster` and `DimRed` make whole a molecule given split across the
+  periodic boundary, as every other analysis does. Run from Python on a
+  trajectory straight from `md.load`, one state wrapped atom by atom read as
+  several clusters. Studies run by `fastmdx` were made whole as they loaded.
+- A projection's figure numbers its frames as its data file does where the
+  analysis starts after the first frame.
+- A projection centres its coordinates, and saves their mean structure, in
+  double precision. Over several hundred thousand frames of a nearly rigid
+  selection far from the origin a coordinate of the mean was up to 0.03 nm
+  off. Principal components of ordinary studies do not change; a t-SNE or
+  UMAP map from the same seed can come out arranged differently.
 
 ## [2.6.1] - 2026-11-16
 

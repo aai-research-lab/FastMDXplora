@@ -3782,7 +3782,8 @@ def _cmd_resume(args: argparse.Namespace) -> int:
         # A round not carried on is fixed as its sentence says: a run's own
         # remedy (`fastmdx resume` for its owed analyses) said otherwise.
         fixes = ([] if answer.get("round_ended")
-                 else _what_would_fix_it(answer.get("study") or args.study))
+                 else _what_would_fix_it(answer.get("study") or args.study,
+                                         said=str(answer.get("error") or "")))
         if fixes:
             print("\n".join(fixes), file=sys.stderr)
     if answer.get("ok"):

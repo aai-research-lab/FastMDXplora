@@ -334,6 +334,52 @@ def _drop_counts_of_another_length(block: dict[str, Any], found: dict[str, Any])
             found.pop(steps_key)
 
 
+#: Begin the lines of a record's header that say which folder its relative
+#: names were given from, itself and as seen from the study's folder: read
+#: from elsewhere, a name is another file's.
+NAMES_READ_FROM = "# Relative names were read from: "
+SEEN_FROM_HERE = "# which from this folder is: "
+
+
+def _where_the_names_are_read(doc: dict[str, Any], record: Path) -> str:
+    """Those lines, for a config whose analysis names a trajectory by a
+    relative path; else nothing. Written as the run starts, so a run stopped
+    before its analysis ends still says it. Those of the record being
+    replaced are kept where nothing of the name is here."""
+    import os
+
+    named = (doc.get("analysis") or {}).get("trajectory")
+    if not isinstance(named, str) or not named or Path(named).expanduser().is_absolute():
+        return ""
+    if Path(named).is_file():
+        here = Path.cwd()
+        try:
+            seen = os.path.relpath(here, record.resolve().parent)
+        except ValueError:  # another drive
+            seen = str(here)
+        return f"{NAMES_READ_FROM}{here}\n{SEEN_FROM_HERE}{seen}\n#\n"
+    try:
+        held = record.read_text(encoding="utf-8").splitlines()
+    except (OSError, ValueError):
+        return ""
+    kept = [line for line in held if line.startswith((NAMES_READ_FROM, SEEN_FROM_HERE))]
+    return "".join(f"{line}\n" for line in kept) + "#\n" if kept else ""
+
+
+def folders_names_were_read_from(header: str, study: Path) -> list[Path]:
+    """The folder those lines of a record give: as it is seen from the study
+    now, moved or copied with what it names, then where it was."""
+    said: dict[str, str] = {}
+    for line in header.splitlines():
+        if not line.startswith("#"):
+            break
+        for begins in (SEEN_FROM_HERE, NAMES_READ_FROM):
+            if line.startswith(begins):
+                said[begins] = line[len(begins):]
+    return ([Path(study) / said[SEEN_FROM_HERE]] if SEEN_FROM_HERE in said else []) + (
+        [Path(said[NAMES_READ_FROM])] if NAMES_READ_FROM in said else [])
+
+
 def write_resolved_config(
     merged: dict[str, Any],
     output_dir: str | Path,
@@ -486,6 +532,7 @@ def write_resolved_config(
     from fastmdxplora.orchestrator import _put_in_place
 
     path = out / filename
+    header += _where_the_names_are_read(doc, path)
     # Whole or not at all: a stop raised as it was written (a run's record
     # written again as it ends) left it cut short, and the study unread.
     _put_in_place(path, header + yaml.safe_dump(doc, sort_keys=False,

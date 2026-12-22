@@ -151,6 +151,27 @@ def _setup_record(project_root: Path) -> dict:
     return _load_json_safely(records / "setup_parameters.json") or {}
 
 
+def _frames_missing_from(project_root: Path, *, joined: bool) -> int:
+    """Frames the study ran and the trajectory analysed does not hold; 0
+    where the analysis read another file."""
+    from fastmdxplora.analysis.joining import frames_cut, frames_held, missing_at_the_end
+    from fastmdxplora.simulation.resume import _another_trajectory_named
+
+    try:
+        if joined:
+            return missing_at_the_end(project_root)
+        if _another_trajectory_named(project_root):
+            return 0
+        cut = frames_cut(project_root)
+        read = (_load_json_safely(
+            project_root / "analysis" / "analysis_manifest.json") or {}).get("n_frames")
+        # Cut since it was analysed whole, the analyses cover all of it.
+        held = frames_held(project_root) if cut else 0
+        return 0 if cut and isinstance(read, int) and read > held else cut
+    except Exception:  # noqa: BLE001 - a note beside the length, never the report
+        return 0
+
+
 def _study_in_one_paragraph(project_root: Path) -> str | None:
     """What was simulated, for how long, and what came of it.
 
@@ -230,8 +251,12 @@ def _study_in_one_paragraph(project_root: Path) -> str | None:
         # of a 1.2 ps run beside "its 1.2 ps".
         length = (length_said(duration) if duration < 1
                   else f"{duration:.3g} ns") + pieces
+        cut = _frames_missing_from(project_root, joined=bool(pieces))
         said.append(("and was simulated" if said else "The system was simulated")
-                    + f" for {length}{at}")
+                    + f" for {length}{at}"
+                    + (("" if not cut else ". The last frame of it is missing"
+                        if cut == 1 else f". The last {cut:,} frames of it are missing")
+                       + (" from its trajectory, so the analyses cover less" if cut else "")))
 
     if not said:
         return None
