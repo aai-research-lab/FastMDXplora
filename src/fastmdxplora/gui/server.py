@@ -4185,6 +4185,30 @@ def _stopping_on_hangup_and_terminate() -> Callable[[], None]:
     return restore
 
 
+def _said_as_it_stops(text: str) -> None:
+    """``text`` printed as the GUI stops, unless its terminal or the reader
+    of its output is gone: a failed write there would replace the stop
+    with a traceback and exit 1."""
+    try:
+        print(text, flush=True)
+    except UnicodeError:
+        # A word its encoding cannot say: the output itself still works.
+        pass
+    except (OSError, ValueError):
+        # What the write left in the buffer would be written again as
+        # Python exits, and fail there ("Exception ignored", exit 120):
+        # the output goes nowhere from now on, as Python's own advice for
+        # a broken pipe says.
+        try:
+            nowhere = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(nowhere, sys.stdout.fileno())
+            finally:
+                os.close(nowhere)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
 def _said_stopped_by_a_signal(stop: SystemExit) -> None:
     """"GUI stopped." for a SIGTERM or SIGHUP as for a Ctrl-C, with the
     signal named; a terminal already closed is not written to."""
@@ -4193,12 +4217,8 @@ def _said_stopped_by_a_signal(stop: SystemExit) -> None:
     named = {128 + int(getattr(signal, name)): name
              for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)}
     name = named.get(stop.code) if isinstance(stop.code, int) else None
-    if name is None:
-        return
-    try:
-        print(f"\nGUI stopped ({name}).", flush=True)
-    except (OSError, ValueError):
-        pass
+    if name is not None:
+        _said_as_it_stops(f"\nGUI stopped ({name}).")
 
 
 def serve_dashboard(
@@ -4290,7 +4310,7 @@ def _serve_until_stopped(
     except KeyboardInterrupt:
         # On its own line: the terminal has just echoed ^C, and without a
         # newline the shell's next prompt starts where it left off.
-        print("\nGUI stopped.")
+        _said_as_it_stops("\nGUI stopped.")
     except SystemExit as stop:
         _said_stopped_by_a_signal(stop)
         raise
@@ -4303,15 +4323,9 @@ def _serve_until_stopped(
         proc = getattr(runtime, "process", None)
         if proc is not None and proc.poll() is None:
             where = getattr(runtime, "running_root", None) or getattr(runtime, "active_root", None)
-            try:
-                print(
-                    f"\nThe study in {where} is still running (pid {proc.pid}).\n"
-                    f"Reopen the GUI on it to watch, or stop it with:  kill {proc.pid}",
-                    flush=True,
-                )
-            except (OSError, ValueError):
-                # Its terminal closed (SIGHUP): the stop goes on unsaid.
-                pass
+            _said_as_it_stops(
+                f"\nThe study in {where} is still running (pid {proc.pid}).\n"
+                f"Reopen the GUI on it to watch, or stop it with:  kill {proc.pid}")
 
 
 def start_dashboard_session(
