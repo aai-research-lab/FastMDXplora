@@ -62,6 +62,33 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- `python -m fastmdxplora.validation.cross_tool observables` places the
+  molecules as the analyses image them before it measures. Its reference
+  RMSD selected `name CA`, which also takes a calcium ion (resname CA)
+  wrapped on its own across the box, and its reference Rg read raw
+  coordinates, where a ligand in the Rg selection can sit in another
+  periodic copy; on trypsin the 2.6.1 command missed its 1e-3 nm threshold
+  for these two reasons (0.698 nm on RMSD in 9,972 of 10,000 frames; 0.145
+  nm on Rg in the 2,059 frames the bound benzamidine sat in another copy).
+  It now selects `protein and name CA`, places a protein's chains together
+  by their closest contact, and moves each other molecule of the Rg
+  selection whole to its copy nearest the protein, searched exactly so a
+  dodecahedron or octahedron is placed right too, saying in how many frames
+  it moved one. Against the run's own `rmsd` and `rg` it agrees to under
+  1e-5 nm on an ion and a wrapped ligand, a ligand far out in a
+  dodecahedron, a ligand of two residues, a water across the box face and
+  a protein of two chains, for a trajectory written with each molecule
+  whole, as OpenMM writes it (on the reference frame itself MDTraj's
+  float32 superposition reads up to about 2e-4 nm where the reference
+  reads 0). The RMSD uses the run's recorded reference frame. Where the
+  run's rmsd selection or superposition differs from the reference's, the
+  Rg selection includes water (which the run wraps into the box rather
+  than placing beside the protein), or a selection takes different atoms
+  in MDTraj and MDAnalysis (whose `protein` leaves out SEP, TPO, PTR and
+  the NH2 and NHE caps), that observable is printed NOT COMPARED rather
+  than judged. A frame identical to the reference reads an RMSD of
+  0 where MDAnalysis can give NaN. `observables` no longer needs ProLIF.
+  No result of a 2.6.1 run changes.
 - The report's Methods name which of the structure's non-polymer
   components were kept and which removed, grouped by why, from what setup
   decided of each: water and ions in words and counted ("a calcium ion
