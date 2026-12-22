@@ -27,9 +27,12 @@ A hosted GUI (`gui.hosting`) makes no key: the proxy's secret is its trust.
 from __future__ import annotations
 
 import atexit
+import hashlib
 import hmac
 import os
+import re
 import secrets
+import socket
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,15 +40,23 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 __all__ = [
     "KEY_HEADER",
+    "REFUSED_HEADER",
     "LaunchKey",
+    "address_said",
+    "address_said_again",
     "for_port",
     "key_folder",
     "open_in_browser",
+    "serving",
     "without_the_key",
 ]
 
 #: The header a caller other than a browser may send the key in.
 KEY_HEADER = "X-FastMDX-Key"
+
+#: On the refusal of a request without the key (`launch-key`): what tells it
+#: from a route's own 403.
+REFUSED_HEADER = "X-FastMDX-Refused"
 
 #: The query parameter the printed address carries the key in.
 KEY_PARAMETER = "key"
@@ -60,10 +71,32 @@ _COOKIE_PREFIX = "fastmdx_"
 
 def key_folder() -> Path:
     """Where each launch's keyed address is saved: the person's settings
-    folder, which ``FASTMDXPLORA_CONFIG_DIR`` moves."""
+    folder, which ``FASTMDXPLORA_CONFIG_DIR`` moves. Whole, however that is
+    given: it is printed, opened as a ``file://`` address, and removed after
+    a change of working folder. Not resolved: a folder that is a link is
+    refused (`_written_privately`)."""
     from fastmdxplora.user_dir import user_config_dir
 
-    return user_config_dir() / "gui-keys"
+    folder = user_config_dir()
+    try:
+        folder = folder.absolute()
+    except OSError:  # The working folder is gone: said where it is written.
+        pass
+    return folder / "gui-keys"
+
+
+def _file_stem(port: int) -> str:
+    """The name of a launch's files: this machine's and the port. Two nodes
+    of a cluster share one home folder and both take 8765: named for the
+    port alone, the second launch replaced the first's address, printed
+    nowhere else in a job's output."""
+    name = socket.gethostname()
+    plain = re.sub(r"[^A-Za-z0-9.-]+", "_", name)[:100].strip(".") or "host"
+    if plain != name:
+        # Two names that differ only in what was changed are told apart.
+        digest = hashlib.sha256(name.encode("utf-8", "surrogateescape")).hexdigest()[:8]
+        plain = f"{plain}.{digest}"
+    return f"{plain}-{int(port)}"
 
 
 def without_the_key(path: str) -> str:
@@ -147,12 +180,12 @@ class LaunchKey:
         return urlunsplit(parts._replace(path=parts.path or "/", query=urlencode(query)))
 
     def save(self, port: int, keyed_url: str) -> Path | None:
-        """Write the keyed address to the key file of ``port``: its folder
+        """Write the keyed address to this machine's key file of ``port``: its folder
         made ``0700``, the file made ``0600`` as it is created (never
         written, then narrowed). A file left by an earlier launch on the
         port is replaced. None where the key folder is not this account's
         alone."""
-        self.file = _written_privately(f"{int(port)}.url", keyed_url + "\n")
+        self.file = _written_privately(f"{_file_stem(port)}.url", keyed_url + "\n")
         return self.file
 
     def opener(self, port: int, keyed_url: str) -> Path | None:
@@ -168,7 +201,7 @@ class LaunchKey:
                 f"<meta http-equiv=\"refresh\" content=\"0; url={target}\">"
                 "<title>FastMDXplora</title>"
                 f"<p><a href=\"{target}\">Open the FastMDXplora GUI</a></p>\n")
-        self.opener_file = _written_privately(f"{int(port)}.html", page)
+        self.opener_file = _written_privately(f"{_file_stem(port)}.html", page)
         return self.opener_file
 
     def remove(self) -> None:
@@ -223,34 +256,95 @@ def _written_privately(name: str, text: str) -> Path | None:
 def address_said(bare_url: str, keyed_url: str, key: LaunchKey | None, stream: object) -> str:
     """The address to print as the GUI starts: with the key, to a terminal;
     written to a file (a cluster job's output, often readable by every
-    account), the bare address and where the keyed one is saved."""
+    account), the bare address and where the keyed one is saved. Where it
+    could not be saved, the keyed one all the same: no one could open the
+    GUI without it."""
+    if key is None or _to_a_terminal(stream) or key.file is None:
+        return keyed_url + _in_place_of_every_address(bare_url)
+    return address_said_again(bare_url, key)
+
+
+def _to_a_terminal(stream: object) -> bool:
     isatty = getattr(stream, "isatty", None)
-    to_a_terminal = bool(isatty()) if callable(isatty) else False
-    if key is None or to_a_terminal or key.file is None:
-        return keyed_url
-    return f"{bare_url} (open the address saved in {key.file}, which carries its key)"
+    return bool(isatty()) if callable(isatty) else False
+
+
+def _in_place_of_every_address(bare_url: str) -> str:
+    """What to open for a GUI bound to every address of its machine, which
+    ``0.0.0.0`` names on that machine alone."""
+    if urlsplit(bare_url).hostname != "0.0.0.0":
+        return ""
+    return (" (from another machine, with this machine's name in place of 0.0.0.0; "
+            "through a tunnel, with 127.0.0.1)")
+
+
+def address_said_again(bare_url: str, key: LaunchKey | None) -> str:
+    """The address of a GUI said once more, later: the bare one, and where
+    the one with the key is. The key is printed once."""
+    if key is None:
+        return bare_url
+    if key.file is None:
+        said = f"{bare_url} (open the address printed as it started, which carries its key)"
+    else:
+        said = f"{bare_url} (open the address saved in {key.file}, which carries its key)"
+    return said + _in_place_of_every_address(bare_url)
+
+
+def _browser_is_elsewhere() -> bool:
+    """Whether the browser this session would open runs on another machine,
+    or none here has a screen: the page to open is a file on this one. Over
+    SSH, unless a display is forwarded and no other browser is named; and in
+    a remote editor's terminal (VS Code's), which names a helper of its own
+    in ``BROWSER`` that hands the address to the person's machine, over SSH
+    or not (a container, a tunnel)."""
+    browser = os.environ.get("BROWSER", "")
+    if "helpers/browser" in browser.replace("\\", "/"):
+        return True
+    over_ssh = any(os.environ.get(name) for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"))
+    return over_ssh and (bool(browser) or not os.environ.get("DISPLAY"))
 
 
 def open_in_browser(keyed_url: str) -> None:
     """Open ``keyed_url`` in the person's browser through the private
-    opener page, never with the key on a command line; best effort."""
+    opener page, never with the key on a command line; best effort, and said
+    where it was not opened."""
+    import sys
     import webbrowser
 
     port = urlsplit(keyed_url).port
     key = for_port(port) if port is not None else None
+    # In a job's output the address above is the bare one, which is refused.
+    address = ("the address printed above"
+               if key is None or key.file is None or _to_a_terminal(sys.stdout)
+               else f"the address saved in {key.file}")
+    if _browser_is_elsewhere():
+        bound = urlsplit(keyed_url).hostname or "127.0.0.1"
+        # The tunnel's far end is where the GUI listens; its near end is
+        # always the person's own machine.
+        far = "localhost" if bound in ("127.0.0.1", "localhost", "0.0.0.0") else bound
+        instead = ("" if bound in ("127.0.0.1", "localhost")
+                   else f", with 127.0.0.1 in place of {bound}")
+        print(f"The browser was not opened: this is a remote session. Open {address} on "
+              f"your own machine{instead}, with port {port} forwarded to it: ssh -L "
+              f"{port}:{far}:{port} {socket.gethostname()} (for a compute node, add -J "
+              "and the login node), or your editor's port forwarding.", file=sys.stderr)
+        return
     page = None
     if key is not None:
         try:
             page = key.opener(port, keyed_url)
         except OSError:
             page = None
-    if page is None:
-        # Never the key on a command line: the printed address stands.
-        import sys
-
-        print("The browser was not opened: open the address printed above.", file=sys.stderr)
-        return
-    webbrowser.open(page.as_uri(), new=2)
+    # Never the key on a command line: without the page, the printed address
+    # stands.
+    opened = False
+    if page is not None:
+        try:
+            opened = webbrowser.open(page.as_uri(), new=2) is not False
+        except (OSError, ValueError, webbrowser.Error):
+            opened = False
+    if not opened:
+        print(f"The browser was not opened: open {address}.", file=sys.stderr)
 
 
 # The launches this process serves, by port: what a caller in the same
@@ -269,6 +363,12 @@ def stopped(port: int, key: LaunchKey) -> None:
         if _live.get(int(port)) is key:
             del _live[int(port)]
     key.remove()
+
+
+def serving() -> bool:
+    """Whether this process serves a GUI now, whose address it printed."""
+    with _live_lock:
+        return bool(_live)
 
 
 def for_port(port: int) -> LaunchKey | None:

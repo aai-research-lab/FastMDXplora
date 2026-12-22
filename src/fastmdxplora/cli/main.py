@@ -1947,7 +1947,7 @@ def _start_dashboard_for_command(args: argparse.Namespace, output_dir: Path):
         )
         print("Use --dashboard-host 127.0.0.1 for local-only access.")
     print(f"Watching output folder: {output_dir}")
-    print("Open this URL in your browser to monitor the run.")
+    print("Open the address with the key in your browser to monitor the run.")
     if args.dashboard_stop_on_complete:
         print("The GUI stops automatically when the exploration completes.")
     else:
@@ -2021,9 +2021,11 @@ def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0
     print()
     # Said as it ended: "complete" followed a study stopped or failed.
     ended = {0: "complete", 130: "stopped"}.get(rc, "ended with an error")
-    # The bare address: the keyed one was said as the GUI started.
-    print(f"Exploration {ended}. The GUI is still running at: {session.url} "
-          "(opened from the address printed as it started)")
+    # Not with its key: that was said as the GUI started, once.
+    from fastmdxplora.gui.launch_key import address_said_again
+
+    print(f"Exploration {ended}. The GUI is still running at: "
+          f"{address_said_again(session.url, getattr(session, 'key', None))}")
     # A Ctrl-C ends the wait, whatever the study left it as; a job's end
     # (SIGTERM) or a closed terminal stops it too, its key file removed.
     _listening_as_the_command_began()
@@ -3502,8 +3504,9 @@ def _cmd_gui(args: argparse.Namespace, *, panel: str = "") -> int:
             # on the browser's command line.
             try:
                 open_in_browser(f"{url}{fragment}")
-            except Exception:  # noqa: BLE001 - best effort
-                pass
+            except Exception:  # noqa: BLE001 - best effort, and said
+                print("The browser was not opened: open the address said above.",
+                      file=sys.stderr)
 
     serve_dashboard(
         output=output,

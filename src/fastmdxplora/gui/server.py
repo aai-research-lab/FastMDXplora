@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from fastmdxplora.gui.browse import is_study
 from fastmdxplora.gui.hosting import ACCOUNT_HEADER, SECRET_HEADER, Hosting
-from fastmdxplora.gui.launch_key import KEY_HEADER, LaunchKey, without_the_key
+from fastmdxplora.gui.launch_key import KEY_HEADER, REFUSED_HEADER, LaunchKey, without_the_key
 from fastmdxplora.gui import launch_key as _launch_key
 from fastmdxplora.gui.exploration import (
     _NO_CURRENT_RUN,
@@ -3255,7 +3255,11 @@ def make_handler(
                 return False
             key = getattr(self.server, "launch_key", None)
             asked = key.key_asked(self.path) if key is not None else None
-            if not posting and asked is not None and key is not None and key.matches(asked):
+            given = asked is not None and key is not None and key.matches(asked)
+            # An earlier launch's address, opened in a browser this launch has
+            # let in: it is let in still, at the address without that key.
+            known = asked is not None and key is not None and key.admits(self.headers)
+            if not posting and key is not None and (given or known):
                 # The path and query only: an absolute-form request line
                 # names a host this answer must not send anyone to.
                 asked_parts = urlparse(self.path)
@@ -3263,7 +3267,8 @@ def make_handler(
                     "?" + asked_parts.query if asked_parts.query else ""))
                 self.send_response(303)
                 self.send_header("Location", kept)
-                self.send_header("Set-Cookie", key.set_cookie())
+                if given:
+                    self.send_header("Set-Cookie", key.set_cookie())
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", "0")
@@ -3279,13 +3284,38 @@ def make_handler(
                 self._drain_request_body()
             # Named without this machine's paths: whoever reads this page
             # may be the account it refuses.
-            said = ("This FastMDXplora GUI answers only the address printed when it "
-                    "started, which carries its key. Open that address, or the one "
-                    "saved in gui-keys in your FastMDXplora settings folder.")
-            body = ("<!doctype html><meta charset=\"utf-8\"><title>FastMDXplora</title>"
-                    f"<p>{_escape(said)}</p>\n").encode("utf-8")
+            said = ["This FastMDXplora GUI answers only the address printed when it "
+                    "started, which carries its key. Each start makes a new address: "
+                    "one from an earlier start no longer works.",
+                    "The address is also saved on the machine running the GUI, in "
+                    "gui-keys/<machine>-<port>.url in your FastMDXplora settings folder "
+                    "(~/.config/fastmdxplora if you have not moved it)."]
+            for_programs = f"A program sends the key in the {KEY_HEADER} header."
+            # JSON to a program only. The page's own requests are answered as
+            # they were: many read any JSON as their route's answer, so an old
+            # tab, after a relaunch, took the refusal for the defaults or the
+            # list it had asked for. `REFUSED_HEADER` is there for them to read.
+            from_a_browser = ("Sec-Fetch-Mode" in self.headers
+                              or "Mozilla" in self.headers.get("User-Agent", ""))
+            if urlparse(self.path).path.startswith("/api/") and not from_a_browser:
+                kind = "application/json"
+                body = json.dumps({"ok": False, "refused": "launch_key",
+                                   "error": " ".join([*said, for_programs])}).encode("utf-8")
+            else:
+                if self.headers.get("Sec-Fetch-Dest") in ("iframe", "frame", "embed", "object"):
+                    said.insert(0, "Shown inside another page, the GUI may not be sent "
+                                   "the browser's cookie: open it in a tab of its own.")
+                said.append("127.0.0.1 and localhost count as two addresses: use the one "
+                            "printed.")
+                kind = "text/html"
+                body = ("<!doctype html><meta charset=\"utf-8\">"
+                        "<meta name=\"viewport\" content=\"width=device-width\">"
+                        "<title>FastMDXplora</title><h1>Open the address with the key</h1>"
+                        + "".join(f"<p>{_escape(line)}</p>" for line in [*said, for_programs])
+                        + "\n").encode("utf-8")
             self.send_response(403)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            self.send_header(REFUSED_HEADER, "launch-key")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Length", str(len(body)))

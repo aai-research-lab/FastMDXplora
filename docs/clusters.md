@@ -320,11 +320,12 @@ ssh -L 8765:localhost:8765 cluster
 fastmdx gui --output runs/study
 ```
 
-Then open the address the GUI printed, with `localhost` in place of
-`127.0.0.1`: it carries the launch's key, and anything without it is refused.
-In a batch job, whose output file other accounts can often read, the key is
-not printed: the output names the file in your settings folder
-(`gui-keys/<port>.url`) that holds the address.
+Then open the address the GUI printed, as it is: it carries the launch's key,
+and anything without it is refused. In a batch job, whose output file other
+accounts can often read, the key is not printed: the output names the file in
+your settings folder (`gui-keys/<machine>-<port>.url`) that holds the address,
+one for each node a GUI runs on. Only where that file could not be written does
+the output hold the address with its key.
 Check your site's policy first; some clusters forbid listening sockets on
 compute nodes and expect this from a login node instead.
 

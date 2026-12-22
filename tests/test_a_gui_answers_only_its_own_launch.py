@@ -310,7 +310,7 @@ class TestTheKeyFile:
             os.umask(old)
         try:
             path = started.key.file
-            assert path == config_dir / "gui-keys" / f"{started.port}.url"
+            assert path == config_dir / "gui-keys" / f"{launch_key._file_stem(started.port)}.url"
             assert stat.S_IMODE(path.stat().st_mode) == 0o600
             assert stat.S_IMODE(path.parent.stat().st_mode) == 0o700
             assert path.read_text(encoding="utf-8").strip() == started.keyed_url
@@ -342,6 +342,9 @@ class TestTheKeyFile:
         every account that lists the machine's processes."""
         import webbrowser
 
+        # Over SSH none is opened (`test_the_gui_key_on_clusters_and_tunnels`).
+        for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "BROWSER"):
+            monkeypatch.delenv(name, raising=False)
         opened = []
         monkeypatch.setattr(webbrowser, "open", lambda url, new=0: opened.append(url))
         started = start_dashboard_session(output=str(_study(tmp_path / "study")),

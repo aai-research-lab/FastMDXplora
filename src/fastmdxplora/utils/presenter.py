@@ -802,6 +802,12 @@ class SessionPresenter:
             )
 
             dashboard_link = f"http://{display_host}:{dashboard_port}"
+            # The GUI this command started has said its address, with its
+            # key or where that is saved; without the key it is refused, and
+            # its port is another where the one asked for was busy.
+            launches = _sys.modules.get("fastmdxplora.gui.launch_key")
+            if launches is not None and launches.serving():
+                dashboard_link = "open the address with the key, as said above"
         started = _time.strftime("%Y-%m-%d %H:%M:%S")
 
         H = chr(0x2500)

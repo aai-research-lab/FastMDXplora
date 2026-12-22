@@ -34,7 +34,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   the key in the `X-FastMDX-Key` header. Every other request, from any
   account or program, is refused with a page saying to open the printed
   address, which is also saved for your account alone in
-  `gui-keys/<port>.url` in your settings folder until the GUI stops. On a
+  `gui-keys/<machine>-<port>.url` in your settings folder until the GUI
+  stops: two GUIs on two nodes with one home folder each have their own. Over
+  SSH, or in a remote editor's terminal, no browser is opened and the address
+  to open is said, with the port to forward. On a
   shared machine another account was answered in full on loopback. A
   bookmark of the bare address shows that page after the browser closes:
   open the printed address again. Hosted, the proxy's secret stays the trust

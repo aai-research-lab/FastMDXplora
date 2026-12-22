@@ -945,18 +945,29 @@ FastMDXplora GUI running at http://127.0.0.1:8765/?key=3q2-...
 ```
 
 `fastmdx gui` opens it for you. The first request trades the key for a cookie
-named for this launch and answers with the same address without the key, so
-the address bar shows `http://127.0.0.1:8765/`; from then on your browser is
+named for this launch and answers with the same address without the key, so the
+address bar shows `http://127.0.0.1:8765/`; from then on your browser is
 answered until it is closed. Any other request, from any program or account,
-gets **403** and a page saying to open the printed address. A bookmark of the
-bare address shows that page too once you close the browser: open the printed
-address again. The address is also saved, readable by your account
-alone, in `gui-keys/<port>.url` in your settings folder (`~/.config/fastmdxplora`
-or `FASTMDXPLORA_CONFIG_DIR`), and removed when the GUI stops. The key is never
-written to a log or a study folder, and a new launch makes a new one. Where
-the GUI's output goes to a file rather than a terminal (a cluster job's
-output, which other accounts can often read), the bare address is printed
-with the name of that file instead.
+gets **403** and a page saying to open the printed address (a program asking
+under `/api/` gets it as JSON). A bookmark of the bare address shows that page
+too once you close the browser: open the printed address again.
+
+The address is also saved, readable by your account alone, in
+`gui-keys/<machine>-<port>.url` in your settings folder
+(`~/.config/fastmdxplora` or `FASTMDXPLORA_CONFIG_DIR`) on the machine running
+the GUI, and removed when the GUI stops. It is named for the machine because
+the nodes of a cluster share one home folder. The key is never written to a log
+or a study folder, and a new launch makes a new one. Where the GUI's output
+goes to a file rather than a terminal (a cluster job's output, which other
+accounts can often read), the bare address is printed with the name of that
+file instead; only where the file could not be written is the address printed
+there with its key.
+
+The cookie belongs to the name in the address: a browser let in at `127.0.0.1`
+is not let in at `localhost`, nor the other way round, so use the address as it
+is printed. A GUI shown in a frame of a page on another host name (a notebook's
+`IFrame`, a portal) is not sent the cookie and is refused: open it in a tab of
+its own.
 
 A service that runs the GUI for other people puts a sign-in in front of it and
 starts it with `--hosted`, which is described in
@@ -969,13 +980,14 @@ the same machine can reach it; nothing else on the network can.
 ### Binding somewhere else
 
 `--host 0.0.0.0` opens it to the network, and FastMDXplora reduces what it will
-do. The key is needed there too, and it travels over that network unencrypted
-in the printed address and the cookie. Off loopback every POST returns **403**
-except `/api/config`, which builds a
-config from the form and reads no file. Every GET returns **403** except those
-watching a run needs: the page and its assets, the run's status, results and
-structures, and its files. In both cases a route added later is refused until
-somebody decides otherwise. Among the routes refused off loopback:
+do. From another machine, open the printed address with this machine's name in
+place of `0.0.0.0`. The key is needed there too, and it travels over that
+network unencrypted in the printed address and the cookie. Off loopback every
+POST returns **403** except `/api/config`, which builds a config from the form
+and reads no file. Every GET returns **403** except those watching a run needs:
+the page and its assets, the run's status, results and structures, and its
+files. In both cases a route added later is refused until somebody decides
+otherwise. Among the routes refused off loopback:
 
 | Refused off loopback | Why |
 |---|---|
@@ -1011,9 +1023,9 @@ It needs no flag and exposes nothing:
 ssh -L 8765:localhost:8765 you@labbox
 ```
 
-Then open the printed address at home, with `localhost` in place of
-`127.0.0.1` and the port you forwarded (the key is in it, or in
-`gui-keys/<port>.url` on the machine running the GUI). SSH carries the traffic,
+Then open the printed address at home as it is, with the port you forwarded if
+that is another (the key is in it, or in the file it names on the machine
+running the GUI). SSH carries the traffic,
 your SSH key and the GUI's key are the authentication, and the GUI still
 believes it is serving a local browser tab. It chains through a jump host,
 which covers the cluster case.
@@ -1060,7 +1072,11 @@ in the document opened as a page of its own still works.
 `fastmdx gui` opens the address through a page saved beside the key file, so
 the key never appears on your browser's command line, where other accounts
 can list it. A browser installed as a snap or a Flatpak may not be allowed
-to read that folder: open the printed address instead.
+to read that folder: open the printed address instead. Over SSH, or in a remote
+editor's terminal, no browser is opened: it would run on your own machine, where
+that page is not. Open the printed address there. Where SSH forwards a display
+(`ssh -X`) and `BROWSER` is not set, the browser of the machine running the GUI
+is opened.
 
 So: **do not run the GUI on a login node.** Take an interactive job, run it on
 the compute node, and tunnel through the login node to reach it: the same
