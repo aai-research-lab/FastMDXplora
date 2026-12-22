@@ -34,10 +34,19 @@ from datetime import datetime, timezone
 from html import escape
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from fastmdxplora.gui.sidebar_icons import ICONS as SIDEBAR_ICONS
-from fastmdxplora.study_files import FILTERS, PHASES, STORED, filter_of, kind_of, label_of, place
+from fastmdxplora.study_files import (
+    FILTERS,
+    PHASES,
+    STORED,
+    artifact_address,
+    filter_of,
+    kind_of,
+    label_of,
+    place,
+)
 
 __all__ = ["FOLDED", "Links", "files_model", "human_size", "render", "render_folders"]
 
@@ -549,7 +558,7 @@ class Links:
     def href(self, entry: dict[str, Any]) -> str:
         if self.here is not None:
             return self.here(entry["path"])
-        return entry.get("href") or f"/artifacts/{quote(entry['path'])}"
+        return entry.get("href") or artifact_address(entry["path"])
 
     def download(self, entry: dict[str, Any]) -> str:
         if self.here is not None:

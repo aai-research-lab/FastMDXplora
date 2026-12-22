@@ -65,6 +65,7 @@ from fastmdxplora.gui.telemetry import (
 )
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.refusals import BackendUnavailable
+from fastmdxplora.study_files import artifact_address
 
 logger = logging.getLogger("fastmdxplora.gui.server")
 
@@ -4668,8 +4669,8 @@ def _artifact_records(root: Path) -> list[dict[str, str]]:
             {
                 "path": rel,
                 "name": path.name,
-                "href": f"/artifacts/{rel}?v={version}",
-                "download_href": f"/artifacts/{rel}?download=1&v={version}",
+                "href": f"{artifact_address(rel)}?v={version}",
+                "download_href": f"{artifact_address(rel)}?download=1&v={version}",
                 "size": str(info.st_size),
                 "mtime": str(info.st_mtime),
                 "display_path": _compact_path(rel),
@@ -4780,9 +4781,9 @@ def _report_panels(root: Path) -> dict[str, Any]:
                         "summary": panel.summary,
                         "mode": panel.mode,
                         "source": panel.source,
-                        "href": f"/artifacts/{panel.source}",
+                        "href": artifact_address(panel.source),
                         "original_source": panel.original_source,
-                        "original_href": f"/artifacts/{panel.original_source}",
+                        "original_href": artifact_address(panel.original_source),
                     }
                     for panel in section.panels
                 ],

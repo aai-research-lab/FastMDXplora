@@ -577,6 +577,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   tab. Above a study's own HTML page it says what the page names beside itself
   and is not loaded there (scripts, style sheets, videos). Below 800 px, a
   file's eye on the Files page opens the study panel, where it showed nothing.
+- A study's file whose folder or name holds a `%`, `#` or `?` opens and is
+  downloaded from the Files page and the side panel, where it was not found.
 
 ## [2.6.1] - 2026-11-16
 
