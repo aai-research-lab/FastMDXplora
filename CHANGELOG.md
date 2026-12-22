@@ -390,8 +390,33 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   offered `barostat_frequency`); `T`, `temp`, `temp0` or `ref_t` is the
   thermostat's `simulation.temperature_K`, also where it was given under
   `setup`, whose `temperature_K` gives only the starting velocities
-  (`gen_temp`, `tempi`; `gen_temp` was offered `agent`); and so on a sweep's
-  axis. A lower-case `t` is not taken for a temperature.
+  (`gen_temp`, `tempi`; `gen_temp` was offered `agent`); under `setup`
+  a temperature such as `target_temperature` is the thermostat's (it was
+  offered setup's own), and an initial one is the starting velocities';
+  `nsteps`, `nstlim`, `numsteps`, `timesteps` or another plain count of a
+  run's steps is the production run's `production_steps` (`nsteps`,
+  `numsteps`, `total_steps` and `steps` were offered `nvt_steps`, the first
+  equilibration's); a stage's length given as a time (`production_ns`,
+  `nvt_time`, `npt_ps`, `production_length`) is its `*_duration_ns`, where
+  it was offered the stage's steps; output intervals (`nstxout`,
+  `nstenergy`, `ntwx`, `dcdfreq`, `restartfreq`) are the trajectory, log
+  or checkpoint interval; `ref_p` or `pres0` is `pressure_bar`; a cutoff is
+  `setup.nonbonded_cutoff_nm`, in nm (AMBER's `cut` and NAMD's `cutoff`
+  are in angstroms); `timestep_ps`, `switchdist`, `emtol`, `maxcyc`,
+  `langevinTemp`, `langevinDamping` and `salt` are offered theirs with the
+  unit; a setting of `setup` given under `simulation`, or the other way, is
+  offered where it is set (`constraints` was offered `restrain`); and so on
+  a sweep's axis. Each was accepted with no word once renamed as offered.
+  For a setup or simulation setting, a misspelt name is offered its
+  nearest setting only where that measures the same thing, in the same
+  unit, and is about the same thing, and nothing otherwise (`restartfreq`
+  was offered `barostat_frequency`, `timestep_ps` `timestep_fs`,
+  `solvent_padding_A` `solvent_padding_nm`, `seed` `steered`,
+  `output_interval` the dashboard's `telemetry_interval`); one spelled
+  without a unit is told the setting's (`solvent_padding` is in nm), a
+  temperature in Celsius is told it is in kelvin, and NTP is read as NPT
+  (`ntp_steps` was offered `nvt_steps`). A lower-case `t` is not taken for
+  a temperature.
 - The Agent says what a refusal from its AI model's provider means and what
   to do, with the provider's own words after, where it said "refused the
   request (N)" and the raw answer: a key refused
