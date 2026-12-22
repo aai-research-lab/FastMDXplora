@@ -443,7 +443,7 @@ class TestTheReferenceToolsResolve:
         installed it returns the tools; without it, it says how to get them.
         A version that calls itself raises RecursionError either way, so
         this runs where the test above is skipped -- which is everywhere the
-        [validation] extra is not installed, CI included."""
+        [validation] extra is not installed, CI's `test` job included."""
         from fastmdxplora.refusals import BackendUnavailable
         from fastmdxplora.validation.cross_tool import _reference_tools
 
