@@ -567,6 +567,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   config file checked is not given the form's advice.
 - "Apply range" on the plots of a report written from now on works where the
   GUI shows the report.
+- 1 bar chosen in the Config Builder beside a `pressure_atm` in your
+  `fastmdx-defaults.yml` is written in the file, as any usual value chosen
+  over another spelling of yours; it was left out, and yours was run.
+- A config file whose report title has several lines is read again: its
+  command, given in a comment at the file's head, ran past the comment.
 
 ## [2.6.1] - 2026-11-16
 

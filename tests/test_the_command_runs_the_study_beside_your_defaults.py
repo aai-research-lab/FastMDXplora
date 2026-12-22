@@ -12,6 +12,7 @@ import shlex
 from pathlib import Path
 
 import pytest
+import yaml
 
 from fastmdxplora.config.defaults_file import defaults_for, with_defaults
 from fastmdxplora.gui.config_builder import render_config
@@ -93,3 +94,37 @@ def test_a_value_left_unset_over_yours_is_the_file_s_to_say(tmp_path) -> None:
     built = render_config(config, defaults=yours)
     assert built["ok"] and built["command"] is None, built
     assert "use the config file" in " ".join(built["yaml"].replace("#", "").split())
+
+
+def test_one_bar_chosen_in_the_form_over_your_atmospheres_is_kept(tmp_path) -> None:
+    """1 bar is the usual value, so the form left it out, and the file ran at
+    your 2 atm."""
+    from fastmdxplora.gui.config_builder import config_yaml
+
+    yours = _yours(tmp_path, "simulation: {pressure_atm: 2}\n")
+    state = {"system": "1L2Y", "simulation": {"pressure_bar": "1"}}
+    for full in (False, True):
+        built = config_yaml(state, full=full, defaults=yours)
+        assert built["ok"], built
+        assert yaml.safe_load(built["yaml"])["simulation"]["pressure_bar"] == 1
+        assert "pressure_atm" not in yaml.safe_load(built["yaml"])["simulation"]
+    # A system's own 3 atm is not lost under it.
+    several = {"systems": [{"id": "a", "system": "1L2Y", "simulation": {"pressure_atm": 3}},
+                           {"id": "b", "system": "1UBQ"}], "simulation": {"pressure_bar": "1"}}
+    file = yaml.safe_load(config_yaml(several, defaults=yours)["yaml"])
+    assert file["systems"][0]["simulation"] == {"pressure_atm": 3}
+    assert "pressure_bar" not in (file.get("simulation") or {})
+    # Left alone, yours is taken; with no defaults, the file stays short.
+    left = yaml.safe_load(config_yaml({"system": "1L2Y"}, defaults=yours)["yaml"])
+    assert left["simulation"]["pressure_atm"] == 2
+    assert "simulation" not in yaml.safe_load(config_yaml(state)["yaml"])
+
+
+def test_a_value_of_several_lines_leaves_the_file_readable() -> None:
+    """The command's second line stood outside the comment at the file's
+    head, and `fastmdx explore --config` refused the file."""
+    for title in ("Trp-cage\nin water", "Trp-cage\u2028in water", "Trp-cage \x07"):
+        config = {"systems": [{"system": "1L2Y"}], "report": {"title": title}}
+        built = render_config(config)
+        assert yaml.safe_load(built["yaml"]) == config
+        assert shlex.split(built["command"])[-1] == title
