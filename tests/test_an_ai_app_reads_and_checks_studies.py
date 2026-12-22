@@ -522,7 +522,7 @@ class TestWhatIsSaidBack:
         assert both["result"]["isError"] and "State one." in text_of(both)
         less = call_raw(wire, "check_study", config=(
             "simulation:\n  resume_from: ubq_10ns\n  extra_ns: 1.0e-7\n"))
-        assert less["result"]["isError"] and "0 steps more" in text_of(less)
+        assert less["result"]["isError"] and "is 0 steps, less than" in text_of(less)
 
     def test_a_length_that_ends_between_frames_is_said_before_it_is_run(
             self, wire, workspace, monkeypatch):

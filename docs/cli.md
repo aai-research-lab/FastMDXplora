@@ -132,7 +132,7 @@ Giving both `--include` and `--exclude` exits **2** with a message.
 
 | Flag | What it does |
 |---|---|
-| `--dry-run` | Validate everything, print the plan, run nothing. Creates no output directory. Also refuses a system setup could not read (a structure file that is not there, a name that is no PDB identifier, a sequence) and a selection MDTraj cannot parse, and says what is worth knowing before the run, as the GUI's Check it does |
+| `--dry-run` | Validate everything, print the plan, run nothing. Creates no output directory. Also refuses a system setup could not read (a structure file that is not there, a name that is no PDB identifier, a sequence) and a selection MDTraj cannot parse, and says what is worth knowing before the run, as the GUI's Check it does. Of a study carried on (`simulation.resume_from`), says how much would be added to it and which settings given are not used, or why it would be refused, as the run is (a setting the study does not have, a length with no frame in it) |
 | `--force-overwrite`, `--force` | Run phases whose output the folder already holds, removing that output first |
 | `--rerun` | As `--force-overwrite`, keeping what it replaces in the study's `previous/<phase>` |
 | `--rerun-window N [N ...]` | Umbrella studies: run these windows again in place, keep the rest, recombine |

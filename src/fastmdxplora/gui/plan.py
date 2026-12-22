@@ -133,13 +133,10 @@ def plan_of_a_continuation(config: dict[str, Any], study: Path) -> tuple[list[di
     added = float(runs["duration_ns"])
     timestep = float(runs.get("timestep_fs") or 2.0)
     steps_more = int(steps_in(added, timestep))
-    # A study's frames are at one spacing: a piece with none cannot be
-    # joined, and one that ends between two cannot be carried on from.
+    # A study's frames are at one spacing: a piece that ends between two
+    # cannot be carried on from (one with none is refused, above).
     frame = _int(runs.get("trajectory_interval_steps")) or 1
     a_frame = f"{frame:,} steps, {_number(frame * timestep / 1000)} ps"
-    if steps_more < frame:
-        return [], (f"what is asked for is {steps_more:,} step{'' if steps_more == 1 else 's'} "
-                    f"more, and the study saves a frame every {a_frame}; ask for that at least")
     whole = {**piece.config, "include_phase": ["simulation", "analysis", "report"]}
     lines = []
     for line in plan_of(whole):

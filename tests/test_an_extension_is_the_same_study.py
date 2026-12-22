@@ -114,6 +114,13 @@ def test_a_record_given_its_new_length_says_what_ran() -> None:
     assert (written["temperature_K"], written["duration_ns"]) == (310, 0.5)
 
 
+def test_a_dry_run_gives_the_length_whole() -> None:
+    """3.25 ps was said to be 3.2 ps."""
+    said = resume.extension_said(_study(), more_ns=0.00325)[1]
+    assert "by 3.25 ps, to 503.25 ps of production in all (500 ps is there)" in said, said
+    assert "to 1.5 ns of" in resume.extension_said(_study(), more_ns=1.0)[1]
+
+
 def test_the_length_that_would_end_on_a_frame_is_said_as_the_extension_s() -> None:
     """"0.004 ns more would end on one" read as so much beside what was asked."""
     from fastmdxplora.simulation.extending import asked_of
@@ -239,7 +246,7 @@ def test_a_dry_run_from_the_command_line_says_the_extension(asked, tmp_path, cap
     file.write_text(yaml.safe_dump(_more(study)), encoding="utf-8")
     assert main(["explore", "-c", str(file), "--dry-run"]) == 0
     out = capsys.readouterr().out
-    assert "by 0.1 ns, to 0.6 ns of production in all" in out
+    assert "by 100 ps, to 600 ps of production in all" in out
     assert asked == []
 
 
@@ -615,7 +622,7 @@ def test_a_dry_run_after_a_piece_never_checkpointed_asks_what_the_run_asks() -> 
     (study / "segment-001" / "simulation").mkdir(parents=True)
     possible, said = resume.extension_said(study, more_ns=0.1)
     assert possible and said.startswith("Would set segment-001 aside")
-    assert "to 0.6 ns of production in all" in said
+    assert "to 600 ps of production in all" in said
     # A total already run, or a first piece whose checkpoint is gone.
     assert resume.extension_said(study, total_ns=0.5)[0] is False
     (study / "simulation" / "checkpoint.chk").unlink()

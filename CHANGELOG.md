@@ -741,6 +741,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - An AI app's `save_study` saves a study of several systems where your
   defaults fill a setting for only some of them. It failed, saying only
   `'simulation'`.
+- `fastmdx explore --dry-run` of a study carried on
+  (`simulation.resume_from`) also names the segment it would write and the
+  settings given that it would not use, and refuses what the run refuses: a
+  study that is running, and a length with less than one frame in it, a total
+  or the rest of the plan too, which failed once it had been simulated. A
+  word given in another letter case (`constraints: hbonds`) is taken as the
+  study's own.
 
 ## [2.6.1] - 2026-11-16
 

@@ -183,6 +183,13 @@ def _is_the_study_s(study: Path, phase: str, name: str, stated: Any,
             and isinstance(stated, list):
         # The record holds the plan, with the image check every plan has.
         return {*stated, "image_check"} == {*has, "image_check"}, has
+    if phase == "analysis" and name == "exclude" and isinstance(stated, list) \
+            and isinstance(recorded.get("include"), list):
+        # The record names those it runs: left out are the others.
+        return not {*stated} & {*recorded["include"]}, has
+    if isinstance(stated, str) and isinstance(has, str) \
+            and stated.lower() == has.lower() and _a_word_of_its_own(phase, name):
+        return True, has
     if name == "production_steps" and stated in _first_steps(study):
         # Its first run's own count: an extended study's record holds the
         # length of every piece in its place.
@@ -199,6 +206,16 @@ def _is_the_study_s(study: Path, phase: str, name: str, stated: Any,
         return (_same(stated, has) or str(stated).lower() in
                 {str(has).lower(), str(_run_record(study).get("platform_used")).lower()}), has
     return _same(stated, has), has
+
+
+def _a_word_of_its_own(phase: str, name: str) -> bool:
+    """Whether a setting is one of a few words, read in any letter case: not
+    a file, a selection or an ion."""
+    from fastmdxplora.config.schema import PHASE_SCHEMAS
+
+    field = PHASE_SCHEMAS[phase].get(name)
+    # Setup reads the bond constraints so, naming them itself.
+    return name == "constraints" or bool(field is not None and field.choices)
 
 
 def _asked_of_setup(study: Path, name: str) -> list[Any]:
@@ -412,6 +429,7 @@ def _lengths(study: Path, simulation: dict[str, Any]) -> Asked:
     from fastmdxplora.config.diff import _same
     from fastmdxplora.simulation.lengths import DEFAULT_TIMESTEP_FS, steps_in
     from fastmdxplora.simulation.resume import (
+        adds_no_frame,
         production_done_ns,
         trajectory_interval_of,
     )
@@ -436,18 +454,20 @@ def _lengths(study: Path, simulation: dict[str, Any]) -> Asked:
                 options=["simulation.duration_ns", "simulation.extra_ns"]))
         total = None
     interval = trajectory_interval_of(study)
-    if more is not None and interval and more * 1e6 / timestep < interval - 1e-6:
-        return Asked(refused=_answer(
-            f"`extra_ns: {more:g}` is {more * 1e6 / timestep:.0f} steps, less than the "
-            f"{interval:,} between the study's frames, so it would add none. Ask for "
-            f"{interval * timestep * 1e-6:g} ns or more.",
-            code="config.option.out_of_range", option="simulation.extra_ns", given=more,
-            minimum=interval * timestep * 1e-6))
     wanted = more if more is not None else (
         total - production_done_ns(study) if total is not None else None)
+    if wanted is not None and wanted > 0:
+        name, given = ("extra_ns", more) if more is not None else ("duration_ns", total)
+        short = adds_no_frame(
+            f"`{name}: {given:g}` " + ("is" if more is not None else "in all leaves"),
+            wanted, interval, timestep)
+        if short:
+            return Asked(refused=_answer(
+                short, code="config.option.out_of_range", option=f"simulation.{name}",
+                given=given, minimum=given - wanted + (interval or 1) * timestep * 1e-6))
     uneven = ""
     if wanted is not None and wanted > 0 and interval:
-        steps = steps_in(wanted, timestep)
+        steps = steps_in(round(wanted, 6), timestep)
         if steps % interval:
             uneven = (
                 f"This extension is {steps:,} steps, not a multiple of the {interval:,} between "
@@ -503,8 +523,12 @@ def extension_as_configured_said(study: str | Path, config: dict[str, Any]
     asked = asked_of(study, config)
     if asked.refused is not None:
         return False, str(asked.refused["error"])
-    asked.said_in_the_log()
-    return extension_said(study, total_ns=asked.total_ns, more_ns=asked.more_ns)
+    possible, said = extension_said(study, total_ns=asked.total_ns, more_ns=asked.more_ns)
+    if possible:
+        said += f" {asked.uneven}" if asked.uneven else ""
+        said += (f" Given and not used, since a study is carried on as it was made: "
+                 f"{', '.join(asked.unused)}." if asked.unused else "")
+    return possible, said
 
 
 def extend_as_configured(study: str | Path, config: dict[str, Any]) -> dict[str, Any]:
@@ -515,6 +539,14 @@ def extend_as_configured(study: str | Path, config: dict[str, Any]) -> dict[str,
     asked = asked_of(study, config)
     if asked.refused is not None:
         return asked.refused
+    if asked.total_ns is None and asked.more_ns is None:
+        # The rest of its plan, refused as the dry run refuses it: with no
+        # frame left in it, it failed once it had run.
+        root = Path(study).expanduser().resolve()
+        rest = resume.extension_of(root, set_aside=resume._a_segment_never_checkpointed(root))
+        short = resume.rest_adds_no_frame(rest) if rest.possible else ""
+        if short:
+            return {"ok": False, "stage": "planning", "error": short}
     asked.said_in_the_log()
     simulation = _each_system_s(config, "simulation")[0]
     device = simulation.get("device_index")

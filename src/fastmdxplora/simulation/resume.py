@@ -43,9 +43,10 @@ it.
 from __future__ import annotations
 
 import contextlib
+import math
 import threading
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -961,13 +962,15 @@ def continuation_of(parent: str | Path, *, total_ns: float | None = None,
 # ---------------------------------------------------------------------------
 
 
-def next_segment_index(study: str | Path) -> int:
+def next_segment_index(study: str | Path, *, set_aside: Path | None = None) -> int:
     """The next free segment number. A study that ran in one piece is its
     own segment zero, the index a campaign's first segment has, so its
-    first extension is one."""
+    first extension is one. ``set_aside`` a piece read as gone."""
     root = Path(study)
     used = {0} if (root / "simulation").is_dir() else set()
     for directory in root.glob("segment-*"):
+        if directory == set_aside:
+            continue
         try:
             used.add(int(directory.name.split("-", 1)[1]))
         except (IndexError, ValueError):
@@ -1193,6 +1196,23 @@ def production_done_ns(study: str | Path) -> float:
     return round(total, 9)
 
 
+def adds_no_frame(named: str, wanted_ns: float, interval: int | None,
+                  timestep_fs: float) -> str:
+    """Why a piece of ``wanted_ns`` is refused for holding no frame of the
+    study's, or "" where it holds one: it failed once it had run. ``named``
+    says whose length it is; its steps are counted as the runner counts
+    those of a piece, whose length is written to six places."""
+    from fastmdxplora.simulation.lengths import steps_in
+
+    steps = steps_in(round(wanted_ns, 6), timestep_fs)
+    interval = int(interval or 1)
+    if steps >= interval:
+        return ""
+    return (f"{named} {steps:,} step{'' if steps == 1 else 's'}, less than the {interval:,} "
+            f"between the study's frames, so it would add none. Ask for "
+            f"{interval * timestep_fs * 1e-6:g} ns more, or longer.")
+
+
 def extension_of(study: str | Path, *, total_ns: float | None = None,
                  more_ns: float | None = None,
                  set_aside: Path | None = None) -> Continuation:
@@ -1213,6 +1233,12 @@ def extension_of(study: str | Path, *, total_ns: float | None = None,
         wanted = float(more_ns)
     else:
         wanted = None
+    if wanted is not None and not math.isfinite(wanted):
+        # Said as the length it is not; a run given it failed once begun.
+        name = "duration_ns" if total_ns is not None else "extra_ns"
+        return Continuation(parent=str(study), checkpoint="", production_done_ns=done,
+                            production_planned_ns=0.0, config={},
+                            refusal=f"`simulation.{name}` is {wanted:g}, which is no length to run")
 
     # From the last segment's checkpoint. The study's own is where its first
     # run stopped; resuming there once it has been extended would run the
@@ -1224,8 +1250,23 @@ def extension_of(study: str | Path, *, total_ns: float | None = None,
     plan = continuation_of(study, more_ns=wanted, from_segment=last) if wanted is not None \
         else continuation_of(study, from_segment=last)
     if not plan.possible:
+        if total_ns is not None and wanted <= 0 and "no further length was asked" in plan.refusal:
+            # Asked for as a total, and taken here as what is left of it.
+            return replace(plan, refusal=(
+                f"{done:.3f} ns of production is already written, which is at or past "
+                f"the {float(total_ns):.3f} ns asked for in all; `extra_ns` asks for more "
+                "than is there"))
         return plan
-    index = next_segment_index(study)
+    if wanted is not None:
+        # A resume's own remainder, asked for by nobody, is not judged here.
+        short = adds_no_frame(
+            f"`extra_ns: {float(more_ns):g}` is" if total_ns is None else
+            f"`duration_ns: {float(total_ns):g}` in all leaves", wanted,
+            trajectory_interval_of(last),
+            float((plan.config.get("simulation") or {}).get("timestep_fs") or 2.0))
+        if short:
+            return replace(plan, config={}, refusal=short)
+    index = next_segment_index(study, set_aside=set_aside)
     config = dict(plan.config)
     config["output"] = str(Path(study) / f"segment-{index:03d}")
     # The segment simulates. The study's analysis and report are rerun
@@ -1334,13 +1375,27 @@ def _a_segment_gone(root: Path) -> dict[str, Any] | None:
             "refusal": refusal_of(refused).as_dict()}
 
 
+def rest_adds_no_frame(plan: Continuation) -> str:
+    """`adds_no_frame` of the rest of a study's plan, where an extension was
+    asked for with no length: a study stopped just short of its end."""
+    block = plan.config["simulation"]
+    return adds_no_frame("What is left of the study's plan is", float(block["duration_ns"]),
+                         block.get("trajectory_interval_steps"),
+                         float(block.get("timestep_fs") or 2.0))
+
+
 def extension_planned(study: str | Path, *, total_ns: float | None = None,
                       more_ns: float | None = None
                       ) -> tuple[Continuation | None, Path | None, str]:
     """The piece extending ``study`` would run and the segment it would set
     aside first, or None and why it would not be extended: asked in the
     order `extend_study` asks, with nothing moved or run."""
+    from fastmdxplora.analysis.joining import survey_segments
+
     root = Path(study).expanduser().resolve()
+    held = _held_elsewhere(root)
+    if held:
+        return None, None, held.replace(_STILL_GOING, _STILL_GOING_TO_EXTEND)
     _prepared, refused = _before_extending(root)
     if refused is not None:
         return None, None, str(refused["error"])
@@ -1348,22 +1403,36 @@ def extension_planned(study: str | Path, *, total_ns: float | None = None,
     plan = extension_of(root, total_ns=total_ns, more_ns=more_ns, set_aside=left)
     if not plan.possible:
         return None, left, str(plan.refusal)
+    if total_ns is None and more_ns is None:
+        short = rest_adds_no_frame(plan)
+        if short:
+            return None, left, short
+    _, refusal = _frames_to_keep(root)
+    if refusal is not None and set(refusal["unsealed"]) & {
+            piece.index for piece in survey_segments(root) if piece.directory != left}:
+        return None, left, str(refusal["error"])
     return plan, left, ""
 
 
 def extension_said(study: str | Path, *, total_ns: float | None = None,
                    more_ns: float | None = None) -> tuple[bool, str]:
     """What extending ``study`` would do, or why it would not be extended."""
+    def length_said(ns: float) -> str:
+        """Whole, not to a tenth of a picosecond as a page gives it."""
+        return f"{ns * 1000:.9g} ps" if round(abs(ns), 9) < 1 else f"{ns:.9g} ns"
+
     root = Path(study).expanduser().resolve()
     plan, left, why = extension_planned(root, total_ns=total_ns, more_ns=more_ns)
     if plan is None:
         return False, why
-    more = float(plan.config["simulation"]["duration_ns"])
+    more, done = float(plan.config["simulation"]["duration_ns"]), plan.production_done_ns
     first = "" if left is None else (
         f"Would set {left.name} aside, which stopped before its first checkpoint. ")
-    return True, (f"{first}Would extend {root.name} by {more:.6g} ns, to "
-                  f"{plan.production_done_ns + more:.6g} ns of production in all: "
-                  f"{plan.as_text()}")
+    return True, (
+        f"{first}Would extend {root.name} by {length_said(more)}, to {length_said(done + more)} "
+        f"of production in all ({length_said(done)} is there), as "
+        f"{Path(plan.config['output']).name} inside it, from its last checkpoint; then join its "
+        "pieces, and run its analyses and report again over the whole.")
 
 
 def _extend_study(study: str | Path, *, total_ns: float | None = None,
