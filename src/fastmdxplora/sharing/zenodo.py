@@ -48,6 +48,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from fastmdxplora.credentials import redacted, sendable
+from fastmdxplora.refusals import StudyError
 from fastmdxplora.sharing import UNWRITABLE, ShareRefused, said_size
 
 __all__ = ["SHARED_TO", "SITES", "TRIES", "archive_of", "base_url", "draft", "record_of",
@@ -331,6 +333,15 @@ def _zenodo_s(answer: str, code: int) -> bool:
                                              or bool(said_back.get("message")))
 
 
+def _as_sent(token: str, named: str = "the Zenodo token") -> str:
+    """``token`` as a header can hold it, refused unshown where it cannot."""
+    try:
+        return sendable(token, named=named)
+    except StudyError as exc:
+        why = str(exc)
+    raise ShareRefused(why, code="environment.credentials.malformed")
+
+
 def _call(method: str, url: str, *, token: str = "", body: Any = None,
           upload: Path | None = None, missing_ok: bool = False,
           said: Callable[[str], None] | None = None, tries: int = TRIES,
@@ -340,7 +351,7 @@ def _call(method: str, url: str, *, token: str = "", body: Any = None,
     what Zenodo said, where it does not answer as it documents."""
     headers = {"User-Agent": _AGENT, "Accept": "application/json"}
     if token:
-        headers["Authorization"] = f"Bearer {token}"
+        headers["Authorization"] = f"Bearer {_as_sent(token)}"
     sent: bytes | None = None
     if body is not None:
         sent = json.dumps(body).encode("utf-8")
@@ -383,7 +394,8 @@ def _call(method: str, url: str, *, token: str = "", body: Any = None,
                        exc.headers, said)
                 continue
             try:
-                answered = exc.read().decode("utf-8", errors="replace")[:400]
+                answered = redacted(exc.read().decode("utf-8", errors="replace"),
+                                    [token])[:400]
             except (OSError, http.client.HTTPException):
                 # The answer's own words cut short: said without them.
                 answered = ""
@@ -1112,7 +1124,7 @@ def _draft(study: Path, archive: Path, *, site: str, pack: Callable[[str], dict[
     changed, files they added, a draft of a new version they began are
     never written over or taken; where the study cannot tell, it leaves
     them and says so."""
-    token = os.environ.get(TOKENS[site], "")
+    token = _as_sent(os.environ.get(TOKENS[site], ""), f"the token in {TOKENS[site]}")
     if not token:
         raise ShareRefused(
             f"--share-to {site} needs a Zenodo token in {TOKENS[site]}, made at "

@@ -43,6 +43,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
+from fastmdxplora.credentials import sendable, shown_address, usable_address
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.user_dir import user_config_dir
 
@@ -155,7 +156,7 @@ class ModelChoice:
         return record
 
     def __str__(self) -> str:
-        where = f" at {self.base_url}" if self.base_url else ""
+        where = f" at {shown_address(self.base_url)}" if self.base_url else ""
         return f"{PROVIDERS[self.provider]['label']}, {self.model}{where}"
 
 
@@ -308,14 +309,16 @@ def save_choice(choice: ModelChoice, *, key: str = "",
     stored, and the key comes from the environment at call time. A key
     saved before for the same provider and address stays saved: choosing
     again (another AI model once one is retired) does not lose it. With
-    ``remove_key`` none is saved, the one saved before included.
+    ``remove_key`` none is saved, the one saved before included. A key or an
+    address that could not be used is refused, and nothing is written.
     """
+    key = sendable(key, named="the key given")
+    address = usable_address(_address(choice.provider, choice.base_url))
     target = path or model_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     # Stored without an address where the provider has its own (see
     # `load_choice`).
-    choice = ModelChoice(choice.provider, choice.model,
-                         _address(choice.provider, choice.base_url))
+    choice = ModelChoice(choice.provider, choice.model, address)
     record: dict[str, str] = dict(choice.as_record())
     if remove_key:
         key = ""
@@ -341,8 +344,19 @@ def stored_key(choice: ModelChoice, *, path: Path | None = None) -> str:
         return ""
     if str(record.get("provider", "")) == choice.provider \
             and _stored_address(record) == choice.base_url:
-        return str(record.get("api_key", ""))
+        return str(record.get("api_key") or "").strip()
     return ""
+
+
+def environment_key(provider: str) -> str:
+    """The key in the environment for ``provider``, as it is there; ``""``
+    where the variable is unset or holds only spaces or a line's end."""
+    return str(os.environ.get(str(PROVIDERS[provider]["env"])) or "").strip()
+
+
+def _key_from(provider: str) -> str:
+    """The variable the key is taken from, ``""`` where it is the saved one."""
+    return str(PROVIDERS[provider]["env"]) if environment_key(provider) else ""
 
 
 def _key_for(choice: ModelChoice, path: Path | None = None) -> str:
@@ -353,19 +367,21 @@ def _key_for(choice: ModelChoice, path: Path | None = None) -> str:
     key can be overridden for one run without editing anything.
     """
     env_name = str(PROVIDERS[choice.provider]["env"])
-    from_env = os.environ.get(env_name)
+    from_env = environment_key(choice.provider)
     if from_env:
-        return from_env
+        return sendable(from_env, named=f"the key in {env_name}")
     try:
         record = json.loads((path or model_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         record = {}
     # A stored key is the stored choice's: never sent to another provider,
     # or another server, while a different one is being looked at.
-    stored = str(record.get("api_key", ""))
+    stored = str(record.get("api_key") or "").strip()
     if stored and str(record.get("provider", "")) == choice.provider \
             and _stored_address(record) == choice.base_url:
-        return stored
+        return sendable(stored, named="the key saved for "
+                        + str(PROVIDERS[choice.provider]["label"]),
+                        then=" in the Agent's settings or with `fastmdx agent model`")
     raise StudyError(
         f"No API key for {PROVIDERS[choice.provider]['label']}. Set "
         f"{env_name} in the environment, or run `fastmdx agent model` and "
@@ -396,6 +412,7 @@ def list_models(choice: ModelChoice | None = None, *,
     place of the environment's or the stored one: the key a person has just
     typed, before anything is saved.
     """
+    import http.client
     import json
     import urllib.error
     import urllib.request
@@ -412,11 +429,10 @@ def list_models(choice: ModelChoice | None = None, *,
     if not url:
         return fallback
 
-    if not key:
-        try:
-            key = _key_for(chosen, path)
-        except StudyError:
-            return fallback
+    try:
+        key = sendable(key, named="the key given") or _key_for(chosen, path)
+    except StudyError:
+        return fallback
     headers = {}
     if chosen.provider == "anthropic":
         headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
@@ -424,10 +440,14 @@ def list_models(choice: ModelChoice | None = None, *,
         headers = {"Authorization": f"Bearer {key}"}
 
     try:
-        request = urllib.request.Request(url, headers=headers)
+        request = urllib.request.Request(usable_address(url))
+        for name, value in headers.items():
+            # Not sent on to another server it is redirected to.
+            request.add_unredirected_header(name, value)
         with urllib.request.urlopen(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+    except (urllib.error.URLError, OSError, ValueError, RecursionError,
+            http.client.HTTPException, StudyError):
         return fallback
 
     # Anthropic and OpenAI both answer {"data": [{"id": ...}, ...]}.
@@ -484,15 +504,14 @@ def completion_for(choice: ModelChoice | None = None, *,
 
         from fastmdxplora.agent import turns
 
+        url = settled.url
         for attempt in range(turns.MOST_TRIES):
-            request = urllib.request.Request(
-                settled.url, method="POST",
-                data=json.dumps(body).encode(), headers=headers)
             try:
-                with urllib.request.urlopen(request, timeout=timeout) as response:
+                with turns.opened(settled.url, json.dumps(body).encode(), headers,
+                                  timeout) as response:
                     if on_text is not None:
-                        return _streamed(response, on_text, settled.url, [key])
-                    answer = json.loads(response.read())
+                        return _streamed(response, on_text, url, [key])
+                    answer = turns.as_json(response.read(), url)
                 break
             except urllib.error.HTTPError as exc:
                 # The provider's own reason, and never the request that carried
@@ -505,12 +524,12 @@ def completion_for(choice: ModelChoice | None = None, *,
                     turns._sleep(turns._wait_for(exc, attempt))
                     continue
                 raise turns.refused(PROVIDERS[settled.provider]["label"], exc.code,
-                                    said, settled.url, settled.model,
-                                    [key]) from None
+                                    said, url, settled.model,
+                                    [key], _key_from(settled.provider)) from None
             except urllib.error.URLError as exc:
                 raise StudyError(
-                    f"Could not reach {settled.url}: {exc.reason}",
-                    code="environment.service.unreachable", url=settled.url,
+                    f"Could not reach {url}: {exc.reason}",
+                    code="environment.service.unreachable", url=url,
                 ) from None
 
         if "content" in answer:  # Anthropic
@@ -520,10 +539,10 @@ def completion_for(choice: ModelChoice | None = None, *,
         if choices:
             return str(choices[0].get("message", {}).get("content", ""))
         raise StudyError(
-            f"{settled.url} answered in a shape this does not recognise. "
+            f"{url} answered in a shape this does not recognise. "
             "An OpenAI-compatible server returns `choices[0].message."
             "content`; Anthropic returns `content[].text`.",
-            code="environment.service.unusable_response", url=settled.url,
+            code="environment.service.unusable_response", url=url,
         )
 
     # Said on the function, so a caller can tell a completion that streams
@@ -552,7 +571,8 @@ def completion_for(choice: ModelChoice | None = None, *,
                          tools=tools, label=str(PROVIDERS[settled.provider]["label"]),
                          timeout=timeout, on_text=on_text, on_call=on_call,
                          usage_in_stream=settled.provider == "openai",
-                         cache_for=cache_for(where, path))
+                         cache_for=cache_for(where, path),
+                         key_from=_key_from(settled.provider))
 
     def turned_away() -> None:
         """The server turned tools away on a conversation's first turn:
@@ -650,7 +670,7 @@ def describe_choice(path: Path | None = None) -> str:
     if settled is None:
         return "No AI model chosen. Run `fastmdx agent model` to pick one."
     env_name = str(PROVIDERS[settled.provider]["env"])
-    where = (f"{env_name} in the environment" if os.environ.get(env_name)
+    where = (f"{env_name} in the environment" if environment_key(settled.provider)
              else "the saved file" if _has_stored_key(path)
              else f"nowhere ({env_name} is not set and no key is saved)")
     said = f"{settled}\nKey read from: {where}"
@@ -665,4 +685,4 @@ def _has_stored_key(path: Path | None = None) -> bool:
         record = json.loads((path or model_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return bool(record.get("api_key"))
+    return bool(str(record.get("api_key") or "").strip())

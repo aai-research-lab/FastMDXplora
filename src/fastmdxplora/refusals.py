@@ -422,6 +422,11 @@ CODES: tuple[Code, ...] = (
          "been retired or renamed, or, on a server of one's own, not be loaded.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
          detail_keys=("url", "model")),
+    Code("environment.model.address",
+         "The AI server's address cannot be used: it does not start with http:// or "
+         "https://, holds a password, a space or a ?, or its server sends requests on to "
+         "another one. A password in it is not shown.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2"),
     Code("environment.credentials.refused",
          "The provider refused the key: not one it accepts, or one without access to "
          "the AI model chosen, or it does not answer from this country.",
@@ -432,6 +437,11 @@ CODES: tuple[Code, ...] = (
          "reached a spending limit.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
          detail_keys=("url",)),
+    Code("environment.credentials.malformed",
+         "What was given as a key or token is more than one, or cannot be sent: a line "
+         "break or a space inside it, quotes around it, \"Bearer\" before it. It is not "
+         "shown.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2"),
     Code("environment.credentials.absent",
          "No API key for the chosen provider, in the environment or stored.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION,

@@ -115,7 +115,9 @@ Option 3 covers DeepSeek, vLLM, Ollama, OpenRouter and most local servers,
 because they speak the OpenAI chat shape. One entry rather than one per vendor:
 a list of vendors goes stale and a protocol does not. It takes a base URL:
 `https://api.deepseek.com`, `http://localhost:11434/v1`,
-`http://localhost:8000/v1`.
+`http://localhost:8000/v1`. An address starts with `http://` or `https://` and
+holds no name or password. A local server that asks for no key still needs
+something given as one: any word, such as `ollama`.
 
 **Nothing extra has to be installed.** `fastmdxplora.agent` ships with the
 package; `pip install "fastmdxplora[agent]"` installs no additional
@@ -126,7 +128,11 @@ vendor client library anywhere in it.
 
 In one file outside any study, readable only by its owner, or in the
 environment, **which is checked first**. That is how a cluster job or a CI run
-supplies one without anybody storing it.
+supplies one without anybody storing it. A space or a line's end around a key
+is taken off, as when it is read from a file; more than a key (quotes around
+it, `Bearer` before it, a line break inside) is refused without being shown,
+and nothing is saved. A key is sent only to the address it was given for, not
+to one that address redirects to.
 
 | | |
 |---|---|

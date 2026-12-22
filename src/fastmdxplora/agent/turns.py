@@ -51,6 +51,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from fastmdxplora.credentials import redacted, usable_address
 from fastmdxplora.refusals import CodedError, StudyError
 
 __all__ = ["NoToolCalling", "ToolCall", "ToolSpec", "Turn", "Usage", "redacted", "take_turn"]
@@ -462,22 +463,6 @@ def _no_tools(status: int, detail: str) -> bool:
     return status in (400, 404, 422, 501) and any(words in said for words in _NO_TOOLS_SAID)
 
 
-_KEY_SHAPED = re.compile(r"\b(?:sk|key|api|pk)[-_][A-Za-z0-9_\-]{12,}")
-
-
-def redacted(detail: str, secrets: Any = ()) -> str:
-    """``detail`` with every secret in it replaced: a provider that answers a
-    bad key by quoting it would otherwise put the key into the error, and
-    from there into a log or a page."""
-    for secret in secrets:
-        secret = str(secret or "")
-        if secret.lower().startswith("bearer "):
-            secret = secret[7:]
-        if len(secret) >= 8:
-            detail = detail.replace(secret, "[key]")
-    return _KEY_SHAPED.sub("[key]", detail)
-
-
 @dataclass(frozen=True)
 class _Said:
     """What a provider answered in place of a reply, read apart: its own
@@ -495,7 +480,7 @@ class _Said:
         if isinstance(answer, str):
             try:
                 given = json.loads(answer)
-            except ValueError:
+            except (ValueError, RecursionError):
                 given = None
         if isinstance(given, list) and given and isinstance(given[0], dict):
             given = given[0]
@@ -575,6 +560,91 @@ def _no_such_model(status: int, answer: str, said: _Said, model: str) -> bool:
                           r"|doesn't exist|was not found|not found)", said.message)))
 
 
+#: Where a key or an address that was refused is given again.
+GIVEN_AGAIN = " in the Agent's settings or with `fastmdx agent model`"
+
+
+def opened(url: str, data: bytes, headers: dict[str, str], timeout: float) -> Any:
+    """The service's answer to ``data`` posted to ``url``, to be read.
+
+    The key's headers are for this address only: Python's client sends a
+    request's headers on to wherever it is redirected, another server too,
+    but not those marked as here. What answers there without the key (and
+    without ``data``: a redirected post is asked as a get) is no answer to
+    this, so the address it leads to is said. And where the request itself
+    cannot be made, that client quotes what it could not send, the key's
+    header or the address: said without it, and with nothing of it left
+    behind the refusal."""
+    url = usable_address(url, then=GIVEN_AGAIN)
+    led_to, broken = "", False
+    try:
+        request = urllib.request.Request(url, method="POST", data=data)
+        for name, value in headers.items():
+            request.add_unredirected_header(name, value)
+        response = urllib.request.urlopen(request, timeout=timeout)
+        led_to = _led_to(url, response)
+        if not led_to:
+            return response
+        response.close()
+    except urllib.error.HTTPError as exc:
+        led_to = _led_to(url, exc)
+        if not led_to:
+            raise
+    except (urllib.error.URLError, OSError):
+        raise
+    except (ValueError, http.client.InvalidURL):
+        broken = True
+    if broken:
+        raise StudyError(
+            "The request to the AI model's provider could not be made: its key or its "
+            f"address holds something that cannot be sent. Give both again{GIVEN_AGAIN}.",
+            code="environment.credentials.malformed")
+    # A server's name is read in lower case, so a key given as one is too.
+    secrets = [form for value in headers.values() for form in (value, value.lower())]
+    raise StudyError(
+        f"{url} sends requests on to another address{redacted(led_to, secrets)}. The "
+        "key was not sent there. If that is the server you mean, give its address, up to "
+        f"/v1,{GIVEN_AGAIN}.", code="environment.model.address")
+
+
+def _led_to(url: str, answer: Any) -> str:
+    """Where ``answer`` came from or points, where that is not ``url``, as
+    it can be said: the server alone, since the rest of such an address may
+    hold what signs a person in, or the key itself."""
+    from urllib.parse import urljoin, urlsplit
+
+    there = getattr(answer, "url", None)
+    try:
+        if getattr(answer, "code", None) in (301, 302, 303, 307, 308):
+            # Not followed: a post is not sent on with one of the last two.
+            there = urljoin(url, (answer.headers or {}).get("location") or "")
+            if there == url:
+                return ", without saying which"
+        if not isinstance(there, str) or there == url:
+            return ""
+        asked, led = urlsplit(url), urlsplit(there)
+        server, port = led.hostname or "", f":{led.port}" if led.port else ""
+    except ValueError:
+        return ", which cannot be read"
+    if (led.scheme, led.netloc) == (asked.scheme, asked.netloc):
+        return " on the same server"
+    if not re.fullmatch(r"[a-z0-9.:_-]+", server) or len(server) > 100:
+        return ", which cannot be read"
+    return f", at {led.scheme}://{server}{port}"
+
+
+def as_json(answer: bytes, url: str) -> Any:
+    """A reply read as JSON, or said not to be."""
+    try:
+        return json.loads(answer)
+    except (ValueError, RecursionError):
+        pass
+    raise StudyError(f"{url} answered with something that is not an AI model's reply (a web "
+                     "page, say). Check the address: an OpenAI-compatible server's usually "
+                     "ends in /v1. A sign-in page or a proxy can answer so too.",
+                     code="environment.service.unusable_response", url=url)
+
+
 def answer_of(error: urllib.error.HTTPError) -> str:
     """What the provider answered a request it refused; nothing where the
     connection failed while it was read, so its status is still said."""
@@ -596,11 +666,12 @@ def asked_again(error: urllib.error.HTTPError, answer: str) -> bool:
 
 
 def refused(label: str, status: int, answer: str, url: str, model: str,
-            secrets: Any = ()) -> StudyError:
+            secrets: Any = (), key_from: str = "") -> StudyError:
     """A provider's refusal, said in words a person can act on, with its own
     sentence after them, every one of ``secrets`` replaced. What each means
     is read from ``answer`` (`_Said`); anything else is said as the provider
-    said it."""
+    said it. ``key_from`` names the environment's variable the key came
+    from: giving another in the settings changes nothing while it is set."""
     from urllib.parse import urlsplit
 
     # An OpenAI-compatible server is named by its address, not by the
@@ -618,12 +689,14 @@ def refused(label: str, status: int, answer: str, url: str, model: str,
     where = "in the Agent's settings or with `fastmdx agent model`"
     tries = f", still after {MOST_TRIES} tries" if status in RETRIED else ""
     service = "environment.service.unusable_response"
+    first = (f" The key used is the one in {key_from}, which is used before a saved one: "
+             "change it there, or unset it.") if key_from else ""
     if _no_credit(status, read):
         return StudyError(
             f"The account this key belongs to at {host if own_server else label} has no "
             f"credit left, or has reached a spending limit ({status}). The key itself is not "
             f"the problem. Add credit or raise the limit in that account, or ask whoever owns "
-            f"it; or give a key from another account or provider, {where}.{said}",
+            f"it; or give a key from another account or provider, {where}.{first}{said}",
             code="environment.credentials.no_credit", url=url)
     if status == 402:
         return StudyError(
@@ -661,8 +734,10 @@ def refused(label: str, status: int, answer: str, url: str, model: str,
                      "network you are on.") if status == 403 else ""
         return StudyError(
             f"{who} refused the key ({status}): the key is not one it accepts, or it has "
-            f"no access to the AI model chosen. Give another key, or choose another AI "
-            f"model, {where}.{elsewhere}{said}",
+            f"no access to the AI model chosen."
+            + (f"{first} Or choose another AI model, {where}." if first else
+               f" Give another key, or choose another AI model, {where}.")
+            + f"{elsewhere}{said}",
             code="environment.credentials.refused", url=url)
     if status == 404:
         return StudyError(
@@ -692,7 +767,8 @@ def take_turn(*, url: str, headers: dict[str, str], shape: str, model: str,
               label: str, timeout: float = 120.0, max_tokens: int = 8192,
               on_text: Callable[[str], None] | None = None,
               on_call: Callable[[str], None] | None = None,
-              usage_in_stream: bool = False, cache_for: str = "5m") -> Turn:
+              usage_in_stream: bool = False, cache_for: str = "5m",
+              key_from: str = "") -> Turn:
     """Ask once, in ``shape`` (``"blocks"`` or ``"chat"``), retrying what the
     provider says to retry. The key is in ``headers`` and never in what is
     raised: an error message is the easiest place for a secret to escape
@@ -710,13 +786,12 @@ def take_turn(*, url: str, headers: dict[str, str], shape: str, model: str,
     secrets = [value for name, value in headers.items()
                if name.lower() in ("authorization", "x-api-key", "api-key")]
     for attempt in range(MOST_TRIES):
-        request = urllib.request.Request(url, method="POST", data=data, headers=sent)
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with opened(url, data, sent, timeout) as response:
                 if streamed:
                     reader = _blocks_streamed if shape == "blocks" else _chat_streamed
                     return reader(response, on_text, on_call, url, secrets)
-                answer = json.loads(response.read())
+                answer = as_json(response.read(), url)
                 return _blocks_reply(answer) if shape == "blocks" else _chat_reply(answer, url)
         except urllib.error.HTTPError as exc:
             answer = answer_of(exc)
@@ -726,7 +801,8 @@ def take_turn(*, url: str, headers: dict[str, str], shape: str, model: str,
             detail = redacted(answer, secrets)[:400]
             if tools and _no_tools(exc.code, detail):
                 raise NoToolCalling(detail) from None
-            raise refused(label, exc.code, answer, url, model, secrets) from None
+            raise refused(label, exc.code, answer, url, model, secrets,
+                          key_from) from None
         except urllib.error.URLError as exc:
             raise StudyError(f"Could not reach {url}: {exc.reason}",
                              code="environment.service.unreachable", url=url) from None

@@ -458,6 +458,23 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   a lipid says what to know.
 - The fix for a misspelt setting says its unit where the message does
   (`solvent_padding` is `solvent_padding_nm`: it is in nm).
+- An AI provider's key or a Zenodo token is never shown in an error. One with
+  its line's end (pasted so, or read from a file ending in one) raised
+  Python's own error, which quotes the whole key; it is now sent without it.
+  If such an error is in a log you have shared, make a new key. A token
+  Zenodo's answer quotes back is taken out of it, as an AI provider's was,
+  and a key is no longer sent on to another address its server redirects to:
+  that address is said, to be given in its place.
+- What is given as a key or an address is checked before it is saved, in the
+  terminal and on the page. More than a key (a line break, a space or a curly
+  quote inside, quotes around it, `Bearer` or a variable's name before it) is
+  refused unshown (`environment.credentials.malformed`), as is a key pasted
+  on several lines in a terminal, whose first line was saved over a good key
+  and whose second was taken for the AI model's name. An address with no
+  `http://`, or with a password in it, could never be asked, took the last
+  address's key with it, and was said with its password; it is refused
+  (`environment.model.address`). A variable holding only a line's end is no
+  key, and a key refused from the environment is said to be from there.
 - The Agent says what a refusal from its AI model's provider means and what
   to do, with the provider's own words after, where it said "refused the
   request (N)" and the raw answer: a key refused

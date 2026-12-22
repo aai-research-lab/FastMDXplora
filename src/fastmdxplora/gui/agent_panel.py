@@ -17,7 +17,6 @@ the page runs.
 from __future__ import annotations
 
 import json
-import os
 import re
 import threading
 import time
@@ -43,6 +42,8 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
         CACHE_FOR, PROVIDERS, ModelChoice, _takes_tools, default_model, load_choice,
         model_path, reads_newest, save_cache_for, save_choice,
     )
+
+    from fastmdxplora.credentials import shown_address
 
     if not payload.get("provider"):
         current = load_choice()
@@ -76,8 +77,11 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
                  ]}
                 for name, spec in PROVIDERS.items()
             ],
-            # What is set, never the key.
-            "current": current.as_record() if current else None,
+            # What is set, never the key, nor a password an address saved
+            # by an earlier version holds.
+            "current": ({name: shown_address(value) if name == "base_url" else value
+                         for name, value in current.as_record().items()}
+                        if current else None),
             # Whether the server takes tool calls; once it has turned them
             # away, the Agent writes to it in plain text.
             "tool_use": _takes_tools() if current else None,
@@ -94,14 +98,31 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
 
     # An address only for a server without one of its own: one left in the
     # page from an OpenAI-compatible server would take this provider's key.
-    base_url = str(payload.get("base_url") or "") if not PROVIDERS[provider]["url"] else ""
+    base_url = ("" if PROVIDERS[provider]["url"]
+                else str(payload.get("base_url") or "").strip())
     if not PROVIDERS[provider]["url"] and not base_url:
         return {"ok": False,
                 "error": ("An OpenAI-compatible server needs a base URL, "
                           "such as http://localhost:11434/v1 for Ollama."),
                 "code": "config.option.missing_companion"}
 
-    model = str(payload.get("model") or "")
+    from fastmdxplora.agent.models import environment_key
+    from fastmdxplora.credentials import redacted, sendable, usable_address
+    from fastmdxplora.refusals import StudyError, refusal_of
+
+    try:
+        given = sendable(payload.get("api_key"), named="the key given")
+        base_url = usable_address(base_url)
+    except StudyError as exc:
+        found = refusal_of(exc)
+        return {"ok": False, "error": f"{found.message} Nothing is saved.",
+                "code": found.code}
+
+    model = str(payload.get("model") or "").strip()
+    if redacted(model) != model:
+        return {"ok": False, "code": "environment.credentials.malformed",
+                "error": "What was given as the AI model's name looks like a key. Nothing is "
+                         "saved."}
     if not model and not reads_newest(provider):
         return {"ok": False, "error": "An AI model name is needed.",
                 "code": "config.option.missing_companion"}
@@ -111,14 +132,13 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
         # refused with why: none is written in.
         from fastmdxplora.agent.models import list_models, none_suggested, stored_key
 
-        given = str(payload.get("api_key") or "")
         try:
             listed = list_models(ModelChoice(provider, "", base_url), key=given)
         except Exception:  # noqa: BLE001 - a name can still be typed
             listed = ()
         model = default_model(provider, listed)
         if not model:
-            known = bool(given or os.environ.get(str(PROVIDERS[provider]["env"]))
+            known = bool(given or environment_key(provider)
                          or stored_key(ModelChoice(provider, "", base_url)))
             return {"ok": False,
                     "error": none_suggested(provider, listed, key_known=known, plain=True),
@@ -128,8 +148,7 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "error": f"Keep the cache for {', '.join(CACHE_FOR)}.",
                 "code": "config.option.not_permitted"}
 
-    save_choice(ModelChoice(provider, model, base_url),
-                key=str(payload.get("api_key") or ""))
+    save_choice(ModelChoice(provider, model, base_url), key=given)
     save_cache_for(cache)
     # Ask the provider what it actually has, now that there is a key to ask
     # with. Before it can be answered nothing is listed: none is written in.

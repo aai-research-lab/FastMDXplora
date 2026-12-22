@@ -4118,15 +4118,48 @@ def _run_staged(args: Any, config: dict) -> int:
     return 0
 
 
+def _more_was_pasted() -> bool:
+    """Whether the terminal holds more words than the line just read, which
+    are then thrown away: a paste of several lines arrives at once, or over
+    a slow connection nearly so. A blank line after it is nothing more."""
+    try:
+        import select
+        import termios
+    except ImportError:  # pragma: no cover - Windows
+        return False
+    try:
+        terminal = sys.stdin.fileno()
+        before = termios.tcgetattr(terminal)
+    except (OSError, ValueError, AttributeError, termios.error):
+        return False  # not a terminal
+    # A last line without its end is only seen letter by letter.
+    each = [*before[:3], before[3] & ~termios.ICANON, *before[4:]]
+    more = b""
+    try:
+        termios.tcsetattr(terminal, termios.TCSANOW, each)
+        while select.select([terminal], [], [], 0.3)[0]:
+            read = os.read(terminal, 4096)
+            if not read:
+                break
+            more += read
+    except (OSError, termios.error):
+        pass
+    finally:
+        termios.tcsetattr(terminal, termios.TCSANOW, before)
+    return bool(more.strip())
+
+
 def _choose_model() -> int:
     """`fastmdx agent model` -- pick a provider and, optionally, store a key."""
     from fastmdxplora.agent import (
         PROVIDERS, ModelChoice, describe_choice, load_choice, save_choice,
     )
     from fastmdxplora.agent.models import (
-        default_model, list_models, none_suggested, reads_newest, save_cache_for,
-        stored_key,
+        default_model, environment_key, list_models, none_suggested, reads_newest,
+        save_cache_for, stored_key,
     )
+    from fastmdxplora.credentials import redacted, sendable, shown_address, usable_address
+    from fastmdxplora.refusals import StudyError
 
     # What is in use first, so a look at the choice is not a change to it:
     # nothing is saved unless an AI model is picked below.
@@ -4153,6 +4186,11 @@ def _choose_model() -> int:
         if not base_url:
             print("A base URL is needed for an OpenAI-compatible server.")
             return 1
+        try:
+            base_url = usable_address(base_url)
+        except StudyError as exc:
+            print(f"{exc} Nothing is saved.")
+            return 1
 
     # The key before the AI model, so the provider's own list can be read
     # with it: a name written in goes stale (`gpt-5` was shut down).
@@ -4164,7 +4202,18 @@ def _choose_model() -> int:
     else:
         print(f"API key (leave blank to read {env_name} from the environment "
               "instead):")
-    key = input("> ").strip()
+    typed = input("> ")
+    if _more_was_pasted():
+        # Its first line would be saved as the key, over a good one, and its
+        # second taken for the AI model's name.
+        print("The key was pasted on more than one line, so only part of it was read. "
+              "Nothing is saved. Paste it again on one line.")
+        return 1
+    try:
+        key = sendable(typed, named="the key given")
+    except StudyError as exc:
+        print(f"{exc} Nothing is saved.")
+        return 1
     removing = key == "-"
     if removing:
         key = ""
@@ -4175,7 +4224,7 @@ def _choose_model() -> int:
     # A key being removed is not asked with: with none given, the list
     # would be read with the saved one.
     if reads_newest(picked) and not (removing and saved_key
-                                     and not os.environ.get(env_name)):
+                                     and not environment_key(picked)):
         try:
             offered = list_models(ModelChoice(picked, "", base_url), key=key)
         except Exception:  # noqa: BLE001 - a name can still be typed
@@ -4184,11 +4233,14 @@ def _choose_model() -> int:
     if not suggested and reads_newest(picked):
         print(none_suggested(picked, offered,
                              key_known=bool(key or (saved_key and not removing)
-                                            or os.environ.get(env_name))))
+                                            or environment_key(picked))))
     prompt = (f"AI model [{suggested}]: " if suggested else "AI model: ")
     model = input(prompt).strip() or suggested
     if not model:
         print("An AI model name is needed.")
+        return 1
+    if redacted(model) != model:
+        print("What was given as the AI model's name looks like a key. Nothing is saved.")
         return 1
 
     cache = "auto"
@@ -4211,7 +4263,7 @@ def _choose_model() -> int:
                         remove_key=removing)
     save_cache_for(cache)
     print(f"\n  ✓ Saved to {where}")
-    in_env = bool(os.environ.get(env_name))
+    in_env = bool(environment_key(picked))
     first = (f" {env_name} in the environment is used first while it is set."
              if in_env else "")
     if key:
@@ -4227,7 +4279,7 @@ def _choose_model() -> int:
     elif in_env:
         print(f"  ✓ No key saved; {env_name} in the environment is used.")
     if replaced:
-        whose = (f"key saved before for {before.base_url}" if before.base_url
+        whose = (f"key saved before for {shown_address(before.base_url)}" if before.base_url
                  else f"{PROVIDERS[before.provider]['label']} key saved before")
         print(f"  ✓ The {whose} is removed: one choice and its key are saved at a time.")
     if not key and not in_env and (removing or not saved_key):
