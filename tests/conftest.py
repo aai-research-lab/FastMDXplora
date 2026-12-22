@@ -308,8 +308,18 @@ def _each_test_s_launches_end_with_it():
         launch_key._live.update(before)
 
 
-@pytest.fixture(autouse=True)
-def _a_test_holds_the_key_of_the_gui_it_started(request, monkeypatch):
+#: Whether the running test is marked ``no_launch_key``, set before any of its
+#: fixtures, so a fixture of its class or module sees it too.
+_KEYLESS = {"now": False}
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    _KEYLESS["now"] = item.get_closest_marker("no_launch_key") is not None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _a_test_holds_the_key_of_the_gui_it_started():
     """A request a test makes to a GUI it started carries that launch's key,
     as a person's browser does after opening the address the GUI printed.
 
@@ -320,9 +330,10 @@ def _a_test_holds_the_key_of_the_gui_it_started(request, monkeypatch):
     product is switched off. `http.client`, `requests`, async Playwright and
     `context.request` before any `goto` send nothing; a test of the refusal
     itself is marked ``no_launch_key``. How to start a GUI in a test is in
-    `tests/_launch.py`."""
-    if request.node.get_closest_marker("no_launch_key"):
-        return
+    `tests/_launch.py`.
+
+    For the whole session: a page opened by a fixture of a class or module is
+    opened before any fixture of one test."""
     import urllib.error
     import urllib.request
 
@@ -332,6 +343,8 @@ def _a_test_holds_the_key_of_the_gui_it_started(request, monkeypatch):
 
     def open_with_the_key(self, fullurl, *args, **kwargs):
         url = fullurl.full_url if isinstance(fullurl, urllib.request.Request) else fullurl
+        if _KEYLESS["now"]:
+            return opened(self, fullurl, *args, **kwargs)
         key = _loopback_key(url)
         if key is None:
             try:
@@ -346,16 +359,14 @@ def _a_test_holds_the_key_of_the_gui_it_started(request, monkeypatch):
             fullurl.add_header(KEY_HEADER, key.key)
         return opened(self, fullurl, *args, **kwargs)
 
-    monkeypatch.setattr(urllib.request.OpenerDirector, "open", open_with_the_key)
-
     try:
         from playwright.sync_api._generated import Page
     except ImportError:  # pragma: no cover - the browser tests skip then
-        return
-    went = Page.goto
+        Page = None
+    went = Page.goto if Page else None
 
     def goto_with_the_cookie(self, url, *args, **kwargs):
-        key = _loopback_key(url)
+        key = None if _KEYLESS["now"] else _loopback_key(url)
         if key is not None:
             from urllib.parse import parse_qs, urlsplit
 
@@ -367,4 +378,8 @@ def _a_test_holds_the_key_of_the_gui_it_started(request, monkeypatch):
                     "httpOnly": True, "sameSite": "Lax"}])
         return went(self, url, *args, **kwargs)
 
-    monkeypatch.setattr(Page, "goto", goto_with_the_cookie)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(urllib.request.OpenerDirector, "open", open_with_the_key)
+        if Page:
+            patched.setattr(Page, "goto", goto_with_the_cookie)
+        yield
