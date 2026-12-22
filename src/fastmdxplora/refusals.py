@@ -778,6 +778,12 @@ CODES: tuple[Code, ...] = (
          "other.",
          Kind.SEMANTIC, Disclosure.ACTION,
          detail_keys=("path", "written_fs", "requested_fs")),
+    Code("simulation.resume.ensemble_differs",
+         "A production checkpoint was to be continued in another ensemble "
+         "than the one that wrote it, with none stated: an NPT run carried "
+         "on at constant volume.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("path", "written", "resolved")),
     Code("simulation.run.unstable",
          "The integration produced a non-finite state.",
          Kind.SEMANTIC, Disclosure.NOTHING,

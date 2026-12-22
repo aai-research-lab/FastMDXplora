@@ -239,7 +239,9 @@ next piece's checkpoints every `checkpoint_interval_steps` where the
 extension's config sets it beside `extra_ns`, else at the study's interval;
 `fastmdx resume` carries a stopped piece on at the interval it asked for. A run resuming from a production
 checkpoint must continue it: `minimize: false`, `nvt_steps: 0`,
-`npt_steps: 0`, the same timestep. A plan that would minimise or
+`npt_steps: 0`, the same timestep, and `ensemble` stated where production
+ran at constant pressure (unstated with no NPT stage, it is constant
+volume, and that is refused). A plan that would minimise or
 equilibrate the checkpoint again is refused, with the reason: it throws the
 velocities away and makes the continuation a new run from a snapshot rather
 than the same trajectory. A checkpoint with no sidecar, made by hand or
@@ -255,7 +257,7 @@ this for you: see [Continuing a study that stopped](agent.md#continuing-a-study-
 | `temperature_K` | int or float | `300.0` | Production temperature |
 | `pressure_bar` | int or float | `1.0` | Monte Carlo barostat pressure (OpenMM-native) |
 | `pressure_atm` | int or float | none | The same in atm. `pressure_bar` wins if both |
-| `friction_per_ps` | int or float | `1.0` | Langevin thermostat friction |
+| `friction_per_ps` | int or float | `1.0` | Langevin thermostat friction, above 0: at 0 there is no thermostat, and it is refused |
 | `barostat_frequency` | int | `25` | Volume-move attempt interval in steps |
 
 ### The integrator

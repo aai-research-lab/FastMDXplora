@@ -211,6 +211,11 @@ def _study_in_one_paragraph(project_root: Path) -> str | None:
     # for manifests written before that nesting.
     temperature = sim.get("temperature_K")
     at = f" at {temperature:g} K" if isinstance(temperature, (int, float)) else ""
+    from fastmdxplora.simulation.ensembles import holds_no_temperature
+
+    if holds_no_temperature(sim.get("integrator"), sim.get("friction_per_ps")):
+        # It was asked for that temperature and held at none.
+        at = " with no thermostat"
     if outside:
         duration = None
         said.append(("and was simulated" if said else "The system was simulated")

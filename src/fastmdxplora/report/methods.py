@@ -1069,6 +1069,9 @@ def methods_paragraphs(
                    if concentration is not None else "")
                 + "."
             )
+        if (bilayer or padding is not None) and _get(setup, "neutralize") is False:
+            solvation.append("No ions were added to neutralize the solute's "
+                             "net charge (`neutralize: false`).")
         if atoms:
             solvation.append(f"The solvated system contained {int(atoms):,} atoms.")
         # Read from what the phase used: `random_seed` here is the setting,
@@ -1132,6 +1135,14 @@ def methods_paragraphs(
                 + (", and water was held rigid" if rigid else "")
                 + "."
             )
+        # What lets a run take 4 fs steps, and changes its kinetics: without
+        # it the protocol read as an unstable one and could not be repeated.
+        heavy = _get(setup, "hydrogen_mass_amu")
+        if heavy is not None:
+            interactions.append(
+                f"Hydrogen masses were repartitioned to {float(heavy):g} amu, the "
+                "mass added to each taken from the heavy atom it is bonded to"
+                + (", except in rigid water." if rigid else "."))
 
         block = " ".join(preparation + parameterisation + solvation + interactions)
         parts.append("**System preparation.** " + block)
@@ -1143,7 +1154,16 @@ def methods_paragraphs(
         # A Verlet run has no thermostat, so it had neither a temperature it
         # was held at nor a friction; a record from before such runs were
         # refused is described as what it was.
-        unthermostatted = str(integrator).lower() in ("verlet", "variable_verlet")
+        # So is one at a friction of 0, which holds none either.
+        from fastmdxplora.simulation.ensembles import (
+            WITHOUT_A_THERMOSTAT,
+            holds_no_temperature,
+        )
+
+        unthermostatted = holds_no_temperature(
+            integrator, _get(sim, "friction_per_ps"))
+        undamped = (unthermostatted
+                    and str(integrator).lower() not in WITHOUT_A_THERMOSTAT)
         integrator = _INTEGRATOR_NAMES.get(str(integrator).lower(), integrator)
         temperature = _get(sim, "temperature_K")
         friction = None if unthermostatted else _get(sim, "friction_per_ps")
@@ -1400,7 +1420,8 @@ def methods_paragraphs(
                 # section reading "a friction coefficient of None" is worse
                 # than one that omits it: the reader cannot tell whether the
                 # run had no friction or the software lost the number.
-                + (", with no thermostat" if unthermostatted
+                + (", at a friction coefficient of 0 ps⁻¹ and so with no thermostat"
+                   if undamped else ", with no thermostat" if unthermostatted
                    else f", at {temperature} K" if temperature is not None else "")
                 + (f" with a friction coefficient of {friction} ps⁻¹"
                    if friction is not None else "")

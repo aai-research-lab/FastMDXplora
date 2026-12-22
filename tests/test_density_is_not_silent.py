@@ -138,6 +138,33 @@ class TestItFiresOnlyWhereThereIsNoBarostat:
         assert 'not plan["npt_steps"] > 0' in source
         assert "not wants_npt_production" in source
 
+    def test_a_continuation_is_not_told_its_density_was_never_equilibrated(
+            self, warnings, tmp_path) -> None:
+        """Its box is its checkpoint's, which a barostat set here. Neither
+        the runner's warning nor the advice said before the phase, whose
+        remedy (an NPT stage) is refused on a production checkpoint."""
+        pytest.importorskip("openmm")
+        from fastmdxplora.advisories import advise
+        from fastmdxplora.simulation.runner import run_simulation
+        from tests._the_phase import a_prepared_water_box
+
+        prepared = a_prepared_water_box(tmp_path)
+        run_simulation(**prepared, output_dir=str(tmp_path / "npt"), platform="CPU",
+                       nvt_steps=10, npt_steps=20, production_steps=20,
+                       checkpoint_interval_steps=20, trajectory_interval_steps=10)
+        go_on = dict(resume_from=str(tmp_path / "npt" / "checkpoint.chk"),
+                     minimize=False, nvt_steps=0, npt_steps=0, ensemble="nvt")
+        run_simulation(**prepared, output_dir=str(tmp_path / "on"), platform="CPU",
+                       production_steps=20, trajectory_interval_steps=10, **go_on)
+        assert not [w for w in warnings if "g/mL" in w], warnings
+        assert not [a for a in advise({}, go_on) if a.setting == "npt_steps"]
+        del go_on["resume_from"]
+        assert [a for a in advise({}, go_on) if a.setting == "npt_steps"]
+        # The same stages from the prepared box, which nothing equilibrated.
+        run_simulation(**prepared, output_dir=str(tmp_path / "new"), platform="CPU",
+                       production_steps=20, trajectory_interval_steps=10, **go_on)
+        assert [w for w in warnings if "g/mL" in w]
+
 
 class TestTheCaptureItselfWorks:
     """The first version of these tests used `caplog`, which sees the root

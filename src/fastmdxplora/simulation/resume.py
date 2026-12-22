@@ -51,7 +51,12 @@ from typing import Any, Callable
 
 from fastmdxplora import record_access as _records
 from fastmdxplora.refusals import CodedError, Refusal, StudyError
-from fastmdxplora.simulation.ensembles import NPT, resolve_ensemble
+from fastmdxplora.simulation.ensembles import (
+    NPT,
+    WITHOUT_A_THERMOSTAT,
+    holds_no_temperature,
+    resolve_ensemble,
+)
 
 
 def _as_a_record(config: Any) -> Any:
@@ -424,6 +429,26 @@ class Continuation:
                 f"with no minimisation and no equilibration")
 
 
+def _ran_with_no_thermostat(config: dict[str, Any], root: Path) -> str | None:
+    """Why no more of this study's dynamics is run, where it had no
+    thermostat; None for every other study. A new study with such settings
+    is refused, and an extension keeps its study's own, so telling this one
+    to change them would not help it."""
+    ran = config.get("simulation") if isinstance(config.get("simulation"), dict) else {}
+    if not holds_no_temperature(ran.get("integrator"), ran.get("friction_per_ps")):
+        return None
+    name = str(ran.get("integrator") or "").lower()
+    what = (f"the {name} integrator" if name in WITHOUT_A_THERMOSTAT
+            else "a friction of 0")
+    # A study made with `setup_from` holds no prepared system of its own.
+    own = _records.is_file(root / "setup" / "system.xml")
+    prepared = root if own else (ran.get("setup_from") or ran.get("prepared_from") or root)
+    return (f"the study ran with no thermostat ({what}), so it was held at no "
+            "temperature, and more of it would be the same. Start a new study "
+            f"from its prepared system (`setup_from: {prepared}`) with "
+            "`integrator: langevin_middle` and `friction_per_ps: 1`")
+
+
 def continuation_of(parent: str | Path, *, total_ns: float | None = None,
                     more_ns: float | None = None,
                     from_segment: str | Path | None = None) -> Continuation:
@@ -517,6 +542,13 @@ def continuation_of(parent: str | Path, *, total_ns: float | None = None,
         step = max(0, step - nvt - npt)
     done_steps = max(0, step)
     done_ns = done_steps * dt_ns if source == root else production_done_ns(root)
+
+    unheld = _ran_with_no_thermostat(config, root)
+    if unheld is not None:
+        # With what ran, as below: its length is read here by every page, and
+        # a whole production's analyses are still to be run.
+        return Continuation(**{**empty, "production_done_ns": done_ns,
+                               "production_planned_ns": planned_ns}, refusal=unheld)
 
     # The continuation's frames start from its own zero, at the checkpoint.
     # Off the frame grid, the gap across the join is the interval plus the
@@ -3168,6 +3200,10 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
                          "piece, those set aside included; run it again in a "
                          "new folder."}
 
+    unheld = _ran_with_no_thermostat(config, root)
+    if unheld is not None:
+        return {**base, "ok": False, "did": RESUMED_NOTHING,
+                "error": f"The study cannot be run again as it was: {unheld}."}
     # Nothing a run can continue from: setup or equilibration was under way,
     # or production short of its first checkpoint. They are the cheap part
     # of a study, so it starts again from the top.

@@ -90,6 +90,22 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   than judged. A frame identical to the reference reads an RMSD of
   0 where MDAnalysis can give NaN. `observables` no longer needs ProLIF.
   No result of a 2.6.1 run changes.
+- `friction_per_ps: 0` is refused where a study is checked and where it
+  runs: Langevin dynamics at a friction of 0 has no thermostat, as `verlet`
+  has none, and a "300 K" water box sat at 197 to 201 K. An older study
+  run that way, or with `verlet`, is not extended or carried on, and
+  is told what to do instead; its analyses and report still run, and the
+  report's Summary, Methods and slides say it had no thermostat.
+- A production checkpoint named by `simulation.resume_from` is no longer
+  carried on at constant volume unsaid. A continuation has no NPT stage, and
+  with no `ensemble` stated that read as NVT, so an NPT run continued as the
+  refusal of a second equilibration advised became an NVT one. It is refused
+  (`simulation.resume.ensemble_differs`) until `ensemble` is stated, the
+  advice names it, and a continuation is no longer warned that its density
+  was never equilibrated. Extending a study by its folder was right.
+- The report's Methods state hydrogen mass repartitioning
+  (`setup.hydrogen_mass_amu`), without which a 4 fs protocol could not be
+  repeated, and `setup.neutralize: false`.
 - The report's Methods name which of the structure's non-polymer
   components were kept and which removed, grouped by why, from what setup
   decided of each: water and ions in words and counted ("a calcium ion

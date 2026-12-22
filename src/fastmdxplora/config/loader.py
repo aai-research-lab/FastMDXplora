@@ -1610,12 +1610,13 @@ def _check_integrators(data: dict[str, Any]) -> None:
         blocks = [(None, dict(top))]
     defaults = SIMULATION.defaults()
     for run_id, block in blocks:
-        if block.get("integrator") is None:
+        if block.get("integrator") is None and block.get("friction_per_ps") is None:
             continue
         given = {name: defaults.get(name) if block.get(name) is None else block[name]
-                 for name in ("temperature_K", "friction_per_ps", "timestep_fs")}
+                 for name in ("integrator", "temperature_K", "friction_per_ps",
+                              "timestep_fs")}
         try:
-            check_integrator(str(block["integrator"]),
+            check_integrator(str(given["integrator"]),
                              temperature_K=float(given["temperature_K"]),
                              friction_per_ps=float(given["friction_per_ps"]),
                              timestep_fs=float(given["timestep_fs"]))
@@ -1624,10 +1625,15 @@ def _check_integrators(data: dict[str, Any]) -> None:
                 continue  # a value of the wrong type is refused by its own check
             # The run is named where the settings the refusal rests on are
             # its own rather than the top-level ones: the integrator alone for
-            # one with no thermostat, all four for Brownian dynamics.
-            rests_on = (("integrator",) if exc.refusal.code == "config.option.not_permitted"
-                        else ("integrator", "friction_per_ps", "timestep_fs",
-                              "temperature_K"))
+            # one with no thermostat, the friction too where that is 0, all
+            # four for Brownian dynamics.
+            if exc.refusal.code == "config.option.not_permitted":
+                rests_on = ("integrator",)
+            elif exc.refusal.code == "config.option.out_of_range":
+                rests_on = ("integrator", "friction_per_ps")
+            else:
+                rests_on = ("integrator", "friction_per_ps", "timestep_fs",
+                            "temperature_K")
             own = run_id is not None and any(block.get(k) != top.get(k) for k in rests_on)
             where = (f"Run {run_id} (its own settings, from `systems` or "
                      f"`sweep`): ") if own else ""

@@ -428,12 +428,19 @@ def _simulation_bullets(project_root: Path) -> list[str]:
     # first called an NPT run at 1 bar an NVT one. Neither says whether
     # production had a barostat -- the runner records a pressure for an
     # NVT run too -- so the ensemble is the one the run recorded.
-    from fastmdxplora.simulation.ensembles import NPT, recorded_ensemble
+    from fastmdxplora.simulation.ensembles import (
+        NPT,
+        holds_no_temperature,
+        recorded_ensemble,
+    )
 
     temperature = r.get("temperature_K")
     pressure = r.get("pressure_bar_used") or r.get("pressure_bar")
     ensemble = recorded_ensemble(r)
-    if temperature:
+    if holds_no_temperature(r.get("integrator"), r.get("friction_per_ps")):
+        # Asked for a temperature and held at none, so no ensemble either.
+        bullets.append("No thermostat: no stage was held at a temperature")
+    elif temperature:
         bullets.append(f"{temperature:g} K"
                        + (f", {pressure:g} bar (NPT)"
                           if ensemble == NPT and pressure
