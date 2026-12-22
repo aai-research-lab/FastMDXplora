@@ -684,43 +684,79 @@ def cmd_interactions(args):  # pragma: no cover - needs ProLIF/MDAnalysis and a 
                   f"(reported, not judged: criterion differences are findings)")
 
 
+def run_molecules(topology):
+    """The run's molecules and which of them it anchors on, from an MDTraj
+    topology: its bonded molecules (residue templates and CONECT records),
+    each an index list, and True for one holding a protein or nucleic
+    residue as the run's imaging reads them (`loading._made_whole`). The
+    names are the run's, not MDAnalysis's: MDTraj's protein takes SAH, UNK,
+    SEP and other residues MDAnalysis leaves out, and the run places a
+    molecule by its contacts or by its centroid by which list it is on."""
+    from fastmdxplora.analysis.residues import _is_polymer
+
+    found = topology.find_molecules()
+    molecules = [[a.index for a in m] for m in found]
+    anchored = [any(_is_polymer(a.residue) for a in m)
+                and not all(a.residue.is_water for a in m) for m in found]
+    return molecules, anchored
+
+
 class _PlaceAsTheRun:
     """An MDAnalysis transformation placing molecules as the analyses image
     them (`loading._made_whole`), for a trajectory written with each
-    molecule whole, as OpenMM writes it.
+    molecule whole, as OpenMM writes it (molecules are placed, not made
+    whole).
 
-    The protein's chains (its segments) are placed together: the first
-    stays and each other, taken nearest first, takes the copy that brings
-    its closest contact with a chain already placed into the minimum image.
-    Each other unit in ``atoms`` (a bonded fragment, or a residue where the
-    topology has no bonds: a ligand, an ion) then moves whole to the copy
-    whose centroid is nearest the protein's. Frames in which a unit moved
-    are recorded in ``moved``."""
+    The protein's molecules are placed together: the first stays and each
+    other, taken nearest first, takes the copy that brings its closest
+    contact with one already placed into the minimum image. Each other
+    molecule with atoms in ``atoms`` (a ligand, an ion) then moves whole to
+    the copy whose centroid is nearest the protein's. Frames in which one
+    moved are recorded in ``moved``.
 
-    def __init__(self, universe, atoms):
+    ``molecules`` and ``anchored`` are :func:`run_molecules`' answer, the
+    molecules the run images and which it anchors on. Without them the
+    protein is MDAnalysis's "protein or nucleic", its chains told apart by
+    chain identifier, and the rest grouped by MDAnalysis's bonds: two
+    chains under one identifier are then placed as one, and a residue
+    bonded to the protein that MDAnalysis does not call protein is moved
+    apart from it where the topology has no CONECT record for the bond."""
+
+    def __init__(self, universe, atoms, molecules=None, anchored=None):
         import numpy as np
 
-        self.polymer = universe.select_atoms("protein or nucleic")
-        try:
-            ids = self.polymer.chainIDs
-            order = list(dict.fromkeys(ids))
-            self.chains = [self.polymer[ids == c] for c in order]
-        except Exception:  # no chain identifiers  # noqa: BLE001
-            self.chains = [self.polymer]
-        rest = atoms - self.polymer
-        try:
-            # Bonded fragments where the topology has bonds; an atom with
-            # none (an ion, or a water, which OpenMM writes no CONECT for)
-            # goes with its residue.
-            bonded = [f for f in rest.fragments if len(f) > 1]
-        except Exception:  # no bonds in the topology  # noqa: BLE001
-            bonded = []
-        loose = rest - sum(bonded, rest[:0])
-        units = bonded + [r.atoms & loose for r in loose.residues]
-        # A unit bonded to the protein is part of the protein's molecule,
-        # which stays with it.
-        units = [u for u in units if not len(u & self.polymer)]
-        self.unit_atoms = (sum(units[1:], units[0]) if units else rest[:0])
+        if molecules is not None:
+            wanted = np.zeros(len(universe.atoms), dtype=bool)
+            wanted[atoms.ix] = True
+            molecules = [np.asarray(m, dtype=int) for m in molecules]
+            self.chains = [universe.atoms[m] for m, on in zip(molecules, anchored) if on]
+            self.polymer = (universe.atoms[np.concatenate([c.ix for c in self.chains])]
+                            if self.chains else universe.atoms[:0])
+            units = [universe.atoms[m] for m, on in zip(molecules, anchored)
+                     if not on and wanted[m].any()]
+        else:
+            self.polymer = universe.select_atoms("protein or nucleic")
+            try:
+                ids = self.polymer.chainIDs
+                order = list(dict.fromkeys(ids))
+                self.chains = [self.polymer[ids == c] for c in order]
+            except Exception:  # no chain identifiers  # noqa: BLE001
+                self.chains = [self.polymer]
+            rest = atoms - self.polymer
+            try:
+                # Bonded fragments where the topology has bonds; an atom
+                # with none (an ion, or a water, which OpenMM writes no
+                # CONECT for) goes with its residue.
+                bonded = [f for f in rest.fragments if len(f) > 1]
+            except Exception:  # no bonds in the topology  # noqa: BLE001
+                bonded = []
+            loose = rest - sum(bonded, rest[:0])
+            units = bonded + [r.atoms & loose for r in loose.residues]
+            # A unit bonded to the protein is part of the protein's
+            # molecule, which stays with it.
+            units = [u for u in units if not len(u & self.polymer)]
+        self.unit_atoms = (universe.atoms[np.concatenate([u.ix for u in units])]
+                           if units else universe.atoms[:0])
         self.labels = (np.concatenate([np.full(len(u), i) for i, u in enumerate(units)])
                        if units else np.zeros(0, dtype=int))
         self.n_units = len(units)
@@ -800,7 +836,8 @@ def _zero_identical_frames(rmsd_nm, u, selection, reference):
     return rmsd_nm
 
 
-def reference_observables(u, ref, rg_selection, ref_frame=0):  # needs MDAnalysis
+def reference_observables(u, ref, rg_selection, ref_frame=0,
+                          molecules=None, anchored=None):  # needs MDAnalysis
     """The reference RMSD and Rg, in nm per frame, as the run measures them.
 
     Both universes are first placed as the analyses image the trajectory
@@ -817,10 +854,11 @@ def reference_observables(u, ref, rg_selection, ref_frame=0):  # needs MDAnalysi
 
     group = u.select_atoms(rg_selection)
     alpha = u.select_atoms(REFERENCE_RMSD_SELECTION)
-    placing = _PlaceAsTheRun(u, group)
+    placing = _PlaceAsTheRun(u, group, molecules, anchored)
     u.trajectory.add_transformations(placing)
     ref.trajectory.add_transformations(
-        _PlaceAsTheRun(ref, ref.select_atoms(REFERENCE_RMSD_SELECTION)))
+        _PlaceAsTheRun(ref, ref.select_atoms(REFERENCE_RMSD_SELECTION), molecules,
+                       anchored))
     ref.trajectory[ref_frame]
     reference = ref.select_atoms(REFERENCE_RMSD_SELECTION).positions.astype(np.float64)
     masses = group.masses
@@ -895,8 +933,11 @@ def cmd_observables(args):  # pragma: no cover - needs MDAnalysis and a finished
         comparable["rmsd"] = (f"the run's rmsd selected {run_rmsd_sel!r}; the reference "
                               f"measures {REFERENCE_RMSD_SELECTION!r} only")
     elif not aligned:
-        comparable["rmsd"] = "the run's rmsd was not superposed; the reference is"
-    if len(u.select_atoms(f"({rg_sel}) and (resname HOH WAT SOL TIP3 TIP4 SPC T3P T4P)")):
+        comparable["rmsd"] = "the run's rmsd was not superposed; the reference is superposed"
+    from fastmdxplora.setup.heterogens import WATER_NAMES
+
+    waters = " ".join(sorted(WATER_NAMES | {"SPC", "T3P", "T4P"}))
+    if len(u.select_atoms(f"({rg_sel}) and (resname {waters})")):
         comparable["rg"] = (f"{rg_sel!r} includes water, which the run wraps into the "
                             "box about the protein rather than placing beside it")
     for name, sel in (("rmsd", REFERENCE_RMSD_SELECTION), ("rg", rg_sel)):
@@ -907,9 +948,23 @@ def cmd_observables(args):  # pragma: no cover - needs MDAnalysis and a finished
     print(f"[rmsd] run: {run_rmsd_sel!r}, frame {ref_frame}; reference: "
           f"{REFERENCE_RMSD_SELECTION!r}, frame {ref_frame}")
     print(f"[rg] run and reference: {rg_sel!r}")
+    import mdtraj as md
+
+    molecules = anchored = None
+    try:
+        topology = md.load_topology(str(top))
+        if topology.n_atoms == len(u.atoms):
+            molecules, anchored = run_molecules(topology)
+        else:
+            print(f"[molecules] MDTraj reads {topology.n_atoms} atoms and MDAnalysis "
+                  f"{len(u.atoms)}; the protein's chains are told apart by chain "
+                  "identifier instead of the run's molecules")
+    except Exception as exc:  # noqa: BLE001 -- any reason MDTraj cannot read it
+        print(f"[molecules] MDTraj could not read the topology ({exc}); the protein's "
+              "chains are told apart by chain identifier instead of the run's molecules")
     rmsd_nm, rg_nm, moved = reference_observables(
-        u, mda.Universe(str(top), str(traj)), rg_sel, ref_frame)
-    if moved is not None:
+        u, mda.Universe(str(top), str(traj)), rg_sel, ref_frame, molecules, anchored)
+    if moved is not None and comparable["rg"] is None:
         print(f"[rg] molecules other than the protein moved to its nearest periodic "
               f"copy in {moved} of {len(rg_nm)} frames")
     for name, mine in (("rmsd", rmsd_nm), ("rg", rg_nm)):

@@ -25,6 +25,7 @@ from fastmdxplora.validation.cross_tool import (  # noqa: E402
     nearest_copy_shifts,
     recorded_rg_selection,
     recorded_rmsd,
+    run_molecules,
 )
 
 #: A rhombic dodecahedron (xy-square), as OpenMM writes it reduced, d = 5 nm.
@@ -234,6 +235,78 @@ def _waters(box=3.0, frames=6):
     return _trajectory(top, xyz, np.eye(3) * box, frames, move)
 
 
+def _covalent_ligand(box=2.2, frames=6):
+    """A ligand bonded to the chain whose centroid lies more than half the
+    box from the protein's along z: part of the protein's molecule, so
+    never moved. A guard on the topology's molecules; without them
+    MDAnalysis's own CONECT bonds keep it with the protein too."""
+    top, xyz = md.Topology(), []
+    _add_chain(top, xyz, (0.0, 0.0, 0.0))
+    centre = np.mean(xyz, axis=0)
+    anchor = top.atom(top.select("resSeq 4 and name O")[0])
+    residue = top.add_residue("LIG", top.add_chain(), resSeq=600)
+    previous = anchor
+    start = xyz[anchor.index]
+    for k in range(14):
+        atom = top.add_atom(f"C{k + 1}", md.element.carbon, residue)
+        top.add_bond(previous, atom)
+        xyz.append(start + np.array([0.0, 0.0, 0.15 * (k + 1)]))
+        previous = atom
+    assert abs(np.mean(xyz[-14:], axis=0) - centre)[2] > box / 2
+    top.create_standard_bonds()
+    return _trajectory(top, xyz, np.eye(3) * box, frames, lambda f, x: None)
+
+
+def _at_the_far_end(name, box=5.0, frames=6):
+    """A long L-shaped chain and a three-atom residue ``name`` beside its far
+    end, more than half the box from the protein's centre. A free residue
+    the run counts as protein (SAH, in MDTraj's list and not MDAnalysis's)
+    is anchored and placed by its contact, so it stays; placed by its
+    centroid it would go a box length away."""
+    top, xyz = md.Topology(), []
+    chain = top.add_chain()
+    spots = ([(0.0, 0.35 * i, 0.0) for i in range(6)]
+             + [(0.0, 0.0, 0.35 * i) for i in range(1, 6)]
+             + [(0.38 * i, 0.0, 0.0) for i in range(1, 9)])
+    for i, at in enumerate(spots):
+        residue = top.add_residue("ALA", chain, resSeq=i + 1)
+        for atom, element, offset in (("N", "N", (0.0, 0.0, 0.0)),
+                                      ("CA", "C", (0.15, 0.0, 0.0)),
+                                      ("C", "C", (0.25, 0.1, 0.0)),
+                                      ("O", "O", (0.25, 0.22, 0.0))):
+            top.add_atom(atom, md.element.get_by_symbol(element), residue)
+            xyz.append(np.array(offset) + np.array(at))
+    centre = np.mean(xyz, axis=0)
+    end = max(x[0] for x in xyz)
+    residue = top.add_residue(name, top.add_chain(), resSeq=600)
+    previous = None
+    for k, offset in enumerate(((0.0, 0.0, 0.0), (0.14, 0.0, 0.0), (0.07, 0.12, 0.0))):
+        atom = top.add_atom(f"C{k + 1}", md.element.carbon, residue)
+        if previous is not None:
+            top.add_bond(previous, atom)
+        previous = atom
+        xyz.append(np.array([end + 0.35, 0.0, 0.0]) + np.array(offset))
+    assert np.mean(xyz[-3:], axis=0)[0] - centre[0] > box / 2
+    top.create_standard_bonds()
+    return _trajectory(top, xyz, np.eye(3) * box, frames, lambda f, x: None)
+
+
+def _sah():
+    return _at_the_far_end("SAH")
+
+
+def _shared_chain_id(box=4.0, frames=6):
+    """`_two_chains` written with both chains as chain A: two molecules with
+    no bond between them, one chain identifier."""
+    return _two_chains(box, frames)
+
+
+def _molecules(pdb):
+    """The topology's molecules and the run's anchors, as `cmd_observables`
+    finds them."""
+    return run_molecules(md.load_topology(str(pdb)))
+
+
 def test_the_run_s_recorded_options_are_read_where_the_analyses_write_them(tmp_path):
     from fastmdxplora.analysis.rg import Rg
     from fastmdxplora.analysis.rmsd import RMSD
@@ -252,22 +325,36 @@ def test_the_run_s_recorded_options_are_read_where_the_analyses_write_them(tmp_p
     assert recorded_rg_selection({}) == "protein"
 
 
+@pytest.mark.parametrize("from_topology", [True, False])
 @pytest.mark.parametrize("build, rg_selection, moved", [
     (_ion_and_ligand, "protein or resname BEN", 3),
     (_dodecahedron_ligand, "protein or resname BEN", 3),
     (_two_residue_ligand, "protein or resname BEN BEX", 3),
     (_two_chains, "protein", None),
     (_waters, "protein or resname BEN HOH", 3),
+    (_covalent_ligand, "protein or resname LIG", None),
+    (_shared_chain_id, "protein", None),
+    (_sah, "protein or resname SAH", None),
 ])
-def test_the_reference_agrees_with_the_run(tmp_path, build, rg_selection, moved):
+def test_the_reference_agrees_with_the_run(tmp_path, request, build, rg_selection, moved,
+                                           from_topology):
     mda = pytest.importorskip("MDAnalysis")
     from fastmdxplora.analysis.loading import _made_whole
     from fastmdxplora.analysis.rg import Rg
     from fastmdxplora.analysis.rmsd import RMSD
     from fastmdxplora.validation.cross_tool import reference_observables
 
+    if build in (_shared_chain_id, _sah) and not from_topology:
+        # Known limits of the fallback: one chain identifier for two
+        # molecules; a free residue MDTraj calls protein and MDAnalysis not.
+        request.applymarker(pytest.mark.xfail(strict=True, reason="needs the run's molecules"))
     traj = build()
     traj[0].save_pdb(str(tmp_path / "top.pdb"))
+    if build is _shared_chain_id:
+        text = (tmp_path / "top.pdb").read_text().splitlines()
+        text = [line[:21] + "A" + line[22:] if line.startswith(("ATOM", "HETATM", "TER"))
+                else line for line in text]
+        (tmp_path / "top.pdb").write_text("\n".join(text) + "\n")
     traj.save_dcd(str(tmp_path / "traj.dcd"))
     # The run's own analyses, on the frames as it images them.
     imaged = _made_whole(md.load(str(tmp_path / "traj.dcd"), top=str(tmp_path / "top.pdb")))
@@ -276,10 +363,16 @@ def test_the_reference_agrees_with_the_run(tmp_path, build, rg_selection, moved)
 
     u = mda.Universe(str(tmp_path / "top.pdb"), str(tmp_path / "traj.dcd"))
     ref = mda.Universe(str(tmp_path / "top.pdb"), str(tmp_path / "traj.dcd"))
-    rmsd, rg, got = reference_observables(u, ref, rg_selection)
-    # Frame 0 against itself: MDTraj's float32 superposition reads the square
-    # root of a rounding error, up to about 2e-4 nm, where the RMSD is 0.
-    assert rmsd[0] == 0.0 and run_rmsd[0] < 5e-4
+    molecules, anchored = _molecules(tmp_path / "top.pdb") if from_topology else (None, None)
+    rmsd, rg, got = reference_observables(u, ref, rg_selection, molecules=molecules,
+                                          anchored=anchored)
+    # Frame 0 against itself, where the RMSD is 0: MDAnalysis can leave a
+    # rounding residue (up to 1.2e-7 nm), and MDTraj's float32 superposition
+    # the square root of a rounding error, up to about 2e-4 nm.
+    assert rmsd[0] < 1e-5 and run_rmsd[0] < 5e-4
     assert np.abs(rmsd[1:] - run_rmsd[1:]).max() < 1e-5, (rmsd, run_rmsd)
     assert np.abs(rg - run_rg).max() < 1e-5, (rg, run_rg)
-    assert got == moved
+    # Without the topology's molecules a ligand bonded to the chain is in
+    # the Rg selection apart from MDAnalysis's protein, and moved in no frame.
+    assert got == (0 if moved is None and build is _covalent_ligand
+                   and not from_topology else moved)

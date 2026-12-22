@@ -106,6 +106,18 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - The report's Methods state hydrogen mass repartitioning
   (`setup.hydrogen_mass_amu`), without which a 4 fs protocol could not be
   repeated, and `setup.neutralize: false`.
+- `cross_tool observables` tells the protein's molecules apart by the
+  topology's bonds (MDTraj's, as the run finds them), not by chain
+  identifier, and anchors on the molecules the run anchors on: two chains
+  written under one identifier were placed as one, 1.98 nm off the run's
+  RMSD and 1.80 nm off its Rg on a dimer wrapped chain by chain, and a free
+  residue MDTraj calls protein and MDAnalysis does not (SAH, UNK) was
+  placed by its centroid where the run places it by its contact. Where
+  MDTraj and MDAnalysis read a different number of atoms it says so and
+  falls back to chain identifiers. Molecules are placed, not made whole,
+  so a trajectory must be written with each molecule whole, as OpenMM
+  writes it. Its NOT COMPARED cases print no count of molecules moved, and
+  its water check reads the water names setup knows.
 - The report's Methods name which of the structure's non-polymer
   components were kept and which removed, grouped by why, from what setup
   decided of each: water and ions in words and counted ("a calcium ion
