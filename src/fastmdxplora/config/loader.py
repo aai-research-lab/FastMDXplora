@@ -421,12 +421,110 @@ def _suggest(key: str, valid: set[str], context: str = "") -> str:
         return f" (did you mean '{offered}'?)"
     if not _offered_by_spelling(offered, key):
         return ""
-    unit = _tokens(offered)[-1]
-    if offered.lower().endswith("_per_ps") and _tokens(key)[-1] not in _UNITS:
-        return f" (did you mean '{offered}', in 1/ps?)"
-    if unit in _UNIT_SAID and _tokens(key)[-1] not in _UNITS:
-        return f" (did you mean '{offered}', {_UNIT_SAID[unit]}?)"
-    return f" (did you mean '{offered}'?)"
+    unit = unit_to_say(offered, key)
+    return f" (did you mean '{offered}'{', ' + unit if unit else ''}?)"
+
+
+def unit_to_say(setting: str, key: str) -> str:
+    """What ``setting``'s name says of its unit, where ``key``, spelled near
+    it, gives none (`solvent_padding` for `solvent_padding_nm`: "in nm");
+    otherwise nothing."""
+    if _tokens(key)[-1:] and _tokens(key)[-1] in _UNITS:
+        return ""
+    if setting.lower().endswith("_per_ps"):
+        return "in 1/ps"
+    return _UNIT_SAID.get(_tokens(setting)[-1], "")
+
+
+def _did_you_mean(name: str | None) -> str:
+    return f" (did you mean '{name}'?)" if name else ""
+
+
+#: Settings whose values are names of things, not words: another name a
+#: letter away is another thing (`POPG`, `POPE`; `charmm36m`, `charmm36`),
+#: so only the same name in another case or punctuation, or one listed in
+#: `_VALUE_ALSO`, is offered.
+_VALUES_ARE_NAMES = {"ensemble", "membrane", "forcefield"}
+#: Other names of a value, by setting, letters and digits only; None where
+#: none is what was meant (`bonds` may be those to hydrogen, or all).
+_VALUE_ALSO: dict[str, dict[str, str | None]] = {
+    "ensemble": {"ntp": "npt"},
+    "forcefield": {"charm36": "charmm36", "charmm36xml": "charmm36",
+                   "amber14sb": "amber14", "ff14sb": "amber14", "amberff14sb": "amber14",
+                   "amber14all": "amber14", "amber14allxml": "amber14"},
+    "constraints": {"bond": None, "bonds": None, "angle": None, "angles": None},
+    "box_shape": {"cubic": "cube", "truncatedoctahedron": "octahedron",
+                  "rhombicdodecahedron": "dodecahedron", "decahedron": None,
+                  "icosidodecahedron": None, "cuboctahedron": None,
+                  "octadecahedron": None},
+    "nonbonded_method": {"spme": "PME", "cutoffaperiodic": "CutoffNonPeriodic",
+                         "cutoffnperiodic": None},
+    "integrator": {"varlangevin": "variable_langevin", "mtslangevin": None},
+    "heterogens": {"kept": "keep", "dropped": "drop"},
+    "mode": {"serial": "sequential"},
+    "figure_width": {"single": "single_column", "double": "double_column"},
+    "figure_colours": {"grey": "greyscale", "gray": "greyscale"},
+}
+
+
+def value_meant(setting: str, given: str, offered: Any) -> str | None:
+    """The accepted value ``given`` misspells or is another name of, or
+    None.
+
+    A value a letter or two away can be another thing altogether, and is
+    accepted once put in: `nve` was offered `nvt`, `cutoff` `NoCutoff`,
+    `gpu` `CPU`, `POPG` `POPE`. So a name (`_VALUES_ARE_NAMES`) is never
+    matched by spelling; a value in capitals (`PME`, `CPU`) only by the same
+    letters in another order; and a word where it is nearly the same and
+    not the other's opposite."""
+    def bare(text: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", text.lower())
+
+    name = bare(given)
+    values = {bare(str(value)): str(value) for value in offered}
+    if setting == "integrator" and name not in values:
+        # OpenMM's class names (`LangevinMiddleIntegrator`).
+        name = name.removesuffix("integrator")
+    also = _VALUE_ALSO.get(setting, {})
+    if name in also:
+        return also[name]
+    if name in values:
+        return values[name]
+    if setting in _VALUES_ARE_NAMES:
+        return None
+    same = [v for v in values if sorted(v) == sorted(name)]
+    if same:
+        return values[same[0]] if len(same) == 1 else None
+    near = difflib.get_close_matches(
+        name, [v for v, said in values.items() if not said.isupper()], n=1, cutoff=0.8)
+    if not near or _opposite(name, near[0]):
+        return None
+    if near[0] == "cutoffperiodic" and not re.fullmatch(r"[cutof]*p(?!.*pme).*", name):
+        # `CutoffAperidic`, `CutoffPeriodicPME`: another boundary or method.
+        return None
+    return values[near[0]]
+
+
+def _opposite(one: str, other: str) -> bool:
+    """Whether the two differ by a "no", "non" or "un", wherever it is
+    (`cutoff`, `nocutoff`; `validated`, `unvalidated`)."""
+    return any(part in ("no", "non", "un")
+               for tag, a, b, c, d in difflib.SequenceMatcher(None, one, other).get_opcodes()
+               if tag != "equal" for part in (one[a:b], other[c:d]))
+
+
+def _why_not_offered(setting: str, given: str) -> str:
+    """What to know where none of a setting's values is what was meant."""
+    name = re.sub(r"[^a-z0-9]", "", given.lower())
+    if setting == "forcefield" and re.match(r"(charm+|c)36m", name):
+        return (" `charmm36` here is a release without the CHARMM36m protein parameters; "
+                "other force-field files are given with `force_field`.")
+    if setting == "ensemble" and name in ("nve", "nph", "microcanonical"):
+        return " Every stage holds a temperature."
+    if setting == "membrane":
+        return (" Each of these is zwitterionic, with no net charge, and a membrane is made of "
+                "one lipid.")
+    return ""
 
 
 def _rewrapped(exc: Exception) -> dict[str, Any]:
@@ -598,24 +696,25 @@ def _check_choices(value: Any, fld: Any, *, key: str, context: str) -> None:
         # what the list is for. A generic "does not accept" firing first
         # would replace a better message with a worse one.
         return
-    offered = set(fld.choices)
     # A value withdrawn from the choices is still one the software knows: an
     # older study's record may hold it, and a new study naming it is refused
     # by that value's own check, with its reason.
-    known = offered | set(getattr(fld, "withdrawn", ()))
+    known = set(fld.choices) | set(getattr(fld, "withdrawn", ()))
     given = value if fld.type is list and isinstance(value, list) else [value]
     for item in given:
         if item in known:
             continue
         where = f"{context} option '{key}'"
+        meant = value_meant(key, str(item), fld.choices)
         raise ConfigError(
             f"{where} does not accept {item!r}"
-            f"{_suggest(str(item), offered)}. "
-            f"Accepted values: {', '.join(str(c) for c in fld.choices)}.",
+            f"{_did_you_mean(meant)}. "
+            f"Accepted values: {', '.join(str(c) for c in fld.choices)}."
+            f"{'' if meant else _why_not_offered(key, str(item))}",
             code="config.option.not_permitted",
             option=key, context=context, given=item,
             permitted=list(fld.choices),
-            suggestion=_suggestion_only(str(item), offered),
+            suggestion=meant,
         )
 
 
@@ -1176,13 +1275,14 @@ def _check_phase_values(phase: str, block: dict[str, Any], *, context: str) -> N
         value = block.get("constraints")
         if value is not None and str(value).lower() not in {
                 c.lower() for c in CONSTRAINTS}:
+            meant = value_meant("constraints", str(value), CONSTRAINTS)
             raise ConfigError(
                 f"{context} option 'constraints' does not accept {value!r}"
-                f"{_suggest(str(value), set(CONSTRAINTS))}. Accepted values: "
+                f"{_did_you_mean(meant)}. Accepted values: "
                 f"{', '.join(CONSTRAINTS)}.",
                 code="config.option.not_permitted", option="constraints",
                 context=context, given=value, permitted=list(CONSTRAINTS),
-                suggestion=_suggestion_only(str(value), set(CONSTRAINTS)))
+                suggestion=meant)
     if phase == "simulation" and isinstance(block.get("umbrella"), dict):
         from fastmdxplora.simulation.umbrella import check_umbrella_keys
 

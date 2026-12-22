@@ -291,7 +291,7 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
                         f"{', '.join(map(str, permitted or ()))}.")
             # Another program's name: its meaning here goes with the fix,
             # the unit above all (`dt: 0.002` renamed alone is 0.002 fs).
-            from fastmdxplora.config.loader import meant_elsewhere
+            from fastmdxplora.config.loader import meant_elsewhere, unit_to_say
 
             option = str(found.details.get("option") or "")
             context = str(found.details.get("context") or "")
@@ -308,6 +308,10 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
                 if meant[0] not in (permitted or ()):
                     fix = f"Move it to `{meant[0]}`."
                 fix = fix[:-1] + f": it is {meant[1]}."
+            elif (near and near in (permitted or ())
+                    and context.split()[-1:] in (["setup"], ["simulation"])
+                    and unit_to_say(near, option)):
+                fix = fix[:-1] + f": it is {unit_to_say(near, option)}."
         elif permitted and settings:
             fix = f"Set `{settings[0]}` to one of: {', '.join(map(str, permitted))}."
         elif permitted:

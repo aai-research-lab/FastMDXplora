@@ -446,6 +446,18 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   temperature in Celsius is told it is in kelvin, and NTP is read as NPT
   (`ntp_steps` was offered `nvt_steps`). A lower-case `t` is not taken for
   a temperature.
+- A value a setting does not accept is offered the accepted one it misspells
+  or is another name of (`ntp` is `npt`, `SPME` is `PME`, `cubic` is
+  `cube`), and none where it is another thing a letter or two away, which
+  was accepted with no word once put in: `nve` was offered `nvt`,
+  `nonbonded_method: cutoff` `NoCutoff`, `LJPME` `PME`, `platform: gpu`
+  `CPU`, `membrane: POPG` `POPE`, which has no net charge, `DSPC` `DPPC`,
+  `forcefield: charmm36m` `charmm36`, a release without those parameters,
+  and `agent: validated` `unvalidated`. A lipid, a force field or an ensemble is
+  never matched by spelling, and the refusal of `charmm36m`, of `nve` and of
+  a lipid says what to know.
+- The fix for a misspelt setting says its unit where the message does
+  (`solvent_padding` is `solvent_padding_nm`: it is in nm).
 - The Agent says what a refusal from its AI model's provider means and what
   to do, with the provider's own words after, where it said "refused the
   request (N)" and the raw answer: a key refused
