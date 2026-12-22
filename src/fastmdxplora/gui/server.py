@@ -3315,6 +3315,7 @@ def make_handler(
                         + "\n").encode("utf-8")
             self.send_response(403)
             self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            # For a program, and a page of an earlier launch, which can say why.
             self.send_header(REFUSED_HEADER, "launch-key")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")

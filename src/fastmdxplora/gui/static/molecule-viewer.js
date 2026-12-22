@@ -623,6 +623,8 @@
   async function pollLiveFrame() {
     const generation = STATE.viewerGeneration;
     if (!STATE.liveUpdates || document.body.classList.contains("state-loading")) return;
+    // The GUI started again: nothing is answered until the notice is gone.
+    if (document.getElementById("gui-restarted")?.hidden === false) return;
     try {
       const response = await fetch("/api/live-frame-index", {cache: "no-store"});
       if (!isViewerGenerationCurrent(generation)) return;

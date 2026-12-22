@@ -532,6 +532,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   waited in Python's buffer until the GUI ended. A stop that comes while
   `fastmdx gui` says them, or as the GUI kept after a `--dashboard` study
   says where it runs, stops it as one that comes later does.
+- A browser tab left open as the GUI is started again says so, and what
+  address to open, where it said "The server did not answer" and asked
+  some 160 times a minute without end; once the new address is open in the
+  same browser the tab goes on by itself, its live updates too.
 
 ## [2.6.1] - 2026-11-16
 

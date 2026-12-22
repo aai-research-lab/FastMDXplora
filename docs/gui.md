@@ -1069,6 +1069,10 @@ address holding a ticket (`/artifacts/~.../`) that is good for the images of
 that study alone, and only while this GUI runs with that study open. A link
 in the document opened as a page of its own still works.
 
+A tab left open as the GUI is started again holds the key of the launch
+before. It says so; open the new address in the same browser, and the tab goes
+on by itself.
+
 `fastmdx gui` opens the address through a page saved beside the key file, so
 the key never appears on your browser's command line, where other accounts
 can list it. A browser installed as a snap or a Flatpak may not be allowed

@@ -21,6 +21,7 @@
     /* Whether `/api/stream` is open; the poll slows while it is. */
     streaming: false,
     changeStream: null,
+    keyNeeded: false,
     lastUpdateMs: 0,
     refreshTimer: null,
     /* The pages are the pages the document has. Naming them here as well
@@ -516,8 +517,90 @@
       cache: "no-store",
       headers: {"X-FastMDX": "live"},
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status} on ${url}`);
+    if (!response.ok) {
+      const error = new Error(`HTTP ${response.status} on ${url}`);
+      // Refused for want of this launch's key (server.py's
+      // `_refused_without_the_key`), not for anything asked.
+      error.status = response.status;
+      error.keyNeeded = response.status === 403
+        && response.headers.get("X-FastMDX-Refused") === "launch-key";
+      throw error;
+    }
     return response.json();
+  }
+
+  /* The GUI started again on its port: this tab holds the key of the launch
+   * before, and every request is refused until the new address is opened in
+   * this browser. Said, and asked after now and then; it said "The server
+   * did not answer" and asked some 160 times a minute without end. */
+  const KEY_NEEDED_POLL_MS = 15000;
+  function setKeyNeeded(needed) {
+    if (needed === state.keyNeeded) return;
+    state.keyNeeded = needed;
+    const said = byId("gui-restarted");
+    if (said) {
+      said.hidden = !needed;
+      // Shown whole each time, whatever was pressed the time before.
+      said.classList.remove("is-folded");
+      byId("gui-restarted-again").textContent = "Try again";
+      byId("gui-restarted-fold").textContent = "Hide";
+      byId("gui-restarted-fold").setAttribute("aria-expanded", "true");
+    }
+    if (!needed) return;
+    // A modal dialog makes all outside it inert, this notice too.
+    document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
+    // Another tab given the new address: this one is looked at next.
+    if (!setKeyNeeded.wired) {
+      setKeyNeeded.wired = true;
+      const look = () => {
+        if (state.keyNeeded && document.visibilityState === "visible") schedulePoll(0);
+      };
+      document.addEventListener("visibilitychange", look);
+      window.addEventListener("focus", look);
+      const again = byId("gui-restarted-again");
+      again?.addEventListener("click", async () => {
+        const focused = document.activeElement === again;
+        again.disabled = true;
+        again.textContent = "Asking…";
+        const answered = await keyThere();
+        again.disabled = false;
+        // A disabled button loses the focus.
+        if (focused && document.activeElement === document.body) again.focus();
+        again.textContent = answered === true ? "Try again"
+          : answered === null ? "No answer. Try again" : "Still refused. Try again";
+        if (!state.keyNeeded) schedulePoll(0);
+      });
+      // Put away, it leaves its first words and what it covered.
+      const fold = byId("gui-restarted-fold");
+      fold?.addEventListener("click", () => {
+        const folded = byId("gui-restarted").classList.toggle("is-folded");
+        fold.textContent = folded ? "What to do" : "Hide";
+        fold.setAttribute("aria-expanded", String(!folded));
+      });
+    }
+  }
+
+  /* Whether the server answers this tab: one request, paused or not. False
+   * where it refuses, null where it is not there to ask. */
+  async function keyThere() {
+    try {
+      await fetchJSON("/api/app-state");
+    } catch (error) {
+      // Refused still, or not there to ask. Any other answer had the key.
+      if (error.keyNeeded) {
+        setKeyNeeded(true);
+        updateConnectionState();
+        return false;
+      }
+      if (!error.status) return null;
+    }
+    if (!state.keyNeeded) return true;
+    setKeyNeeded(false);
+    streamOpenedMs = 0;
+    // What was refused meanwhile is over, though a paused page asks no more.
+    state.apiErrors = {};
+    updateConnectionState();
+    return true;
   }
 
   /* The server says when the study changes (`GET /api/stream`), and the
@@ -531,7 +614,7 @@
   let changedWhilePolling = false;
 
   function openChangeStream() {
-    if (typeof window.EventSource !== "function") return;
+    if (state.changeStream || typeof window.EventSource !== "function") return;
     let source;
     try {
       source = new EventSource("/api/stream");
@@ -552,7 +635,14 @@
       first = true;
       openedAt = Date.now();
     });
-    source.addEventListener("error", () => { state.streaming = false; });
+    source.addEventListener("error", () => {
+      state.streaming = false;
+      // Refused, it is closed for good; the next answer opens another.
+      if (source.readyState !== 2 || state.changeStream !== source) return;
+      state.changeStream = null;
+      // Why is asked now, not at the slow poll the stream allowed.
+      keyThere().then(() => schedulePoll(0));
+    });
     source.addEventListener("change", () => {
       state.streaming = true;
       const wasFirst = first;
@@ -573,21 +663,34 @@
       }, 150);
     });
     state.changeStream = source;
+    streamOpenedMs = Date.now();
+  }
+
+  /* A stream the server refused or ended is opened again once the server
+   * answers, at most twice a minute. */
+  let streamOpenedMs = 0;
+  function reopenChangeStream() {
+    if (!state.changeStream && Date.now() - streamOpenedMs > STREAMING_POLL_MS) openChangeStream();
   }
 
   function nextPollMs() {
+    if (state.keyNeeded) return KEY_NEEDED_POLL_MS;
     return state.streaming ? Math.max(state.pollIntervalMs, STREAMING_POLL_MS) : state.pollIntervalMs;
   }
 
   function schedulePoll(delayMs) {
     if (state.refreshTimer) window.clearTimeout(state.refreshTimer);
     state.refreshTimer = window.setTimeout(async () => {
-      if (!state.paused) {
+      // Paused, whether the key is there is still asked, as the notice says.
+      if (!state.paused || state.keyNeeded) {
         try {
           await pollNow();
         } catch (error) {
           console.warn("dashboard poll error", error);
         }
+      } else {
+        // A paused page learns of a restart by its stream alone.
+        reopenChangeStream();
       }
       schedulePoll(nextPollMs());
     }, Math.max(0, delayMs));
@@ -613,6 +716,9 @@
   // the server come after this.
   let lastAskedMs = 0;
   async function pollOnce() {
+    if (state.keyNeeded) {
+      if (!await keyThere() || state.paused) return;
+    }
     const number = ++pollsAsked;
     lastAskedMs = Date.now();
     const names = ["app", "status", "metrics", "events", "results", "structure", "playback"];
@@ -638,6 +744,7 @@
       const name = names[index];
       if (result.status === "rejected") {
         state.apiErrors[name] = String(result.reason || "request failed");
+        if (result.reason?.keyNeeded) setKeyNeeded(true);
         console.warn(`dashboard ${name} request failed`, result.reason);
         return;
       }
@@ -680,6 +787,7 @@
     if (successes) {
       state.lastUpdateMs = Date.now();
       updateRefreshedAt();
+      reopenChangeStream();
     }
     updateConnectionState();
   }
@@ -876,10 +984,10 @@
     // by the topbar and the health panel; this row answers a different
     // question -- whether the page is still being told anything.
     const ageSeconds = state.lastUpdateMs ? (Date.now() - state.lastUpdateMs) / 1000 : Infinity;
-    const requestFailed = Object.keys(state.apiErrors).length > 0;
+    const requestFailed = state.keyNeeded || Object.keys(state.apiErrors).length > 0;
     const connection = !requestFailed
       ? "live"
-      : (ageSeconds > 30 ? "lost" : "reconnecting");
+      : (ageSeconds > 30 || state.keyNeeded ? "lost" : "reconnecting");
 
     setText("sidebar-connection-state", connection);
     byId("sidebar-connection-state")?.setAttribute("data-connection", connection);

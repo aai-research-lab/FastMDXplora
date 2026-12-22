@@ -2170,6 +2170,18 @@
   </dialog>
   <div class="sr-only" aria-live="polite" id="sr-live"></div>
 
+  <!-- The GUI started again, and this tab without its new key. -->
+  <section class="gui-restarted" id="gui-restarted" role="alert" hidden>
+    <p><strong>This GUI was started again.</strong> <span class="gui-restarted-more">This tab was opened with the key of the
+      launch before, so nothing here is up to date. Open the address the GUI printed when it
+      started, or the one it saved in <span class="mono">gui-keys</span> in your FastMDXplora
+      settings folder, in this browser. This tab then goes on by itself.</span></p>
+    <div class="gui-restarted-acts">
+      <button type="button" class="ghost-btn" id="gui-restarted-again">Try again</button>
+      <button type="button" class="ghost-btn" id="gui-restarted-fold" aria-expanded="true">Hide</button>
+    </div>
+  </section>
+
   <script src="/static/molstar/molstar.js?v=5.12.0"></script>
   <script src="/static/viewer-engine.js"></script>
   <!-- The line icons for the scripts (sidebar_icons.ICONS; icons.js). -->
