@@ -1786,7 +1786,7 @@
   }
 
   /* A path asked for that the study's files do not hold (moved or taken
-   * away since the page was drawn): said in the reader, where nothing was
+   * away since the page was made): said in the reader, where nothing was
    * said before. */
   function notAmongTheFiles(path, unlisted) {
     var pane = el("side-preview");
@@ -1810,7 +1810,7 @@
       ? "The study's files could not be listed, so " + path + " could not be found. "
         + "Try again in a moment."
       : path + " is not among this study's files: it may have been moved or taken away "
-        + "since the page was drawn. The Files page lists what is there now.";
+        + "since the page was made. The Files page lists what is there now.";
     body.appendChild(said);
   }
 
