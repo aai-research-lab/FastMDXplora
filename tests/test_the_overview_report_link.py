@@ -6,6 +6,8 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
+
 
 def _single_run(root: Path, *, report: bool) -> Path:
     from tests.test_the_frame_holds_the_study import _a_finished_study
@@ -64,6 +66,7 @@ def _open_study(page, workspace: Path, study: Path) -> None:
 
 
 def test_the_overview_opens_reports_and_updates_when_studies_change(tmp_path, monkeypatch) -> None:
+    pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
     from fastmdxplora.gui.exploration import DashboardRuntime
