@@ -265,7 +265,7 @@ def _what_the_run_supports(project_root: Path) -> str | None:
     if not records:
         return None
 
-    # The three states are exclusive, so the counts add up. A first version
+    # The four states are exclusive, so the counts add up. A first version
     # counted "equilibrated" and "could not be judged" from overlapping
     # conditions and reported three and six out of six.
     total = len(records)
@@ -275,7 +275,8 @@ def _what_the_run_supports(project_root: Path) -> str | None:
     drifting = sum(
         1 for r in records
         if r.get("equilibrated", r.get("settled")) is False)
-    unjudged = total - equilibrated - drifting
+    constant = sum(1 for r in records if r.get("constant"))
+    unjudged = total - equilibrated - drifting - constant
     # Equilibrated and adequately sampled are different questions. A real
     # study reported all five observables equilibrated while two held six
     # and ten
@@ -308,6 +309,9 @@ def _what_the_run_supports(project_root: Path) -> str | None:
                         "not determined)" if thin else ""))
     if drifting:
         parts.append(f"{drifting} had not")
+    if constant:
+        parts.append(f"{constant} {'was' if constant == 1 else 'were'} the same in "
+                     "every frame averaged and not judged")
     if unjudged:
         parts.append(f"{unjudged} could not be judged from a run this length")
     return (f"Of {total} {what} assessed, " + ", ".join(parts)
@@ -1139,8 +1143,9 @@ def _convergence_section(project_root: Path) -> str:
             f"{record['effective_samples']:.1f} | {mean} | "
             + (uncertainty or "not determined")
             + " | "
-            + {True: "yes", False: "no", None: "too short to say"}[
-                record.get("equilibrated", record.get("settled"))]
+            + ("not judged, the same in every frame averaged" if record.get("constant") else
+               {True: "yes", False: "no", None: "too short to say"}[
+                   record.get("equilibrated", record.get("settled"))])
             + " |"
         )
     lines.append("")

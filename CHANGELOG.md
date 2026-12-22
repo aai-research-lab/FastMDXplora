@@ -66,6 +66,19 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- "Scattering 73.3 times what their own errors predict" gave a ratio of
+  variances as a scatter; replicas and segments are now said to scatter 8.6
+  times as far. The verdicts are the same.
+- Two segments, or five and more, whose means differ no more than chance
+  allows are said so, not told that they disagree beyond their errors. Five
+  and more that do differ are no longer told that their errors are too small:
+  they may sit at different values.
+- A quantity with the same value in every frame is withheld for that
+  (`analysis.sampling.no_variance`), in the record, the report's checks, a
+  joined run and a reweighted mean; it was told to run longer.
+- A reweighted mean refused for its correlation gives the inefficiency it was
+  judged on, in its text and its record; it could say more than the 25
+  samples it was refused for not holding.
 - `python -m fastmdxplora.validation.cross_tool observables` places the
   molecules as the analyses image them before it measures. Its reference
   RMSD selected `name CA`, which also takes a calcium ion (resname CA)

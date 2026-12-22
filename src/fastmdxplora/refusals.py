@@ -889,7 +889,7 @@ CODES: tuple[Code, ...] = (
          detail_keys=("needed", "found")),
     Code("analysis.sampling.no_variance",
          "The quantity does not vary over the trajectory, so there is "
-         "nothing to decompose.",
+         "nothing to decompose, nor a spread to put an error on.",
          Kind.INSUFFICIENT, Disclosure.NOTHING,
          detail_keys=("analysis",)),
     Code("analysis.sampling.too_few_independent",

@@ -257,7 +257,8 @@ shrinks, and it is still wrong. Block averaging and the count of independent
 samples say how precise one run is; only runs started independently can show
 that it is trapped. So by default the study must be one system swept over
 `random_seed`, and the rule is met only when the replicas' means agree within
-their own errors (their scatter no more than twice what those errors predict).
+their own errors (the variance between them no more than twice what those errors
+predict).
 The error judged is then the larger of what the runs claim together and what
 their spread shows. Replicas that each look precise and disagree are extended,
 not accepted.

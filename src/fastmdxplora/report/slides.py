@@ -489,8 +489,10 @@ def _findings_bullets(project_root: Path) -> list[str]:
         if not record.get("determined"):
             # Withheld: said so, not given bare as though it were a result.
             value += ", not determined"
-        note = {True: "", False: " (still drifting)",
-                None: " (too short to say if equilibrated)"}[record.get("equilibrated", record.get("settled"))]
+        note = (" (the same in every frame averaged)" if record.get("constant") else
+                {True: "", False: " (still drifting)",
+                 None: " (too short to say if equilibrated)"}[
+                    record.get("equilibrated", record.get("settled"))])
         # Its image note beside it, as every page says it.
         image = f"; {noted[name]}" if noted.get(name) else ""
         bullets.append(
