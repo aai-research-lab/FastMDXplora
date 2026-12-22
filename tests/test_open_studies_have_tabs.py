@@ -175,6 +175,7 @@ def test_tab_name_updates_when_the_results_supply_the_study_name(browser, site):
         expect(_link(page, site["keys"][0])).to_have_text("2XYZ")
         assert page.errors == []
     finally:
+        page.context.unroute_all(behavior="wait")
         page.context.close()
 
 

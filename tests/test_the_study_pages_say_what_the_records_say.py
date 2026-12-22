@@ -411,6 +411,8 @@ def test_a_failed_analysis_row_says_its_reason(browser, session):
     page.wait_for_selector('tr[data-analysis="rmsd"][data-status="failed"]')
     row = page.eval_on_selector('tr[data-analysis="rmsd"][data-status="failed"] .analysis-results-other',
                                 "td => td.textContent.trim()")
+    # An answer still being fetched as the page closes fails the test.
+    page.unroute_all(behavior="wait")
     page.context.close()
     assert errors == []
     assert row == "instantiation failed: the selection matched no atoms.", row
@@ -435,6 +437,8 @@ def test_a_failed_row_is_not_cut_after_a_short_form(browser, session):
     page.wait_for_selector('tr[data-analysis="rmsd"][data-status="failed"]')
     row = page.eval_on_selector('tr[data-analysis="rmsd"][data-status="failed"] '
                                 '.analysis-results-other', "td => td.textContent.trim()")
+    # An answer still being fetched as the page closes fails the test.
+    page.unroute_all(behavior="wait")
     page.context.close()
     assert errors == []
     assert row == "no frame left to analyse, e.g. after a start of 900 ps.", row

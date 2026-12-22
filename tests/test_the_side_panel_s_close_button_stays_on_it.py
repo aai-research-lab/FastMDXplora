@@ -211,6 +211,16 @@ def test_closing_and_opening_the_panel_keeps_the_focus(session):
     assert other == "side-expand", other
 
 
+def _point_at_its_button(page) -> None:
+    """The pointer moved onto the folded panel's button from away, in steps, as
+    a hand moves it. A page's first move from nowhere is reported with no
+    movement by Chromium 161, as a pointer at rest is, and the panel is rightly
+    not shown for that (frame.js, peekWhilePointedAt)."""
+    spot = page.locator("#side-expand").bounding_box()
+    page.mouse.move(400, 450)
+    page.mouse.move(spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2, steps=5)
+
+
 def test_the_focus_stays_with_the_panel_as_the_window_folds_it(session):
     """Folded to fit a narrower window with the focus in it, the panel left
     the focus to the page (each fit tried the panel shown again, hiding its
@@ -245,7 +255,7 @@ def test_the_focus_stays_with_the_panel_as_the_window_folds_it(session):
         # tab in it has the focus leaves the focus there.
         page.evaluate("() => window.FastMDXFrame.setCollapsed(true)")
         page.wait_for_selector("body.panel-collapsed")
-        page.hover("#side-expand")
+        _point_at_its_button(page)
         page.wait_for_selector("body.panel-peek")
         page.focus(".side-panel-tabs .side-tab[data-side-tab='log']")
         page.evaluate("() => window.FastMDXFrame.fitThePage()")
@@ -283,7 +293,7 @@ def test_the_panel_s_buttons_say_what_they_show_and_whether_it_is_shown(session)
         page.click("#side-collapse")
         page.wait_for_selector("body.panel-collapsed")
         closed = page.evaluate(said)
-        page.hover("#side-expand")
+        _point_at_its_button(page)
         page.wait_for_selector("body.panel-peek")
         peeked = page.evaluate(said), page.evaluate(named)
         page.click("#side-expand")
