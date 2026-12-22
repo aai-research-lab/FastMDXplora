@@ -3317,6 +3317,8 @@ a.settings-item:hover { background: var(--background-soft); color: var(--text-pr
 }
 .side-preview-body > .file-code, .side-preview-body > .file-view { flex: 0 0 auto; }
 .side-preview-note { font-size: var(--text-xs); color: var(--text-muted); }
+.side-preview-not-loaded { padding: 8px 10px; margin-bottom: 8px; color: var(--text-secondary);
+    border-left: 3px solid var(--accent-orange); line-height: 1.45; }
 
 /* ===========================================================================
    The study, in the sidebar.

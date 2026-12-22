@@ -572,6 +572,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   over another spelling of yours; it was left out, and yours was run.
 - A config file whose report title has several lines is read again: its
   command, given in a comment at the file's head, ran past the comment.
+- The side panel shows the figures of a Markdown file (every one of
+  `report.md` was missing in View), and its links open the study's files in a
+  tab. Above a study's own HTML page it says what the page names beside itself
+  and is not loaded there (scripts, style sheets, videos). Below 800 px, a
+  file's eye on the Files page opens the study panel, where it showed nothing.
 
 ## [2.6.1] - 2026-11-16
 
