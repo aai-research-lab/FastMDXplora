@@ -233,3 +233,53 @@ def test_new_study_is_checked_again_once_the_key_is_there(tmp_path) -> None:
             browser.close()
     finally:
         (second or first).stop()
+
+
+def test_the_machines_are_read_again_only_where_they_were_not(tmp_path) -> None:
+    """Refused while the notice stood, "Your machines could not be read"
+    stayed until another page was opened. Read already, the machine a person
+    picked is left as it is."""
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_workspace_says_its_studies import _study
+
+    session = start_dashboard_session(output=str(_study(tmp_path / "study")),
+                                      host="127.0.0.1", port=0)
+    there = {"ok": True, "jobs": [], "machines": [{"name": "a", "ready": True},
+                                                  {"name": "b", "ready": True}]}
+    said = [{"ok": False, "error": "The server answered 403."}]
+    asked: list[str] = []
+
+    def machines(route) -> None:
+        asked.append(route.request.url)
+        route.fulfill(json=said[0])
+
+    host = "document.getElementById('run-remote').textContent"
+    # As dashboard.js says it (`keyThere`).
+    key_there = "() => window.dispatchEvent(new CustomEvent('dashboard:key-there', {detail: {}}))"
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.set_default_timeout(60000)
+            page.route("**/api/remote/machines", machines)
+            page.goto(session.url + "#run", wait_until="domcontentloaded")
+            page.wait_for_function(f"() => /could not be read/.test({host})")
+            # The page reads them more than once as it loads: once it is still.
+            page.wait_for_timeout(3000)
+            assert "could not be read" in page.evaluate(f"() => {host}")
+            said[0] = there
+            page.evaluate(key_there)
+            page.wait_for_selector("#run-remote-machine", state="attached")
+            assert "could not be read" not in page.evaluate(f"() => {host}")
+            page.evaluate("() => { document.getElementById('run-remote-machine').value = 'b'; }")
+            page.wait_for_timeout(500)
+            before = len(asked)
+            page.evaluate(key_there)
+            page.wait_for_timeout(1000)
+            assert page.evaluate("() => document.getElementById('run-remote-machine').value") == "b"
+            assert len(asked) == before
+            browser.close()
+    finally:
+        session.stop()

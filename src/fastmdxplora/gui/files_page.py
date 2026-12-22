@@ -878,7 +878,10 @@ def _by_phase(model: dict[str, Any], links: Links, by_path: dict[str, dict[str, 
             if loose:
                 body.append('<div class="files-theme">The analyses\' record</div>')
                 body.extend(_row(e, links) for e in loose)
-            if not links.standalone and any(e["name"].endswith(".svg") for e in entries):
+            # The zip holds the study's own figures; each run's are in its
+            # analyses' zips, and with none of its own it answered 404.
+            if not links.standalone and any(e["name"].endswith(".svg") and
+                                            e["path"].startswith("analysis/") for e in entries):
                 extra = (f'<a class="ghost-btn files-sec-btn" href="/analysis-figures-svg.zip" '
                          f'download>{icon("download")} Every figure as SVG</a>')
             meta = escape(f'{len(model["analyses"])} analyses · ') + _meta(entries)

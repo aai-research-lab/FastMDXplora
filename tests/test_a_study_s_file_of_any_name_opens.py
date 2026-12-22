@@ -56,3 +56,36 @@ def test_a_page_in_such_a_folder_is_shown_in_the_panel(session) -> None:
         page.evaluate("() => window.FastMDXFrame.previewPath('10% glycerol #2/page.html')")
         page.frame_locator("#side-preview-body iframe").locator("h1:text('Mine')").wait_for()
         browser.close()
+
+
+def test_the_standalone_dashboard_s_link_to_such_a_file_is_whole(tmp_path) -> None:
+    from urllib.parse import unquote, urlsplit
+
+    from fastmdxplora.gui.report_dashboard import _href
+
+    for name in NAMES:
+        link = _href(tmp_path / name, tmp_path / "report")
+        assert unquote(urlsplit(link).path) == f"../{name}" and not urlsplit(link).fragment, link
+
+
+def test_every_figure_as_svg_is_offered_where_there_is_one(tmp_path) -> None:
+    """A study of runs whose figures are its runs' offered a zip that was not
+    there."""
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_workspace_says_its_studies import _replicas
+
+    root = _replicas(tmp_path / "seeds")
+    run = next(one for one in (root / "runs").iterdir() if one.is_dir())
+    figure = "<svg xmlns='http://www.w3.org/2000/svg'/>"
+    (run / "analysis" / "rmsd").mkdir(parents=True, exist_ok=True)
+    (run / "analysis" / "rmsd" / "rmsd.svg").write_text(figure, encoding="utf-8")
+    session = start_dashboard_session(output=str(root), host="127.0.0.1", port=0)
+    try:
+        assert b"rmsd.svg" in _get(session, "/api/files-page")
+        assert b"Every figure as SVG" not in _get(session, "/api/files-page")
+        (root / "analysis" / "rmsd").mkdir(parents=True)
+        (root / "analysis" / "rmsd" / "rmsd.svg").write_text(figure, encoding="utf-8")
+        assert b"Every figure as SVG" in _get(session, "/api/files-page")
+        assert _get(session, "/analysis-figures-svg.zip")[:2] == b"PK"
+    finally:
+        session.stop()

@@ -548,8 +548,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A browser tab left open as the GUI is started again says so, and what
   address to open, where it said "The server did not answer" and asked
   some 160 times a minute without end; once the new address is open in the
-  same browser the tab goes on by itself, its live updates too, and New
-  study is checked again.
+  same browser the tab goes on by itself, its live updates too, New study is
+  checked again, and machines that could not be read are.
 - `explore --dashboard` in a batch job ends with its study: a SIGTERM (a
   job's end) while the study ran stopped it, and the GUI then waited for a
   Ctrl-C until the scheduler killed the job. A Ctrl-C at a terminal and the
@@ -578,7 +578,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   and is not loaded there (scripts, style sheets, videos). Below 800 px, a
   file's eye on the Files page opens the study panel, where it showed nothing.
 - A study's file whose folder or name holds a `%`, `#` or `?` opens and is
-  downloaded from the Files page and the side panel, where it was not found.
+  downloaded from the Files page, the side panel and the standalone
+  dashboard, where it was not found.
+- In a study of runs with no analysis figure of its own, the Files page no longer
+  offers "Every figure as SVG", which answered 404: each run's figures are in
+  its analyses' zips.
 
 ## [2.6.1] - 2026-11-16
 
