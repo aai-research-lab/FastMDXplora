@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 
@@ -34,6 +35,8 @@ def test_one_ctrl_c_stops_it_and_it_says_so(tmp_path) -> None:
             try:
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=1).read(1)
                 break
+            except urllib.error.HTTPError:
+                break  # It answers, refusing one without the launch's key.
             except OSError:
                 time.sleep(0.25)
         else:
