@@ -1077,10 +1077,10 @@ on by itself.
 the key never appears on your browser's command line, where other accounts
 can list it. A browser installed as a snap or a Flatpak may not be allowed
 to read that folder: open the printed address instead. Over SSH, or in a remote
-editor's terminal, no browser is opened: it would run on your own machine, where
-that page is not. Open the printed address there. Where SSH forwards a display
-(`ssh -X`) and `BROWSER` is not set, the browser of the machine running the GUI
-is opened.
+editor's terminal, nothing is opened: your browser runs on your own machine,
+where that page is not. Open the printed address there. Where SSH forwards a
+display (`ssh -X`) and `BROWSER` is not set, the page opens in your browser on
+the machine running the GUI.
 
 So: **do not run the GUI on a login node.** Take an interactive job, run it on
 the compute node, and tunnel through the login node to reach it: the same
