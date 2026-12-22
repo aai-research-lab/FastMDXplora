@@ -549,6 +549,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   address to open, where it said "The server did not answer" and asked
   some 160 times a minute without end; once the new address is open in the
   same browser the tab goes on by itself, its live updates too.
+- `explore --dashboard` in a batch job ends with its study: a SIGTERM (a
+  job's end) while the study ran stopped it, and the GUI then waited for a
+  Ctrl-C until the scheduler killed the job. A Ctrl-C at a terminal and the
+  GUI's Stop still leave the GUI up to look at the study. A closed terminal
+  (SIGHUP) while the study ran no longer leaves the GUI's key file.
 
 ## [2.6.1] - 2026-11-16
 

@@ -2016,11 +2016,77 @@ def _said_stopped_before_its_simulation(args: argparse.Namespace,
     return 130
 
 
+def _what_ended_the_job() -> str | None:
+    """The signal that asked the whole command to end while its study ran:
+    a SIGTERM, or a SIGINT where no terminal is there to give another. None
+    for a Ctrl-C at a terminal and for the GUI's Stop, which stop the study
+    and leave its GUI to look at it."""
+    import signal
+
+    from fastmdxplora.simulation import runner
+
+    if signal.SIGTERM in runner._stop_signals_heard:
+        return "SIGTERM"
+    if signal.SIGINT in runner._stop_signals_heard and not any(
+            _is_a_terminal(stream) for stream in (sys.stdin, sys.stdout, sys.stderr)):
+        return "SIGINT"
+    return None
+
+
+def _is_a_terminal(stream: Any) -> bool:
+    try:
+        return bool(stream is not None and stream.isatty())
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
+#: SIGTERM's and SIGHUP's handlers before a command's GUI (`main` puts them back).
+_HANDLERS_BEFORE_ITS_GUI: dict[int, Any] = {}
+
+
+def _no_key_left_by_a_signal() -> None:
+    """A SIGTERM or SIGHUP nothing else handles (before and after the study's
+    own listening; a closed terminal at any time) ends the command by the
+    signal, as with no handler, but with the GUI's key file removed first (and
+    once the main thread is back from a long call, as any handler here)."""
+    import signal
+    import threading
+
+    from fastmdxplora.gui.launch_key import remove_as_the_process_ends
+
+    if threading.current_thread() is not threading.main_thread():
+        return
+
+    def end(number: int, _frame: Any) -> None:
+        remove_as_the_process_ends()
+        signal.signal(number, signal.SIG_DFL)
+        os.kill(os.getpid(), number)
+
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        # One ignored (`nohup`), or handled by a caller, stays so.
+        if number is None or signal.getsignal(number) is not signal.SIG_DFL:
+            continue
+        try:
+            _HANDLERS_BEFORE_ITS_GUI[number] = signal.signal(number, end)
+        except (OSError, ValueError):  # pragma: no cover - a platform without it
+            continue
+
+
 def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0) -> None:
     if session is None:
         return
     if args.dashboard_stop_on_complete:
         session.stop()
+        return
+    ended_by = _what_ended_the_job()
+    if ended_by:
+        # The study heard the job's end and stopped: the GUI went on to wait
+        # for a Ctrl-C no one was there to press, until the job was killed.
+        from fastmdxplora.gui.server import _said as said
+
+        session.stop()
+        said(f"\nGUI stopped ({ended_by}){', as its study was' if rc == 130 else ''}.")
         return
     from fastmdxplora.gui.launch_key import address_said_again
     from fastmdxplora.gui.server import (
@@ -2163,6 +2229,7 @@ def _cmd_explore(args: argparse.Namespace) -> int:
     )
     session = None
     if _dashboard_requested(args) and not getattr(args, "dry_run", False):
+        _no_key_left_by_a_signal()
         session = _start_dashboard_for_command(args, dashboard_output_dir)
     try:
         with _then_quiet_once_stopped():
@@ -4322,6 +4389,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         next((word for word in given if not word.startswith("-")), None)
         in ("explore", "xplore", "resume"))
     runner._A_STUDY_HEARD_A_STOP = runner._ITS_STOP_SAID = False
+    runner._stop_signals_heard.clear()
     _COMMAND_S_HANDLERS.clear()
     _COMMAND_S_HANDLERS.update(before)
     _COMMAND_LINE[:] = given
@@ -4330,7 +4398,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         if argv is not None:
             _listening_as_the_command_began()
+            for number, handler in _HANDLERS_BEFORE_ITS_GUI.items():
+                signal.signal(number, handler)
+        _HANDLERS_BEFORE_ITS_GUI.clear()
         runner._A_STUDY_HEARD_A_STOP = runner._ITS_STOP_SAID = False
+        runner._stop_signals_heard.clear()
         _COMMAND_S_HANDLERS.clear()
         _COMMAND_LINE.clear()
 

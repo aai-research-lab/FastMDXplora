@@ -471,6 +471,11 @@ fastmdx explore --config study.yml --dashboard --dashboard-stop-on-complete
 `--dashboard` turns live telemetry on for the simulation whether or not
 `live_telemetry` was set.
 
+Without `--dashboard-stop-on-complete` the GUI stays up after the study until
+you press Ctrl-C, also after a Ctrl-C that stopped the study. A SIGTERM during
+the study (a cluster job's end) stops both, so the job ends once its study has
+stopped; so does a SIGINT where there is no terminal.
+
 ---
 
 ## `mcp`

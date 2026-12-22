@@ -3128,6 +3128,8 @@ def test_a_stopped_explore_s_dashboard_still_ends_on_ctrl_c(monkeypatch, capsys)
 
     cli = importlib.import_module("fastmdxplora.cli.main")
     monkeypatch.setattr(runner, "_say_stop", lambda _text: None)
+    # A job's end, or a stop with no terminal, ends the GUI with the study.
+    monkeypatch.setattr(cli, "_is_a_terminal", lambda _stream: True)
     before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
     ended = []
 
@@ -3149,7 +3151,7 @@ def test_a_stopped_explore_s_dashboard_still_ends_on_ctrl_c(monkeypatch, capsys)
         with getattr(cli, "_then_quiet_once_stopped", contextlib.nullcontext)():
             with runner._StopInTheStudy(folder=None) as study:
                 study.stage = "finishing"
-                study._note(signal.SIGTERM, None)
+                study._note(signal.SIGINT, None)
         runner._listen_afresh()
         cli._finish_dashboard_for_command(
             Session(), SimpleNamespace(dashboard_stop_on_complete=False), 130)

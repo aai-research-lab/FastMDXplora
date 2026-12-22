@@ -969,6 +969,10 @@ _ctrl_c_heard = False
 #: The signal of the first stop heard (SIGTERM for the GUI's Stop), so a
 #: stop now is named by both it took (`StopNow.said`).
 _first_stop_signal: int | None = None
+#: Every stop signal the command's studies heard (`_QUIET_ONCE_STOPPED`), not
+#: the GUI's Stop: a job's end (SIGTERM) ends the GUI of `explore --dashboard`
+#: with its study. Emptied as each command begins and ends (`cli.main.main`).
+_stop_signals_heard: set[int] = set()
 #: How many stops now this process has raised (`_a_stop_now`), and the
 #: signals of the last, so what records a phase it ended as stopped
 #: (`orchestrator._run_phase`) can be told it was one and let it on
@@ -1214,6 +1218,8 @@ def _a_stop_heard(number: int | None = None) -> str:
     import time
 
     global _first_stop_at, _ctrl_c_heard, _first_stop_signal
+    if number is not None and _QUIET_ONCE_STOPPED:
+        _stop_signals_heard.add(int(number))
     now = time.monotonic()
     ctrl_c = number == _signal.SIGINT
     if _first_stop_at is None:

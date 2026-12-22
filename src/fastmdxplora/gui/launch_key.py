@@ -383,3 +383,10 @@ def _remove_every_key_file() -> None:
         keys = list(_live.values())
     for key in keys:
         key.remove()
+
+
+def remove_as_the_process_ends() -> None:
+    """Every key file removed by a signal's handler, which may have cut in
+    where the lock is held: read without it."""
+    for key in list(_live.values()):
+        key.remove()
