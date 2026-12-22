@@ -2024,7 +2024,6 @@ def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0
     # The bare address: the keyed one was said as the GUI started.
     print(f"Exploration {ended}. The GUI is still running at: {session.url} "
           "(opened from the address printed as it started)")
-    print("Press Ctrl+C to stop the GUI.")
     # A Ctrl-C ends the wait, whatever the study left it as; a job's end
     # (SIGTERM) or a closed terminal stops it too, its key file removed.
     _listening_as_the_command_began()
@@ -2036,6 +2035,8 @@ def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0
 
     restore = _stopping_on_hangup_and_terminate()
     try:
+        # Inside, so a stop that comes as soon as it is said is handled.
+        print("Press Ctrl+C to stop the GUI.")
         session.wait_forever()
     except KeyboardInterrupt:
         _said_as_it_stops("\nGUI stopped.")
