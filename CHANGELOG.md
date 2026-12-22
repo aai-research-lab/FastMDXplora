@@ -497,6 +497,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   of one's own is named by its address. The Agent's evaluation stops on a key
   refused, an account with no credit or an AI model not there, as it did on
   one not chosen.
+- A report's links work in the GUI's side panel: its files open in a tab
+  or are saved, and "Open full size" opens the figure, by the GUI's own
+  hand, where the report's sandbox let none of it happen. In a tab of its
+  own, "Open full size" opens there, and Download says to use the Files
+  page. A report written before this keeps its old links until its report
+  phase is run again.
 
 ## [2.6.1] - 2026-11-16
 

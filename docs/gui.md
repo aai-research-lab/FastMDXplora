@@ -1226,3 +1226,12 @@ browser tab with no server running, and travels inside `project_bundle.zip`:
 it is the thing to send somebody. What needs the server (the Viewer, the
 Agent, the Config builder, live charts) is in `fastmdx gui`, the live
 interface.
+
+Opened in the GUI (from Files, or in the side panel) it is shown in a
+sandbox, as any HTML in a study is, which opens no tab and saves no file. In
+the side panel the GUI follows its links itself: a file of the study opens
+in a tab, or is saved, when you press its link, as long as that study is the
+one open; a link elsewhere opens where it is one the report writes itself (a
+DOI, Mol\*, FastMDXplora's own pages), and is named otherwise, for you to open
+with a Ctrl-click (⌘-click on a Mac). In a tab of its own a link opens in that
+tab, and files are saved from the Files page.

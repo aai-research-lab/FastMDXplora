@@ -1202,6 +1202,98 @@
     return open && previewed.study === open ? previewed.path : null;
   }
 
+  /* Where the links a report writes lead outside the study. */
+  var REPORT_LINKS = /^https:\/\/(doi\.org|molstar\.org|fastmdxplora\.readthedocs\.io|github\.com\/aai-research-lab)\//;
+  var followed = { at: 0, asked: "" };
+
+  /* The study the server has open, asked of it now; null where none is. */
+  function studyAsked() {
+    return fetch("/api/app-state", { cache: "no-store" }).then(function (r) { return r.json(); })
+      .then(function (app) { return (app && app.active_run) || null; });
+  }
+
+  /* A file's address made from its listed path, a segment at a time: a
+   * folder named "%2e%2e" is that folder, never the way out of it. */
+  function artifactAddress(path) {
+    return "/artifacts/" + path.split("/").map(encodeURIComponent).join("/");
+  }
+
+  /* A link pressed in a study's page shown here, which its sandbox keeps
+   * from opening a tab or saving a file: the GUI follows it. Any page of a
+   * study can ask, so nothing of its asking is trusted: only while a
+   * person's own press in it is under way (the browser says so: for about
+   * 5 s), a link at a time, only of the study the server has open, and only
+   * to one of its files as the server lists them, at an address made here,
+   * or to a site a report links to. What opens is as sandboxed as it was, and the page is told
+   * nothing. */
+  function followFromThePage(event) {
+    var said = event.data;
+    var frame = document.querySelector("#side-preview-body iframe[sandbox]");
+    if (!frame || event.source !== frame.contentWindow || !previewed
+        || !said || said.fastmdx !== "follow" || typeof said.href !== "string") return;
+    if (!navigator.userActivation || !navigator.userActivation.isActive
+        || document.activeElement !== frame) return;
+    // A double click follows a link once; two links pressed in turn, both.
+    var since = Date.now() - followed.at;
+    var asked = (said.download ? "save " : "open ") + said.href;
+    if (since < 400 || (since < 1000 && followed.asked === asked)) return;
+    followed = { at: Date.now(), asked: asked };
+    var tell = function (words) { window.FastMDXDashboard.toast(words, "warning"); };
+    var at, path;
+    try {
+      // As the browser reads it, "..", "%2e" and all, before it is judged.
+      at = new URL(said.href, location.origin + artifactAddress(previewed.path));
+    } catch (error) { return; }
+    if (at.origin !== location.origin) {
+      if (REPORT_LINKS.test(at.href) && !/%2f|%5c/i.test(at.pathname)) {
+        window.open(at.href, "_blank", "noopener,noreferrer");
+      } else if (/^https?:$/.test(at.protocol)) {
+        tell("This link leads outside the study, to " + (at.host.length > 60
+          ? at.host.slice(0, 20) + "\u2026" + at.host.slice(-38) : at.host)
+          + ". Ctrl-click it (\u2318-click on a Mac) to open it.");
+      }
+      return;
+    }
+    try {
+      path = at.pathname.indexOf("/artifacts/") === 0
+        ? decodeURIComponent(at.pathname.slice("/artifacts/".length)) : "";
+    } catch (error) { path = ""; }
+    var kept = previewed;
+    var listed = function () { return lastArtifacts.some(function (it) { return it.path === path; }); };
+    // A file written since the list was read, perhaps: the list read again.
+    // Then the study open asked of the server itself: this page hears of a
+    // switch made elsewhere up to a second late, and saved the other
+    // study's file of the same name.
+    var ofStudy = null;
+    Promise.resolve(kept.ofStudy).then(function (study) {
+      ofStudy = study;
+      return listed() || loadFiles();
+    }).then(studyAsked).then(function (open) {
+      if (previewed !== kept) return;
+      if (!ofStudy) {
+        tell("Which study this page is of could not be told as it was shown. Show it again "
+          + "to follow its links.");
+      } else if (ofStudy !== open) {
+        tell("This page is of a study no longer open here. Open that study to follow its links.");
+      } else if (!path || !listed()) {
+        tell("That link leads to no file of this study.");
+      } else if (said.download) {
+        var save = document.createElement("a");
+        save.href = artifactAddress(path) + "?download=1";
+        save.download = "";
+        save.click();
+      } else {
+        // A press holds for about 5 s: after it a browser opens nothing.
+        if (navigator.userActivation.isActive) {
+          window.open(artifactAddress(path), "_blank", "noopener");
+        } else {
+          tell("The server was slow to answer. Press the link again.");
+        }
+      }
+    }).catch(function () { tell("The server did not answer, so the link was not followed."); });
+  }
+  window.addEventListener("message", followFromThePage);
+
   function preview(item) {
     var pane = el("side-preview");
     var body = el("side-preview-body");
@@ -1240,9 +1332,24 @@
        * the same sandbox, for Open. A PDF is left out because Chrome will
        * not show one in a sandboxed frame, and a PDF runs no page script. */
       if (ext === "html") frame.setAttribute("sandbox", "allow-scripts");
-      frame.src = item.href;
       frame.title = item.name;
       body.appendChild(frame);
+      if (ext !== "html") { frame.src = item.href; return; }
+      // Whose page it is, for the links pressed in it (followFromThePage):
+      // the study the server has open before it is asked for and once it is
+      // in, where the two agree. This page's own word of the study is up to
+      // a second late, and a report shown just after a switch was taken for
+      // the other study's.
+      var shown = new Promise(function (done) {
+        frame.addEventListener("load", function () { if (frame.src) done(); });
+      });
+      kept.ofStudy = studyAsked().catch(function () { return null; }).then(function (before) {
+        if (previewed !== kept) return null;
+        frame.src = item.href;
+        return shown.then(studyAsked).then(function (after) {
+          return before === after ? after : null;
+        });
+      }).catch(function () { return null; });
       return;
     }
     /* Everything the Agent's + accepts, read by the same reader over the
