@@ -1051,9 +1051,11 @@ a shared machine, assume the key can be taken; over an SSH tunnel from your
 laptop only the port you forwarded is reachable, and each launch makes a new
 key. And a study's own HTML document is shown in a sandbox, with no site of
 its own, so the cookie is not sent with what the document itself loads:
-images, styles and scripts it names beside it in the study are refused. The
-documents FastMDXplora writes carry their images inside them; a link in one
-opened as a page of its own still works.
+styles and scripts it names beside it in the study are refused. The study's
+images, a report's figures among them, are shown: the page is read at an
+address holding a ticket (`/artifacts/~.../`) that is good for the images of
+that study alone, and only while this GUI runs with that study open. A link
+in the document opened as a page of its own still works.
 
 `fastmdx gui` opens the address through a page saved beside the key file, so
 the key never appears on your browser's command line, where other accounts

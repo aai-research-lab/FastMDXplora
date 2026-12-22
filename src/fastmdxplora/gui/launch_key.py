@@ -125,6 +125,13 @@ class LaunchKey:
                     return True
         return False
 
+    def images_ticket(self, study: object) -> str:
+        """What stands in for the cookie when a page of ``study`` shows the
+        study's images (`server._send_artifact`): it names no key, is good
+        for that study's images alone, and ends with the launch."""
+        return hmac.new(self.key.encode("utf-8"), f"images of {study}".encode("utf-8", "replace"),
+                        "sha256").hexdigest()[:32]
+
     def key_asked(self, path: str) -> str | None:
         """The key a page's address carries, if it carries one."""
         if urlsplit(path).path not in PAGES:

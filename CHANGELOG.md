@@ -38,9 +38,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   shared machine another account was answered in full on loopback. A
   bookmark of the bare address shows that page after the browser closes:
   open the printed address again. Hosted, the proxy's secret stays the trust
-  and no key is made. A study's own HTML document no longer loads files it
-  names beside it in the study (shown in a sandbox, it sends no cookie); the
-  documents FastMDXplora writes carry their images inside them.
+  and no key is made. A study's own HTML document no longer loads scripts and
+  styles it names beside it in the study (shown in a sandbox, it sends no
+  cookie); the study's images, a report's figures among them, it still shows,
+  by a ticket in its address good for those alone.
 - The Agent's mode is shown by its name alone (Seeker, Ranger) under the
   composer, in the settings menu, on the Settings page and in the status bar;
   what it is and does ("built-in, assisted" and its note) is said under the
