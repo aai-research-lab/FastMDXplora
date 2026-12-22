@@ -558,6 +558,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   says a value that is FastMDXplora's own where your `fastmdx-defaults.yml`
   says another: 300 K given beside a default of 310 K was left out, and the
   command ran 310 K in that folder.
+- The Config Builder's plan says there is none while the form is refused,
+  where it said "Being worked out", and a refusal goes from under Run once it
+  no longer holds. A results folder that holds something is said before Run is
+  pressed, for as long as it does, as is one that cannot be made or whose own
+  `fastmdx-defaults.yml` is wrong; Download and Copy command stay offered. A
+  config file checked is not given the form's advice.
+- "Apply range" on the plots of a report written from now on works where the
+  GUI shows the report.
 
 ## [2.6.1] - 2026-11-16
 

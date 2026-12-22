@@ -645,7 +645,9 @@
     var to = profile ? rangeSelect(form, "to", "To " + unit, data, initial.to)
       : rangeInput(form, "to", "To " + unit, said(bounds), shown(initial.to));
     var apply = document.createElement("button");
-    apply.type = "submit";
+    // Not a submit: a report shown by the GUI is in a sandbox that submits
+    // no form, nor tells the page one was asked for, so it did nothing.
+    apply.type = "button";
     apply.className = "line-btn";
     apply.textContent = "Apply range";
     form.appendChild(apply);
@@ -681,8 +683,15 @@
       status.textContent = message;
     }
 
-    form.addEventListener("submit", function (event) {
-      event.preventDefault();
+    form.addEventListener("submit", function (event) { event.preventDefault(); });
+    form.addEventListener("keydown", function (event) {
+      if (event.key === "Enter" && event.target.tagName === "INPUT") {
+        event.preventDefault();
+        applied();
+      }
+    });
+    apply.addEventListener("click", applied);
+    function applied() {
       var low = String(from.value).trim() === "" ? NaN : Number(from.value);
       var high = String(to.value).trim() === "" ? NaN : Number(to.value);
       if (!isFinite(low)) return mark(from, true, "Enter a numeric start value.");
@@ -701,7 +710,7 @@
       render();
       status.textContent = withinRange(chart.__seriesData, ranges[name])
         ? "Showing the selected range." : "No plotted points fall inside this range.";
-    });
+    }
     reset.addEventListener("click", function () {
       delete ranges[name];
       from.value = String(profile ? bounds[0] : shown(bounds[0]));

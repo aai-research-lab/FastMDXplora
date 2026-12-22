@@ -69,6 +69,15 @@ from fastmdxplora.refusals import BackendUnavailable
 logger = logging.getLogger("fastmdxplora.gui.server")
 
 
+def _asked_of_the_disk(ask: Any) -> Any:
+    """What ``ask`` answers; None where the disk does not let it (a path that
+    is a file, or not to be read), which the run then says for itself."""
+    try:
+        return ask()
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
 def _imported_by_the_routes() -> tuple[str, ...]:
     """Every module of the package the routes can reach (route_imports.py),
     imported once by the thread that builds the server, before any request
@@ -2838,13 +2847,25 @@ def make_handler(
                 # As Run as it stands will judge it: systems required, and
                 # with the defaults the run will find where it writes. It
                 # said "Runs." of a config the run then refused.
-                from fastmdxplora.gui.exploration import _defaults_found_from
+                from fastmdxplora.gui.exploration import (
+                    _defaults_found_from,
+                    _folder_taken_said,
+                    _no_such_home_said,
+                )
 
-                where = app_runtime.output_of_existing_config(named)
-                self._send_json(check_config_file(
+                no_home = None
+                try:
+                    where = app_runtime.output_of_existing_config(named)
+                except RuntimeError as exc:
+                    where, no_home = None, _no_such_home_said(exc)
+                checked = check_config_file(
                     named, to_run=True,
                     defaults=_defaults_found_from(where) if where is not None else None,
-                    base=app_runtime.exploration_root))
+                    base=app_runtime.exploration_root)
+                if checked.get("ok"):
+                    checked["folder_refused"] = no_home if where is None else (
+                        _folder_taken_said(where, hosted=hosting is not None))
+                self._send_json(checked)
                 return
             if path == "/api/preview-system":
                 # What the form's study will build and cost, while the form
@@ -2917,15 +2938,27 @@ def make_handler(
                         yours = your_defaults(app_runtime)
                     except ConfigError:
                         yours = None
+                    # In a folder of its own, the defaults the run finds there.
+                    asked_for = (_asked_of_the_disk(
+                        lambda: app_runtime.folder_asked_for(request))
+                        if hosting is None else None)
+                    if asked_for is not None:
+                        from fastmdxplora.gui.exploration import _defaults_found_from
+
+                        yours = _defaults_found_from(asked_for)
                 # On a person's own machine what can be seen before a run is
                 # judged too (a structure file not there); beyond loopback,
                 # and hosted, this route reads no file, so it is not.
                 judged_from = (app_runtime.exploration_root
                                if allow_control and hosting is None else None)
-                self._send_json(
-                    config_yaml(request, full=bool(request.get("full")), defaults=yours,
-                                base=judged_from)
-                )
+                built = config_yaml(request, full=bool(request.get("full")), defaults=yours,
+                                    base=judged_from)
+                if judged_from is not None and built.get("ok"):
+                    # The file may be taken elsewhere; started here, Run
+                    # would refuse its folder.
+                    built["folder_refused"] = _asked_of_the_disk(
+                        lambda: app_runtime.folder_refused(request))
+                self._send_json(built)
                 return
             if path == "/api/explore/stop":
                 self._send_json(app_runtime.stop())

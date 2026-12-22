@@ -129,8 +129,8 @@ def test_a_config_file_checked_says_it_too():
     # study costs here has an error, said apart from the checks passing.
     assert 'setStatus(...checksPass());' in script
     assert 'return ["ok", said];' in script
-    assert '${knowing.length ? "Checks pass" : "Runs"}' in script
-    assert 'knowing.length ? "advice"' in script
+    assert '${advised ? "Checks pass" : "Runs"}' in script
+    assert 'advised ? "advice"' in script
     assert "Worth knowing: ${knowing.join" in script
 
 
