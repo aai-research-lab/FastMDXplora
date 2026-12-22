@@ -414,3 +414,56 @@ def test_the_overview_s_last_update_follows_the_setting_with_no_answer_from_the_
     # clock, say the same hours at once.
     assert "7:05" in line and "19:05" not in line, line
     assert re.search(r"[AP]M", clock), clock
+
+
+def test_a_study_with_no_record_yet_keeps_no_time_of_the_one_left(tmp_path):
+    """Switched to a study with no live record yet, the Overview's last
+    update said nothing and kept the study left's time in full on hover, and
+    its checkpoint cell kept that study's checkpoint."""
+    from datetime import datetime, timezone
+
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_drawing_scripts_run_in_a_browser import _write_study
+
+    first = _write_study(tmp_path / "first")
+    second = _write_study(tmp_path / "second")
+    at = datetime.now(timezone.utc).replace(hour=19, minute=5, second=0, microsecond=0)
+    (first / "simulation" / "live_status.json").write_text(json.dumps({
+        "status": "running", "stage": "production", "current_step": 1200,
+        "total_planned_steps": 2500, "last_update_timestamp": at.isoformat(),
+        "current_checkpoint_path": str(first / "simulation" / "checkpoint.chk")}),
+        encoding="utf-8")
+    (first / "simulation" / "checkpoint.chk").write_bytes(b"chk")
+    session = start_dashboard_session(output=str(first), host="127.0.0.1", port=0)
+    cells = """() => ['live-lastupdate-cell', 'live-checkpoint-cell'].map((id) => {
+        const c = document.getElementById(id); return [c.textContent, c.title]; })"""
+    try:
+        with sync_playwright() as pw:
+            browser, page = _a_page(pw, session.url, "#overview", locale="en-US")
+            page.wait_for_function(
+                "() => /19:05/.test(document.getElementById('live-lastupdate-cell').title)")
+            before = page.evaluate(cells)
+
+            def no_record(route):
+                # The study switched to has no live record yet.
+                answer = route.fetch().json()
+                answer["status"] = {}
+                route.fulfill(json=answer)
+
+            page.route(re.compile(r".*/api/status(\?.*)?$"), no_record)
+            page.evaluate("""(folder) => fetch('/api/explore/switch', {method: 'POST',
+                headers: {'content-type': 'application/json'},
+                body: JSON.stringify({folder})})""", str(second))
+            page.wait_for_function(
+                "() => document.getElementById('live-lastupdate-cell').textContent === '\\u2014'")
+            page.wait_for_timeout(500)
+            after = page.evaluate(cells)
+            errors = page.errors
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert errors == []
+    assert before[1][1].endswith("checkpoint.chk"), before
+    assert after == [["\u2014", ""], ["\u2014", ""]], after
