@@ -360,13 +360,10 @@ def build_config(state: dict[str, Any], *, full: bool = False,
             if not full and value == own.get(name) and value == left_at.get(
                     phase, {}).get(name, value) and not (
                     # Nor where yours give its other spelling: 1 bar chosen
-                    # beside your `pressure_atm: 2` ran at 2 atm. (Not where a
-                    # system gives it: the study's 1 bar would win over that
-                    # system's own 3 atm, `batch.sweep` keeping both.)
+                    # beside your `pressure_atm: 2` ran at 2 atm. (A system's
+                    # own pressure, in either, is still that system's.)
                     (same_setting(f"{phase}.{name}") - {f"{phase}.{name}"})
-                    & {f"{phase}.{key}" for key in left_at.get(phase, {})}
-                    - {f"{phase}.{key}" for entry in config.get("systems") or ()
-                       if isinstance(entry.get(phase), dict) for key in entry[phase]}):
+                    & {f"{phase}.{key}" for key in left_at.get(phase, {})}):
                 continue
             kept[name] = value
             chosen.add(name)

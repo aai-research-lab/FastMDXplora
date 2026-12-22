@@ -839,6 +839,8 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
             "overlap check."
         , code="config.option.conflicting")
 
+    from fastmdxplora.config.loader import over
+
     plan = plan_windows(spec)
     base = dict(config.get("systems", [{}])[0]) if config.get("systems") else {}
 
@@ -858,8 +860,7 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
         # the windows do not.
         merged = {k: v for k, v in simulation.items()
                   if k not in ("umbrella", "steered")}
-        merged.update(entry.get("simulation") or {})
-        entry["simulation"] = merged
+        entry["simulation"] = over("simulation", merged, entry.get("simulation"))
         entry["simulation"]["umbrella"] = dict(
             {k: v for k, v in spec.items()
              if k not in ("centres", "centers", "from", "to", "n_windows")},

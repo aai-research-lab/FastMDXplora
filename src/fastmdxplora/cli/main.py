@@ -1680,6 +1680,56 @@ def _sweep_from_flags(given: list[str]) -> dict[str, list[Any]]:
         raise SystemExit(f"fastmdx: {exc}") from exc
 
 
+def _flags_over_each_system(config: dict[str, Any], phase: str,
+                            given: dict[str, Any]) -> None:
+    """Take from each system's own block what a flag was typed for, under
+    either of its names: a system's value is laid over the study's, so a flag
+    laid over the study alone was dropped without a word."""
+    from fastmdxplora.config.loader import every_word_for
+
+    alike = {"include": {"include", "exclude"}, "exclude": {"include", "exclude"}}
+    entries = config.get("systems")
+    for entry in entries if isinstance(entries, list) else []:
+        block = entry.get(phase) if isinstance(entry, dict) else None
+        if not isinstance(block, dict):
+            continue
+        window = "umbrella" in block
+        whose = entry.get("id") or entry.get("system")
+        for key, value in given.items():
+            if value is None or key == "umbrella":
+                continue
+            if key == "options":
+                _options_over_its_own(block.get(key), value, whose)
+                continue
+            if key == "plumed_script":
+                if value and block.pop("plumed", None) is not None:
+                    print(f"  {whose}: the flag's PLUMED script ({value}) replaces its "
+                          "own plumed block", file=sys.stderr)
+                continue
+            names = alike[key] if phase == "analysis" and key in alike else (
+                every_word_for(phase, key))
+            for name in sorted(names):
+                held = block.pop(name, None)
+                if held is not None and held != value and not window:
+                    print(f"  {whose}: the flag's {key} ({value}) replaces its own "
+                          f"{name} ({held})", file=sys.stderr)
+
+
+def _options_over_its_own(own: Any, given: Any, whose: Any) -> None:
+    """Lay the flag's options of each analysis over a system's own."""
+    if not isinstance(own, dict) or not isinstance(given, dict):
+        return
+    for analysis, options in given.items():
+        if not isinstance(options, dict):
+            continue
+        held = own.get(analysis) if isinstance(own.get(analysis), dict) else {}
+        for name, value in options.items():
+            if held.get(name) is not None and held[name] != value:
+                print(f"  {whose}: the flag's {analysis} {name} ({value}) replaces its "
+                      f"own ({held[name]})", file=sys.stderr)
+        own[analysis] = {**held, **options}
+
+
 def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     """Assemble the config dict that drives an `explore` run.
 
@@ -1693,6 +1743,7 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     one, written with the flat output layout).
     """
     from fastmdxplora.config import load_config_file
+    from fastmdxplora.config.loader import every_word_for
     from fastmdxplora.config.recorded import laid_over
 
     # Start from the file, if any; else, given no system, from the study
@@ -1720,7 +1771,14 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
             harvested = _normalize_analysis_options(harvested)
         if harvested:
             orch_phase = _PHASE_TO_ORCH[phase]
-            config[orch_phase] = laid_over(dict(config.get(orch_phase) or {}), harvested)
+            # Typed, `--setup-forcefield auto` is a choice, where a record's
+            # `auto` is the default it writes: it replaces the file's list.
+            typed = {name for key, value in harvested.items() if value is not None
+                     for name in every_word_for(orch_phase, key) if name not in harvested}
+            config[orch_phase] = laid_over(
+                {key: value for key, value in (config.get(orch_phase) or {}).items()
+                 if key not in typed}, harvested, orch_phase)
+            _flags_over_each_system(config, orch_phase, harvested)
 
     # The flat --simulate-plumed-script flag maps to the nested `plumed` dict.
     sim_block = config.get("simulation")
@@ -2455,16 +2513,16 @@ def _worth_knowing(config: dict[str, Any]) -> list[str]:
     """What the GUI's Check it says is worth knowing about a config, each
     with what to do about it, read from the same function."""
     from fastmdxplora.advisories import advise
+    from fastmdxplora.config.loader import over
 
     holders = [config] + [e for e in config.get("systems") or [] if isinstance(e, dict)]
     said: list[str] = []
     for holder in holders:
         settings: dict[str, Any] = {}
-        for source in (config, holder):
-            for phase in ("setup", "simulation"):
-                block = source.get(phase)
-                if isinstance(block, dict):
-                    settings.update(block)
+        for phase in ("setup", "simulation"):
+            block, own = config.get(phase), holder.get(phase)
+            settings.update(over(phase, block if isinstance(block, dict) else {},
+                                 own if isinstance(own, dict) else {}))
         try:
             found = advise({}, settings)
         except Exception:  # noqa: BLE001 - advice, never a verdict

@@ -194,9 +194,13 @@ class RoundTwo(unittest.TestCase):
             # The same length said twice is one length.
             validate_config({"simulation": {steps: 500, ns: 0.001}})
         exc = refusal({"systems": [{"system": "1L2Y",
-                                    "simulation": {"duration_ns": 0.002}}],
-                       "simulation": {"production_steps": 300}})
+                                    "simulation": {"duration_ns": 0.002,
+                                                   "production_steps": 300}}]})
         self.assertEqual(exc.code, "config.option.conflicting")
+        # A system's own length is its length, whichever way each is said.
+        validate_config({"systems": [{"system": "1L2Y",
+                                      "simulation": {"duration_ns": 0.002}}],
+                         "simulation": {"production_steps": 300}})
 
     def test_an_exclusive_minimum_is_said_as_more_than(self):
         from fastmdxplora.config.describe import describe_field, schema_as_json

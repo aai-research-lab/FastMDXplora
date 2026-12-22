@@ -3348,6 +3348,118 @@ RESUMED_RECORDS = "records"
 RECORDS_FINISHED = "The run's records were finished: it reads completed."
 
 
+#: Two names of one setting that an earlier version took from a study and a
+#: system both, reading the first (`keep_heterogens`, where it is true):
+#: (phase, read, other).
+_READ_OF_TWO = (("simulation", "pressure_bar", "pressure_atm"),
+                ("simulation", "setup_from", "prepared_from"),
+                ("setup", "keep_heterogens", "heterogens"),
+                ("setup", "ligand_name", "ligand_resname"),
+                ("analysis", "selection", "select_atoms"))
+
+
+def _settings_it_ran_with(run: Path, phase: str) -> dict[str, Any] | None:
+    """A run's settings of a phase, as the phase recorded them where it did:
+    `resolved_config.yml` is written again when the run is reported alone."""
+    import json
+
+    import yaml
+
+    try:
+        block = json.loads((run / phase / f"{phase}_parameters.json").read_text(
+            encoding="utf-8"))["parameters"]
+        if isinstance(block, dict):
+            return block
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        record = yaml.safe_load((run / "resolved_config.yml").read_text(encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
+        return None
+    block = record.get(phase) if isinstance(record, dict) else None
+    return block if isinstance(block, dict) else None
+
+
+def _as_its_runs_were_begun(root: Path, config: dict[str, Any]) -> None:
+    """Keep the settings the study's first runs had, for those still to run.
+
+    An earlier version laid a system's block over the study's by name alone
+    (`config.loader.over` lays it over by setting), so a system's
+    `pressure_atm` beside the study's `pressure_bar` was not read. A study
+    begun so and finished now would compare runs at two pressures. Told by the
+    runs' own records: one that holds what the earlier merge gave, and not
+    what this one gives, was begun by it, and each system then keeps the
+    value it had there."""
+    from fastmdxplora.batch.sweep import expand_runs, normalize_sweep, normalize_systems
+    from fastmdxplora.config.loader import over
+    from fastmdxplora.config.schema import PHASE_SCHEMAS
+
+    entries = config.get("systems")
+    runs = Path(root) / "runs"
+    if not runs.is_dir() or not isinstance(entries, list):
+        return
+    study = {phase: dict(config[phase]) if isinstance(config.get(phase), dict) else {}
+             for phase in ("setup", "simulation", "analysis")}
+    if study["setup"].get("ligand_name") == "LIG" != study["setup"].get("ligand_resname"):
+        # The default, which a record writes; one stated is under both names.
+        del study["setup"]["ligand_name"]
+
+    def pair(phase: str, names: tuple[str, str], block: dict[str, Any]) -> list[Any]:
+        """The two values as a run's record writes them: a default as itself,
+        and as nothing the pressure not given."""
+        return [PHASE_SCHEMAS[phase].get(name).default
+                if block.get(name) is None and phase != "simulation"
+                else block.get(name) for name in names]
+
+    differ: dict[str, list[tuple[Any, ...]]] = {}
+    try:
+        systems = normalize_systems(entries)
+        specs = expand_runs(systems=systems, base_options={}, sweep=(
+            normalize_sweep(config["sweep"]) if config.get("sweep") else None))
+    except (KeyError, TypeError, ValueError):
+        return
+    for entry, system in zip(entries, systems):
+        for phase, *names in _READ_OF_TWO:
+            own = entry.get(phase) if isinstance(entry, dict) else None
+            if not isinstance(own, dict):
+                continue
+            then = pair(phase, names, {**study[phase], **own})
+            now = pair(phase, names, over(phase, study[phase], own))
+            if then != now:
+                differ.setdefault(system["id"], []).append((entry, phase, names, then, now))
+    if not differ:
+        return
+    begun_before = False
+    for spec in specs:
+        found = differ.get(spec.system_id, ())
+        read_by = {phase: _settings_it_ran_with(runs / spec.run_id, phase)
+                   for phase in {phase for _entry, phase, *_rest in found}}
+        for _entry, phase, names, then, now in found:
+            if read_by[phase] is not None:
+                held = pair(phase, names, read_by[phase])
+                if held == now:
+                    return
+                begun_before |= held == then
+    if not begun_before:
+        return
+    unread = []
+    for system_id, found in differ.items():
+        for entry, phase, (read, other), then, _now in found:
+            taken = other if then[0] is None or then[0] is False else read
+            value = then[0] if taken == read else then[1]
+            own = {key: held for key, held in entry[phase].items() if key not in (read, other)}
+            if entry[phase].get(other) is not None and taken == read:
+                unread.append(f"{system_id}'s `{other}: {entry[phase][other]}` "
+                              f"(`{read}: {value}`)")
+            entry[phase] = {**own, taken: value}
+    if unread:
+        from fastmdxplora.utils.logging import get_logger
+
+        get_logger("simulation.resume").warning(
+            "Not used, as this study's first runs did not use it: %s. A new study "
+            "runs it.", "; ".join(unread))
+
+
 def resume_batch(root: str | Path) -> dict[str, Any]:
     """Carry a study of several runs on to the end of its plan.
 
@@ -3385,6 +3497,7 @@ def resume_batch(root: str | Path) -> dict[str, Any]:
         if isinstance(entry, dict) else entry
         for entry in (config.get("systems") or [])]
     config["output"] = str(root)
+    _as_its_runs_were_begun(root, config)
     try:
         batch = BatchExplorer(config_data=config, output_dir=str(root), resume=True)
         from fastmdxplora.simulation.stopping import carried_on_marked

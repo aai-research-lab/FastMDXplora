@@ -173,14 +173,15 @@ def _deep_merge_options(
     base: dict[str, dict[str, Any]],
     overrides: dict[str, dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
-    """Merge per-phase option dicts; overrides win per option key."""
+    """Merge per-phase option dicts; overrides win per setting, whichever of
+    its names each side gives (:func:`fastmdxplora.config.loader.over`)."""
+    from fastmdxplora.config.loader import over
+
     out: dict[str, dict[str, Any]] = {p: dict(v) for p, v in base.items()}
     for phase, opts in overrides.items():
         if not isinstance(opts, dict):
             continue
-        merged = dict(out.get(phase, {}))
-        merged.update(opts)
-        out[phase] = merged
+        out[phase] = over(phase, out.get(phase), opts)
     return out
 
 

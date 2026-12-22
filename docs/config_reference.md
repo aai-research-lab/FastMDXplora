@@ -256,7 +256,7 @@ this for you: see [Continuing a study that stopped](agent.md#continuing-a-study-
 |---|---|---|---|
 | `temperature_K` | int or float | `300.0` | Production temperature |
 | `pressure_bar` | int or float | `1.0` | Monte Carlo barostat pressure (OpenMM-native) |
-| `pressure_atm` | int or float | none | The same in atm. `pressure_bar` wins if both |
+| `pressure_atm` | int or float | none | The same in atm. Give one: two that differ are refused |
 | `friction_per_ps` | int or float | `1.0` | Langevin thermostat friction, above 0: at 0 there is no thermostat, and it is refused |
 | `barostat_frequency` | int | `25` | Volume-move attempt interval in steps |
 

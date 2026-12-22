@@ -50,6 +50,11 @@ class ConfigError(CodedError, ValueError):
 # ---------------------------------------------------------------------------
 # Loading
 # ---------------------------------------------------------------------------
+#: The first line of the config a study writes of itself
+#: (`generate.write_resolved_config`).
+RECORD_HEADER = "# FastMDXplora resolved configuration"
+
+
 def load_config_file(path: str | Path) -> dict[str, Any]:
     """Read and parse a YAML config file. Returns the raw dict.
 
@@ -71,7 +76,8 @@ def load_config_file(path: str | Path) -> dict[str, Any]:
                           code="config.file.missing", path=str(p))
     try:
         with record_access.open_text(p, encoding="utf-8") as fh:
-            data = yaml.safe_load(fh)
+            text = fh.read()
+        data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise ConfigError(f"Failed to parse YAML in {p}: {exc}",
                           code="config.file.unparseable", path=str(p)) from exc
@@ -88,6 +94,8 @@ def load_config_file(path: str | Path) -> dict[str, Any]:
         )
 
     canonical_phase_keys(data)
+    if text.lstrip().startswith(RECORD_HEADER):
+        one_pressure_as_it_ran(data, said=True)
     # Settled here as well as in `validate_config`, so a caller that loads a
     # file and reads it without validating still sees the expanded windows,
     # as it always did. `normalise_config` is idempotent -- `expand_umbrella`
@@ -1219,7 +1227,7 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
 
     # Last: what holds between settings, for each run as it will be made,
     # its system's block and its sweep values over the top-level blocks.
-    _check_each_run(data)
+    _check_each_run(data, as_record=as_record)
 
 
 #: The keys a `systems` entry may hold: its structure, its name, and a
@@ -1262,6 +1270,76 @@ def same_setting(name: str) -> frozenset[str]:
         if name in group:
             return group
     return frozenset({name})
+
+
+def every_word_for(phase: str, key: str) -> frozenset[str]:
+    """Every name, in ``phase``'s block, of what ``key`` sets: the pairs of
+    which one is read (:data:`SAME_SETTING`) and those kept equal
+    (`_mirror`) alike."""
+    names = {name.partition(".")[2] for name in same_setting(f"{phase}.{key}")}
+    for pair in _ONE_THING_TWO_WORDS.get(phase, ()):
+        if key in pair:
+            names.update(pair)
+    return frozenset(names)
+
+
+def over(phase: str, block: dict[str, Any] | None,
+         given: dict[str, Any] | None) -> dict[str, Any]:
+    """A phase's settings with those ``given`` nearer the run laid over them:
+    a system's over the study's, a sweep's over a system's, a flag's over a
+    file's.
+
+    A setting given nearer under one name replaces it under every name. Laid
+    over by name alone, a system's `pressure_atm: 2` left the study's
+    `pressure_bar: 1.5` beside it, the runner read bar, and the system ran at
+    a pressure nobody gave it.
+    """
+    out = dict(block or {})
+    given = given or {}
+    for established, general in _ONE_THING_TWO_WORDS.get(phase, ()):
+        # Two words the readers want both of (`_mirror`): the one given is
+        # said under the other too.
+        for one, other in ((established, general), (general, established)):
+            if given.get(one) is not None and given.get(other) is None and other in out:
+                out[other] = given[one]
+    for key, value in given.items():
+        if value is None or value == [] or (
+                key == "forcefield" and str(value).strip().lower() == "auto") or (
+                key == "keep_heterogens" and value is False):
+            # Their defaults, which every record writes, name nothing.
+            continue
+        for other in same_setting(f"{phase}.{key}") - {f"{phase}.{key}"}:
+            out.pop(other.partition(".")[2], None)
+    out.update(given)
+    return out
+
+
+def one_pressure_as_it_ran(config: dict[str, Any], *, said: bool = False) -> None:
+    """A record's pressure where one block of it states two that differ, the
+    study's or a system's own: the one it ran at, bar. A system's own
+    `pressure_atm` was recorded beside the study's `pressure_bar`, which was
+    run; read as a Config, the pair is refused, and the study could be
+    neither carried on nor analysed. ``said`` logs which was taken."""
+    entries = config.get("systems")
+    for holder in (config, *(entries if isinstance(entries, list) else ())):
+        block = holder.get("simulation") if isinstance(holder, dict) else None
+        if not isinstance(block, dict):
+            continue
+        try:
+            _check_pressures_agree(block, where="")
+        except ConfigError:
+            if said:
+                from fastmdxplora.utils.logging import get_logger
+
+                whose = "" if holder is config else (
+                    f" for {holder.get('id') or holder.get('system')}")
+                get_logger("config").warning(
+                    "The record states two pressures%s, %g bar and %g atm: %g bar is "
+                    "used, as a run of both did, and `pressure_atm` is not.", whose,
+                    block["pressure_bar"], block["pressure_atm"], block["pressure_bar"])
+            block["pressure_atm"] = None
+        except TypeError:
+            pass
 
 
 #: The bond constraints setup builds, as it spells them. Setup reads them in
@@ -1360,9 +1438,10 @@ def _check_sweep_values(sweep: dict[str, Any], systems: Any,
             where = f"sweep.{other}" if other in sweep else other
             raise ConfigError(
                 f"The study sweeps {axis} and also gives {where}; they set one "
-                f"thing, and given both a run reads only {read}, so "
-                + ("every run would be the same run under different names"
-                   if read != str(axis) else f"{where} would never be used")
+                + (f"thing, and given both a run reads only {read}, so one axis would "
+                   "never be used" if other in sweep else
+                   f"thing, and the sweep's value replaces the study's, so {where} would "
+                   "never be used")
                 + ". Sweep one of them and leave the other out.",
                 code="config.option.conflicting",
                 options=[f"sweep.{axis}", where], context="sweep")
@@ -1504,7 +1583,7 @@ def _refuse_non_finite(value: Any, *, where: str, key: str) -> None:
             _refuse_non_finite(item, where=where, key=f"{key}.{name}")
 
 
-def _check_each_run(data: dict[str, Any]) -> None:
+def _check_each_run(data: dict[str, Any], *, as_record: bool = False) -> None:
     """What holds between settings, for each run the study makes.
 
     A setting can come from the top-level block, a system's block or a sweep
@@ -1530,6 +1609,9 @@ def _check_each_run(data: dict[str, Any]) -> None:
     for run in runs:
         where = f" for run '{run.run_id}'" if several else ""
         _check_one_run(run.options, where=where)
+        if not as_record:
+            # A record that states two is still read, by the one it ran at.
+            _check_pressures_agree(run.options.get("simulation") or {}, where=where)
 
 
 def _check_one_run(options: dict[str, dict[str, Any]], *, where: str) -> None:
@@ -1681,6 +1763,24 @@ def _check_lengths_agree(simulation: dict[str, Any], *, where: str) -> None:
             f"duration. Give one of them.",
             code="config.option.conflicting",
             options=[f"simulation.{steps_key}", f"simulation.{ns_key}"])
+
+
+def _check_pressures_agree(simulation: dict[str, Any], *, where: str) -> None:
+    """Refuse a pressure given in bar and in atmospheres that are two
+    pressures: bar was run and the other read by nothing. Accepted where they
+    are one, as a record that states both has them, and as 1 atm is written
+    1.013 bar."""
+    from fastmdxplora.simulation.runner import ATM_TO_BAR
+
+    bar, atm = simulation.get("pressure_bar"), simulation.get("pressure_atm")
+    if bar is None or atm is None or abs(bar - atm * ATM_TO_BAR) <= 5e-3 * abs(bar):
+        return
+    raise ConfigError(
+        f"simulation gives 'pressure_bar' ({bar:g} bar) and 'pressure_atm' ({atm:g} atm, "
+        f"{atm * ATM_TO_BAR:g} bar){where}: two pressures for one run, of which it would "
+        "take the first. Give one of them.",
+        code="config.option.conflicting",
+        options=["simulation.pressure_bar", "simulation.pressure_atm"])
 
 
 def _check_integrators(data: dict[str, Any]) -> None:

@@ -68,6 +68,7 @@ def plan_of(config: dict[str, Any]) -> list[dict[str, Any]]:
     if len(systems) < 2 and not any(isinstance(s.get(p), dict) for s in systems
                                     for p in phases):
         return _plan_of_one(config)
+    from fastmdxplora.config.loader import over
     from fastmdxplora.naming import default_system_id
 
     variants: list[tuple[str, list[dict[str, Any]]]] = []
@@ -75,7 +76,7 @@ def plan_of(config: dict[str, Any]) -> list[dict[str, Any]]:
         variant = dict(config)
         for phase in phases:
             if isinstance(entry.get(phase), dict):
-                variant[phase] = {**_block(config, phase), **entry[phase]}
+                variant[phase] = over(phase, _block(config, phase), entry[phase])
         name = str(entry.get("id") or entry.get("system") or default_system_id(i))
         variants.append((name, _plan_of_one(variant)))
     if len(variants) == 1:

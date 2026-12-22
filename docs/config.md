@@ -276,7 +276,12 @@ sweep:
 
 That is six runs: systems outermost, sweep axes inner. Settings merge lowest
 to highest: the top-level block, then the per-system block, then the sweep
-value.
+value. A setting with two names (`pressure_bar` and `pressure_atm`,
+`production_steps` and `duration_ns`, `forcefield` and `force_field`) is one
+setting: the value given nearest the run replaces the others under either name.
+`forcefield: auto` and `keep_heterogens: false`, the defaults every saved study
+writes, replace nothing; to drop a system's heterogens where the study keeps
+them, give `heterogens: drop`.
 
 Each swept value is checked as the setting it sets is, and the sweep is
 refused where a run would not read it:

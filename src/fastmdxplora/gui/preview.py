@@ -64,12 +64,14 @@ def preview_of_config(config: dict[str, Any], *,
     except (OSError, ValueError) as exc:
         return {"ok": False, "reason": str(exc)}
 
+    from fastmdxplora.config.loader import over
+
     setup = dict(config.get("setup") or {})
     # The first system's own setup settings, over the study's, as setup
     # applies them to that system.
     first = systems[0] if systems and isinstance(systems[0], dict) else {}
     if isinstance(first.get("setup"), dict):
-        setup.update(first["setup"])
+        setup = over("setup", setup, first["setup"])
     try:
         estimate = estimate_system(structure, setup)
     except (OSError, ValueError) as exc:
@@ -423,6 +425,8 @@ def _estimates_of(config: dict[str, Any], first: Any,
     out, never priced as the first's."""
     from fastmdxplora.setup.estimate import estimate_system
 
+    from fastmdxplora.config.loader import over
+
     systems = [s for s in (config.get("systems") or []) if isinstance(s, dict)]
     found: dict[str, Any] = {}
     for index, (name, system) in enumerate(zip(_system_ids(config), systems)):
@@ -434,7 +438,7 @@ def _estimates_of(config: dict[str, Any], first: Any,
         given = str(system.get("system") or "").strip()
         setup = dict(config.get("setup") or {})
         if isinstance(system.get("setup"), dict):
-            setup.update(system["setup"])
+            setup = over("setup", setup, system["setup"])
         entry = given_by_identifier(given)
         if entry is not None and not (_cache() / f"{entry}.pdb").is_file():
             # An identifier not fetched yet: not fetched here for a cost.

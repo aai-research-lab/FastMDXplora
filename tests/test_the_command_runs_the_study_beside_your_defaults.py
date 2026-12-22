@@ -99,6 +99,7 @@ def test_a_value_left_unset_over_yours_is_the_file_s_to_say(tmp_path) -> None:
 def test_one_bar_chosen_in_the_form_over_your_atmospheres_is_kept(tmp_path) -> None:
     """1 bar is the usual value, so the form left it out, and the file ran at
     your 2 atm."""
+    from fastmdxplora.batch.sweep import expand_runs, normalize_systems
     from fastmdxplora.gui.config_builder import config_yaml
 
     yours = _yours(tmp_path, "simulation: {pressure_atm: 2}\n")
@@ -108,12 +109,17 @@ def test_one_bar_chosen_in_the_form_over_your_atmospheres_is_kept(tmp_path) -> N
         assert built["ok"], built
         assert yaml.safe_load(built["yaml"])["simulation"]["pressure_bar"] == 1
         assert "pressure_atm" not in yaml.safe_load(built["yaml"])["simulation"]
-    # A system's own 3 atm is not lost under it.
+    # A system's own 3 atm is not lost under it, and the others run at the 1 bar
+    # chosen: they were given your 2 atm.
     several = {"systems": [{"id": "a", "system": "1L2Y", "simulation": {"pressure_atm": 3}},
                            {"id": "b", "system": "1UBQ"}], "simulation": {"pressure_bar": "1"}}
-    file = yaml.safe_load(config_yaml(several, defaults=yours)["yaml"])
-    assert file["systems"][0]["simulation"] == {"pressure_atm": 3}
-    assert "pressure_bar" not in (file.get("simulation") or {})
+    for full in (False, True):
+        file = yaml.safe_load(config_yaml(several, full=full, defaults=yours)["yaml"])
+        ran = {run.run_id: run.options["simulation"]
+               for run in expand_runs(systems=normalize_systems(file["systems"]), sweep=None,
+                                      base_options={"simulation": file.get("simulation") or {}})}
+        assert ran["a"].get("pressure_atm") == 3 and "pressure_bar" not in ran["a"], ran
+        assert ran["b"].get("pressure_bar") == 1 and "pressure_atm" not in ran["b"], ran
     # Left alone, yours is taken; with no defaults, the file stays short.
     left = yaml.safe_load(config_yaml({"system": "1L2Y"}, defaults=yours)["yaml"])
     assert left["simulation"]["pressure_atm"] == 2

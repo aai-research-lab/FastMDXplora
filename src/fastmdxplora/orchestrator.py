@@ -1237,8 +1237,10 @@ class FastMDXplora:
         unset or names no prepared system: then setup runs as asked, and the
         simulation phase refuses a name that points at nothing, as before.
         """
-        simulation = {**(self.options.get("simulation") or {}),
-                      **((override or {}).get("simulation") or {})}
+        from fastmdxplora.config.loader import over
+
+        simulation = over("simulation", self.options.get("simulation"),
+                          (override or {}).get("simulation"))
         named = simulation.get("setup_from") or simulation.get("prepared_from")
         if not named:
             return None
@@ -1287,6 +1289,8 @@ class FastMDXplora:
     def _merge_options(
         self, override: dict[str, dict[str, Any]] | None
     ) -> dict[str, dict[str, Any]]:
+        from fastmdxplora.config.loader import over
+
         merged: dict[str, dict[str, Any]] = {p: dict(self.options.get(p, {})) for p in PHASES}
         if override:
             for phase, opts in override.items():
@@ -1294,7 +1298,7 @@ class FastMDXplora:
                     raise StudyError(
                         f"Unknown phase '{phase}' in options. Valid: {PHASES}"
                     , code="config.phase.unknown")
-                merged[phase].update(opts)
+                merged[phase] = over(phase, merged[phase], opts)
             # Settings given to explore() pass the validator, as those given
             # anywhere else do. They were merged over the constructor's
             # unchecked, so explore(options={"simulation": {"duraton_ns": 50}})

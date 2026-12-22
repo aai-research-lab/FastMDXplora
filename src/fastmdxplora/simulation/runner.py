@@ -2956,8 +2956,9 @@ def run_simulation(
     # ---- Resolve pressure (OpenMM's barostat is in bar) ----------------
     # Accept either pressure_bar or pressure_atm; atm is the unit lab
     # scientists think in (and what AMBER uses), bar is
-    # OpenMM-native. If both are given, bar wins (it's the native unit);
-    # if neither, default to 1 bar.
+    # OpenMM-native. A study that gives two that differ is refused before
+    # it runs (`config/loader.py` `_check_pressures_agree`); called
+    # directly with both, this reads bar. If neither, default to 1 bar.
     if pressure_bar is not None:
         resolved_pressure_bar = float(pressure_bar)
     elif pressure_atm is not None:

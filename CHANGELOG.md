@@ -583,6 +583,24 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - In a study of runs with no analysis figure of its own, the Files page no longer
   offers "Every figure as SVG", which answered 404: each run's figures are in
   its analyses' zips.
+- A setting given nearer a run replaces the study's under every name it has.
+  A system's `pressure_atm: 2` under the study's `pressure_bar: 1.5` ran at
+  1.5 bar, and `--simulate-pressure-atm` over a file's `pressure_bar` was
+  ignored; `--simulate-production-steps` over a file's `duration_ns` was
+  refused as two lengths. The same holds of the equilibration lengths, a
+  force field by name or by files, `heterogens` and `keep_heterogens`,
+  `selection` and `select_atoms`, a ligand's two names and `setup_from` and
+  `prepared_from`, for a system's block, umbrella windows among them, a flag
+  and `explore(options=...)`. In a file `forcefield: auto` and
+  `keep_heterogens: false`, which every record writes, replace nothing.
+- A flag replaces a system's own value too, as the docs said, and says so:
+  its analysis options one at a time, and its `plumed` block under
+  `--simulate-plumed-script`.
+- `pressure_bar` beside a `pressure_atm` that is another pressure, in one
+  place, is refused; bar was run and the other was not read. A study whose
+  record states two is read by the one it ran at, which is said, and one of
+  several runs is finished, analysed again and reported with the settings its
+  first runs had.
 
 ## [2.6.1] - 2026-11-16
 
