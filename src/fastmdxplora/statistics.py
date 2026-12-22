@@ -2210,9 +2210,8 @@ def heterogeneity_ratio(means: np.ndarray, weights: np.ndarray) -> float:
 
     Cochran's Q divided by its degrees of freedom. One means the segments
     agree as well as their own standard errors say they should. Much above
-    one means they do not, and the honest reading is that the per-segment
-    errors are too small rather than that the segments disagree about
-    physics.
+    one means they do not: the per-segment errors are too small, or the
+    segments sit at different values.
 
     Reported as a ratio rather than a p-value on purpose. A ratio of three
     is plainly too much and needs no distribution to say so, and reaching

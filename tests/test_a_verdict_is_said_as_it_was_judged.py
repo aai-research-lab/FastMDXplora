@@ -202,3 +202,14 @@ def test_a_constant_withheld_as_drifting_is_said_to_drift() -> None:
     rg = said["observables"]["rg"]
     assert rg["equilibrated"] is False and rg["constant"] is False
     assert not any("same in every frame" in f for f in said["findings"])
+
+
+def test_the_overview_keeps_a_drift_whose_last_frames_are_constant(tmp_path) -> None:
+    from fastmdxplora.gui.analysis_overview import _recorded
+
+    rng = np.random.default_rng(0)
+    x = np.concatenate([rng.normal(v, 0.1, 300) for v in range(5)] + [np.full(1000, 0.3)])
+    record = mean_record(x, joins=[300, 600, 900, 1200, 1500], start_at_least=1500)
+    assert record["withheld_code"] == "analysis.sampling.drifting"
+    said = _recorded(tmp_path, "rg", record, False)
+    assert said["drifting"] is True and said["constant"] is False
