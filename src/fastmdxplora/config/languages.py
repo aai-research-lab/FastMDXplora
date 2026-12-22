@@ -101,6 +101,45 @@ def _worth_saying(phase: str, name: str, value: Any) -> bool:
     return not (name in settled and value == settled[name])
 
 
+def _said_over_your_defaults(config: dict[str, Any], defaults: Any,
+                             options: dict[str, tuple[str, Any]]) -> set[str]:
+    """The settings a command would leave to its defaults that yours would
+    then answer otherwise, by dotted name: 300 K given in a folder whose
+    defaults say 310. One for each of yours, a spelling the command line can
+    say where there is one (a config on record holds them all)."""
+    if defaults is None:
+        return set()
+    from fastmdxplora.config.defaults_file import _answers, with_defaults
+
+    unsaid = {f"{block}.{name}": value for block in _BLOCK_TO_VERB
+              if isinstance(config.get(block), dict) for name, value in config[block].items()
+              if not _worth_saying(block, name, value)}
+    said = {key: ({name: value for name, value in held.items() if f"{key}.{name}" not in unsaid}
+                  if key in _BLOCK_TO_VERB and isinstance(held, dict) else held)
+            for key, held in config.items()}
+    filled, names = with_defaults(said, defaults)
+    over = set()
+    for yours in names:
+        block, _, key = yours.partition(".")
+        if yours in unsaid and unsaid[yours] == (filled.get(block) or {}).get(key):
+            continue
+        spelled = [name for name in unsaid if _answers(yours, {name})]
+        over.update([name for name in spelled if _can_be_said(options, name, unsaid[name])][:1]
+                    or spelled[:1])
+    return over
+
+
+def _can_be_said(options: dict[str, tuple[str, Any]], name: str, value: Any) -> bool:
+    block, _, key = name.partition(".")
+    if value is None:
+        return False
+    try:
+        _flag_for(options, f"{_BLOCK_TO_VERB[block]}__{key}", value)
+    except UntranslatableSetting:
+        return False
+    return True
+
+
 def _explore_options() -> dict[str, tuple[str, Any]]:
     """Each flag's long spelling -> (that spelling, its action), from the
     real parser.
@@ -127,6 +166,13 @@ def _flags_for_dest(options, dest: str) -> list[tuple[str, Any]]:
     return [(flag, action) for flag, action in options.values() if action.dest == dest]
 
 
+def _setting_of(dest: str) -> str:
+    """A flag's setting as a config names it: `simulation.minimize`."""
+    verb, _, name = dest.partition("__")
+    blocks = {said: block for block, said in _BLOCK_TO_VERB.items()}
+    return f"{blocks.get(verb, verb)}.{name}" if name else dest
+
+
 def _flag_for(options, dest: str, value: Any) -> tuple[str, Any]:
     """The option string that sets `dest` to `value`, honouring negations.
 
@@ -141,13 +187,13 @@ def _flag_for(options, dest: str, value: Any) -> tuple[str, Any]:
                 if action.const == value:
                     return flag, None
             raise UntranslatableSetting(
-                f"The command line has no flag that sets {dest.replace('__', '.')} "
+                f"The command line has no flag that sets {_setting_of(dest)} "
                 f"to {value!r}; keep this study as a config file."
             )
         flag, _action = flags[-1]
         return flag, value
     raise UntranslatableSetting(
-        f"The command line has no flag for {dest.replace('__', '.')}; "
+        f"The command line has no flag for {_setting_of(dest)}; "
         "keep this study as a config file."
     )
 
@@ -173,7 +219,7 @@ def _rendered(value: Any) -> list[str]:
     return [shlex.quote(str(value))]
 
 
-def cli_command(config: dict[str, Any]) -> str:
+def cli_command(config: dict[str, Any], *, defaults: Any = None) -> str:
     """The `fastmdx explore` invocation that runs this config.
 
     Raises :class:`UntranslatableSetting` for a config the command line cannot
@@ -181,6 +227,10 @@ def cli_command(config: dict[str, Any]) -> str:
     and it always works -- and the loader's ``ConfigError`` (a ``ValueError``)
     for one that gives two spellings of its phases that disagree, which no
     command would run either.
+
+    With ``defaults`` (your fastmdx-defaults.yml), a value that is
+    FastMDXplora's own and not yours is said too: left out, the command took
+    yours in the folder it was shown for.
     """
     # The dict arrives from a caller rather than through the loader, so a
     # study written with the earlier `include` is settled before the
@@ -239,6 +289,7 @@ def cli_command(config: dict[str, Any]) -> str:
         if rendered_value is not None:
             parts += _rendered(rendered_value)
 
+    over_yours = _said_over_your_defaults(config, defaults, options)
     for block, verb in _BLOCK_TO_VERB.items():
         settings = config.get(block)
         if not isinstance(settings, dict):
@@ -248,7 +299,13 @@ def cli_command(config: dict[str, Any]) -> str:
             # command's own defaults supply it, and saying it would fail on
             # the first default the CLI only knows how to negate.
             if not _worth_saying(block, name, value):
-                continue
+                if f"{block}.{name}" not in over_yours:
+                    continue
+                if value is None:
+                    raise UntranslatableSetting(
+                        f"This study leaves `{block}.{name}` unset over the value in your "
+                        "fastmdx-defaults.yml, which the command line cannot say; use the "
+                        "config file.")
             flag, rendered_value = _flag_for(
                 options, f"{verb}__{name}", value)
             parts.append(flag)

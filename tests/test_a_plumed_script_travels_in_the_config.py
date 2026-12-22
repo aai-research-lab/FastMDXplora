@@ -126,7 +126,7 @@ class TestTheOtherLanguagesAnswerForIt:
         # YAML header onto its keep-this-as-a-config-file parenthetical.
         with pytest.raises(UntranslatableSetting) as refusal:
             cli_command(build_config(_state()))
-        assert "simulate.plumed" in str(refusal.value)
+        assert "simulation.plumed" in str(refusal.value)
 
     def test_the_yaml_says_so_and_still_carries_the_script(self):
         result = config_yaml(_state())

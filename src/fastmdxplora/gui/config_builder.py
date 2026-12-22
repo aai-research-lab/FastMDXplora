@@ -683,7 +683,7 @@ def render_config(config: dict[str, Any], *, full: bool = False,
         if caught is not None:
             return refusal(caught)
     try:
-        command = cli_command(_without_yours_reasons(decided))
+        command = cli_command(_without_yours_reasons(decided), defaults=defaults)
         header += (
             "# Or, without this file:\n"
             "#\n"

@@ -554,6 +554,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   Ctrl-C until the scheduler killed the job. A Ctrl-C at a terminal and the
   GUI's Stop still leave the GUI up to look at the study. A closed terminal
   (SIGHUP) while the study ran no longer leaves the GUI's key file.
+- The command shown for a study (the Config Builder, and the line in its file)
+  says a value that is FastMDXplora's own where your `fastmdx-defaults.yml`
+  says another: 300 K given beside a default of 310 K was left out, and the
+  command ran 310 K in that folder.
 
 ## [2.6.1] - 2026-11-16
 
