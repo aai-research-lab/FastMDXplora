@@ -407,3 +407,161 @@ def test_a_table_is_sorted_from_the_keyboard(page, study):
         '#side-preview-body table.file-table thead th')].map((th) => th.getAttribute('aria-sort'))""")
     assert sorts == ["ascending", None], sorts
     assert page.errors == []
+
+
+FOCUSED = """() => { const on = document.activeElement;
+    const row = on.closest('[data-path]');
+    return [on.className, row && row.getAttribute('data-path')]; }"""
+
+
+def test_the_files_page_gives_a_gone_file_s_focus_to_its_section(page, study):
+    """A file taken away while its button had the focus: the page, drawn
+    again without it, left the focus to the top; its section's button has
+    it now."""
+    page.evaluate("() => { location.hash = '#files'; }")
+    row = "#files-page .files-body:not([hidden]) .files-row[data-path='analysis/gone.csv']"
+    page.wait_for_selector(row, state="attached")
+    # Folded sections opened, so its row is reached as a person reaches it.
+    page.evaluate("""() => document.querySelectorAll(
+        "#files-page .files-fold[aria-expanded='false']").forEach((b) => b.click())""")
+    page.focus(row + " [data-preview]")
+    (study / "analysis" / "gone.csv").unlink()
+    page.evaluate("() => window.FastMDXFiles.refresh()")
+    page.wait_for_function("(row) => !document.querySelector(row)", arg=row)
+    assert "files-fold" in page.evaluate(FOCUSED)[0]
+    assert page.errors == []
+
+
+def test_the_files_page_drawn_again_keeps_the_focus_on_its_control(page, study):
+    """Drawn again as a run writes, the Files page left the focus to the
+    top of the page; it stays on the same file's same button."""
+    page.evaluate("() => { location.hash = '#files'; }")
+    row = "#files-page .files-body:not([hidden]) .files-row[data-path='analysis/even.csv']"
+    page.wait_for_selector(row, state="attached")
+    page.evaluate("""() => document.querySelectorAll(
+        "#files-page .files-fold[aria-expanded='false']").forEach((b) => b.click())""")
+    page.focus(row + " [data-menu]")
+    before = page.evaluate(FOCUSED)
+    (study / "analysis" / "new.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    page.evaluate("() => window.FastMDXFiles.refresh()")
+    page.wait_for_selector("#files-page .files-row[data-path='analysis/new.csv']", state="attached")
+    assert page.evaluate(FOCUSED) == before
+    assert page.errors == []
+
+
+def _drawn_again(page) -> None:
+    """The Files page asked for again, and drawn."""
+    page.evaluate("""() => new Promise((done) => {
+        window.addEventListener('files:rendered', () => done(), {once: true});
+        window.FastMDXFiles.refresh(); })""")
+
+
+def _written_again(path) -> None:
+    import os
+
+    with open(path, "a", encoding="utf-8") as file:
+        file.write("9,9\n")
+    os.utime(path, (path.stat().st_mtime + 60, path.stat().st_mtime + 60))
+
+
+def test_download_keeps_the_focus_as_its_own_file_is_written(page, study):
+    """A file's Download names when the file was last written, so on a log a
+    run writes it was taken for another button."""
+    page.evaluate("() => { location.hash = '#files'; }")
+    row = "#files-page .files-body:not([hidden]) .files-row[data-path='analysis/even.csv']"
+    page.wait_for_selector(row, state="attached")
+    page.evaluate("""() => document.querySelectorAll(
+        "#files-page .files-fold[aria-expanded='false']").forEach((b) => b.click())""")
+    page.focus(row + " a[download]")
+    before, link = page.evaluate(FOCUSED), page.get_attribute(row + " a[download]", "href")
+    _written_again(study / "analysis" / "even.csv")
+    _drawn_again(page)
+    assert page.get_attribute(row + " a[download]", "href") != link
+    assert before[1] == "analysis/even.csv" and page.evaluate(FOCUSED) == before
+    # Its menu, open as the page is drawn, gives the focus back to its button.
+    page.click(row + " [data-menu]")
+    _written_again(study / "analysis" / "even.csv")
+    _drawn_again(page)
+    page.keyboard.press("Escape")
+    assert page.evaluate("() => document.activeElement.hasAttribute('data-menu')")
+    assert page.evaluate(FOCUSED)[1] == "analysis/even.csv"
+    assert page.errors == []
+
+
+def test_find_keeps_its_caret_as_the_files_page_is_drawn_again(page, study):
+    page.evaluate("() => { location.hash = '#files'; }")
+    page.wait_for_selector("#files-page [data-find]")
+    page.fill("#files-page [data-find]", "even")
+    page.evaluate("() => document.querySelector('#files-page [data-find]').setSelectionRange(2, 2)")
+    _written_again(study / "analysis" / "even.csv")
+    _drawn_again(page)
+    page.keyboard.type("Z")
+    assert page.input_value("#files-page [data-find]") == "evZen"
+
+
+def test_a_chosen_run_s_button_keeps_the_focus(tmp_path):
+    """The runs' tiles hold the same buttons: the focus goes back to the run
+    chosen, not to the first run's, which is not shown."""
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_workspace_says_its_studies import _replicas
+
+    root = _replicas(tmp_path / "chignolin")
+    for n in (1, 2, 3):
+        run = root / "runs" / f"seed{n}"
+        (run / "report").mkdir()
+        (run / "report" / "report.md").write_text("# Report\n", encoding="utf-8")
+        (run / "simulation").mkdir()
+        (run / "simulation" / "production.dcd").write_bytes(b"dcd")
+        (run / "simulation" / "topology.pdb").write_text("END\n", encoding="utf-8")
+    session = start_dashboard_session(output=str(root), host="127.0.0.1", port=0)
+    on = """() => { const tile = document.activeElement.closest('.files-tile');
+        return tile && [tile.dataset.run, tile.dataset.key, document.activeElement.textContent]; }"""
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.set_default_timeout(60000)
+            page.goto(session.url + "#files", wait_until="domcontentloaded")
+            page.wait_for_selector("#files-page [data-run-pick]")
+            run = page.evaluate("() => document.querySelector('[data-run-pick]').options[2].value")
+            page.select_option("#files-page [data-run-pick]", run)
+            tile = f"#files-page .files-tile[data-run='{run}']"
+            page.focus(tile + " button, " + tile + " a")
+            before = page.evaluate(on)
+            _written_again(root / "runs" / "seed1" / "report" / "report.md")
+            _drawn_again(page)
+            after = page.evaluate(on)
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert before and before[0] == run and after == before
+
+
+def test_a_change_made_as_the_files_page_is_read_is_asked_for_again(page, study):
+    """A run's last change, come while the page was being asked for, is
+    asked for again once the answer is in."""
+    page.evaluate("() => { location.hash = '#files'; }")
+    page.wait_for_selector("#files-page .files-row", state="attached")
+    page.wait_for_timeout(3000)
+    source = page.get_attribute("#files-page", "data-source")
+    asked = page.evaluate("""(source) => {
+        const real = window.fetch;
+        window.filesAsked = 0;
+        window.fetch = function (url, ...rest) {
+            const answer = real.call(this, url, ...rest);
+            if (!String(url).includes(source)) return answer;
+            window.filesAsked += 1;
+            // The first answer kept back until the change has come.
+            return window.filesAsked > 1 ? answer
+                : answer.then((said) => new Promise((go) => setTimeout(() => go(said), 1500)));
+        };
+        window.FastMDXFiles.refresh();
+        const asked = window.filesAsked;
+        window.dispatchEvent(new CustomEvent('dashboard:results-updated', {detail: {}}));
+        return asked;
+    }""", source)
+    assert asked == 1
+    page.wait_for_function("() => window.filesAsked > 1", timeout=9000)
+    assert page.errors == []

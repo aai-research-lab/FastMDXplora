@@ -479,6 +479,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   tee ended first) stops it quietly with exit 0, where it ended in a
   BrokenPipeError (exit 1, or 120 with "Exception ignored" as Python
   exited).
+- The Files page, drawn again as a run writes, keeps the focus on the
+  same file's same button, or on its section's where the file is gone; it
+  fell to the top of the page at every change. Find's caret stays where it
+  was, and a row's menu open meanwhile gives the focus back to its button.
 
 ## [2.6.1] - 2026-11-16
 
