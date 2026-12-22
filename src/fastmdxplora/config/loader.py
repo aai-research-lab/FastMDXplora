@@ -521,7 +521,7 @@ def _opposite(one: str, other: str) -> bool:
                if tag != "equal" for part in (one[a:b], other[c:d]))
 
 
-def _why_not_offered(setting: str, given: str) -> str:
+def why_not_offered(setting: str, given: str) -> str:
     """What to know where none of a setting's values is what was meant."""
     name = re.sub(r"[^a-z0-9]", "", given.lower())
     if setting == "forcefield" and re.match(r"(charm+|c)36m", name):
@@ -718,7 +718,7 @@ def _check_choices(value: Any, fld: Any, *, key: str, context: str) -> None:
             f"{where} does not accept {item!r}"
             f"{_did_you_mean(meant)}. "
             f"Accepted values: {', '.join(str(c) for c in fld.choices)}."
-            f"{'' if meant else _why_not_offered(key, str(item))}",
+            f"{'' if meant else why_not_offered(key, str(item))}",
             code="config.option.not_permitted",
             option=key, context=context, given=item,
             permitted=list(fld.choices),

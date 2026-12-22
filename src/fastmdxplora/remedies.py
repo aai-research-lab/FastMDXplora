@@ -314,6 +314,12 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
                 fix = fix[:-1] + f": it is {unit_to_say(near, option)}."
         elif permitted and settings:
             fix = f"Set `{settings[0]}` to one of: {', '.join(map(str, permitted))}."
+            if not near:
+                # Listed alone, `charmm36` read as the answer to `charmm36m`.
+                from fastmdxplora.config.loader import why_not_offered
+
+                fix += why_not_offered(str(found.details.get("option") or "").split(".")[-1],
+                                       str(found.details.get("given") or ""))
         elif permitted:
             fix = f"Use one of: {', '.join(map(str, permitted))}."
         else:

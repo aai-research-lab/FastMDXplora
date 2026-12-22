@@ -17,7 +17,8 @@ from typing import Any
 
 from fastmdxplora.refusals import StudyError
 
-__all__ = ["is_a_key", "redacted", "sendable", "shown_address", "usable_address"]
+__all__ = ["is_a_key", "read_from_its_server", "redacted", "sendable", "shown_address",
+           "usable_address"]
 
 
 def sendable(secret: object, *, named: str, then: str = "") -> str:
@@ -40,7 +41,9 @@ def _wrong_with(text: str) -> str:
     kinds = sorted({_kind(character) for character in text} - {""})
     if re.match(r"(?i)bearer\s", text):
         return "starts with \"Bearer\", which is added when it is sent"
-    if re.match(r"(?i)(?:export\s+|set\s+)?[a-z_][a-z0-9_]*_(?:key|token)\s*=", text):
+    # `APIKEY=` with something after it: `=` alone may end a key.
+    if re.match(r"(?i)(?:export\s+|set\s+)?(?:[a-z_][a-z0-9_]*_(?:key|token)\s*=|"
+                r"(?:[a-z_][a-z0-9_]*)?(?:key|token)\s*=+\s*[^=\s])", text):
         return "starts with a variable's name and ="
     if len(text) > 1 and text[0] in "\"'`" and text[-1] == text[0]:
         return "has quotes around it"
@@ -82,7 +85,7 @@ def usable_address(url: object, *, then: str = "") -> str:
         wrong = "holds a space or another character an address cannot have"
     elif "?" in text or "#" in text:
         wrong = "goes on after a ? or a #: give it only up to there"
-    elif not readable:
+    elif not readable or not _a_host(whole.group(1)):
         wrong = "names no server that can be read (a name, or a name:port with the port a number)"
     if not wrong:
         return text
@@ -90,6 +93,17 @@ def usable_address(url: object, *, then: str = "") -> str:
         f"The AI server's address {wrong}.{' Give it again' + then + '.' if then else ''}"
         " An address looks like http://localhost:11434/v1 or "
         "https://api.example.org/v1.", code="environment.model.address")
+
+
+def _a_host(server: str) -> bool:
+    """Whether a server's name can be looked up: no empty part (`a..b`),
+    none over 63 characters, which Python's client raises on."""
+    name = server.rsplit(":", 1)[0] if not server.startswith("[") else ""
+    try:
+        name.encode("idna")
+    except UnicodeError:
+        return False
+    return True
 
 
 def shown_address(url: str) -> str:
@@ -100,6 +114,56 @@ def shown_address(url: str) -> str:
         return usable_address(url)
     except StudyError:
         return "(an address that cannot be used)"
+
+
+def read_from_its_server(request: Any, secret: dict[str, str], *,
+                         timeout: float = 30.0) -> bytes:
+    """What the server of ``request`` (a `urllib.request.Request`) answers,
+    ``secret`` (the headers that hold a key) sent to it and to no other.
+
+    Python's client sends a request's headers on to wherever it is
+    redirected, unless they are marked as for here alone. Marked, a key is
+    missing where the same server moved the page (a / added at its end), so
+    that server is asked once more, there and with the key, by the get the
+    client had asked it by."""
+    import urllib.error
+    import urllib.request
+
+    def ask(asked: Any) -> tuple[bytes, str]:
+        for name, value in secret.items():
+            asked.add_unredirected_header(name, value)
+        with urllib.request.urlopen(asked, timeout=timeout) as answer:
+            return answer.read(), str(getattr(answer, "url", None) or url)
+
+    url = request.full_url
+    try:
+        read, there = ask(request)
+    except urllib.error.HTTPError as exc:
+        there = str(getattr(exc, "url", None) or url)
+        if not secret or there == url or not same_server(url, there):
+            raise
+        exc.close()
+    else:
+        if not secret or there == url or not same_server(url, there):
+            return read
+    return ask(urllib.request.Request(there, headers={
+        name: value for name, value in request.headers.items()
+        if not name.lower().startswith("content-")}))[0]
+
+
+def same_server(one: str, other: str) -> bool:
+    """Whether two addresses are one server's: scheme, name and port."""
+    from urllib.parse import urlsplit
+
+    def server(url: str) -> tuple[Any, ...]:
+        parts = urlsplit(url)
+        return parts.scheme, parts.hostname, parts.port or {"http": 80, "https": 443}.get(
+            parts.scheme)
+
+    try:
+        return server(one) == server(other)
+    except ValueError:
+        return False
 
 
 _KEY_SHAPED = re.compile(r"\b(?:sk|key|api|pk)[-_][A-Za-z0-9_\-]{12,}")

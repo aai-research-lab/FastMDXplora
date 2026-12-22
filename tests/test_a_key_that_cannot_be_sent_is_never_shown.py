@@ -429,13 +429,17 @@ def test_null_saved_as_the_key_is_no_key(settings):
     from fastmdxplora.agent import completion_for, save_choice
     from fastmdxplora.agent.models import model_path
 
-    save_choice(_choice(), key=KEY)
-    record = json.loads(model_path().read_text())
-    record["api_key"] = None
-    model_path().write_text(json.dumps(record))
-    with pytest.raises(StudyError) as caught:
-        completion_for()("hello")
-    assert caught.value.refusal.code == "environment.credentials.absent"
+    provider = Provider({"choices": [{"message": {"content": "hi"}}]})
+    try:
+        save_choice(_choice(provider.url), key=KEY)
+        record = json.loads(model_path().read_text())
+        record["api_key"] = None
+        model_path().write_text(json.dumps(record))
+        assert completion_for()("hello") == "hi"
+    finally:
+        provider.close()
+    # A server of one's own is asked without one, not with the word None.
+    assert "authorization" not in provider.seen[0]["headers"]
 
 
 @pytest.mark.parametrize("pasted, saved", [

@@ -676,6 +676,21 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   give ProLIF the same ones. The hydrogen-bond criterion is no longer credited
   to McDonald and Thornton there or in `docs/interactions.md`; their limits
   are wider. No result changes.
+- An OpenAI-compatible server is asked without a key where none is given, as
+  the page says a local one may be. The Agent refused to ask it, and any word
+  had to be typed as a key.
+- What an AI provider answers is read whole. A reason beside a bare "Bad
+  Request" is said; an account with no credit is known by a code given beside
+  the error, by Moonshot's code, and by a 402 in the middle of a reply; and an
+  empty error field no longer ends a good reply. Nothing in a provider's words
+  moves the terminal they are shown in.
+- A provider's list of AI models is read where its server has moved it, with
+  the key; it came out empty. A redirect that cannot be read is no longer
+  blamed on the key. Zenodo's token is no longer sent on to another server
+  Zenodo redirects to.
+- The fix offered for `forcefield: charmm36m` says that `charmm36` is a
+  release without the CHARMM36m protein parameters. It listed `charmm36` with
+  nothing said.
 
 ## [2.6.1] - 2026-11-16
 

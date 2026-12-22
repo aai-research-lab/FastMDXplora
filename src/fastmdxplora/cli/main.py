@@ -4141,7 +4141,7 @@ def _said_reply(args: Any, proposal: Any) -> int:
     # sign that anything checked the config, and the count is worth seeing.
     for attempt in proposal.attempts:
         if attempt.refusal is not None:
-            print(f"  ✗ {attempt.refusal.message}")
+            print(f"  ✗ {_in_plain_text(attempt.refusal.message)}")
     # What the AI model's calls cost, where the provider said.
     if proposal.usage:
         from fastmdxplora.agent.turns import Usage
@@ -4164,7 +4164,7 @@ def _said_reply(args: Any, proposal: Any) -> int:
         # produce a study of the wrong molecule that validates perfectly.
         print(f"\n  ? {_in_plain_text(proposal.question)}")
         for choice in proposal.choices:
-            print(f"      - {choice}")
+            print(f"      - {_in_plain_text(str(choice))}")
         print("\nAdd that to the request and try again.")
         return 2
     if not proposal.accepted:
@@ -4224,13 +4224,17 @@ def _in_plain_text(text: str) -> str:
     """A reply written for the page, as a terminal shows it: emphasis
     without its asterisks, a link as its words and address. Code in
     backticks is kept as written, since it is what to type (`*.pdb`,
-    `src/__init__.py`), and so is a name with underscores in it."""
+    `src/__init__.py`), and so is a name with underscores in it. Nothing in
+    it moves the terminal."""
+    from fastmdxplora.agent.turns import _plain as shown
+
+    text = shown(text or "")
     out, at = [], 0
-    for code in _CODE.finditer(text or ""):
+    for code in _CODE.finditer(text):
         out.append(_plain(text[at:code.start()]))
         out.append(code.group(0))
         at = code.end()
-    out.append(_plain((text or "")[at:]))
+    out.append(_plain(text[at:]))
     return "".join(out)
 
 
@@ -4360,7 +4364,8 @@ def _choose_model() -> int:
         print(f"API key (leave blank to use the one saved, or type - to remove it; "
               f"{env_name} in the environment is used first when set):")
     else:
-        print(f"API key (leave blank to read {env_name} from the environment "
+        none = "if the server asks for none, or " if picked == "compatible" else ""
+        print(f"API key (leave blank {none}to read {env_name} from the environment "
               "instead):")
     typed = input("> ")
     if _more_was_pasted():
@@ -4442,7 +4447,10 @@ def _choose_model() -> int:
         whose = (f"key saved before for {shown_address(before.base_url)}" if before.base_url
                  else f"{PROVIDERS[before.provider]['label']} key saved before")
         print(f"  ✓ The {whose} is removed: one choice and its key are saved at a time.")
-    if not key and not in_env and (removing or not saved_key):
+    if picked == "compatible" and not key and not in_env and (removing or not saved_key):
+        print("  No key saved: the server is asked without one. If it wants one, run "
+              "`fastmdx agent model` again and give it.")
+    elif not key and not in_env and (removing or not saved_key):
         print(f"  No key saved, and {env_name} is not set: set it, or run "
               "`fastmdx agent model` again with a key, before asking the Agent.")
     return 0
