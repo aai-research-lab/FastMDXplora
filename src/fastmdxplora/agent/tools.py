@@ -912,6 +912,16 @@ def carried_on(box: Toolbox, config: dict[str, Any]) -> Path | None:
     return folder if folder.is_dir() and is_study(folder) else None
 
 
+def has_run_already(box: Toolbox, config: dict[str, Any], file: Path | None = None) -> list[str]:
+    """That a config's `output` holds a study a start would be refused for,
+    as a line; none for one that carries that study on."""
+    ran = _has_run(box, config, file)
+    if ran is None or carried_on(box, config) is not None:
+        return []
+    return [f"{_shown(box, ran)} has run already. start_study will not write over it: set "
+            "`output` to a new folder, or run it again on the command line with --rerun."]
+
+
 def _has_run(box: Toolbox, config: dict[str, Any], file: Path | None = None) -> Path | None:
     """The study a config's `output` names, where it has run already."""
     from fastmdxplora.config.recorded import RECORDED
@@ -924,13 +934,6 @@ def _has_run(box: Toolbox, config: dict[str, Any], file: Path | None = None) -> 
     if start is None or (box.path_for is not None and box.path_for(str(start)) is None):
         return None
     return start if (start / RECORDED).is_file() else None
-
-
-def _defaults_there(start: Path) -> Path | None:
-    """The file of defaults a study in ``start`` would be given, if any."""
-    from fastmdxplora.config.defaults_file import find_defaults
-
-    return find_defaults(start)
 
 
 def your_defaults_for(box: Toolbox, config: dict[str, Any], file: Path | None = None) -> Any:
@@ -954,10 +957,6 @@ def your_defaults_for(box: Toolbox, config: dict[str, Any], file: Path | None = 
         if config.get("output"):
             raise _Refused(f"`output` names {config.get('output')}, outside the workspace.")
         return None
-    if _has_run(box, config, file) is not None:
-        # A study that has run, given a config for a phase run again: its
-        # record holds every value it ran with, and yours are not laid over.
-        return None
     try:
         return defaults_for(start)
     except ConfigError as exc:
@@ -970,9 +969,14 @@ def with_your_defaults(box: Toolbox, config: dict[str, Any],
     unset, the settings they filled, and the defaults themselves. A config
     the validator accepts that your defaults make it refuse is refused
     here, naming the file, not once it runs."""
-    from fastmdxplora.config.defaults_file import refused_with, with_defaults
+    from fastmdxplora.config.defaults_file import refused_with, run_in_a_study, with_defaults
 
     defaults = your_defaults_for(box, config, file)
+    ran = _has_run(box, config, file)
+    if ran is not None:
+        # What the config runs again takes them, and what it does not keeps
+        # what it ran with, as the command line fills them.
+        config, defaults, _, _ = run_in_a_study(config, defaults, ran)
     filled, names = with_defaults(config, defaults)
     refusal = refused_with(config, filled, defaults)
     if refusal is not None:
@@ -1020,9 +1024,16 @@ def checked_config(box: Toolbox, config: dict[str, Any],
         lines.append(f"Your defaults ({defaults.path.name}) fill what it leaves unset: "
                      + ", ".join(names) + ".")
     ran = _has_run(box, config, file)
-    if ran is not None and _defaults_there(ran) is not None:
-        lines.append(f"Your defaults are not filled in: {_shown(box, ran)} has run, and its "
-                     "record holds the values it ran with.")
+    if ran is not None:
+        from fastmdxplora.config.defaults_file import run_in_a_study
+
+        _, _, kept, before = run_in_a_study(config, your_defaults_for(box, config, file), ran)
+        if kept:
+            lines.append(f"{_shown(box, ran)} has run. Not run again, so kept as it ran: "
+                         + "; ".join(kept) + ".")
+        if before:
+            lines.append(f"{_shown(box, ran)} ran before with {', '.join(before)}.")
+    lines += has_run_already(box, config, file)
     if continuing is not None:
         lines.append(f"It continues the study at {_shown(box, continuing)} in place: "
                      "its next segment, joined to the others, with the analyses rerun "

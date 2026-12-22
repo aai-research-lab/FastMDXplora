@@ -223,14 +223,21 @@ def _asked_of_setup(study: Path, name: str) -> list[Any]:
 
 def _run_record(study: Path) -> dict[str, Any]:
     """What the study's first run recorded of itself, where it finished."""
-    import json
+    from fastmdxplora.config.recorded import _phase_file
 
-    try:
-        record = json.loads((study / "simulation" / "simulation_parameters.json").read_text(
-            encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return record if isinstance(record, dict) else {}
+    return _phase_file(study, "simulation")
+
+
+def _recorded_as_it_ran(study: Path) -> dict[str, Any] | None:
+    """The study's config with what its phases say they ran with, which the
+    next piece runs with (`resume.continuation_of`): held to a record written
+    over since, the study's own temperature was refused as another. None
+    where it cannot be read."""
+    from fastmdxplora.config.recorded import as_the_phases_ran
+    from fastmdxplora.simulation.resume import _read_config
+
+    recorded, _why = _read_config(study / "resolved_config.yml")
+    return as_the_phases_ran(recorded, study) if recorded is not None else None
 
 
 def _first_steps(study: Path) -> tuple[int, ...]:
@@ -288,10 +295,8 @@ def settings_not_kept(study: str | Path, config: dict[str, Any]
     not do: the settings that differ from the study's, each with what was
     stated and what the study has; and those of its analysis and report that
     differ, which the extension runs as the study has them."""
-    from fastmdxplora.simulation.resume import _read_config
-
     root = Path(study).expanduser().resolve()
-    recorded, _why = _read_config(root / "resolved_config.yml")
+    recorded = _recorded_as_it_ran(root)
     if recorded is None:
         # Said by the plan, with why.
         return [], []
@@ -381,13 +386,12 @@ def _lengths(study: Path, simulation: dict[str, Any]) -> tuple[Any, Any, dict[st
     from fastmdxplora.config.diff import _same
     from fastmdxplora.simulation.lengths import DEFAULT_TIMESTEP_FS, steps_in
     from fastmdxplora.simulation.resume import (
-        _read_config,
         production_done_ns,
         trajectory_interval_of,
     )
 
     total, more = simulation.get("duration_ns"), simulation.get("extra_ns")
-    recorded = _block(_read_config(study / "resolved_config.yml")[0] or {}, "simulation")
+    recorded = _block(_recorded_as_it_ran(study) or {}, "simulation")
     timestep = float(recorded.get("timestep_fs") or DEFAULT_TIMESTEP_FS)
     if more is not None and more <= 0:
         return total, more, _answer(

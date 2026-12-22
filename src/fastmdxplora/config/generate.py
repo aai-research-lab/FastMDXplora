@@ -15,6 +15,7 @@ the actual option surface.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -306,6 +307,53 @@ def _recorded_resolutions(run_dir: Path) -> dict[str, dict[str, Any]]:
     return found
 
 
+def _as_they_ran(merged: dict[str, Any], out: Path) -> dict[str, Any]:
+    """``merged`` with each phase this run leaves as it was (`phases_kept`)
+    recorded as it ran, and why, whatever this run's config gives for it.
+
+    Written from the config of the run, a setting the config leaves unset was
+    recorded as FastMDXplora's default: a report written again of a study run
+    at 310 K had its record say 300 K, and the study extended from that
+    record ran its next piece at 300 K and joined it to the first. A config
+    edited since did the same with what it then gave.
+    """
+    from fastmdxplora.config.recorded import _CARRIES_ON, _block, _blocks_by_id, what_ran
+    from fastmdxplora.config.schema import PHASE_SCHEMAS
+    from fastmdxplora.replaced import phases_kept
+
+    kept = phases_kept(out, merged["plan"])
+    ran = what_ran(out) if kept else {}
+    options = dict(merged.get("options") or {})
+    systems = [dict(entry) if isinstance(entry, dict) else entry
+               for entry in merged.get("systems") or []]
+    then = _blocks_by_id(ran.get("systems"))
+    told = ran.get("decisions") if isinstance(ran.get("decisions"), dict) else {}
+    reasons = {name: said for name, said in (merged.get("decisions") or {}).items()
+               if str(name).partition(".")[0] not in kept}
+    for phase in kept:
+        held = {key: value for key, value in _block(ran, phase).items()
+                if PHASE_SCHEMAS[phase].get(key) is not None and key not in _CARRIES_ON}
+        if not held:
+            # Nothing says what it ran with: as given now.
+            reasons.update({name: said for name, said in (merged.get("decisions") or {}).items()
+                            if str(name).partition(".")[0] == phase})
+            continue
+        now = options.get(phase) if isinstance(options.get(phase), dict) else {}
+        options[phase] = {**held, **{key: now[key] for key in _CARRIES_ON if key in now}}
+        for system_id, entry in _blocks_by_id(systems).items():
+            if system_id in then:
+                own = {key: value for key, value in _block(then[system_id], phase).items()
+                       if key not in _CARRIES_ON}
+                entry.pop(phase, None)
+                if own:
+                    entry[phase] = own
+        reasons.update({name: said for name, said in told.items()
+                        if str(name).partition(".")[0] == phase})
+    merged = {key: value for key, value in merged.items() if key != "decisions"}
+    return {**merged, "options": options, **({"systems": systems} if systems else {}),
+            **({"decisions": reasons} if reasons else {})}
+
+
 def _drop_counts_of_another_length(block: dict[str, Any], found: dict[str, Any]) -> None:
     """Leave out of ``found`` a recorded step count that is not the length
     its stage is given as in ``block``.
@@ -395,7 +443,8 @@ def write_resolved_config(
         The resolved run configuration. Recognized keys: ``system`` (the
         input for this run), ``system_id`` (optional id), ``output``,
         ``verbose``, ``include``, ``exclude``, and ``options`` (per-phase
-        option blocks).
+        option blocks). ``plan`` names the phases this run does: one
+        before them that ran is recorded as it ran, not as given now.
     output_dir : path
         Directory to write into.
     filename : str
@@ -432,13 +481,35 @@ def write_resolved_config(
     count written beside the duration it was derived from would override
     that duration on replay.
     """
-    import yaml
+    from fastmdxplora.orchestrator import _put_in_place
 
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
+    path = out / filename
+    # Whole or not at all: a stop raised as it was written (a run's record
+    # written again as it ends) left it cut short, and the study unread.
+    _put_in_place(path, resolved_config_text(merged, out, filename=filename, full=full))
+    return path
+
+
+def resolved_config_text(
+    merged: dict[str, Any],
+    output_dir: str | Path,
+    *,
+    filename: str = "resolved_config.yml",
+    full: bool = True,
+    to_run_again: Collection[str] = (),
+) -> str:
+    """What :func:`write_resolved_config` writes, not written. What the phases
+    ``to_run_again`` worked out before is not read: it is to be cleared."""
+    import yaml
+
+    out = Path(output_dir)
 
     # Reassemble into config-file shape (canonical `systems:` list).
     doc: dict[str, Any] = {}
+    if full and merged.get("plan"):
+        merged = _as_they_ran(merged, out)
     if merged.get("system") is not None:
         sid = merged.get("system_id") or "s1"
         doc["systems"] = [{"id": sid, "system": str(merged["system"])}]
@@ -498,7 +569,7 @@ def write_resolved_config(
             # the same run. Written as a default beside a duration the user
             # set, it would not have been -- which is why only a recorded
             # resolution is allowed to do this.
-            found = dict(recorded.get(phase) or {})
+            found = dict(recorded.get(phase) or {}) if phase not in to_run_again else {}
             if phase == "analysis" and block.get("exclude"):
                 # Analyses left out by name: the record holds that choice,
                 # not also the plan it resolved to (`include`), which the
@@ -529,12 +600,5 @@ def write_resolved_config(
         header += f"# {name}: {said['value']}, taken from {said['from']}\n"
     if merged.get("derived"):
         header += "#\n"
-    from fastmdxplora.orchestrator import _put_in_place
-
-    path = out / filename
-    header += _where_the_names_are_read(doc, path)
-    # Whole or not at all: a stop raised as it was written (a run's record
-    # written again as it ends) left it cut short, and the study unread.
-    _put_in_place(path, header + yaml.safe_dump(doc, sort_keys=False,
-                                                default_flow_style=False))
-    return path
+    header += _where_the_names_are_read(doc, out / filename)
+    return header + yaml.safe_dump(doc, sort_keys=False, default_flow_style=False)

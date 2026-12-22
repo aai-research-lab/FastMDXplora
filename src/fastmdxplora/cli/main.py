@@ -1855,7 +1855,7 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     # Your defaults fill what a new study leaves unset. Not a study's own
     # record: it holds every value it ran with, and a phase run again runs
     # with those.
-    if recorded is None and not getattr(args, "no_defaults", False):
+    if recorded is None:
         config = _with_your_defaults(config, args)
     return config
 
@@ -1864,7 +1864,12 @@ def _with_your_defaults(config: dict[str, Any], args: argparse.Namespace) -> dic
     """The config with the nearest fastmdx-defaults.yml filling what it
     leaves unset, said on the terminal setting by setting. Looked for from
     the study's folder up, else from the config file's, else from here."""
-    from fastmdxplora.config.defaults_file import defaults_for, refused_with, with_defaults
+    from fastmdxplora.config.defaults_file import (
+        defaults_for,
+        refused_with,
+        run_in_a_study,
+        with_defaults,
+    )
     from fastmdxplora.config.recorded import RECORDED
 
     output = config.get("output") or getattr(args, "output_dir", None)
@@ -1874,15 +1879,15 @@ def _with_your_defaults(config: dict[str, Any], args: argparse.Namespace) -> dic
         start = Path(args.config).expanduser().resolve().parent
     else:
         start = Path.cwd()
-    defaults = defaults_for(start)
-    if defaults is None:
-        return config
+    defaults = None if getattr(args, "no_defaults", False) else defaults_for(start)
+    windows = bool(getattr(args, "rerun_windows", None))
+    kept: list[str] = []
+    before: list[str] = []
     if output and (start / RECORDED).is_file():
-        # A study that has run, given a config for a phase run again: its
-        # record holds every value it ran with, and yours are not laid over.
-        print(f"Your defaults ({defaults.path}) are not filled in: {start} has run, "
-              f"and {RECORDED} holds the values it ran with.")
-        return config
+        # A study that has run: what is run again takes them, as a new study
+        # does; what is not keeps what it ran with.
+        config, defaults, kept, before = run_in_a_study(
+            config, defaults, start, windows_only=windows)
     filled_config, filled = with_defaults(config, defaults)
     refusal = refused_with(config, filled_config, defaults)
     if refusal is not None:
@@ -1893,6 +1898,12 @@ def _with_your_defaults(config: dict[str, Any], args: argparse.Namespace) -> dic
         print(f"Your defaults ({defaults.path}) fill what the config leaves unset: "
               + ", ".join(f"{name} {values[name]}" for name in filled)
               + ". --no-defaults runs without them.")
+    if kept:
+        print(("Run again as the windows kept ran: " if windows
+               else "Not run again, so kept as it ran: ")
+              + "; ".join(kept) + ".")
+    if before:
+        print(f"The study ran before with {', '.join(before)}.")
     return filled_config
 
 
@@ -2522,13 +2533,19 @@ def _worth_knowing(config: dict[str, Any]) -> list[str]:
     """What the GUI's Check it says is worth knowing about a config, each
     with what to do about it, read from the same function."""
     from fastmdxplora.advisories import advise
+    from fastmdxplora.config.before_run import phases_planned
     from fastmdxplora.config.loader import over
+    from fastmdxplora.config.schema import SETUP, SIMULATION
 
+    planned = phases_planned(config)
+    if not {"setup", "simulation"} & set(planned):
+        return []  # Its analysis or report again: what it ran with has run.
+    simulated = "simulation" in planned
     holders = [config] + [e for e in config.get("systems") or [] if isinstance(e, dict)]
     said: list[str] = []
     for holder in holders:
         settings: dict[str, Any] = {}
-        for phase in ("setup", "simulation"):
+        for phase in ("setup", "simulation") if simulated else ("setup",):
             block, own = config.get(phase), holder.get(phase)
             settings.update(over(phase, block if isinstance(block, dict) else {},
                                  own if isinstance(own, dict) else {}))
@@ -2537,6 +2554,9 @@ def _worth_knowing(config: dict[str, Any]) -> list[str]:
         except Exception:  # noqa: BLE001 - advice, never a verdict
             continue
         for advisory in found:
+            if (not simulated and SETUP.get(advisory.setting) is None
+                    and SIMULATION.get(advisory.setting) is not None):
+                continue
             line = " ".join(str(part).strip() for part in
                             (f"({advisory.setting})", advisory.summary, advisory.remedy)
                             if part)

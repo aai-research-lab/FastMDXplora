@@ -691,6 +691,44 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - The fix offered for `forcefield: charmm36m` says that `charmm36` is a
   release without the CHARMM36m protein parameters. It listed `charmm36` with
   nothing said.
+- A study run again (`--force-overwrite`, `--rerun`) and stopped is carried on
+  by `fastmdx resume` as it was last asked for. A study of several clears
+  every run before the first one starts: stopped in its first run, it left the
+  others' earlier results and records in place, and the resume took them as
+  done at the settings of before, or ran them at those. A study of one run
+  stopped as it was cleared did the same. An umbrella study is cleared once
+  the system its windows share is prepared, so one refused before that (a
+  `setup_from` with nothing there) keeps its windows. Prepared again with
+  another setup, it pulls again too: the pull made in the system before was
+  used. Results kept through a symbolic link are cleared by removing the
+  link.
+- A Config run again in a study's folder takes your defaults
+  (`fastmdx-defaults.yml`) as its first run did. They were left out of every
+  run of a Config into a folder that held a study, so with a lab's 310 K and
+  pH 7.0 a run with `--force-overwrite` or `--rerun` ran at 300 K and pH 7.4,
+  as did `fastmdx simulate -c` after `fastmdx setup -c`, and a window run
+  again with `--rerun-window` was combined with windows run at 310 K. The
+  check an AI app and the Agent make now says the same.
+- A phase not run again is recorded as it ran. `fastmdx analyze -c` and
+  `report -c` wrote the Config of that run over the study's
+  `resolved_config.yml`, each setting it left unset as FastMDXplora's
+  default, so the record of a study run at a lab's 310 K said 300 K, or what
+  a Config edited since gave; the study extended, resumed or simulated again
+  from that record then ran at that temperature. The terminal says where the
+  Config or your defaults now give another value than the one it ran with.
+- To check a study made before this, compare its `resolved_config.yml` with
+  `simulation/simulation_parameters.json` and `setup/setup_parameters.json`
+  (under `runs/<id>/` in a study of several, `segment-*/` in one extended,
+  and `shared_setup/` where its runs share a setup), which say what each part
+  ran with. A record found wrong is now said, and the study carried on, or run
+  again without its Config, as it ran; `fastmdx report -c <config> --output
+  <study> --force-overwrite` puts the record right. A piece already run at
+  another temperature than the one before it is not found by this: look in
+  `segment-*/`.
+- `fastmdx explore --dry-run` refuses a folder that holds results of the
+  phases asked for, as the run does without `--rerun` or `--force-overwrite`,
+  and the check an AI app and the Agent make says that the folder has run.
+  Where no simulation is asked for, it has no notes on one.
 
 ## [2.6.1] - 2026-11-16
 

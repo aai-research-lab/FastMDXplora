@@ -59,6 +59,15 @@ from fastmdxplora.simulation.ensembles import (
 )
 
 
+def _as_its_phases_ran(config: Any, root: Path) -> Any:
+    """A study's record with what its setup and simulation say they ran with
+    (`recorded.as_the_phases_ran`): one written over at 300 K carried a study
+    run at 310 K on at 300 K, joined to the piece before."""
+    from fastmdxplora.config.recorded import as_the_phases_ran
+
+    return as_the_phases_ran(config, root) if isinstance(config, dict) else config
+
+
 def _as_a_record(config: Any) -> Any:
     """A study's saved config read as its record
     (:func:`fastmdxplora.config.recorded.as_a_record`): resumed, it is
@@ -785,8 +794,8 @@ def continuation_of(parent: str | Path, *, total_ns: float | None = None,
     config, why = _read_config(resolved)
     if config is None:
         return Continuation(**empty, refusal=f"the study's config could not be read: {why}")
-    # The segment runs from it as a Config.
-    config = _as_a_record(config)
+    # The segment runs from it as a Config, at what the study ran at.
+    config = _as_its_phases_ran(_as_a_record(config), root)
     verdict = segmentability(config)
     if not verdict.allowed:
         return Continuation(**empty, refusal=verdict.reason)
@@ -1285,7 +1294,14 @@ def _before_extending(root: Path) -> tuple[str, dict[str, Any] | None]:
     since a piece ran, or the prepared system gone. The `setup_from` the next
     piece takes, and the answer refusing it."""
     from fastmdxplora.analysis.joining import frames_missing
+    from fastmdxplora.batch.explorer import refuse_while_part_cleared
+    from fastmdxplora.refusals import OutputExistsError, refusal_of
 
+    try:
+        refuse_while_part_cleared(root, [])
+    except OutputExistsError as exc:
+        return str(root), {"ok": False, "stage": "planning", "error": str(exc),
+                           "refusal": refusal_of(exc).as_dict()}
     gap = _a_segment_gone(root)
     if gap is not None:
         return str(root), gap
@@ -2010,6 +2026,9 @@ def _keep_the_study_s_config(root: Path, kept: str | None, *,
         _write_atomically(resolved, kept)
         if not isinstance(config, dict):
             return None
+        # As it ran: with its new length, a record written over since was
+        # taken for the extended study's.
+        config = _as_its_phases_ran(config, root)
         simulation = config.get("simulation")
         simulation = dict(simulation) if isinstance(simulation, dict) else {}
         simulation.pop("production_steps", None)
@@ -3265,6 +3284,10 @@ def _resume_study(study: str | Path, *,
                                    if piece.is_dir()):
         return {**base, "ok": False, "did": RESUMED_NOTHING,
                 "error": _STILL_GOING}
+    # One stopped as it was cleared to be run again, before it is read.
+    from fastmdxplora.batch.explorer import clear_the_runs
+
+    clear_the_runs(root)
     # Stopped while its pieces' analyses ran again: the study's own config,
     # at its whole length, is put back before anything reads it.
     # Put back once: left there, every later resume wrote it over an edit
@@ -3490,7 +3513,8 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
 
     resolved = root / "resolved_config.yml"
     try:
-        config = _as_a_record(yaml.safe_load(resolved.read_text(encoding="utf-8")) or {})
+        config = _as_its_phases_ran(
+            _as_a_record(yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}), root)
     except (OSError, yaml.YAMLError) as exc:
         return {**base, "ok": False, "did": RESUMED_NOTHING,
                 "error": f"The study's config could not be read: {exc}"}
@@ -3972,7 +3996,7 @@ def resume_batch(root: str | Path) -> dict[str, Any]:
     """
     import yaml
 
-    from fastmdxplora.batch.explorer import BatchExplorer
+    from fastmdxplora.batch.explorer import BatchExplorer, clear_the_runs
 
     root = Path(root).expanduser().resolve()
     base = {"study": str(root)}
@@ -3987,17 +4011,23 @@ def resume_batch(root: str | Path) -> dict[str, Any]:
                 "error": f"{', '.join(going)} of this study "
                          f"{'is' if len(going) == 1 else 'are'} still running. "
                          "Resume it once every run has stopped."}
+    # One stopped as its runs were cleared to be run again, before it is read.
+    clear_the_runs(root)
     try:
-        config = _as_a_record(yaml.safe_load((root / "resolved_config.yml").read_text(encoding="utf-8")) or {})
+        config = _as_a_record(yaml.safe_load(
+            (root / "resolved_config.yml").read_text(encoding="utf-8")) or {})
     except (OSError, yaml.YAMLError) as exc:
         return {**base, "ok": False, "did": RESUMED_NOTHING,
                 "error": f"The study's config could not be read: {exc}"}
+    # First as an earlier version laid its systems' settings, which the runs
+    # still to come are given too; then as each phase says it ran.
+    _as_its_runs_were_begun(root, config)
+    config = _as_its_phases_ran(config, root)
     config["systems"] = [
         {**entry, "system": _found_from(root, entry.get("system"))}
         if isinstance(entry, dict) else entry
         for entry in (config.get("systems") or [])]
     config["output"] = str(root)
-    _as_its_runs_were_begun(root, config)
     try:
         for block in (config, *(e for e in config["systems"] if isinstance(e, dict))):
             if block.get("simulation"):

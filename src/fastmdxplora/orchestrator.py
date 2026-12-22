@@ -649,14 +649,11 @@ class FastMDXplora:
             )]
 
         if not dry_run:
+            from fastmdxplora.batch.explorer import refuse_while_part_cleared
+
+            refuse_while_part_cleared(Path(self.output_dir), plan)
             self._refuse_to_overwrite(plan, force=force)
             if force:
-                # What the plan writes, and what it leaves stale after it,
-                # cleared before the first phase: a phase written over in
-                # place kept the files a run before made and this one did
-                # not (an analysis left out stayed beside the new ones), and
-                # a report from the analyses before stayed beside new ones.
-                from fastmdxplora.replaced import make_way
                 from fastmdxplora.simulation.resume import _still_running
 
                 # Not while a run of the study is going: its phase would be
@@ -666,15 +663,10 @@ class FastMDXplora:
                         f"{self.output_dir} is still running. Run its phases "
                         "again once it has stopped.",
                         code="environment.workspace.run_going")
-                make_way(self.output_dir, plan, keep=keep_previous,
-                         say=self._presenter.info)
 
         merged_options = self._merge_options(options)
         self._derived = (_fill_setup_temperature(merged_options)
                          if "setup" in plan else {})
-        dashboard_writer = self._dashboard_writer(merged_options, plan)
-        if dashboard_writer is not None and not dashboard_writer.phases_only:
-            self._initialize_dashboard_timeline(dashboard_writer, plan)
 
         # Remember the resolved phase selection + merged options so the
         # resolved_config.yml dump reflects what *actually* ran (including
@@ -698,7 +690,25 @@ class FastMDXplora:
         # what a study was became available only once it was over, and a
         # question about a running study's settings had nothing to read.
         # What was decided is known here; writing it here is the record.
-        self._write_resolved_config()
+        # A setup that `setup_from` stands in for is not this study's to keep.
+        self._planned = [*(["setup"] if prepared is not None and "simulation" in plan else []),
+                         *plan]
+        from fastmdxplora.batch.explorer import CLEARING
+
+        marker = Path(self.output_dir) / CLEARING
+        if force:
+            # What the plan writes, and what it leaves stale after it,
+            # cleared before the first phase: a phase written over in
+            # place kept the files a run before made and this one did
+            # not (an analysis left out stayed beside the new ones), and
+            # a report from the analyses before stayed beside new ones.
+            self._make_way_as_asked(marker, plan, keep=keep_previous)
+        dashboard_writer = self._dashboard_writer(merged_options, plan)
+        if dashboard_writer is not None and not dashboard_writer.phases_only:
+            self._initialize_dashboard_timeline(dashboard_writer, plan)
+        if self._write_resolved_config():
+            # Cleared, and its record says what it now runs.
+            marker.unlink(missing_ok=True)
 
         # Plan goes to file/audit; the presenter shows headers visually.
         logger.debug("Plan: %s", " -> ".join(plan))
@@ -1698,15 +1708,23 @@ class FastMDXplora:
             return None
         return _with_the_phases_run(include, exclude, plan)
 
-    def _write_resolved_config(self) -> None:
-        """Write the fully-merged configuration for reproducibility.
+    def _make_way_as_asked(self, marker: Path, plan: list[str], *, keep: bool) -> None:
+        """Clear what is run again, with the record the study will have saved
+        beside it first (`batch.explorer.CLEARING`): stopped part-way, it held
+        what it had not cleared under the record of before, and a resume took
+        it as done, or ran it, at those settings."""
+        from fastmdxplora.config.generate import resolved_config_text
+        from fastmdxplora.replaced import ORDER, make_way, outputs_of
 
-        Produces ``resolved_config.yml`` capturing the system, output,
-        phase selection, and per-phase options actually used. The file is
-        a valid FastMDXplora config — feeding it back to ``--config``
-        reproduces the run.
-        """
-        from fastmdxplora.config import write_resolved_config
+        out = Path(self.output_dir)
+        stale = [phase for phase in ORDER[min(map(ORDER.index, plan)):]] if plan else []
+        if any(outputs_of(out, phase) for phase in stale):
+            text = resolved_config_text(self._as_recorded(), out, to_run_again=stale)
+            _put_in_place(marker, json.dumps({"keep": keep, "plan": plan, "record": text}))
+        make_way(out, plan, keep=keep, say=self._presenter.info)
+
+    def _as_recorded(self) -> dict[str, Any]:
+        """The run as `write_resolved_config` is given it."""
         from fastmdxplora.utils.presenter import get_presenter
 
         recorded = getattr(self, "_recorded_phases", None)
@@ -1714,7 +1732,7 @@ class FastMDXplora:
         exclude = getattr(self, "_resolved_exclude", None) or self._config_exclude
         if recorded is not None:
             include, exclude = recorded
-        resolved = {
+        return {
             "system": self.system,
             "system_id": getattr(self, "_system_id", None),
             # Run again over a recorded simulation, the study is where it
@@ -1727,17 +1745,31 @@ class FastMDXplora:
             "exclude_phase": exclude,
             "options": getattr(self, "_resolved_options", None) or self.options,
             "derived": getattr(self, "_derived", None) or {},
+            "plan": getattr(self, "_planned", None) or [],
             # How the study was written travels with it. The config that
             # comes back out has to say the same thing the one that went in
             # did, or re-running an agent-written study produces a record
             # claiming a person wrote it.
             **dict(getattr(self, "study_options", {}) or {}),
         }
+
+    def _write_resolved_config(self) -> bool:
+        """Write the fully-merged configuration for reproducibility.
+
+        Produces ``resolved_config.yml`` capturing the system, output,
+        phase selection, and per-phase options actually used. The file is
+        a valid FastMDXplora config: feeding it back to ``--config``
+        reproduces the run.
+        """
+        from fastmdxplora.config import write_resolved_config
+
         try:
-            path = write_resolved_config(resolved, self.output_dir)
+            path = write_resolved_config(self._as_recorded(), self.output_dir)
             logger.debug("Wrote resolved config: %s", path)
+            return True
         except Exception as exc:  # noqa: BLE001 -- never fail a run over this
             logger.debug("Could not write resolved config: %s", exc)
+            return False
 
     def _configure_logging(self) -> None:
         """Wire up console and file logging for this project session.

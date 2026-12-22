@@ -84,7 +84,9 @@ class TestPreparedBeforeItWasRecorded:
             return SimpleNamespace(status="ok", message="")
 
         monkeypatch.setattr(explorer, "_execute_run", prepare)
-        assert _reuse(_study(tmp_path, "181L", force=True)) == setup
+        study = _study(tmp_path, "181L", force=True)
+        study._make_way_for_every_run(["setup", "simulation"], None)
+        assert _reuse(study) == setup
         assert not (setup / "stale").exists()
 
     def test_a_setup_record_that_agrees_lets_it_be_reused(self, tmp_path, caplog) -> None:

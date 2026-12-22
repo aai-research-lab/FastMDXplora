@@ -85,6 +85,35 @@ def test_its_whole_recorded_config_said_again_extends_it(asked) -> None:
     assert asked[0]["total_ns"] == 0.8
 
 
+def test_the_study_is_held_to_what_ran_not_to_a_record_written_over(asked) -> None:
+    """Its next piece runs at the 310 K its simulation ran at, whatever its
+    record was made to say: 310 K stated was refused as another."""
+    study = _with(_study(), temperature_K=300.0, pressure_bar=1.0)
+    (study / "simulation" / "simulation_parameters.json").write_text(json.dumps(
+        {"parameters": {"temperature_K": 310, "pressure_atm": 3, "duration_ns": 0.5}}),
+        encoding="utf-8")
+    own = {"temperature_K": 310, "pressure_atm": 3}
+    assert extend_as_configured(study, _more(study, own))["ok"]
+    answer = extend_as_configured(study, _more(study, {"temperature_K": 300}))
+    assert "`simulation.temperature_K: 300` (the study has 310)" in answer["error"]
+    answer = extend_as_configured(study, _more(study, {"pressure_bar": 1}))
+    assert "(the study has 3.03975 bar)" in answer["error"]
+    plan = resume.extension_of(study, more_ns=0.1).config["simulation"]
+    assert plan["temperature_K"] == 310 and plan["pressure_bar"] == 3.03975
+    assert plan.get("pressure_atm") is None
+
+
+def test_a_record_given_its_new_length_says_what_ran() -> None:
+    """An extension wrote its length in a record that said another
+    temperature, and the study then read as that long at it."""
+    study = _with(_study(), temperature_K=300.0)
+    (study / "simulation" / "simulation_parameters.json").write_text(json.dumps(
+        {"parameters": {"temperature_K": 310, "duration_ns": 0.5}}), encoding="utf-8")
+    kept = (study / "resolved_config.yml").read_text(encoding="utf-8")
+    written = yaml.safe_load(resume._keep_the_study_s_config(study, kept))["simulation"]
+    assert (written["temperature_K"], written["duration_ns"]) == (310, 0.5)
+
+
 def test_a_system_s_own_settings_and_a_sweep_are_read_too(asked) -> None:
     study = _study()
     for rest in ({"systems": [{"id": "s1", "system": "1L2Y",
