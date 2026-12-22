@@ -1455,8 +1455,8 @@ def make_handler(
         def _take_the_ticket(self) -> None:
             """A page's ticket for its study's images (`_TICKETED`) taken out
             of the path, and kept where it is this launch's for the study
-            open now. One of an earlier launch or study counts for nothing."""
-            self._ticket_held = self._by_ticket_alone = False
+            open now. One of an earlier launch or study opens nothing itself."""
+            self._ticket_held = self._by_ticket_alone = self._ticket_stale = False
             found = _TICKETED.match(self.path)
             if found is None:
                 return
@@ -1465,6 +1465,7 @@ def make_handler(
             if key is not None:
                 self._ticket_held = hmac.compare_digest(
                     found.group(1), key.images_ticket(app_runtime.data_root()))
+                self._ticket_stale = not self._ticket_held
 
         def _dispatch(self) -> None:
             self._take_the_ticket()
@@ -3720,6 +3721,13 @@ def make_handler(
                 target.relative_to(root)
             except ValueError:
                 self.send_error(403, "Artifact path is outside the output directory")
+                return
+            if self._ticket_stale and (
+                    download or "html" not in (mimetypes.guess_type(target.name)[0] or "")):
+                # A link of a page of the study open before: the file of the
+                # same name in the one open now is not what it means.
+                self.send_error(403, "This page is of a study no longer open here, or of an "
+                                     "earlier launch. Open it again from the GUI")
                 return
             if not target.is_file() or (
                     not allow_control and not _served_beyond_loopback(root, target)):

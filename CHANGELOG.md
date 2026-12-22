@@ -503,6 +503,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   own, "Open full size" opens there, and Download says to use the Files
   page. A report written before this keeps its old links until its report
   phase is run again.
+- A report kept open in a tab of its own while the GUI opened another study
+  opens none of that study's figures or data: such a link says to open the
+  report again from the GUI, where the other study's file of the same name
+  opened.
 
 ## [2.6.1] - 2026-11-16
 

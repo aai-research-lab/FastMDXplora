@@ -714,6 +714,10 @@ def test_a_page_s_ticket_shows_its_study_s_images_and_nothing_else(tmp_path, con
                      for prefix, rest in (("/api/", "app-state"), ("/", ""))]
         earlier = _bare(started, "/artifacts/~" + "0" * 32 + "/analysis/rmsd/rmsd.png")[0].status
         again, _ = _bare(started, "/artifacts/~" + "0" * 32 + "/report/dashboard.html", cookie)
+        # A link of a page of another study, pressed with this launch's cookie.
+        left = [_bare(started, "/artifacts/~" + "0" * 32 + "/" + path, cookie)[0].status
+                for path in ("analysis/rmsd/rmsd.png", "analysis/rmsd.txt",
+                             "report/dashboard.html?download=1")]
         plain = _bare(started, "/artifacts/analysis/rmsd/rmsd.png")[0].status
     finally:
         started.stop()
@@ -727,7 +731,7 @@ def test_a_page_s_ticket_shows_its_study_s_images_and_nothing_else(tmp_path, con
             given.pop("analysis/rmsd/by%20residue.svg?v=2")] == [200, 200]
     assert set(given.values()) == {403}, given
     assert posted.status == sized == 403 and elsewhere == [403, 403]
-    assert earlier == plain == 403
+    assert earlier == plain == 403 and left == [403, 403, 403]
     # A page kept from an earlier launch, opened again with this one's cookie.
     assert again.status == 303 and again.headers["Location"] == base + "report/dashboard.html"
     assert key.images_ticket(study) != key.images_ticket(tmp_path / "other")
