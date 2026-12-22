@@ -491,23 +491,22 @@ def completion_for(choice: ModelChoice | None = None, *,
             try:
                 with urllib.request.urlopen(request, timeout=timeout) as response:
                     if on_text is not None:
-                        return _streamed(response, on_text, settled.url)
+                        return _streamed(response, on_text, settled.url, [key])
                     answer = json.loads(response.read())
                 break
             except urllib.error.HTTPError as exc:
-                # Asked again where the provider says to (a rate limit, an
-                # overloaded service), after the wait it gives.
-                if exc.code in turns.RETRIED and attempt < turns.MOST_TRIES - 1:
-                    exc.read()
-                    turns._sleep(turns._wait_for(exc, attempt))
-                    continue
                 # The provider's own reason, and never the request that carried
                 # the key. An error message is the easiest place for a secret
                 # to escape into a log.
-                detail = turns.redacted(exc.read().decode("utf-8", "replace")[:400],
-                                        [key])
+                said = turns.answer_of(exc)
+                # Asked again where that can help (a rate limit, an overloaded
+                # service), after the wait the provider gives.
+                if turns.asked_again(exc, said) and attempt < turns.MOST_TRIES - 1:
+                    turns._sleep(turns._wait_for(exc, attempt))
+                    continue
                 raise turns.refused(PROVIDERS[settled.provider]["label"], exc.code,
-                                    detail, settled.url, settled.model) from None
+                                    said, settled.url, settled.model,
+                                    [key]) from None
             except urllib.error.URLError as exc:
                 raise StudyError(
                     f"Could not reach {settled.url}: {exc.reason}",
@@ -610,9 +609,12 @@ def _note_no_tool_calling(path: Path | None = None,
         pass
 
 
-def _streamed(response: Any, on_text: Callable[[str], None], url: str) -> str:
+def _streamed(response: Any, on_text: Callable[[str], None], url: str,
+              secrets: Any = ()) -> str:
     """A reply read as server-sent events, in content blocks or the OpenAI chat shape,
     each piece of text handed on as it arrives, the whole returned."""
+    from fastmdxplora.agent.turns import stop_on_an_error
+
     parts: list[str] = []
     for raw in response:
         line = raw.decode("utf-8", "replace").strip()
@@ -627,11 +629,7 @@ def _streamed(response: Any, on_text: Callable[[str], None], url: str) -> str:
             continue
         if not isinstance(event, dict):
             continue
-        if event.get("type") == "error":
-            error = event.get("error") if isinstance(event.get("error"), dict) else {}
-            raise StudyError(
-                f"I could not finish: the provider said: {str(error.get('message') or error)[:400]}",
-                code="environment.service.unusable_response", url=url)
+        stop_on_an_error(event, url, secrets)
         piece = ""
         delta = event.get("delta")
         if event.get("type") == "content_block_delta" and isinstance(delta, dict):

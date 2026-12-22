@@ -17,7 +17,9 @@ Four things it does because a provider will, sooner or later:
 **It retries what the provider says to retry.** A rate limit (429), an
 overloaded service (529, 503) or a gateway that timed out (502, 504) is
 asked again, after the provider's own ``Retry-After`` where it gives one,
-else after 1, 2 and 4 seconds. Anything else is said at once.
+else after 1, 2 and 4 seconds. Anything else is said at once, as is an
+account with no credit left or a request too large for it (some say those
+with a 429 too): asking again does not change it.
 
 **It says when tools are not taken.** A server that speaks the chat shape
 without tool calling answers a request carrying tools with a 400 saying it
@@ -39,6 +41,7 @@ it caches a repeated beginning by itself (the chat shape).
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import time
@@ -323,23 +326,38 @@ def _events(response: Any):
             yield event
 
 
-def _stream_error(event: dict[str, Any]) -> str:
-    error = event.get("error") if isinstance(event.get("error"), dict) else {}
-    return redacted("I could not finish: the provider said: "
-                    f"{str(error.get('message') or error)[:400]}")
+def _stream_error(event: dict[str, Any], secrets: Any = ()) -> str:
+    said = _Said.of(event, secrets)
+    return f"I could not finish: the provider said: {said.shown or 'an error, with no reason'}"
+
+
+def stop_on_an_error(event: dict[str, Any], url: str, secrets: Any = ()) -> None:
+    """Raise where a streamed event is the provider's error, in either shape
+    and beside a choice or not (OpenRouter sends both): passed over, a reply
+    cut off would be taken as finished."""
+    error = event.get("error")
+    if event.get("type") != "error" and not error:
+        return
+    status = error.get("code") if isinstance(error, dict) else None
+    said = _stream_error(event, secrets)
+    if _no_credit(status if isinstance(status, int) else 0, _Said.of(event, secrets)):
+        raise StudyError(
+            f"{said.rstrip('.')}. Add credit in the account this key belongs to, or give "
+            "another key, in the Agent's settings or with `fastmdx agent model`.",
+            code="environment.credentials.no_credit", url=url)
+    raise StudyError(said, code="environment.service.unusable_response", url=url)
 
 
 def _blocks_streamed(response: Any, on_text: Callable[[str], None] | None,
-                     on_call: Callable[[str], None] | None, url: str) -> Turn:
+                     on_call: Callable[[str], None] | None, url: str,
+                     secrets: Any = ()) -> Turn:
     text: list[str] = []
     blocks: dict[int, dict[str, Any]] = {}
     usage: dict[str, Any] = {}
     stop = ""
     for event in _events(response):
         kind = event.get("type")
-        if kind == "error":
-            raise StudyError(_stream_error(event),
-                             code="environment.service.unusable_response", url=url)
+        stop_on_an_error(event, url, secrets)
         if kind == "message_start":
             usage.update((event.get("message") or {}).get("usage") or {})
         elif kind == "content_block_start":
@@ -369,15 +387,14 @@ def _blocks_streamed(response: Any, on_text: Callable[[str], None] | None,
 
 
 def _chat_streamed(response: Any, on_text: Callable[[str], None] | None,
-                   on_call: Callable[[str], None] | None, url: str) -> Turn:
+                   on_call: Callable[[str], None] | None, url: str,
+                   secrets: Any = ()) -> Turn:
     text: list[str] = []
     calls: dict[int, dict[str, Any]] = {}
     usage: dict[str, Any] = {}
     stop = ""
     for event in _events(response):
-        if event.get("type") == "error" or ("error" in event and "choices" not in event):
-            raise StudyError(_stream_error(event),
-                             code="environment.service.unusable_response", url=url)
+        stop_on_an_error(event, url, secrets)
         if event.get("usage"):
             usage = event["usage"]
         for choice in event.get("choices") or []:
@@ -461,12 +478,128 @@ def redacted(detail: str, secrets: Any = ()) -> str:
     return _KEY_SHAPED.sub("[key]", detail)
 
 
-def refused(label: str, status: int, detail: str, url: str, model: str) -> StudyError:
+@dataclass(frozen=True)
+class _Said:
+    """What a provider answered in place of a reply, read apart: its own
+    codes, its sentence, and what is shown of it. A server may quote the
+    request back (a validation error does), so what a refusal means is read
+    from the codes and the sentence, never from the whole answer."""
+
+    codes: frozenset[str]
+    message: str
+    shown: str
+
+    @classmethod
+    def of(cls, answer: str | dict[str, Any], secrets: Any = ()) -> _Said:
+        given: Any = answer
+        if isinstance(answer, str):
+            try:
+                given = json.loads(answer)
+            except ValueError:
+                given = None
+        if isinstance(given, list) and given and isinstance(given[0], dict):
+            given = given[0]
+        if not isinstance(given, dict):
+            text = str(answer).strip()
+            return cls(frozenset(), "" if text.startswith("<") else text[:400],
+                       redacted(text, secrets)[:400])
+        error = given.get("error") or given
+        message, codes = "", set()
+        if isinstance(error, dict):
+            message = next((error[k] for k in ("message", "detail")
+                            if isinstance(error.get(k), str)), "")
+            for held in (error, error.get("details"), error.get("metadata")):
+                if isinstance(held, dict):
+                    codes |= {str(held[k]).lower() for k in
+                              ("type", "code", "error_code", "error_type", "limit_source")
+                              if isinstance(held.get(k), str)}
+        else:
+            message = str(error)
+        raw = answer if isinstance(answer, str) else json.dumps(answer)
+        # The sentence where there is one: the rest is punctuation to a
+        # person. A router (OpenRouter) says only that the provider behind
+        # it failed, and holds that one's answer apart: shown, not read, as
+        # an account it speaks of is the router's own.
+        shown = message or raw
+        behind = error.get("metadata") if isinstance(error, dict) else None
+        behind = behind.get("raw") if message and isinstance(behind, dict) else None
+        if isinstance(behind, (str, dict)) and behind:
+            shown = f"{message} ({cls.of(behind, secrets).shown or behind})"
+        return cls(frozenset(codes), message[:400], redacted(shown, secrets)[:400])
+
+    def has(self, *codes: str) -> bool:
+        return any(code in held for held in self.codes for code in codes)
+
+    def says(self, *words: str) -> bool:
+        return any(word in self.message.lower() for word in words)
+
+
+#: OpenRouter's 402 while other requests are still being answered: it passes.
+_IN_FLIGHT = "openrouter_in_flight_budget"
+
+
+def _spent(said: _Said) -> bool:
+    """Whether a refusal is the account's credit or spending limit, by the
+    codes OpenAI, Anthropic and OpenRouter give it, or the sentences
+    Anthropic says it in on a 400."""
+    return said.has("insufficient_quota", "credit_balance_exhausted", "spend_limit",
+                    "usage_limit_exceeded", "billing_error",
+                    "billing_hard_limit", "openrouter_guardrail_budget",
+                    "openrouter_workspace_budget", "openrouter_key_limit") or (
+        said.message.lower().startswith(("your credit balance is too low",
+                                         "you have reached your specified api usage limits",
+                                         "you have reached your specified workspace api usage")))
+
+
+def _no_credit(status: int, said: _Said) -> bool:
+    return not said.has(_IN_FLIGHT) and (status == 402 or _spent(said))
+
+
+def _too_large(status: int, said: _Said) -> bool:
+    """A single request over what the account may send in a minute."""
+    return status == 429 and said.message.lower().startswith("request too large")
+
+
+def _no_such_model(status: int, answer: str, said: _Said, model: str) -> bool:
+    if said.has("model_not_found"):
+        return status in (400, 403, 404, 410)
+    if status in (404, 410):
+        # A page (a site's 404 in HTML) may say "model" anywhere; a
+        # provider's answer about an AI model is JSON.
+        return "model" in answer[:400].lower() and not answer.lstrip().startswith("<")
+    # DeepSeek and OpenRouter say it with a 400, whose sentence names it.
+    return status == 400 and (
+        said.message.lower().startswith("model not exist")
+        or bool(re.search(r"(?<![\w.-])" +
+                          re.escape(model) + r"[`'\"]?\s+(?:is not a valid model|does not exist"
+                          r"|doesn't exist|was not found|not found)", said.message)))
+
+
+def answer_of(error: urllib.error.HTTPError) -> str:
+    """What the provider answered a request it refused; nothing where the
+    connection failed while it was read, so its status is still said."""
+    try:
+        return error.read(65536).decode("utf-8", "replace")
+    except (OSError, http.client.HTTPException):
+        return ""
+
+
+def asked_again(error: urllib.error.HTTPError, answer: str) -> bool:
+    """Whether a refusal may pass if asked again after a wait: a rate limit
+    or an overloaded service, not an account with no credit nor a request
+    too large for it."""
+    said = _Said.of(answer)
+    if error.code == 402:
+        return said.has(_IN_FLIGHT) and bool((error.headers or {}).get("retry-after"))
+    return (error.code in RETRIED and not _no_credit(error.code, said)
+            and not _too_large(error.code, said))
+
+
+def refused(label: str, status: int, answer: str, url: str, model: str,
+            secrets: Any = ()) -> StudyError:
     """A provider's refusal, said in words a person can act on, with its own
-    reason after them (redacted of the key by the caller). A key refused, an
-    AI model the provider has not got (retired or renamed, or on a server
-    of one's own not loaded), a rate or quota limit and the provider's own
-    failure each say what to do; anything else is said as the provider
+    sentence after them, every one of ``secrets`` replaced. What each means
+    is read from ``answer`` (`_Said`); anything else is said as the provider
     said it."""
     from urllib.parse import urlsplit
 
@@ -475,23 +608,44 @@ def refused(label: str, status: int, detail: str, url: str, model: str) -> Study
     # nothing to choose from: its names are typed.
     from fastmdxplora.agent.models import PROVIDERS
 
+    read = _Said.of(answer, secrets)
     own_server = label == PROVIDERS["compatible"]["label"]
     # Host and port only: a base URL may carry a name and password.
     parts = urlsplit(url)
     host = f"{parts.hostname}:{parts.port}" if parts.port else (parts.hostname or url)
     who = f"The server at {host}" if own_server else label
-    said = f" {'It' if own_server else label} said: {detail}" if detail else ""
+    said = f" {'It' if own_server else label} said: {read.shown}" if read.shown else ""
     where = "in the Agent's settings or with `fastmdx agent model`"
     tries = f", still after {MOST_TRIES} tries" if status in RETRIED else ""
-    if status in (401, 403):
+    service = "environment.service.unusable_response"
+    if _no_credit(status, read):
         return StudyError(
-            f"{who} refused the key ({status}): the key is not one it accepts, or it has "
-            f"no access to the AI model chosen. Give another key, or choose another AI "
-            f"model, {where}.{said}", code="environment.credentials.refused", url=url)
-    # A page (a site's 404 in HTML) may say "model" anywhere; a provider's
-    # answer about an AI model is JSON.
-    about_a_model = "model" in detail.lower() and not detail.lstrip().startswith("<")
-    if status in (404, 410) and about_a_model:
+            f"The account this key belongs to at {host if own_server else label} has no "
+            f"credit left, or has reached a spending limit ({status}). The key itself is not "
+            f"the problem. Add credit or raise the limit in that account, or ask whoever owns "
+            f"it; or give a key from another account or provider, {where}.{said}",
+            code="environment.credentials.no_credit", url=url)
+    if status == 402:
+        return StudyError(
+            f"{who} is still answering other requests for this account, and this one may cost "
+            f"more than is left beside them ({status}). Ask again in a while, or add credit."
+            f"{said}", code=service, url=url)
+    if (status in (400, 403) and (read.has("content_policy", "content_filter", "invalid_prompt")
+                                  or read.says("requires moderation", "input was flagged",
+                                               "prompt was flagged", "content filter"))):
+        return StudyError(
+            f"The automatic content check at {host if own_server else label} refused this "
+            f"text ({status}). It can happen with ordinary scientific text, and is not about "
+            f"your key. Reword what you asked, or choose another AI model, {where}.{said}",
+            code=service, url=url)
+    if status in (400, 403) and (read.has("unsupported_country") or read.says(
+            "country, region, or territory not supported", "user location is not supported")):
+        return StudyError(
+            f"{who} does not answer from this country or region ({status}), and another key "
+            f"will not change that. Choose another provider, {where}. If you are on a VPN, it "
+            f"may place you in another country: try without it.{said}",
+            code="environment.credentials.refused", url=url)
+    if _no_such_model(status, answer, read, model):
         if own_server:
             return StudyError(
                 f"{who} has no AI model '{model}' ({status}): it is not there under that "
@@ -502,22 +656,35 @@ def refused(label: str, status: int, detail: str, url: str, model: str) -> Study
             f"{who} has no AI model '{model}' for this key ({status}): it may have been "
             f"retired or renamed. Choose another {where}, from the list {who} gives "
             f"there.{said}", code="environment.model.unknown", url=url, model=model)
+    if status in (401, 403):
+        elsewhere = (" If the key works elsewhere, the provider may not serve the country or "
+                     "network you are on.") if status == 403 else ""
+        return StudyError(
+            f"{who} refused the key ({status}): the key is not one it accepts, or it has "
+            f"no access to the AI model chosen. Give another key, or choose another AI "
+            f"model, {where}.{elsewhere}{said}",
+            code="environment.credentials.refused", url=url)
     if status == 404:
         return StudyError(
             f"No AI model's endpoint is at {url} ({status}). Check the address: an "
-            f"OpenAI-compatible server's usually ends in /v1.{said}",
-            code="environment.service.unusable_response", url=url)
+            f"OpenAI-compatible server's usually ends in /v1.{said}", code=service, url=url)
+    if _too_large(status, read):
+        return StudyError(
+            f"This request is larger than the account may send to "
+            f"{host if own_server else label} in a minute ({status}), "
+            f"so waiting does not help. Start a new conversation, choose an AI model with a "
+            f"higher limit {where}, or raise the account's limit.{said}", code=service, url=url)
     if status == 429:
         return StudyError(
-            f"{who} is limiting the requests for this key ({status}){tries}. Ask again "
-            f"in a while, or check the account's quota and billing.{said}",
-            code="environment.service.unusable_response", url=url)
+            f"{who} was sent too many requests, or too much text, in a short time for this "
+            f"account ({status}){tries}. Wait a minute, or as long as it says, and ask again; "
+            f"if it goes on, check the account's rate limits.{said}", code=service, url=url)
     if status >= 500:
         return StudyError(
             f"{who} failed on its side ({status}){tries}. Ask again later.{said}",
-            code="environment.service.unusable_response", url=url)
-    return StudyError(f"{who} refused the request ({status}): {detail}",
-                      code="environment.service.unusable_response", url=url)
+            code=service, url=url)
+    return StudyError(f"{who} refused the request ({status}): {read.shown}",
+                      code=service, url=url)
 
 
 def take_turn(*, url: str, headers: dict[str, str], shape: str, model: str,
@@ -548,17 +715,18 @@ def take_turn(*, url: str, headers: dict[str, str], shape: str, model: str,
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 if streamed:
                     reader = _blocks_streamed if shape == "blocks" else _chat_streamed
-                    return reader(response, on_text, on_call, url)
+                    return reader(response, on_text, on_call, url, secrets)
                 answer = json.loads(response.read())
                 return _blocks_reply(answer) if shape == "blocks" else _chat_reply(answer, url)
         except urllib.error.HTTPError as exc:
-            detail = redacted(exc.read().decode("utf-8", "replace")[:400], secrets)
-            if exc.code in RETRIED and attempt < MOST_TRIES - 1:
+            answer = answer_of(exc)
+            if asked_again(exc, answer) and attempt < MOST_TRIES - 1:
                 _sleep(_wait_for(exc, attempt))
                 continue
+            detail = redacted(answer, secrets)[:400]
             if tools and _no_tools(exc.code, detail):
                 raise NoToolCalling(detail) from None
-            raise refused(label, exc.code, detail, url, model) from None
+            raise refused(label, exc.code, answer, url, model, secrets) from None
         except urllib.error.URLError as exc:
             raise StudyError(f"Could not reach {url}: {exc.reason}",
                              code="environment.service.unreachable", url=url) from None

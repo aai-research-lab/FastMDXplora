@@ -483,6 +483,20 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   same file's same button, or on its section's where the file is gone; it
   fell to the top of the page at every change. Find's caret stays where it
   was, and a row's menu open meanwhile gives the focus back to its button.
+  rate limit, and the provider's own failure. An account with no credit left
+  or at its spending limit is said so and asked once
+  (`environment.credentials.no_credit`), where a 429 for it was asked four
+  times over some seconds and said to be a rate limit; a country the
+  provider does not answer from, and a text its moderation refused, are no
+  longer said to be a refused key; a wrong name answered with a 400, as
+  some OpenAI-compatible servers do, is said to be one; a request too large
+  for the account's rate limit is asked once. The provider's sentence is
+  shown rather than its whole answer. An error part way through a reply is
+  raised in every shape a provider sends it, where one beside a choice left
+  the reply cut off and taken as finished, and never says the key. A server
+  of one's own is named by its address. The Agent's evaluation stops on a key
+  refused, an account with no credit or an AI model not there, as it did on
+  one not chosen.
 
 ## [2.6.1] - 2026-11-16
 

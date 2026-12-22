@@ -420,7 +420,8 @@ refusal that merely mentions tools is a fault and is said as one, and a
 server that took tools and refuses them later in the same reply has failed.
 What is noted is noted for that provider, AI model and address, and
 `fastmdx agent model` says which a server takes. A rate limit or an
-overloaded service is asked again after the wait the provider gives. A
+overloaded service is asked again after the wait the provider gives; an
+account with no credit left is not, since asking again does not help. A
 provider's error that quotes the key back has it replaced before it is
 said.
 

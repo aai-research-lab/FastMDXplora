@@ -8,6 +8,8 @@ now says what happened and what to do, with the provider's own words after.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from fastmdxplora.refusals import StudyError, code_for
@@ -86,8 +88,10 @@ def test_a_site_s_page_naming_models_is_not_taken_for_an_ai_model_refused():
 def test_a_rate_limit_after_every_try_says_to_wait_or_check_the_quota(waits):
     limited = (429, {"error": "rate limited"}, {"retry-after": "0"})
     refused = _refused(limited, limited, limited, limited)
-    assert "is limiting the requests for this key (429), still after 4 tries" in str(refused)
-    assert "check the account's quota and billing" in str(refused)
+    assert str(refused) == (
+        "The provider was sent too many requests, or too much text, in a short time for this "
+        "account (429), still after 4 tries. Wait a minute, or as long as it says, and ask "
+        "again; if it goes on, check the account's rate limits. The provider said: rate limited")
 
 
 def test_the_provider_s_own_failure_says_to_ask_later(waits):
@@ -154,3 +158,256 @@ def test_a_name_and_password_in_the_address_are_not_said():
                    "http://bob:secret@h.example:8000/v1/chat/completions", "m")
     assert str(said).startswith("The server at h.example:8000 refused the key (401)")
     assert "secret" not in str(said).split(" It said")[0]
+
+
+def _openai(code: str, kind: str = "insufficient_quota") -> dict:
+    """OpenAI's shape. The message comes first and may be long, so the code
+    can lie past the part of the answer that is shown."""
+    return {"error": {"message": "You have reached a limit. " * 20, "type": kind,
+                      "param": None, "code": code}}
+
+
+NO_CREDIT = [
+    (429, _openai("insufficient_quota")),
+    (429, _openai("credit_balance_exhausted")),
+    (429, _openai("organization_spend_limit_exceeded")),
+    (429, _openai("organization_usage_limit_exceeded")),
+    # Shaped like a key, so redacted where it is shown; read before that.
+    (429, _openai("api_key_spend_limit_exceeded", "limit_error")),
+    (400, {"type": "error", "error": {
+        "type": "invalid_request_error",
+        "message": "You have reached your specified API usage limits. You will regain access "
+                   "on 2027-01-01 at 00:00 UTC."}}),
+    (429, {"type": "error", "error": {
+        "type": "rate_limit_error", "message": "This request would exceed your limit.",
+        "details": {"error_code": "enforced_spend_limit_reached"}}}),
+    (400, {"type": "error", "error": {
+        "type": "invalid_request_error",
+        "message": "Your credit balance is too low to access the Anthropic API."}}),
+    (402, {"type": "error", "error": {"type": "billing_error", "message": "Billing."}}),
+    (402, {"error": {"message": "Insufficient Balance"}}),
+    (403, {"error": {"code": 403, "message": "Limit reached", "metadata": {
+        "limit_source": "openrouter_key_limit"}}}),
+]
+
+
+@pytest.mark.parametrize("status, body", NO_CREDIT)
+@pytest.mark.parametrize("shape", ["blocks", "chat"])
+def test_an_account_with_no_credit_is_said_so_and_asked_once(waits, status, body, shape):
+    """OpenAI: "Retrying billing, spend, or quota errors won't restore API
+    access." It was asked four times and said to be a rate limit."""
+    refused = _refused((status, body, {}), shape=shape)
+    assert waits == []
+    assert refused.refusal.code == "environment.credentials.no_credit"
+    assert str(refused).startswith(
+        "The account this key belongs to at The provider has no credit left, or has reached "
+        f"a spending limit ({status}). The key itself is not the problem. Add credit or raise "
+        "the limit in that account, or ask whoever owns it; or give a key from another "
+        "account or provider")
+
+
+def test_a_rate_limit_is_still_asked_again(waits):
+    slow = _openai("slow_down", "rate_limit_error")
+    limited = (429, slow, {"retry-after": "3"})
+    refused = _refused(limited, limited, limited, limited, shape="chat")
+    assert waits == [3.0, 3.0, 3.0]
+    assert "was sent too many requests" in str(refused)
+
+
+@pytest.mark.parametrize("status, error", [
+    (403, {"code": "unsupported_country_region_territory",
+           "message": "Country, region, or territory not supported"}),
+    (400, {"message": "User location is not supported for the API use."}),
+    (400, None),
+])
+def test_a_country_not_served_is_not_said_a_refused_key(waits, status, error):
+    # Sent in a list, as some servers send an error.
+    body = {"error": error} if error else [{"error": {
+        "message": "User location is not supported for the API use."}}]
+    refused = _refused((status, body, {}), shape="chat")
+    assert "[" not in str(refused)
+    # The key's code: no other case of an evaluation could be answered.
+    assert refused.refusal.code == "environment.credentials.refused"
+    assert str(refused).startswith(f"The provider does not answer from this country or region "
+                                   f"({status}), and another key will not change that. Choose "
+                                   "another provider")
+
+
+@pytest.mark.parametrize("status, error", [
+    (403, {"code": 403, "message": "Your chosen model requires moderation and your input was "
+                                   "flagged"}),
+    (400, {"code": "invalid_prompt", "message": "Invalid prompt: your prompt was flagged"}),
+])
+def test_a_text_a_content_check_refused_is_not_said_a_refused_key(waits, status, error):
+    refused = _refused((status, {"error": error}, {}), shape="chat")
+    assert refused.refusal.code == "environment.service.unusable_response"
+    assert str(refused).startswith(f"The automatic content check at The provider refused this "
+                                   f"text ({status}). It can happen with ordinary scientific "
+                                   "text, and is not about your key. Reword what you asked")
+
+
+def test_a_key_flagged_is_still_said_a_refused_key(waits):
+    refused = _refused((403, {"error": {"message": "Your API key has been flagged and "
+                                                   "disabled"}}, {}), shape="chat")
+    assert refused.refusal.code == "environment.credentials.refused"
+
+
+@pytest.mark.parametrize("message", [
+    "Model Not Exist", "gpt-4.1-nano is not a valid model ID",
+    "The model `gpt-4.1-nano` does not exist."])
+def test_a_wrong_name_answered_with_a_400_is_said_one(message):
+    said = turns.refused("OpenAI", 400, json.dumps({"error": {"message": message}}),
+                         "https://api.example/v1/chat/completions", "gpt-4.1-nano")
+    assert said.refusal.code == "environment.model.unknown"
+
+
+@pytest.mark.parametrize("answer", [
+    {"error": {"message": "max_tokens is too large for this model"}},
+    {"error": {"message": "This model's maximum context length is 8192"}},
+    # A server's validation error quotes the request back.
+    {"detail": [{"msg": "bad role", "input": {"content": "why does it say the model file does "
+                                              "not exist, and your credit balance is too low"}}]},
+    {"error": {"message": "bad request: {'content': 'my model does not exist, does not "
+                          "support insufficient_quota'}"}},
+])
+def test_a_400_that_only_mentions_these_words_is_said_as_it_was(waits, answer):
+    refused = _refused((400, answer, {}), shape="chat")
+    assert refused.refusal.code == "environment.service.unusable_response"
+    assert str(refused).startswith("The provider refused the request (400): ")
+
+
+def test_a_request_too_large_for_the_account_is_not_asked_again(waits):
+    refused = _refused((429, {"error": {
+        "message": "Request too large for m on tokens per min (TPM): Limit 30000, Requested "
+                   "46000.", "code": "rate_limit_exceeded"}}, {}), shape="chat")
+    assert waits == []
+    assert str(refused).startswith("This request is larger than the account may send to The "
+                                   "provider in a minute (429), so waiting does not help.")
+
+
+def test_credit_held_by_requests_still_answered_is_waited_for(waits):
+    held = {"error": {"code": 402, "message": "In flight.", "metadata": {
+        "limit_source": "openrouter_in_flight_budget"}}}
+    refused = _refused(*[(402, held, {"retry-after": "2"})] * 4, shape="chat")
+    assert waits == [2.0, 2.0, 2.0]
+    assert refused.refusal.code == "environment.service.unusable_response"
+    assert "is still answering other requests for this account" in str(refused)
+    waits.clear()
+    _refused((402, held, {}), shape="chat")
+    assert waits == []
+
+
+def test_only_the_provider_s_sentence_is_shown_where_it_gives_one(waits):
+    refused = _refused((400, {"error": {"message": "max_tokens too large", "param": None}},
+                        {}), shape="chat")
+    assert str(refused) == "The provider refused the request (400): max_tokens too large"
+
+
+def test_what_the_provider_behind_a_router_said_is_shown_and_not_taken_as_one_s_own(waits):
+    """OpenRouter's own sentence is only that the provider failed."""
+    behind = json.dumps({"error": {"message": "max_tokens: 9000 > 8192, sk-test-0123456789abc",
+                                   "code": "insufficient_quota"}})
+    refused = _refused((400, {"error": {"message": "Provider returned error", "code": 400,
+                                        "metadata": {"raw": behind}}}, {}), shape="chat")
+    assert refused.refusal.code == "environment.service.unusable_response"
+    assert str(refused) == ("The provider refused the request (400): Provider returned error "
+                            "(max_tokens: 9000 > 8192, [key])")
+
+
+def test_a_key_quoted_late_by_the_provider_behind_a_router_is_not_shown_in_part():
+    """Of a shape not known, so only the key itself, whole, is found."""
+    key = "xai-" + "Ab3" * 27
+    behind = json.dumps({"error": {"message": "x" * 320 + key}})
+    body = {"error": {"message": "Provider returned error", "metadata": {"raw": behind}}}
+    said = turns.refused("OpenAI", 400, json.dumps(body), "https://api.example/v1", "a-model",
+                         [f"Bearer {key}"])
+    assert "Ab3" not in str(said) and "[key]" in str(said)
+    with pytest.raises(StudyError) as caught:
+        turns.stop_on_an_error(body, "u", [f"Bearer {key}"])
+    assert "Ab3" not in str(caught.value)
+
+
+def test_a_short_name_is_not_found_inside_another_word():
+    said = turns.refused("OpenAI", 400, '{"error": {"message": "The param does not exist"}}',
+                         "https://api.example/v1", "m")
+    assert said.refusal.code == "environment.service.unusable_response"
+
+
+def test_a_connection_lost_while_the_refusal_is_read_still_says_its_status():
+    import urllib.error
+
+    class Lost:
+        def read(self, *_):
+            raise ConnectionResetError
+        def close(self):
+            pass
+
+    error = urllib.error.HTTPError("https://api.example", 401, "No", {}, Lost())
+    assert turns.answer_of(error) == ""
+
+
+CUT_OFF = {"choices": [{"delta": {"content": ""}, "finish_reason": "error"}],
+           "error": {"code": 502, "message": "x" * 385 + " gsk_0123456789abcdef"}}
+
+
+def _stream(*events):
+    return [f"data: {json.dumps(event)}\n".encode() for event in events]
+
+
+def test_an_error_in_a_stream_is_raised_with_no_key_in_it():
+    """Passed over beside a choice, it left a reply cut off taken as
+    finished; and the key, of a shape not known, was said whole or cut."""
+    from fastmdxplora.agent import models
+
+    text = {"choices": [{"delta": {"content": "Hel"}}]}
+    secrets = ["Bearer gsk_0123456789abcdef"]
+    for read in (lambda: turns._chat_streamed(_stream(text, CUT_OFF), None, None, "u", secrets),
+                 lambda: models._streamed(_stream(text, CUT_OFF), lambda _: None, "u", secrets),
+                 lambda: turns._blocks_streamed(_stream({"type": "error", **CUT_OFF}), None,
+                                                None, "u", secrets)):
+        with pytest.raises(StudyError) as caught:
+            read()
+        assert "I could not finish: the provider said: " in str(caught.value)
+        assert "gsk_" not in str(caught.value)
+
+
+@pytest.mark.parametrize("code", ["insufficient_quota", 402])
+def test_no_credit_part_way_through_a_reply_is_said_so(code):
+    with pytest.raises(StudyError) as caught:
+        turns._chat_streamed(_stream({"error": {"code": code, "message": "Out."}}), None,
+                             None, "u")
+    assert caught.value.refusal.code == "environment.credentials.no_credit"
+    assert str(caught.value).startswith("I could not finish: the provider said: Out. Add "
+                                        "credit in the account this key belongs to")
+
+
+def test_a_key_quoted_far_into_the_answer_is_redacted_where_it_is_cut(waits):
+    """Redacted before it is cut: a key across the cut was left half said."""
+    body = {"error": {"message": "x" * 365 + " sk-test-0123456789abcdef"}}
+    refused = _refused((400, body, {}), shape="chat")
+    assert "sk-test" not in str(refused)
+
+
+def test_a_plain_completion_asks_an_account_with_no_credit_once(monkeypatch, tmp_path, waits):
+    import urllib.error
+    import urllib.request
+    from io import BytesIO
+
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    from fastmdxplora.agent import ModelChoice, completion_for, save_choice
+
+    save_choice(ModelChoice("compatible", "m", "http://127.0.0.1:9/v1"), key="sk-x")
+    asked = []
+
+    def urlopen(request, *args, **kwargs):
+        asked.append(request)
+        raise urllib.error.HTTPError(
+            request.full_url, 429, "Too Many Requests", {},
+            BytesIO(json.dumps(_openai("insufficient_quota")).encode()))
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    with pytest.raises(StudyError) as caught:
+        completion_for()("hello")
+    assert len(asked) == 1 and waits == []
+    assert caught.value.refusal.code == "environment.credentials.no_credit"
+    assert str(caught.value).startswith("The account this key belongs to at 127.0.0.1:9 has")

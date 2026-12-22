@@ -424,7 +424,12 @@ CODES: tuple[Code, ...] = (
          detail_keys=("url", "model")),
     Code("environment.credentials.refused",
          "The provider refused the key: not one it accepts, or one without access to "
-         "the AI model chosen.",
+         "the AI model chosen, or it does not answer from this country.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("url",)),
+    Code("environment.credentials.no_credit",
+         "The account the key belongs to has no credit left, or has "
+         "reached a spending limit.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
          detail_keys=("url",)),
     Code("environment.credentials.absent",
