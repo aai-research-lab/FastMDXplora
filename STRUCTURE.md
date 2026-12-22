@@ -17,6 +17,7 @@ FastMDXplora/
 │       ├── provenance.py          # Which code a run was made from
 │       ├── user_dir.py            # Where per-user settings live, outside any study
 │       ├── own_programs.py        # Puts this environment's programs (AmberTools) on PATH
+│       ├── credentials.py         # A key or an address checked before it is saved, and never shown
 │       ├── explain.py             # The prose the CLI prints beside each step
 │       ├── scenes.py              # A view of a study as a MolViewSpec scene (.mvsx)
 │       ├── study_tags.py          # Tags and a note a person gives a study, kept in its folder
