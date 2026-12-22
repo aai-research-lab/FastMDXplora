@@ -900,10 +900,10 @@ def test_a_stop_said_to_a_dead_pipe_leaves_nothing_for_python_s_exit():
     import sys
 
     script = ("import sys\n"
-              "from fastmdxplora.gui.server import _said_as_it_stops\n"
+              "from fastmdxplora.gui.server import _said\n"
               "print('Watching: study')\n"
               "sys.stdin.readline()\n"
-              "_said_as_it_stops('\\nGUI stopped.')\n")
+              "_said('\\nGUI stopped.')\n")
     env = {key: value for key, value in os.environ.items() if key != "PYTHONUNBUFFERED"}
     child = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
@@ -911,3 +911,103 @@ def test_a_stop_said_to_a_dead_pipe_leaves_nothing_for_python_s_exit():
     _, said = child.communicate(b"go\n", timeout=60)
     assert child.returncode == 0, said
     assert said == b"", said
+
+
+def _gui_said_to(target, tmp_path, *, unbuffered: bool):
+    """`fastmdx gui` with its output to ``target`` (a file or a pipe)."""
+    import subprocess
+    import sys
+
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONUNBUFFERED"}
+    env["FASTMDXPLORA_CONFIG_DIR"] = str(tmp_path / "settings")
+    if unbuffered:
+        env["PYTHONUNBUFFERED"] = "1"
+    return subprocess.Popen(
+        [sys.executable, "-m", "fastmdxplora", "gui", "--output", str(tmp_path),
+         "--no-browser", "--port", "0"],
+        stdout=target, stderr=subprocess.PIPE, env=env)
+
+
+def _key_file_made(tmp_path, gui) -> list:
+    for _ in range(240):
+        keys = list((tmp_path / "settings" / "gui-keys").glob("*.url"))
+        if keys or gui.poll() is not None:
+            return keys
+        time.sleep(0.25)
+    return []
+
+
+def test_a_job_s_output_file_says_the_address_while_the_gui_serves(tmp_path):
+    """Written to a file (a batch job's output), the GUI's address and where
+    its key is saved stayed in Python's buffer until the GUI ended: the job's
+    output said nothing of how to open it while it ran."""
+    import signal
+
+    log = tmp_path / "job.out"
+    with open(log, "w") as target:
+        gui = _gui_said_to(target, tmp_path, unbuffered=False)
+    try:
+        keys = _key_file_made(tmp_path, gui)
+        said = ""
+        for _ in range(40):
+            said = log.read_text()
+            if "Press Ctrl+C to stop." in said:
+                break
+            time.sleep(0.25)
+        gui.send_signal(signal.SIGTERM)
+        gui.communicate(timeout=30)
+    finally:
+        if gui.poll() is None:
+            gui.kill()
+    assert keys
+    assert "FastMDXplora GUI running at" in said and keys[0].name in said, said
+    assert "Press Ctrl+C to stop." in said, said
+
+
+@pytest.mark.parametrize("line", ["GUI running at", "Requested port", "Watching:",
+                                  "still running at"])
+def test_a_stop_as_the_gui_says_its_first_lines_stops_the_session(monkeypatch, capsys, line):
+    """A signal landing while the address was being said ended the GUI with
+    no word and its session not stopped: only the wait after was guarded."""
+    import argparse
+    import signal
+
+    from fastmdxplora.cli.main import _finish_dashboard_for_command
+    from fastmdxplora.gui import server
+
+    stopped = []
+
+    class Session:
+        url = keyed_url = "http://127.0.0.1:9"
+        key = None
+        port_was_changed = True
+        requested_port, port = 8, 9
+        root = "study"
+
+        def wait_forever(self):
+            raise AssertionError("it went on to wait")
+
+        def stop(self):
+            stopped.append(True)
+
+    said = server._said
+
+    def signalled(text):
+        said(text)
+        if line in text:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    if threading.current_thread() is not threading.main_thread():
+        pytest.skip("signals are handled in the main thread only")
+    monkeypatch.setattr(server, "_said", signalled)
+    monkeypatch.setattr(server, "start_dashboard_session", lambda **_: Session())
+    before = signal.getsignal(signal.SIGTERM)
+    with pytest.raises(SystemExit) as end:
+        if line == "still running at":
+            _finish_dashboard_for_command(
+                Session(), argparse.Namespace(dashboard_stop_on_complete=False))
+        else:
+            serve_dashboard(output="study", host="127.0.0.1", port=8)
+    assert end.value.code == 128 + signal.SIGTERM and stopped == [True]
+    assert capsys.readouterr().out.endswith("\nGUI stopped (SIGTERM).\n")
+    assert signal.getsignal(signal.SIGTERM) is before

@@ -527,6 +527,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   opens none of that study's figures or data files: such a link says to open the
   report again from the GUI, where the other study's file of the same name
   opened.
+- The GUI's address, where its key is saved, and "Press Ctrl+C to stop."
+  are written out as they are said: to a file (a batch job's output) they
+  waited in Python's buffer until the GUI ended. A stop that comes while
+  `fastmdx gui` says them, or as the GUI kept after a `--dashboard` study
+  says where it runs, stops it as one that comes later does.
 
 ## [2.6.1] - 2026-11-16
 

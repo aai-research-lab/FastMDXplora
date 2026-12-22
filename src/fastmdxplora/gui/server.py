@@ -4271,10 +4271,12 @@ def _stopping_on_hangup_and_terminate() -> Callable[[], None]:
     return restore
 
 
-def _said_as_it_stops(text: str) -> None:
-    """``text`` printed as the GUI stops, unless its terminal or the reader
-    of its output is gone: a failed write there would replace the stop
-    with a traceback and exit 1."""
+def _said(text: str) -> None:
+    """``text`` printed by the GUI's command and written out at once, unless
+    its terminal or the reader of its output is gone. Written out: to a
+    file (a job's output) the address and "GUI stopped." were held in
+    Python's buffer until the GUI ended. Let go when no one reads: a failed
+    write would replace the stop with a traceback and exit 1."""
     try:
         print(text, flush=True)
     except UnicodeError:
@@ -4284,7 +4286,9 @@ def _said_as_it_stops(text: str) -> None:
         # What the write left in the buffer would be written again as
         # Python exits, and fail there ("Exception ignored", exit 120):
         # the output goes nowhere from now on, as Python's own advice for
-        # a broken pipe says.
+        # a broken pipe says. Met as the GUI starts, the GUI (or the study
+        # behind `--dashboard`) goes on without its words, its results
+        # still written to its folder.
         try:
             nowhere = os.open(os.devnull, os.O_WRONLY)
             try:
@@ -4304,7 +4308,7 @@ def _said_stopped_by_a_signal(stop: SystemExit) -> None:
              for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)}
     name = named.get(stop.code) if isinstance(stop.code, int) else None
     if name is not None:
-        _said_as_it_stops(f"\nGUI stopped ({name}).")
+        _said(f"\nGUI stopped ({name}).")
 
 
 def serve_dashboard(
@@ -4350,54 +4354,56 @@ def _serve_until_stopped(
         exploration_root=exploration_root,
         hosting=hosting,
     )
-    # The one place the key is said: the address to open, printed once (to
-    # a terminal; a job's output file names where it is saved instead).
-    print("FastMDXplora GUI running at "
-          f"{_launch_key.address_said(session.url, session.keyed_url, session.key, sys.stdout)}")
-    if on_ready is not None:
-        # After the socket answers, not before. One request that returns
-        # confirms the handler is serving, and only then is the browser
-        # pointed at it, so the first page it asks for is one the server
-        # can give -- a completed-run folder has more to read before the
-        # first response, which is where the race showed.
-        import threading
-        import time
-        import urllib.request
-
-        def _open_when_ready(url: str) -> None:
-            # With the key in its header: without it every try is refused,
-            # and the browser opened only after the hundredth.
-            probe = urllib.request.Request(
-                session.url + "/api/app-state",
-                headers={KEY_HEADER: session.key.key} if session.key is not None else {})
-            # Straight to the GUI: a proxy set in the environment would be
-            # sent the key.
-            direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            for _ in range(100):
-                try:
-                    with direct.open(probe, timeout=0.5) as response:
-                        response.read(1)
-                    break
-                except Exception:  # noqa: BLE001 - keep polling
-                    time.sleep(0.1)
-            on_ready(url)
-
-        threading.Thread(target=_open_when_ready, args=(session.keyed_url,),
-                         daemon=True).start()
-    if session.port_was_changed:
-        print(
-            f"Requested port {session.requested_port} was busy, "
-            f"so FastMDXplora used {session.port}."
-        )
-    print(f"Watching: {session.root}")
     try:
-        # Inside, so a stop that comes as soon as it is said is handled.
-        print("Press Ctrl+C to stop.")
+        # Inside from the first line said, so a stop at any moment of it
+        # stops the session and is said.
+        #
+        # The one place the key is said: the address to open, printed once (to
+        # a terminal; a job's output file names where it is saved instead).
+        _said("FastMDXplora GUI running at "
+              f"{_launch_key.address_said(session.url, session.keyed_url, session.key, sys.stdout)}")
+        if on_ready is not None:
+            # After the socket answers, not before. One request that returns
+            # confirms the handler is serving, and only then is the browser
+            # pointed at it, so the first page it asks for is one the server
+            # can give -- a completed-run folder has more to read before the
+            # first response, which is where the race showed.
+            import threading
+            import time
+            import urllib.request
+
+            def _open_when_ready(url: str) -> None:
+                # With the key in its header: without it every try is refused,
+                # and the browser opened only after the hundredth.
+                probe = urllib.request.Request(
+                    session.url + "/api/app-state",
+                    headers={KEY_HEADER: session.key.key} if session.key is not None else {})
+                # Straight to the GUI: a proxy set in the environment would be
+                # sent the key.
+                direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                for _ in range(100):
+                    try:
+                        with direct.open(probe, timeout=0.5) as response:
+                            response.read(1)
+                        break
+                    except Exception:  # noqa: BLE001 - keep polling
+                        time.sleep(0.1)
+                on_ready(url)
+
+            threading.Thread(target=_open_when_ready, args=(session.keyed_url,),
+                             daemon=True).start()
+        if session.port_was_changed:
+            _said(
+                f"Requested port {session.requested_port} was busy, "
+                f"so FastMDXplora used {session.port}."
+            )
+        _said(f"Watching: {session.root}")
+        _said("Press Ctrl+C to stop.")
         session.wait_forever()
     except KeyboardInterrupt:
         # On its own line: the terminal has just echoed ^C, and without a
         # newline the shell's next prompt starts where it left off.
-        _said_as_it_stops("\nGUI stopped.")
+        _said("\nGUI stopped.")
     except SystemExit as stop:
         _said_stopped_by_a_signal(stop)
         raise
@@ -4410,7 +4416,7 @@ def _serve_until_stopped(
         proc = getattr(runtime, "process", None)
         if proc is not None and proc.poll() is None:
             where = getattr(runtime, "running_root", None) or getattr(runtime, "active_root", None)
-            _said_as_it_stops(
+            _said(
                 f"\nThe study in {where} is still running (pid {proc.pid}).\n"
                 f"Reopen the GUI on it to watch, or stop it with:  kill {proc.pid}")
 

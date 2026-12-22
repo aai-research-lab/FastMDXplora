@@ -1952,7 +1952,11 @@ def _start_dashboard_for_command(args: argparse.Namespace, output_dir: Path):
         print("The GUI stops automatically when the exploration completes.")
     else:
         print("Press Ctrl+C to stop the GUI after the exploration completes.")
-    print()
+    # Written out now: to a job's output file the address waited in the
+    # buffer behind the whole run.
+    from fastmdxplora.gui.server import _said
+
+    _said("")
     return session
 
 
@@ -2018,30 +2022,28 @@ def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0
     if args.dashboard_stop_on_complete:
         session.stop()
         return
-    print()
-    # Said as it ended: "complete" followed a study stopped or failed.
-    ended = {0: "complete", 130: "stopped"}.get(rc, "ended with an error")
-    # Not with its key: that was said as the GUI started, once.
     from fastmdxplora.gui.launch_key import address_said_again
-
-    print(f"Exploration {ended}. The GUI is still running at: "
-          f"{address_said_again(session.url, getattr(session, 'key', None))}")
-    # A Ctrl-C ends the wait, whatever the study left it as; a job's end
-    # (SIGTERM) or a closed terminal stops it too, its key file removed.
-    _listening_as_the_command_began()
     from fastmdxplora.gui.server import (
-        _said_as_it_stops,
+        _said,
         _said_stopped_by_a_signal,
         _stopping_on_hangup_and_terminate,
     )
 
+    # A Ctrl-C ends the wait, whatever the study left it as; a job's end
+    # (SIGTERM) or a closed terminal stops it too, its key file removed.
+    # Taken before anything is said, so a stop at any moment of it is too.
+    _listening_as_the_command_began()
     restore = _stopping_on_hangup_and_terminate()
     try:
-        # Inside, so a stop that comes as soon as it is said is handled.
-        print("Press Ctrl+C to stop the GUI.")
+        # Said as it ended: "complete" followed a study stopped or failed.
+        ended = {0: "complete", 130: "stopped"}.get(rc, "ended with an error")
+        # Not with its key: that was said as the GUI started, once.
+        _said(f"\nExploration {ended}. The GUI is still running at: "
+              f"{address_said_again(session.url, getattr(session, 'key', None))}")
+        _said("Press Ctrl+C to stop the GUI.")
         session.wait_forever()
     except KeyboardInterrupt:
-        _said_as_it_stops("\nGUI stopped.")
+        _said("\nGUI stopped.")
     except SystemExit as stop:
         _said_stopped_by_a_signal(stop)
         raise
