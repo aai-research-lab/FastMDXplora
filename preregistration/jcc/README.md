@@ -25,7 +25,8 @@ changed and why, and the paper reports both.
   L40S GPUs under Slurm, one GPU per job; a job may run several runs of one
   study on its GPU at once (`execution.devices`). All of an experiment's
   simulations run on the L40S, so no result rests on which GPU model ran it.
-  V7 is the exception, by design. Each run's Manifest records the node and
+  V7 is the exception, by design, and so is V3-2r, registered later, which
+  runs on the Workstation's RTX 4090. Each run's Manifest records the node and
   GPU.
 - **Seeds:** every preparation sets `setup.random_seed` and every run sets
   `simulation.random_seed`; a run through `setup_from` takes its preparation's.
@@ -39,20 +40,24 @@ changed and why, and the paper reports both.
   named in a file starts before that push. The registrations reached `main`
   as commit `f52aa4ddbcf467e383f4a8311518725d5404ed8c`, and the annotated tag
   `prereg-jcc-1`, made after that push, points at it. This sentence was added
-  after, and changes nothing that was registered.
+  after, and changes nothing that was registered. V3-2r is the exception: it
+  was registered later, in the commit that adds its file, and its time is that
+  of the push its file names.
 
 ## What is already known
 
 Most of these experiments ran before, on releases up to 2.5.7, and their
 results are public. The exceptions are the unbiased alanine dipeptide
-reference, V7, and C2r's design with three preparations. These registrations
+reference, V7, C2r's design with three preparations and V3-2r's four runs.
+These registrations
 are therefore not blind to earlier outcomes. They keep the thresholds the
 earlier protocols set and state every earlier number they rest on.
 
 New here, set knowing the earlier results: all of V3 arm 2's statistic and
 threshold; V5r's variance-ratio criterion; C2r's test on preparations and the
 rule that withdraws the episode claim; C3's 0.5 nm criterion; V7's three
-criteria. The paper says which numbers moved between releases and why.
+criteria. V3-2r was registered later, knowing V3 arm 2's result.
+The paper says which numbers moved between releases and why.
 
 ## The files
 
@@ -60,6 +65,7 @@ criteria. The paper says which numbers moved between releases and why.
 |---|---|
 | `V3-1-tip3p-density.md` | TIP3P density at 298 K and 1 bar |
 | `V3-2-alanine-dipeptide.md` | Metadynamics basins against an unbiased reference |
+| `V3-2r-metadynamics-replicas.md` | Four more seeds of V3-2's metadynamics (registered after V3-2 was judged; on the Workstation) |
 | `V4a-ubiquitin-bfactors.md` | RMSF against crystallographic B-factors (1UBQ) |
 | `V5r-calibration.md` | Single-run standard errors against ten replicas |
 | `V6-guardrail-corpus.md` | The labelled corpus, as a regression set |
@@ -78,6 +84,7 @@ verdict:
 | Script | Experiment |
 |---|---|
 | `v3_basins.py` | V3 arm 2 |
+| `v3_replicas.py` | V3-2r |
 | `report_v4a.py` | V4-a, beside `../check_v4.py` |
 | `calibrate_pairs.py` | V5r |
 | `episode_sensitivity.py`, `c2r_test.py` | C2r |
