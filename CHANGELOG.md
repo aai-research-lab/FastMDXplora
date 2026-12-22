@@ -409,6 +409,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   says "GUI stopped (SIGTERM)." or "(SIGHUP)." as it says "GUI stopped."
   after a Ctrl-C, where it said nothing; with its terminal gone, a study
   still running is no longer said in a traceback that ended it with exit 1.
+- A Ctrl-C to a GUI whose output's reader is gone (`fastmdx gui | tee log`,
+  tee ended first) stops it quietly with exit 0, where it ended in a
+  BrokenPipeError (exit 1, or 120 with "Exception ignored" as Python
+  exited).
 
 ## [2.6.1] - 2026-11-16
 

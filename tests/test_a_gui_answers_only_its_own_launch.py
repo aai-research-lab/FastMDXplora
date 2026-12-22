@@ -727,3 +727,72 @@ def test_a_closed_terminal_with_a_study_still_running_ends_as_the_signal_says(mo
                                     home_mode=False, exploration_root=None, on_ready=None,
                                     hosting=None)
     assert stopped.value.code == 128 + signal.SIGHUP
+
+
+@pytest.mark.parametrize("where", ["gui", "after a study"])
+def test_a_ctrl_c_with_its_output_s_reader_gone_stops_it_quietly(monkeypatch, where):
+    """`fastmdx gui | tee log` with tee gone, then Ctrl-C: "GUI stopped."
+    raised on the dead pipe, a BrokenPipeError and exit 1 in place of the
+    quiet stop a Ctrl-C makes."""
+    import argparse
+    import io
+    import sys
+
+    from fastmdxplora.cli.main import _finish_dashboard_for_command
+    from fastmdxplora.gui import server
+
+    class Gone(io.StringIO):
+        def write(self, _text):
+            raise BrokenPipeError(32, "Broken pipe")
+
+    class Running:
+        pid = 4242
+
+        def poll(self):
+            return None
+
+    class Session:
+        url = keyed_url = "http://127.0.0.1:9"
+        key = None
+        port_was_changed = False
+        root = "study"
+        runtime = type("Runtime", (), {"process": Running(), "running_root": "study"})()
+        stopped = False
+
+        def wait_forever(self):
+            monkeypatch.setattr(sys, "stdout", Gone())
+            raise KeyboardInterrupt
+
+        def stop(self):
+            Session.stopped = True
+
+    if where == "gui":
+        monkeypatch.setattr(server, "start_dashboard_session", lambda **_: Session())
+        server._serve_until_stopped(output="study", host="127.0.0.1", port=0, config=None,
+                                    home_mode=False, exploration_root=None, on_ready=None,
+                                    hosting=None)
+    else:
+        _finish_dashboard_for_command(Session(), argparse.Namespace(
+            dashboard_stop_on_complete=False))
+    assert Session.stopped
+
+
+def test_a_stop_said_to_a_dead_pipe_leaves_nothing_for_python_s_exit():
+    """With its output a pipe (`| tee log`) and the reader gone, the failed
+    word stayed in the buffer and Python's exit wrote it again: "Exception
+    ignored ... BrokenPipeError" and exit 120 in place of a quiet stop."""
+    import subprocess
+    import sys
+
+    script = ("import sys\n"
+              "from fastmdxplora.gui.server import _said_as_it_stops\n"
+              "print('Watching: study')\n"
+              "sys.stdin.readline()\n"
+              "_said_as_it_stops('\\nGUI stopped.')\n")
+    env = {key: value for key, value in os.environ.items() if key != "PYTHONUNBUFFERED"}
+    child = subprocess.Popen([sys.executable, "-c", script], stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    child.stdout.close()
+    _, said = child.communicate(b"go\n", timeout=60)
+    assert child.returncode == 0, said
+    assert said == b"", said

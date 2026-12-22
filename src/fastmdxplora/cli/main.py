@@ -2029,6 +2029,7 @@ def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0
     # (SIGTERM) or a closed terminal stops it too, its key file removed.
     _listening_as_the_command_began()
     from fastmdxplora.gui.server import (
+        _said_as_it_stops,
         _said_stopped_by_a_signal,
         _stopping_on_hangup_and_terminate,
     )
@@ -2037,7 +2038,7 @@ def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0
     try:
         session.wait_forever()
     except KeyboardInterrupt:
-        print("\nGUI stopped.")
+        _said_as_it_stops("\nGUI stopped.")
     except SystemExit as stop:
         _said_stopped_by_a_signal(stop)
         raise
