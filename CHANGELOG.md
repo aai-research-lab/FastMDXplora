@@ -375,6 +375,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   rate or quota limit, and the provider's own failure. A server of one's own
   is named by its address. The Agent's evaluation stops on a key refused or
   an AI model not there, as it did on one not chosen.
+- The Overview's last update has no hover text when its record gives no
+  time, where it said a dash; a study switched to with no live record yet
+  keeps none of the study left's checkpoint or time in its hidden cells.
 
 ## [2.6.1] - 2026-11-16
 

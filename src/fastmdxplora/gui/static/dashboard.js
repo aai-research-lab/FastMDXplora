@@ -1873,8 +1873,11 @@
       // The Overview's line under the study's name is read from these
       // cells: left as they were, a study just opened said the last one's
       // length, wall time and last update until its own first status.
-      ["live-simtime-cell", "live-elapsed-cell", "live-lastupdate-cell"]
+      ["live-simtime-cell", "live-elapsed-cell", "live-lastupdate-cell", "live-checkpoint-cell"]
         .forEach((id) => setText(id, "\u2014"));
+      // Nor the last one's time and checkpoint in full, on hover.
+      setTitle("live-lastupdate-cell", "");
+      setTitle("live-checkpoint-cell", "");
       setText("live-simtime-label", "");
       const note = byId("live-simtime-note");
       if (note) {
@@ -1925,7 +1928,8 @@
     setText("live-checkpoint-cell", checkpoint ? inTheStudy(checkpoint) : "\u2014");
     setTitle("live-checkpoint-cell", checkpoint);
     setText("live-lastupdate-cell", formatWhen(status.last_update_timestamp));
-    setTitle("live-lastupdate-cell", formatTimestamp(status.last_update_timestamp));
+    setTitle("live-lastupdate-cell", status.last_update_timestamp
+      ? formatTimestamp(status.last_update_timestamp) : "");
     setText("live-card-step", valueOrDash(status.current_step));
   }
 
