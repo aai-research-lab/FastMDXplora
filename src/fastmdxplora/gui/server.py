@@ -4304,8 +4304,9 @@ def _serve_until_stopped(
             f"so FastMDXplora used {session.port}."
         )
     print(f"Watching: {session.root}")
-    print("Press Ctrl+C to stop.")
     try:
+        # Inside, so a stop that comes as soon as it is said is handled.
+        print("Press Ctrl+C to stop.")
         session.wait_forever()
     except KeyboardInterrupt:
         # On its own line: the terminal has just echoed ^C, and without a
