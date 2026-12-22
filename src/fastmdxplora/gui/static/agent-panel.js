@@ -3044,7 +3044,10 @@
       /* Still waiting for its answer: if this failed because the page is
        * going, the page says so as it goes (above). */
       answering = said;
-      note(box, "The Agent did not answer. Check Settings, then try again.");
+      // Refused for its key, as the notice at the page's foot says.
+      note(box, document.getElementById("gui-restarted")?.hidden === false
+        ? "Not sent: this GUI was started again. Open its new address, then send it again."
+        : "The Agent did not answer. Check Settings, then try again.");
     });
   }
 

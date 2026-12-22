@@ -548,7 +548,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A browser tab left open as the GUI is started again says so, and what
   address to open, where it said "The server did not answer" and asked
   some 160 times a minute without end; once the new address is open in the
-  same browser the tab goes on by itself, its live updates too.
+  same browser the tab goes on by itself, its live updates too, and New
+  study is checked again.
 - `explore --dashboard` in a batch job ends with its study: a SIGTERM (a
   job's end) while the study ran stopped it, and the GUI then waited for a
   Ctrl-C until the scheduler killed the job. A Ctrl-C at a terminal and the

@@ -2802,8 +2802,16 @@
   let runningFolder = null;
   let runGoing = false;
 
+  /* A refusal for a run going on, of the form or a file, gone; whether one was. */
+  function runningRefusalIsOver() {
+    const held = ["form", "file"].filter((which) => startsRefused[which]?.about === "running");
+    held.forEach((which) => { startsRefused[which] = null; });
+    return held.length > 0;
+  }
+
   function aStartIsMade() {
     startsRefused[side()] = null;
+    runningRefusalIsOver();
     failureSaid = "";
   }
 
@@ -4006,11 +4014,16 @@
       text(note, "");
       return null;
     }
-    const response = await fetch("/api/check-config", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path }),
-    });
-    const verdict = await response.json();
+    let verdict;
+    try {
+      const response = await fetch("/api/check-config", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      verdict = await response.json();
+    } catch (error) {
+      verdict = { ok: false, error: "The server could not be reached." };
+    }
     // Another file named meanwhile: its own check says.
     if (path !== el("run-config-path").value.trim()) return null;
     const knowing = (verdict.ok && verdict.worth_knowing) || [];
@@ -4046,13 +4059,23 @@
    * stays true after a run fails. */
   function watchForARun() {
     if (!window.FastMDXDashboard || !window.FastMDXDashboard.on) return;
+    // The GUI started again, and this tab given its key: what was refused
+    // for the key is asked again, and a start refused for it is over.
+    window.FastMDXDashboard.on("key-there", function askAgain() {
+      // Not as a start is made, which holds Run and the checks.
+      if (launchesPending) { setTimeout(askAgain, 500); return; }
+      for (const which of ["form", "file"]) {
+        if (startsRefused[which]?.about === "server") startsRefused[which] = null;
+      }
+      if (state.configVerdict || state.start === "config") checkConfigFile();
+      previewKey = "";
+      if (state.start && state.start !== "config") updateSummary();
+    });
     window.FastMDXDashboard.on("app-state", (detail) => {
       // Stop the run is stop-run.js's, asked once more before it acts.
-      if (detail && detail.can_launch
-          && Object.values(startsRefused).some((one) => one && one.about === "running")) {
-        for (const which of ["form", "file"]) {
-          if (startsRefused[which]?.about === "running") startsRefused[which] = null;
-        }
+      if (detail && detail.can_launch && runningRefusalIsOver()) {
+        if (state.start === "config" && ready()) setStatus(...checksPass());
+        else if (state.built && ready()) sayChecked();
         renderNote();
       }
       // A start refused is said by the check, of the form as it is now.

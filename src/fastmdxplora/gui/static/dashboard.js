@@ -600,6 +600,8 @@
     // What was refused meanwhile is over, though a paused page asks no more.
     state.apiErrors = {};
     updateConnectionState();
+    // What a page asked and was refused, it asks again (New study's check).
+    emit("key-there", {});
     return true;
   }
 

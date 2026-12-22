@@ -778,6 +778,21 @@ class TestInTheBuilder:
         assert "already running" in page.evaluate(f"() => {note}")
         page.unroute("**/api/app-state")
         page.wait_for_function(f"() => {note} === 'OpenMM is not installed.'")
+        page.wait_for_function(f"() => {status} === 'Not started: OpenMM is not installed.'")
+        # Nor is it said once a start is made on the other side.
+        page.evaluate("() => window.FastMDXRun.setStart('config')")
+        page.route("**/api/app-state", lambda route: route.abort())
+        page.evaluate("() => document.getElementById('run-as-is').click()")
+        page.wait_for_function(f"() => /already running/.test({note})")
+        page.evaluate("() => window.FastMDXRun.setStart('structure')")
+        page.unroute("**/api/run")
+        page.route("**/api/run", lambda route: route.fulfill(
+            json={"ok": True, "config_path": "r3/exploration.yml"}))
+        page.evaluate("() => document.getElementById('run-start-button').click()")
+        page.wait_for_function(f"() => {note}.startsWith('Running. Config saved to')")
+        assert page.evaluate(f"() => /hecks pass/.test({status})"), page.evaluate(f"() => {status}")
+        page.unroute("**/api/app-state")
+        page.evaluate("() => window.FastMDXDashboard.navigate('run')")
         page.evaluate("() => window.FastMDXRun.setStart('config')")
         # A reason with no name is of the file it was said of.
         page.unroute("**/api/run-config")
