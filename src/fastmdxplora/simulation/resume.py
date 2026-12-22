@@ -1334,18 +1334,30 @@ def _a_segment_gone(root: Path) -> dict[str, Any] | None:
             "refusal": refusal_of(refused).as_dict()}
 
 
-def extension_said(study: str | Path, *, total_ns: float | None = None,
-                   more_ns: float | None = None) -> tuple[bool, str]:
-    """What extending ``study`` would do, or why it would not be extended:
-    asked in the order `extend_study` asks, with nothing moved or run."""
+def extension_planned(study: str | Path, *, total_ns: float | None = None,
+                      more_ns: float | None = None
+                      ) -> tuple[Continuation | None, Path | None, str]:
+    """The piece extending ``study`` would run and the segment it would set
+    aside first, or None and why it would not be extended: asked in the
+    order `extend_study` asks, with nothing moved or run."""
     root = Path(study).expanduser().resolve()
     _prepared, refused = _before_extending(root)
     if refused is not None:
-        return False, str(refused["error"])
+        return None, None, str(refused["error"])
     left = _a_segment_never_checkpointed(root)
     plan = extension_of(root, total_ns=total_ns, more_ns=more_ns, set_aside=left)
     if not plan.possible:
-        return False, str(plan.refusal)
+        return None, left, str(plan.refusal)
+    return plan, left, ""
+
+
+def extension_said(study: str | Path, *, total_ns: float | None = None,
+                   more_ns: float | None = None) -> tuple[bool, str]:
+    """What extending ``study`` would do, or why it would not be extended."""
+    root = Path(study).expanduser().resolve()
+    plan, left, why = extension_planned(root, total_ns=total_ns, more_ns=more_ns)
+    if plan is None:
+        return False, why
     more = float(plan.config["simulation"]["duration_ns"])
     first = "" if left is None else (
         f"Would set {left.name} aside, which stopped before its first checkpoint. ")

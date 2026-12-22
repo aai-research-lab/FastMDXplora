@@ -26,6 +26,21 @@ ATOM = ("{:6s}{:5d} {:<4s} {:>3s} {}{:4d}    {:8.3f}{:8.3f}{:8.3f}  1.00  0.00"
         "          {:>2s}\n")
 
 
+def _can_be_carried_on(study: Path, *, done_ns: float) -> Path:
+    """The checkpoint a finished production leaves, which carries it on."""
+    from fastmdxplora.simulation.runner import write_checkpoint_sidecar
+
+    where = study / "simulation"
+    where.mkdir(exist_ok=True)
+    (where / "production.dcd").write_bytes(b"frames")
+    (where / "state_final.xml").write_text("<State/>", encoding="utf-8")
+    (where / "checkpoint.chk").write_bytes(b"x")
+    write_checkpoint_sidecar(where / "checkpoint.chk", stage="production",
+                             step=round(done_ns * 500_000), ensemble="npt", temperature_K=300.0,
+                             timestep_fs=2.0, study=str(study), finished=True)
+    return study
+
+
 def _structure(path: Path) -> Path:
     """Gly-His-Gly."""
     residues = [
@@ -408,6 +423,11 @@ def test_the_records_words_for_the_gui_agent_are_said_as_they_apply_here(monkeyp
 
 
 
+def call_raw(wire, tool, **given):
+    """The answer to ``tool`` as an AI app is sent it."""
+    return wire.request("tools/call", {"name": tool, "arguments": given})
+
+
 class TestWhatIsSaidBack:
     def test_arguments_of_the_wrong_shape_are_said_so(self, wire):
         listed = wire.request("tools/call", {"name": "list_studies", "arguments": None})
@@ -441,11 +461,182 @@ class TestWhatIsSaidBack:
         # The Agent's check, which an AI app's runs.
         monkeypatch.setattr("fastmdxplora.agent.tools._cannot_run_here",
                             lambda config: "OpenMM is not installed.")
+        _can_be_carried_on(workspace / "ubq_10ns", done_ns=10)
         said = text_of(wire.request("tools/call", {"name": "check_study", "arguments": {
             "config": "simulation:\n  resume_from: ubq_10ns\n  extra_ns: 5\n"}}))
         assert ("It continues the study at ubq_10ns in place: its next segment, joined to "
                 "the others, with the analyses rerun over the whole.") in said
         assert "\nThis machine cannot run it yet: OpenMM is not installed.\n" in said
+
+    def test_a_continuation_s_plan_is_of_the_piece_it_runs(self, wire, workspace):
+        """It was planned as a new study: "300 K, 1 bar (default)", "NVT 500
+        ps, then NPT 1 ns (default)", "2 ns", none of which would be run."""
+        study = _can_be_carried_on(workspace / "ubq_10ns", done_ns=10)
+        record = yaml.safe_load((study / "resolved_config.yml").read_text(encoding="utf-8"))
+        record["simulation"] = {**record.get("simulation", {}), "temperature_K": 320,
+                                "pressure_bar": 2}
+        (study / "resolved_config.yml").write_text(yaml.safe_dump(record), encoding="utf-8")
+        config = ("simulation:\n  resume_from: ubq_10ns\n  extra_ns: 5\n"
+                  "report:\n  title: More of it\n")
+        checked = text_of(call_raw(wire, "check_study", config=config))
+        saved = text_of(call_raw(wire, "save_study", name="more", config=config))
+        for said in (checked, saved):
+            assert "\n  Conditions: 320 K, 2 bar\n" in said
+            assert "\n  Equilibration: none: it carries on from the study's last checkpoint\n" in said
+            assert "\n  Production: 5 ns more, to 15 ns in all, 2 fs steps\n" in said
+            assert ("\n  Not used: report.title: the study is carried on, and analysed and "
+                    "reported again, with its own settings\n") in said
+            assert "(default)" not in said
+        # Refused as the run refuses it, and not saved.
+        for tool, given in (("check_study", {}), ("save_study", {"name": "warmer"})):
+            refused = call_raw(wire, tool, **given, config=config.replace(
+                "report:", "  temperature_K: 340\nreport:"))
+            assert refused["result"]["isError"]
+            assert "`simulation.temperature_K: 340` (the study has 320)" in text_of(refused)
+        assert not (workspace / "warmer.yml").exists()
+        total = text_of(call_raw(wire, "check_study", config=(
+            "simulation:\n  resume_from: ubq_10ns\n  duration_ns: 12\n")))
+        assert "\n  Production: 2 ns more, to 12 ns in all" in total and "Not used" not in total
+
+    def test_a_piece_that_never_reached_a_checkpoint_is_planned_past(self, wire, workspace):
+        """The run sets it aside and carries the study on; the check refused
+        the study for want of that piece's checkpoint."""
+        study = _can_be_carried_on(workspace / "ubq_10ns", done_ns=10)
+        stopped = study / "segment-001" / "simulation"
+        stopped.mkdir(parents=True)
+        (stopped / "production.dcd").write_bytes(b"")
+        said = text_of(call_raw(wire, "check_study", config=(
+            "simulation:\n  resume_from: ubq_10ns\n  extra_ns: 5\n")))
+        assert "\n  Production: 5 ns more, to 15 ns in all" in said
+        assert "\n  Set aside: segment-001, which stopped before its first checkpoint" in said
+        assert stopped.is_dir()
+
+    def test_what_the_piece_takes_and_leaves_of_the_config_is_said(self, wire, workspace):
+        _can_be_carried_on(workspace / "ubq_10ns", done_ns=10)
+        one = text_of(call_raw(wire, "check_study", config=(
+            "simulation:\n  resume_from: ubq_10ns\n  duration_ns: 12\n"
+            "  checkpoint_interval_steps: 500\n")))
+        assert "Production: 2 ns more, to 12 ns in all" in one and "Not used:" not in one
+        both = call_raw(wire, "check_study", config=(
+            "simulation:\n  resume_from: ubq_10ns\n  extra_ns: 5\n  duration_ns: 12\n"))
+        assert both["result"]["isError"] and "State one." in text_of(both)
+        less = call_raw(wire, "check_study", config=(
+            "simulation:\n  resume_from: ubq_10ns\n  extra_ns: 1.0e-7\n"))
+        assert less["result"]["isError"] and "0 steps more" in text_of(less)
+
+    def test_a_length_that_ends_between_frames_is_said_before_it_is_run(
+            self, wire, workspace, monkeypatch):
+        """It ran, and the study could then never be carried on again."""
+        # The study's frames are no trajectory, which is asked first.
+        monkeypatch.setattr("fastmdxplora.analysis.joining.frames_missing", lambda *_: None)
+        study = _can_be_carried_on(workspace / "ubq_10ns", done_ns=10)
+        (study / "simulation" / "simulation_parameters.json").write_text(json.dumps(
+            {"parameters": {}, "resolved": {"trajectory_interval_steps": 1000}}), encoding="utf-8")
+
+        def asked(more):
+            return call_raw(wire, "check_study", config=(
+                f"simulation:\n  resume_from: ubq_10ns\n  extra_ns: {more}\n"))
+
+        even = text_of(asked(0.004))
+        assert "Production: 4 ps more" in even and "Worth knowing" not in even
+        assert ("Worth knowing: it ends 500 steps after its last frame (one every 1,000 steps, "
+                "2 ps)") in text_of(asked(0.005))
+        short = asked(0.001)
+        assert short["result"]["isError"] and "is 500 steps, less than" in text_of(short)
+
+    def test_a_piece_at_constant_volume_is_not_said_at_a_pressure(self, wire, workspace):
+        from fastmdxplora.simulation.runner import write_checkpoint_sidecar
+
+        study = _can_be_carried_on(workspace / "ubq_10ns", done_ns=10)
+        write_checkpoint_sidecar(study / "simulation" / "checkpoint.chk", stage="production",
+                                 step=5_000_000, ensemble="nvt", temperature_K=300.0,
+                                 timestep_fs=2.0, study=str(study), finished=True)
+        said = text_of(call_raw(wire, "check_study", config=(
+            "simulation:\n  resume_from: ubq_10ns\n  extra_ns: 5\n")))
+        assert "Conditions: 300 K, at constant volume" in said
+
+    def test_a_checkpoint_file_is_said_and_what_is_not_used_beside_it(self, wire, workspace):
+        """Its plan was a new study's, with no word of the checkpoint nor of
+        the length asked for and not used."""
+        _can_be_carried_on(workspace / "ubq_10ns", done_ns=10)
+        said = text_of(call_raw(wire, "check_study", config=(
+            "systems:\n  - system: ghg.pdb\nsimulation:\n"
+            "  resume_from: ubq_10ns/simulation/checkpoint.chk\n  extra_ns: 5\n")))
+        assert "Starts from: the checkpoint ubq_10ns/simulation/checkpoint.chk, as a run of its own" in said
+        assert "simulation.extra_ns is not used" in said and "name its folder instead" in said
+
+    @pytest.mark.parametrize("name, said", [("ubq_10ns", "Production: 5 ns more, to 15 ns"),
+                                            ("gone", "Not saved, as it would not run: ")])
+    def test_a_draft_that_carries_a_study_on_is_planned_as_its_piece(self, workspace, name, said):
+        from types import SimpleNamespace
+
+        from fastmdxplora.mcp import tools
+
+        _can_be_carried_on(workspace / "ubq_10ns", done_ns=10)
+        before = set(workspace.glob("*.yml"))
+        proposal = SimpleNamespace(cycles=1, note=None, receipt=None, config={
+            "simulation": {"resume_from": name, "extra_ns": 5}})
+        told = tools._proposed(tools.Context(Workspace.at(workspace)),
+                               {"request": "more of it", "name": "more"}, proposal, [], [], None)
+        assert said in told and f"resume_from: {name}" in told
+        assert len(set(workspace.glob("*.yml")) - before) == (0 if name == "gone" else 1)
+
+    @pytest.mark.parametrize("named, said", [("nowhere", "not there."),
+                                             ("plain", "not a study folder.")])
+    def test_a_name_that_is_no_study_is_not_planned_as_a_new_one(self, wire, workspace, named, said):
+        (workspace / "plain").mkdir()
+        for systems in ("", "systems:\n  - system: ghg.pdb\n"):
+            refused = call_raw(wire, "check_study", config=(
+                f"{systems}simulation:\n  resume_from: {named}\n  extra_ns: 5\n"))
+            assert refused["result"]["isError"]
+            assert text_of(refused) == f"`simulation.resume_from` names {named}, which is {said}"
+
+    def test_a_study_whose_record_leads_out_of_the_workspace_is_not_read(self, wire, workspace,
+                                                                         tmp_path_factory):
+        study = _can_be_carried_on(workspace / "ubq_10ns", done_ns=10)
+        outside = tmp_path_factory.mktemp("outside") / "resolved_config.yml"
+        (study / "resolved_config.yml").rename(outside)
+        (study / "resolved_config.yml").symlink_to(outside)
+        refused = call_raw(wire, "check_study", config=(
+            "simulation:\n  resume_from: ubq_10ns\n  extra_ns: 5\n"))
+        assert refused["result"]["isError"] and "links out of the workspace" in text_of(refused)
+
+    def test_a_study_saved_into_one_that_has_run_is_said_so(self, wire, workspace):
+        """The check said it, and the save, whose plan is agreed to, did not."""
+        said = "has run already. start_study will not write over it"
+        config = "systems:\n  - system: ghg.pdb\noutput: ubq_10ns\n"
+        assert said in text_of(call_raw(wire, "check_study", config=config))
+        assert f"ubq_10ns {said}" in text_of(call_raw(wire, "save_study", name="a", config=config))
+        assert said not in text_of(call_raw(wire, "save_study", name="b", config=config.replace(
+            "ubq_10ns", "new")))
+        _can_be_carried_on(workspace / "ubq_10ns", done_ns=10)
+        more = "simulation:\n  resume_from: ubq_10ns\n  extra_ns: 5\noutput: ubq_10ns\n"
+        for tool, given in (("check_study", {}), ("save_study", {"name": "c"})):
+            assert said not in text_of(call_raw(wire, tool, config=more, **given))
+
+    def test_a_study_that_cannot_be_carried_on_is_refused_before_it_is_saved(self, wire, workspace):
+        config = "simulation:\n  resume_from: ubq_10ns\n  extra_ns: 5\n"
+        for tool, given in (("check_study", {}), ("save_study", {"name": "more"})):
+            refused = call_raw(wire, tool, config=config, **given)
+            assert refused["result"]["isError"]
+            assert text_of(refused).startswith(
+                "The study it names cannot be carried on: the study has no checkpoint")
+        assert not (workspace / "more.yml").exists()
+
+    def test_a_default_filled_for_one_system_is_saved_in_its_block(self, wire, workspace):
+        """The error's whole text was `'simulation'`, and nothing was saved."""
+        (workspace / "fastmdx-defaults.yml").write_text(
+            "simulation: {temperature_K: 310}\nsetup: {ph: 7.0}\n", encoding="utf-8")
+        config = ("systems:\n  - {id: a, system: ghg.pdb}\n"
+                  "  - {id: b, system: ghg.pdb, simulation: {temperature_K: 320}}\n")
+        checked = text_of(call_raw(wire, "check_study", config=config))
+        said = text_of(call_raw(wire, "save_study", name="two", config=config))
+        for each in (checked, said):
+            assert "310 K, 1 bar (a); 320 K, 1 bar (b)" in each
+        saved = yaml.safe_load((workspace / "two.yml").read_text(encoding="utf-8"))
+        assert [entry["simulation"]["temperature_K"] for entry in saved["systems"]] == [310, 320]
+        assert saved["setup"]["ph"] == 7.0 and "simulation" not in saved
+        assert "For a; the other systems" in saved["decisions"]["simulation.temperature_K"]["why"]
 
     def test_a_mean_not_determined_is_listed_and_compared_as_such(self, wire, workspace):
         study = _study(workspace / "short", duration=0.1, means={"rmsd": (0.2, 0.01)},

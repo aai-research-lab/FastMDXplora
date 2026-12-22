@@ -114,6 +114,15 @@ def test_a_record_given_its_new_length_says_what_ran() -> None:
     assert (written["temperature_K"], written["duration_ns"]) == (310, 0.5)
 
 
+def test_the_length_that_would_end_on_a_frame_is_said_as_the_extension_s() -> None:
+    """"0.004 ns more would end on one" read as so much beside what was asked."""
+    from fastmdxplora.simulation.extending import asked_of
+
+    study = _with(_study(), trajectory_interval_steps=1000)
+    said = asked_of(study, _more(study, {"extra_ns": 0.003})).uneven
+    assert said.endswith("An extension of 0.004 ns would end on one."), said
+
+
 def test_a_system_s_own_settings_and_a_sweep_are_read_too(asked) -> None:
     study = _study()
     for rest in ({"systems": [{"id": "s1", "system": "1L2Y",

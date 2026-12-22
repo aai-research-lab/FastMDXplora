@@ -867,12 +867,29 @@ def _preview_setup(box: Toolbox, asked: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def plan_lines(config: dict[str, Any]) -> list[str]:
-    """The plan as the person reads it, defaults marked."""
-    from fastmdxplora.gui.plan import plan_of
+def plan_lines(config: dict[str, Any], continuing: Path | None = None) -> list[str]:
+    """The plan as the person reads it, defaults marked; for a config that
+    carries on the study at ``continuing``, of the piece it will run. Raises
+    the refusal where that study cannot be carried on."""
+    from fastmdxplora.gui.plan import plan_of, plan_of_a_continuation
 
-    return [f"  {line['label']}: {line['value']}" + (" (default)" if line.get("default") else "")
-            for line in plan_of(config)]
+    if continuing is not None:
+        steps, why = plan_of_a_continuation(config, continuing)
+        if why is not None:
+            raise _Refused(f"The study it names cannot be carried on: {why}")
+        return [f"  {line['label']}: {line['value']}" for line in steps]
+    lines = [f"  {line['label']}: {line['value']}" + (" (default)" if line.get("default") else "")
+             for line in plan_of(config)]
+    simulation = config.get("simulation")
+    named = simulation.get("resume_from") if isinstance(simulation, dict) else None
+    if named:
+        # A checkpoint file (`carried_on`): a run of its own, with this
+        # config's settings, which the plan above did not say began there.
+        lines.append(f"  Starts from: the checkpoint {named}, as a run of its own with the "
+                     "settings above" + ("; simulation.extra_ns is not used"
+                                         if simulation.get("extra_ns") is not None else "")
+                     + ". To carry the study on, name its folder instead.")
+    return lines
 
 
 def refused_said(exc: BaseException) -> str:
@@ -892,8 +909,10 @@ def refused_said(exc: BaseException) -> str:
 
 def carried_on(box: Toolbox, config: dict[str, Any]) -> Path | None:
     """The study a config carries on in place (`simulation.resume_from`),
-    held to the server's rule for paths; None where it carries on none, or
-    names no study."""
+    held to the server's rule for paths, its records read only inside the
+    workspace; None where it carries on none, or names a checkpoint file,
+    which starts a run of its own. A name that is neither is refused: with
+    systems given beside it, it was planned as a new study."""
     from fastmdxplora.gui.browse import is_study
 
     simulation = config.get("simulation")
@@ -909,7 +928,20 @@ def carried_on(box: Toolbox, config: dict[str, Any]) -> Path | None:
         folder = box.workspace.root / named
     else:
         folder = Path(named).expanduser()
-    return folder if folder.is_dir() and is_study(folder) else None
+    if folder.is_file():
+        return None
+    if not folder.is_dir() or not is_study(folder):
+        raise _Refused(f"`simulation.resume_from` names {named}, which is "
+                       + ("not a study folder." if folder.is_dir() else "not there."))
+    if box.workspace is not None and box.workspace.inside(folder) is not None:
+        from fastmdxplora.workspace_studies import links_out
+
+        leaving = links_out(box.workspace, folder.resolve())
+        if leaving is not None:
+            raise _Refused(f"{box.workspace.shown(leaving)} links out of the workspace, "
+                           f"so {box.workspace.shown(folder)} is not read here. "
+                           "`fastmdx explore` on the command line can still carry it on.")
+    return folder
 
 
 def has_run_already(box: Toolbox, config: dict[str, Any], file: Path | None = None) -> list[str]:
@@ -1019,7 +1051,7 @@ def checked_config(box: Toolbox, config: dict[str, Any],
         caught = refused_before_a_run(config, filled, defaults, base=Path(base))
         if caught is not None:
             raise _Refused(refused_said(caught)) from None
-    lines = ["Accepted by the validator. The plan:", *plan_lines(filled)]
+    lines = ["Accepted by the validator. The plan:", *plan_lines(filled, continuing)]
     if names:
         lines.append(f"Your defaults ({defaults.path.name}) fill what it leaves unset: "
                      + ", ".join(names) + ".")

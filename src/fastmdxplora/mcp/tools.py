@@ -251,10 +251,10 @@ def _seen_before_a_run(ctx: Context, given: dict[str, Any], filled: dict[str, An
         raise ToolError(refused_said(caught), code=caught.code) from None
 
 
-def _plan_lines(config: dict[str, Any]) -> list[str]:
+def _plan_lines(config: dict[str, Any], continuing: Path | None = None) -> list[str]:
     from fastmdxplora.agent.tools import plan_lines
 
-    return plan_lines(config)
+    return _as_tool_error(lambda: plan_lines(config, continuing))
 
 
 def _cannot_run_here(config: dict[str, Any]) -> str | None:
@@ -481,25 +481,37 @@ def _proposed(ctx: Context, args: dict[str, Any], proposal: Any, corrected: list
     else:
         config.pop("agent_model", None)
     name = default_output_name(system_of(config))
-    if _continued(ctx, config) is None and not config.get("output"):
-        config["output"] = name
+    planned: list[str] = []
+    would_not = None
+    try:
+        continuing = _continued(ctx, config)
+        if continuing is None and not config.get("output"):
+            config["output"] = name
+        planned = _plan_lines(config, continuing)
+    except ToolError as exc:
+        would_not = exc
     text = yaml.safe_dump(config, sort_keys=False)
     tries = proposal.cycles
-    lines = [f"The FastMDXplora Agent wrote a study, and the validator accepted it "
-             f"{'first time' if tries == 1 else f'after {tries} attempts'}."]
+    lines = ["The FastMDXplora Agent wrote a study."] if would_not is not None else [
+        f"The FastMDXplora Agent wrote a study, and the validator accepted it "
+        f"{'first time' if tries == 1 else f'after {tries} attempts'}."]
     if corrected:
         lines += ["Refused on the way, and corrected:", *corrected]
     if getattr(proposal, "note", None):
         lines.append(f"The Agent says: {proposal.note}")
+    if would_not is not None:
+        # The draft is given all the same: an AI model was asked for it.
+        return "\n".join([*lines, f"Not saved, as it would not run: {would_not}", *after, "",
+                          "The config:", text.rstrip()])
     if args.get("save", True):
         asked = " ".join(str(args["request"]).split())[:400]
         target = _new_file(ctx.workspace.root, name)
         target.write_text(f"# Written by the FastMDXplora Agent, asked: {asked}\n" + text,
                           encoding="utf-8")
         lines += [f"Saved to {ctx.workspace.shown(target)}. Nothing has been run.", "",
-                  "The plan:", *_plan_lines(config), "", _plan_id_line(ctx, target)]
+                  "The plan:", *planned, "", _plan_id_line(ctx, target)]
     else:
-        lines += ["Not saved; save_study writes it.", "", "The plan:", *_plan_lines(config)]
+        lines += ["Not saved; save_study writes it.", "", "The plan:", *planned]
     return "\n".join([*lines, *after, "", "The config:", text.rstrip()])
 
 
@@ -560,9 +572,10 @@ def _check_study(ctx: Context, args: dict[str, Any]) -> str:
     config, file = _config_from(ctx, args["config"])
     # Every path the config names held to the workspace before anything it
     # names (the defaults beside its output) is read.
-    _accepted(ctx, config)
+    continuing = _accepted(ctx, config)
     lines, filled = _as_tool_error(lambda: checked_config(_box(ctx), config, file))
-    lines += _worth_knowing(filled)
+    if continuing is None:
+        lines += _worth_knowing(filled)
     if file is not None:
         lines += ["", _plan_id_line(ctx, file)]
     else:
@@ -623,6 +636,10 @@ def _save_study(ctx: Context, args: dict[str, Any]) -> str:
         # What check_study refuses before a run is not saved as a study that
         # will run: a structure that is not there was saved and given a plan.
         _seen_before_a_run(ctx, before, config, _defaults)
+    from fastmdxplora.agent.tools import has_run_already
+
+    # Before the file is written: a study that cannot be carried on is said so.
+    planned = _plan_lines(config, continuing)
     target = ctx.workspace.root / f"{stem}.yml"
     try:
         with target.open("x", encoding="utf-8") as out:
@@ -639,8 +656,9 @@ def _save_study(ctx: Context, args: dict[str, Any]) -> str:
                  + (f", in {config['agent_model']}" if config.get("agent_model") else "")
                  + ").")
     return "\n".join([f"Saved to {ctx.workspace.shown(target)}; accepted by the validator. "
-                      f"{whose} Nothing has been run.", "The plan:", *_plan_lines(config),
-                      *_worth_knowing(config), "", _plan_id_line(ctx, target)])
+                      f"{whose} Nothing has been run.", "The plan:", *planned,
+                      *has_run_already(_box(ctx), config, target),
+                      *(_worth_knowing(config) if continuing is None else []), "", _plan_id_line(ctx, target)])
 
 
 def _with_lines_for(text: str, before: dict[str, Any], config: dict[str, Any],
@@ -654,6 +672,10 @@ def _with_lines_for(text: str, before: dict[str, Any], config: dict[str, Any],
     added: dict[str, dict[str, Any]] = {}
     for name in filled:
         block, key = name.split(".", 1)
+        if key not in (config.get(block) or {}):
+            # Filled for some of the systems, each in its own block: no line
+            # to add under the study's.
+            return yaml.safe_dump(config, sort_keys=False)
         added.setdefault(block, {})[key] = config[block][key]
     decided = {name: config["decisions"][name] for name in filled
                if name in (config.get("decisions") or {})
@@ -947,10 +969,11 @@ def _start_study(ctx: Context, args: dict[str, Any]) -> str:
     shown = ctx.workspace.shown(where)
     message = "\n".join([
         f"Start the study in {ctx.workspace.shown(file)} on this machine?",
-        *(_plan_lines(config)),
+        *_plan_lines(config, continuing),
         *([f"It continues {shown} in place."] if continuing is not None
           else [f"Results: {shown}"]),
-        *([line] if (line := _time_here(ctx, config)) else []),
+        # Not of a study carried on: the time said was a new study's.
+        *([line] if continuing is None and (line := _time_here(ctx, config)) else []),
         *sharing,
     ])
     agreed = _went_ahead(ctx, "start", message, f"start_study:{file}:{now}:{where}")

@@ -103,6 +103,75 @@ def plan_of(config: dict[str, Any]) -> list[dict[str, Any]]:
     return merged
 
 
+def plan_of_a_continuation(config: dict[str, Any], study: Path) -> tuple[list[dict[str, Any]],
+                                                                        str | None]:
+    """The plan's lines for a config that carries ``study`` on in place, and
+    why it cannot be, if it cannot.
+
+    Read from the next piece as the run makes it (`resume.extension_of`):
+    the study's own temperature and pressure, no equilibration, the length
+    added. Read from the config alone, which gives a length and names the
+    study, the plan said a new study at 300 K with an equilibration.
+    """
+    from fastmdxplora.refusals import StudyError
+    from fastmdxplora.simulation.extending import asked_of
+    from fastmdxplora.simulation.lengths import steps_in
+    from fastmdxplora.simulation.resume import extension_planned
+
+    try:
+        asked = asked_of(study, config)
+        if asked.refused is not None:
+            return [], str(asked.refused["error"])
+        # As the run does before it goes on, without moving it.
+        piece, aside, why = extension_planned(
+            study, total_ns=asked.total_ns, more_ns=asked.more_ns)
+    except (StudyError, OSError, ValueError) as exc:
+        return [], str(exc)
+    if piece is None:
+        return [], why
+    runs = _block(piece.config, "simulation")
+    added = float(runs["duration_ns"])
+    timestep = float(runs.get("timestep_fs") or 2.0)
+    steps_more = int(steps_in(added, timestep))
+    # A study's frames are at one spacing: a piece with none cannot be
+    # joined, and one that ends between two cannot be carried on from.
+    frame = _int(runs.get("trajectory_interval_steps")) or 1
+    a_frame = f"{frame:,} steps, {_number(frame * timestep / 1000)} ps"
+    if steps_more < frame:
+        return [], (f"what is asked for is {steps_more:,} step{'' if steps_more == 1 else 's'} "
+                    f"more, and the study saves a frame every {a_frame}; ask for that at least")
+    whole = {**piece.config, "include_phase": ["simulation", "analysis", "report"]}
+    lines = []
+    for line in plan_of(whole):
+        label, value = line["label"], line["value"]
+        if label == "Equilibration":
+            value = "none: it carries on from the study's last checkpoint"
+        elif label == "Production":
+            steps = value.rsplit(", ", 1)[-1]
+            value = (f"{_time(added)} more, to {_time(piece.production_done_ns + added)} "
+                     f"in all, {steps}")
+        elif label == "Conditions" and str(runs.get("ensemble") or "").lower() == "nvt":
+            value = f"{_number(runs.get('temperature_K') or 300)} K, at constant volume"
+        elif label == "Analyses":
+            value += ", over the whole"
+        # The study's own values, none of them a default of this run.
+        lines.append({**line, "value": value, "default": False})
+    if steps_more % frame:
+        lines.append({"label": "Worth knowing", "value": f"it ends {steps_more % frame:,} steps "
+                      f"after its last frame (one every {a_frame}), so the study could not be "
+                      "carried on again; give a whole number of frames", "default": False,
+                      "settings": ["simulation.duration_ns", "simulation.extra_ns"]})
+    if aside is not None:
+        lines.append({"label": "Set aside", "value": f"{aside.name}, which stopped before its "
+                      "first checkpoint: the study is carried on from before it",
+                      "default": False, "settings": []})
+    if asked.unused:
+        lines.append({"label": "Not used", "value": ", ".join(asked.unused) + ": the study is "
+                      "carried on, and analysed and reported again, with its own settings",
+                      "default": False, "settings": list(asked.unused)})
+    return lines, None
+
+
 #: The plan's lines that say a swept setting themselves; any other line a
 #: sweep varies says "swept (see Varied)".
 _SAYS_ITS_SWEEP = frozenset({"Conditions", "Production", "Replicas", "Varied",

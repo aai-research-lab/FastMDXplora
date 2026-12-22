@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import copy
 import logging
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -328,7 +329,7 @@ def settings_not_kept(study: str | Path, config: dict[str, Any]
                         and f"{phase}.{name}" not in unused
                         and not _is_the_study_s(root, phase, name, value, theirs)[0]):
                     unused.append(f"{phase}.{name}")
-    unused += [name for name in ("include_phase", "exclude_phase", "execution")
+    unused += [name for name in ("include_phase", "exclude_phase", "execution", "budget_hours")
                if stated.get(name) and stated[name] != recorded.get(name)]
     output = stated.get("output")
     if output and str(output) != str(recorded.get("output")) and (
@@ -379,8 +380,33 @@ def _of_several_runs(study: Path) -> dict[str, Any] | None:
         code="config.option.inapplicable", option="simulation.resume_from")
 
 
-def _lengths(study: Path, simulation: dict[str, Any]) -> tuple[Any, Any, dict[str, Any] | None]:
-    """The total and the extra production asked for, and an answer refusing
+@dataclass(frozen=True)
+class Asked:
+    """What a config asks of the study it extends."""
+
+    #: The production in all, or how much more (`resume.extend_study`).
+    total_ns: float | None = None
+    more_ns: float | None = None
+    #: Why the study is not extended, as `extend_study` answers.
+    refused: dict[str, Any] | None = None
+    #: The settings stated that an extension does not use.
+    unused: tuple[str, ...] = ()
+    #: That it would end between two frames, "" where it ends on one.
+    uneven: str = ""
+
+    def said_in_the_log(self) -> None:
+        if self.uneven:
+            logger.warning("%s", self.uneven)
+        if self.unused:
+            logger.warning(
+                "Not used: %s. An extended study keeps its folder, and is analysed and "
+                "reported again with its own settings. To analyse it with others, run "
+                "`fastmdx analyze` on it once it is extended.",
+                ", ".join(f"`{name}`" for name in self.unused))
+
+
+def _lengths(study: Path, simulation: dict[str, Any]) -> Asked:
+    """The total or the extra production asked for, or an answer refusing
     them. A study's own `duration_ns` said again beside `extra_ns` is the
     study's, not a total asked for."""
     from fastmdxplora.config.diff import _same
@@ -394,40 +420,41 @@ def _lengths(study: Path, simulation: dict[str, Any]) -> tuple[Any, Any, dict[st
     recorded = _block(_recorded_as_it_ran(study) or {}, "simulation")
     timestep = float(recorded.get("timestep_fs") or DEFAULT_TIMESTEP_FS)
     if more is not None and more <= 0:
-        return total, more, _answer(
+        return Asked(refused=_answer(
             f"`extra_ns` is how much more production to run, above 0; got {more:g}.",
             code="config.option.out_of_range", option="simulation.extra_ns", given=more,
-            minimum=0)
+            minimum=0))
     if total is not None and more is not None:
         own = [recorded.get("duration_ns"), _length(recorded, "production_steps") * timestep / 1e6,
                *(steps * timestep / 1e6 for steps in _first_steps(study))]
         if not any(_same(total, length) or (length is not None and abs(total - length) < 1e-9)
                    for length in own):
-            return total, more, _answer(
+            return Asked(refused=_answer(
                 f"This config states both `duration_ns: {total:g}`, the production the study "
                 f"should end with, and `extra_ns: {more:g}`, how much more to run. State one.",
                 code="config.option.conflicting",
-                options=["simulation.duration_ns", "simulation.extra_ns"])
+                options=["simulation.duration_ns", "simulation.extra_ns"]))
         total = None
     interval = trajectory_interval_of(study)
     if more is not None and interval and more * 1e6 / timestep < interval - 1e-6:
-        return total, more, _answer(
+        return Asked(refused=_answer(
             f"`extra_ns: {more:g}` is {more * 1e6 / timestep:.0f} steps, less than the "
             f"{interval:,} between the study's frames, so it would add none. Ask for "
             f"{interval * timestep * 1e-6:g} ns or more.",
             code="config.option.out_of_range", option="simulation.extra_ns", given=more,
-            minimum=interval * timestep * 1e-6)
+            minimum=interval * timestep * 1e-6))
     wanted = more if more is not None else (
         total - production_done_ns(study) if total is not None else None)
+    uneven = ""
     if wanted is not None and wanted > 0 and interval:
         steps = steps_in(wanted, timestep)
         if steps % interval:
-            logger.warning(
-                "This extension is %s steps, not a multiple of the %s between frames, so it "
-                "ends between two frames and could not be extended again. %g ns more would "
-                "end on one.", f"{steps:,}", f"{interval:,}",
-                -(-steps // interval) * interval * timestep * 1e-6)
-    return total, more, None
+            uneven = (
+                f"This extension is {steps:,} steps, not a multiple of the {interval:,} between "
+                "frames, so it ends between two frames and could not be extended again. "
+                f"An extension of {-(-steps // interval) * interval * timestep * 1e-6:g} ns "
+                "would end on one.")
+    return Asked(total_ns=total, more_ns=more, uneven=uneven)
 
 
 def _as_a_new_run_s(config: dict[str, Any]) -> dict[str, Any]:
@@ -441,38 +468,30 @@ def _as_a_new_run_s(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
-def _planned(study: str | Path, config: dict[str, Any]
-             ) -> tuple[Any, Any, dict[str, Any] | None]:
-    """The lengths an extension of ``study`` as this config asks would take,
-    or why it is not extended, as `extend_study` answers. The settings that
-    will not be used are said in the log."""
+def asked_of(study: str | Path, config: dict[str, Any]) -> Asked:
+    """What an extension of ``study`` as this config asks would take, or why
+    it is not extended: one reading for the run, its dry run and a plan."""
+    from dataclasses import replace
+
     from fastmdxplora.config.loader import ConfigError, validate_config
     from fastmdxplora.refusals import refusal_of
 
     root = Path(study).expanduser().resolve()
     several = _of_several_runs(root)
     if several is not None:
-        return None, None, several
+        return Asked(refused=several)
     try:
         # From Python a config comes unread: a misspelled name is said so,
         # not said to be a setting the study lacks.
         validate_config(_as_a_new_run_s(config))
     except ConfigError as exc:
-        return None, None, {"ok": False, "stage": "planning", "error": str(exc),
-                            "refusal": refusal_of(exc).as_dict()}
+        return Asked(refused={"ok": False, "stage": "planning", "error": str(exc),
+                              "refusal": refusal_of(exc).as_dict()})
     differ, unused = settings_not_kept(root, config)
     if differ:
-        return None, None, _refused(root, differ)
-    total, more, refused = _lengths(root, _each_system_s(config, "simulation")[0])
-    if refused is not None:
-        return None, None, refused
-    if unused:
-        logger.warning(
-            "Not used: %s. An extended study keeps its folder, and is analysed and "
-            "reported again with its own settings. To analyse it with others, run "
-            "`fastmdx analyze` on it once it is extended.",
-            ", ".join(f"`{name}`" for name in unused))
-    return total, more, None
+        return Asked(refused=_refused(root, differ))
+    return replace(_lengths(root, _each_system_s(config, "simulation")[0]),
+                   unused=tuple(unused))
 
 
 def extension_as_configured_said(study: str | Path, config: dict[str, Any]
@@ -481,10 +500,11 @@ def extension_as_configured_said(study: str | Path, config: dict[str, Any]
     nothing moved or run: the dry run."""
     from fastmdxplora.simulation.resume import extension_said
 
-    total, more, refused = _planned(study, config)
-    if refused is not None:
-        return False, str(refused["error"])
-    return extension_said(study, total_ns=total, more_ns=more)
+    asked = asked_of(study, config)
+    if asked.refused is not None:
+        return False, str(asked.refused["error"])
+    asked.said_in_the_log()
+    return extension_said(study, total_ns=asked.total_ns, more_ns=asked.more_ns)
 
 
 def extend_as_configured(study: str | Path, config: dict[str, Any]) -> dict[str, Any]:
@@ -492,12 +512,13 @@ def extend_as_configured(study: str | Path, config: dict[str, Any]) -> dict[str,
     asks: one reading for the command line and Python."""
     from fastmdxplora.simulation import resume
 
-    total, more, refused = _planned(study, config)
-    if refused is not None:
-        return refused
+    asked = asked_of(study, config)
+    if asked.refused is not None:
+        return asked.refused
+    asked.said_in_the_log()
     simulation = _each_system_s(config, "simulation")[0]
     device = simulation.get("device_index")
     return resume.extend_study(
-        study, total_ns=total, more_ns=more,
+        study, total_ns=asked.total_ns, more_ns=asked.more_ns,
         checkpoint_interval_steps=simulation.get("checkpoint_interval_steps"),
         **({"device_index": device} if device is not None else {}))

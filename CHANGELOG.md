@@ -729,6 +729,18 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   phases asked for, as the run does without `--rerun` or `--force-overwrite`,
   and the check an AI app and the Agent make says that the folder has run.
   Where no simulation is asked for, it has no notes on one.
+- The plan an AI app and the Agent are given for a study carried on
+  (`simulation.resume_from`) is of the piece that will run: the study's own
+  temperature and pressure, no equilibration, and the length added. It was
+  planned as a new study (300 K, NVT and NPT, 2 ns by default). Settings of
+  the analysis, the report and the folder that the run does not use are
+  named. A setting the study does not have, a study that cannot be carried
+  on, and a name that is no study are refused at the check, as the run
+  refuses them, not once started; with systems given beside it, such a name
+  was planned and started as a new study.
+- An AI app's `save_study` saves a study of several systems where your
+  defaults fill a setting for only some of them. It failed, saying only
+  `'simulation'`.
 
 ## [2.6.1] - 2026-11-16
 
