@@ -601,6 +601,19 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   record states two is read by the one it ran at, which is said, and one of
   several runs is finished, analysed again and reported with the settings its
   first runs had.
+- A study that names an analysis (`analysis.include`) and runs no production
+  is refused by `fastmdx explore`, its dry run, the GUI and `check_study`
+  before anything is built. It ran its equilibration, did none of them and
+  exited 0. One that names none still equilibrates only.
+- `water_sites` named where the frames are saved without water, the default,
+  is refused there too; it failed once the whole simulation had run.
+- The warning that a box is too small for the cutoff reads the bounding
+  sphere of what setup keeps of the structure, as OpenMM sizes the box from
+  it, not the file's longest side, its crystal water included. It said setup
+  would refuse studies that setup prepared, and missed boxes too small. The
+  padding it advises is rounded up. The estimate of the box counts crystal
+  water kept with `keep_water`. Setup's own line on growing the padding gives
+  the width it needs, the barostat's 10% included.
 
 ## [2.6.1] - 2026-11-16
 
