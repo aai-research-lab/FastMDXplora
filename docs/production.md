@@ -906,6 +906,17 @@ FastMDXplora(config_data={"simulation": {"resume_from": "runs/study",
                                          "extra_ns": 5}}).explore()
 ```
 
+An extension is more of the same study, so only its length,
+`checkpoint_interval_steps` and `device_index` are its own. A config that
+states the study's settings again extends it; one that states another
+temperature, timestep, force field or system is refused, naming each with what
+the study has, and nothing is run. The study's own `duration_ns` may stay beside
+`extra_ns`. Analysis, report and phase settings that differ are not used, and a
+warning names them. `--dry-run` says how much would be run. In a study of
+several runs, name one run's folder (`runs/<id>`). A study
+made with `setup_from` is extended from the prepared system it simulated, which
+has to be there still.
+
 If the run became unstable rather than being killed, the message says which
 atoms went wrong and what that points at: see
 [When a run fails](studies.md#when-a-run-fails). Nothing is retried

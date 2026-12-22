@@ -2195,18 +2195,21 @@ def _cmd_explore(args: argparse.Namespace) -> int:
     # this rather than before it.
     from fastmdxplora.simulation.resume import study_to_continue
 
-    simulation = config.get("simulation") or {}
     resume_from = study_to_continue(config)
-    if resume_from is not None and not getattr(args, "dry_run", False):
-        from fastmdxplora.simulation.resume import extend_study
+    if resume_from is not None and getattr(args, "dry_run", False):
+        # Said as an extension: it was refused for naming no system.
+        [planned] = FastMDXplora(config_data=config).explore(dry_run=True)
+        if planned.status == "error":
+            print(f"fastmdx: {planned.message}", file=sys.stderr)
+            return 1
+        print(planned.message)
+        return 0
+    if resume_from is not None:
+        from fastmdxplora.simulation.extending import extend_as_configured
 
         try:
             with _then_quiet_once_stopped():
-                answer = extend_study(resume_from,
-                                      total_ns=simulation.get("duration_ns"),
-                                      more_ns=simulation.get("extra_ns"),
-                                      checkpoint_interval_steps=simulation.get(
-                                          "checkpoint_interval_steps"))
+                answer = extend_as_configured(resume_from, config)
         except KeyboardInterrupt as stop:
             # Between its studies (the join): said as `fastmdx resume` says
             # it; before, a traceback, the process ended by the signal.
@@ -2219,9 +2222,15 @@ def _cmd_explore(args: argparse.Namespace) -> int:
               f"{joined.get('segments') or '?'}.")
         if answer.get("analysed"):
             print(f"Analyses and report rerun over {answer['trajectory']}.")
+            _say_analyses_that_failed(resume_from)
         return 0
 
     if not config.get("systems"):
+        named = (config.get("simulation") or {}).get("resume_from")
+        if named and not Path(str(named)).expanduser().exists():
+            print(f"fastmdx: `simulation.resume_from` names {named}, which is not there.",
+                  file=sys.stderr)
+            return 2
         if "system" in config or getattr(args, "config", None):
             print(_no_systems_in(config, getattr(args, "config", None)),
                   file=sys.stderr)
@@ -2605,6 +2614,24 @@ def _analyses_asked_for_that_failed(config: dict[str, Any],
             where = f" in {run.run_id}" if len(results) > 1 else ""
             failed.append(f"{name}{where} ({why})" if why else f"{name}{where}")
     return failed
+
+
+def _analyses_that_failed(study: str | Path) -> list[str]:
+    """Each analysis of a study that failed, with why, but one the run was
+    too short for. A study's record names its whole plan, so which of them it
+    was asked for is not known from there."""
+    from fastmdxplora.analysis.orchestrator import available_analyses
+
+    return _analyses_asked_for_that_failed(
+        {"analysis": {"include": list(available_analyses())}},
+        _runs_in(Path(study).expanduser()))
+
+
+def _say_analyses_that_failed(study: str | Path) -> None:
+    failed = _analyses_that_failed(study)
+    if failed:
+        print(f"fastmdx: {len(failed)} of its analyses failed: "
+              + "; ".join(failed) + ".", file=sys.stderr)
 
 
 def _stopped_by_ctrl_c(results: list[Any]) -> bool:
@@ -3748,6 +3775,8 @@ def _cmd_resume(args: argparse.Namespace) -> int:
             print(answer.get("detail") or said["reported"])
         else:
             print(said.get(answer.get("did"), "Done."))
+        if answer.get("did") != "nothing":
+            _say_analyses_that_failed(answer.get("study") or args.study)
         if answer.get("rule_said"):
             # What its rule decided, last of what was done.
             print(f"Its stopping rule: {answer['rule_said']}")

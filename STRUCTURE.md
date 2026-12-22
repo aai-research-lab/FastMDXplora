@@ -104,6 +104,7 @@ FastMDXplora/
 │       │   ├── lengths.py         # Stage lengths: the defaults, each one a study's records give with its source, a variable step's clock
 │       │   ├── ensembles.py       # Which ensemble production runs in
 │       │   ├── resume.py          # Whether a run may be stopped and picked up again
+│       │   ├── extending.py       # A config that extends a study, held to the study's own settings
 │       │   ├── seeding.py         # Umbrella windows' starting structures, from a steered pull
 │       │   ├── binding.py         # A binding free energy from a potential of mean force
 │       │   └── reference_state.py # Whether that free energy's reference state holds here

@@ -221,7 +221,8 @@ By default the runs must be replicas and must agree with each other. See
 | `minimize_max_iterations` | int | `0` | `0` means until convergence |
 
 `setup_from` accepts the study directory (`runs/reference`) and finds the
-`setup/` inside. **Naming one turns preparation off**, because a second
+`setup/` inside, or, for a study itself made with `setup_from`, the prepared
+system that study simulated. **Naming one turns preparation off**, because a second
 preparation is the same system only with the same settings and
 `setup.random_seed`: otherwise it is a second set of atoms, and anything taken
 from the named one then belongs to a different molecule.

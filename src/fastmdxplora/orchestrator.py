@@ -857,10 +857,11 @@ class FastMDXplora:
         mean what they mean there: `duration_ns` the total production the
         study should end with, `extra_ns` an amount more.
         """
-        from fastmdxplora.simulation.resume import extend_study, extension_of
+        from fastmdxplora.simulation.extending import (
+            extend_as_configured,
+            extension_as_configured_said,
+        )
 
-        simulation = dict(config.get("simulation") or {})
-        total, more = simulation.get("duration_ns"), simulation.get("extra_ns")
         root = study.resolve()
         self.output_dir = root
         manifest = {}
@@ -870,17 +871,13 @@ class FastMDXplora:
             pass
         system = str(manifest.get("system") or root.name)
         if dry_run:
-            plan = extension_of(root, total_ns=total, more_ns=more)
+            possible, said = extension_as_configured_said(root, config)
             result = RunResult(
                 run_id="s1", system=system, output_dir=root,
-                status="planned" if plan.possible else "error",
-                message=(f"Would extend {root.name}: {plan.as_text()}"
-                         if plan.possible else str(plan.refusal)))
+                status="planned" if possible else "error", message=said)
             self.results = [result]
             return self.results
-        answer = extend_study(root, total_ns=total, more_ns=more,
-                              checkpoint_interval_steps=simulation.get(
-                                  "checkpoint_interval_steps"))
+        answer = extend_as_configured(root, config)
         if not answer.get("ok"):
             result = RunResult(run_id="s1", system=system, status="error",
                                output_dir=root, message=str(answer.get("error")),

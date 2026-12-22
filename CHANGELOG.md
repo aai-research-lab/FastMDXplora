@@ -640,6 +640,33 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   selection far from the origin a coordinate of the mean was up to 0.03 nm
   off. Principal components of ordinary studies do not change; a t-SNE or
   UMAP map from the same seed can come out arranged differently.
+- A config that extends a study (`simulation.resume_from` naming it) and
+  states a setting or a system that is not the study's is refused before
+  anything runs (`simulation.resume.setting_differs`). The setting was
+  dropped without a word: a study at 300 K extended "at 350 K" ran at 300 K.
+  The study's own settings said again are taken as they are, its
+  `duration_ns` beside `extra_ns` among them; another `duration_ns` beside
+  `extra_ns` is refused, where `extra_ns` was dropped. `device_index` is now
+  used, and analysis, report and phase settings that are not used are named
+  in a warning. `fastmdx explore --dry-run` says how much an extension would
+  run, or why it would not, instead of asking for a system.
+- A study made with `setup_from`, a replica that shares its water among them,
+  can be extended and resumed, from any folder. It was looked for a prepared
+  system of its own and refused. Where the system it simulated is gone or is
+  another one now, that is said before anything runs or is moved.
+- `fastmdx resume` says that the analyses or the report did not finish, and
+  exits 1, where they failed; it said they were run. It names each analysis
+  that failed, as an extension does.
+- A checkpoint records which prepared system its run simulated, and is not
+  loaded into another one with as many atoms. A study killed after it was
+  simulated again from another system was carried on with its first.
+- `join_finished` and `join_segments` read a trajectory saved without its
+  water, the default; every such join was refused.
+- A study split into segments with no length stated runs the default 2 ns at
+  any timestep; it ran 1,000,000 steps, 4 ns at 4 fs. Every segment ends on a
+  frame and writes frames at the whole study's spacing, and segments after
+  the first start from the first one's prepared system rather than each
+  preparing its own.
 
 ## [2.6.1] - 2026-11-16
 

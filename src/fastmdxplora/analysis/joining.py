@@ -70,13 +70,20 @@ def _study_it_reused(directory: Path) -> Path | None:
         _may_look,
         _prepared_system_recorded,
         _the_system_recorded,
+        the_system_a_study_simulated,
     )
 
     reference = _prepared_system_recorded(directory)
-    if reference is None:
-        return None
     try:
-        setup = _the_system_recorded(directory, reference)
+        if reference is not None:
+            setup = _the_system_recorded(directory, reference)
+        elif _may_look(Path(directory.resolve().anchor)):
+            # Killed before its record: found from the study by its name and
+            # its checkpoint's system, not only from where this is run. Not in
+            # a read held to the study: the name leads out of it.
+            setup = the_system_a_study_simulated(directory)
+        else:
+            return None
     except Exception:  # noqa: BLE001 - a join reports its own reasons
         return None
     if setup is None:
@@ -88,6 +95,17 @@ def _study_it_reused(directory: Path) -> Path | None:
         if _may_look(config) and _records.is_file(config):
             return folder
     return None
+
+
+def _system_simulated(directory: Path) -> str | None:
+    from fastmdxplora.simulation.pipeline import (
+        _prepared_system_recorded,
+        _system_in_the_checkpoint,
+    )
+
+    recorded = _prepared_system_recorded(directory)
+    return (str(recorded["system_xml_sha256"]) if recorded is not None
+            else _system_in_the_checkpoint(directory))
 
 
 def _config_digest(directory: Path, *, _depth: int = 0) -> str:
@@ -145,8 +163,19 @@ def _config_digest(directory: Path, *, _depth: int = 0) -> str:
                              # left implicit, and names the parent it reuses
                              # the prepared system from. Both say the two are
                              # the same study rather than different ones.
-                             "ensemble", "setup_from", "prepared_from"):
+                             "ensemble", "setup_from", "prepared_from",
+                             # How a piece was asked for, and how it ran:
+                             # the frames' spacing is compared by itself.
+                             "extra_ns", "stop_when", "resume_unsealed",
+                             "device_index", "checkpoint_interval_steps",
+                             "trajectory_interval_steps"):
         simulation.pop(varies_by_design, None)
+    # A run writes its pressure into its record as it ends, so one killed
+    # left the default unsaid.
+    from fastmdxplora.simulation.extending import pressure_bar
+
+    simulation["pressure_bar"] = pressure_bar(simulation)
+    simulation.pop("pressure_atm", None)
 
     def decided(block: Any) -> dict[str, Any]:
         """What was decided. A setting absent and a setting explicitly
@@ -156,7 +185,10 @@ def _config_digest(directory: Path, *, _depth: int = 0) -> str:
         continuation."""
         return {k: v for k, v in dict(block or {}).items() if v is not None}
 
-    identity = {"setup": decided(data.get("setup")),
+    # A run given `setup_from` ran no setup, so its settings for one say
+    # nothing of its system, which its record or its checkpoint names.
+    identity = {"setup": (_system_simulated(directory) if reuses else None)
+                or decided(data.get("setup")),
                 "systems": data.get("systems"),
                 "simulation": decided(simulation)}
     return hashlib.sha256(
@@ -303,6 +335,12 @@ def survey_segments(root: Path | str, *,
     return pieces
 
 
+def segments_not_there(pieces: list[SegmentPiece]) -> list[int]:
+    """The segments missing before the last one there."""
+    there = {piece.index for piece in pieces}
+    return sorted(set(range(max(there) + 1)) - there) if there else []
+
+
 def join_segments(
     root: Path | str,
     destination: Path | str,
@@ -336,11 +374,8 @@ def join_segments(
 
     # Gaps first, because a gap is the failure that most looks like
     # success: the pieces either side concatenate perfectly.
-    found = sorted(p.index for p in pieces)
-    expected = list(range(found[0], found[-1] + 1))
-    missing = sorted(set(expected) - set(found))
-    if missing or found[0] != 0:
-        gap = missing or [0]
+    gap = segments_not_there(pieces)
+    if gap:
         raise StudyError(
             f"Segments {gap} are missing from {base}, so joining what is "
             "here would produce a trajectory with a jump in the middle "
@@ -377,7 +412,8 @@ def join_segments(
         raise MissingResultError(_frames_missing_said(refused, more=False),
                                  code=FRAMES_MISSING, path=str(base))
     if short:
-        whole = _joined_while_whole(Path(destination), found, limits)
+        whole = _joined_while_whole(
+            Path(destination), sorted(piece.index for piece in pieces), limits)
         if whole is not None:
             logger.warning(
                 "%s holds %s frames where its run recorded %s. The study was joined "
@@ -438,8 +474,11 @@ def join_segments(
 
     import mdtraj
 
-    topology_path = Path(topology) if topology else (
-        pieces[0].directory / "simulation" / "topology.pdb")
+    # The atoms the trajectory holds, where a run says them: by default it
+    # leaves out the water, and `topology.pdb` is the whole system.
+    topology_path = Path(topology) if topology else next(
+        (path for path in (pieces[0].directory / "simulation" / "trajectory_topology.pdb",)
+         if path.is_file()), pieces[0].directory / "simulation" / "topology.pdb")
     if not topology_path.is_file():
         raise MissingResultError(
             f"No topology at {topology_path}, and a trajectory cannot be "

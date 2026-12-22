@@ -805,6 +805,12 @@ CODES: tuple[Code, ...] = (
          "on at constant volume.",
          Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
          detail_keys=("path", "written", "resolved")),
+    Code("simulation.resume.setting_differs",
+         "A config extending a study stated settings that are not the "
+         "study's: an extension is more of the same study, and would have "
+         "run without them.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("path", "settings")),
     Code("simulation.run.unstable",
          "The integration produced a non-finite state.",
          Kind.SEMANTIC, Disclosure.NOTHING,
