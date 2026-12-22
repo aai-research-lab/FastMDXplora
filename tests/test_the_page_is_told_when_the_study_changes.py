@@ -117,7 +117,8 @@ def test_the_server_sends_a_change_and_lets_go_on_shutdown(tmp_path):
     session = start_dashboard_session(output=str(root), host="127.0.0.1", port=0)
     stream = socket.create_connection(("127.0.0.1", session.port), timeout=10)
     try:
-        stream.sendall(b"GET /api/stream HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        stream.sendall(b"GET /api/stream HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+                       b"X-FastMDX-Key: " + session.key.key.encode() + b"\r\n\r\n")
         reader = stream.makefile("rb")
         head = b""
         while not head.endswith(b"\r\n\r\n"):
