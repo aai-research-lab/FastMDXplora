@@ -237,7 +237,8 @@ class TestThePageCarriesIt(unittest.TestCase):
                                   ligand_resname=None, binding_pocket_cutoff_A=5.0)
         with mock.patch("fastmdxplora.gui.server.serve_dashboard",
                         side_effect=lambda **kw: handed.update(kw)), \
-                mock.patch("webbrowser.open", side_effect=lambda url, new=0: opened.append(url)):
+                mock.patch("fastmdxplora.gui.launch_key.open_in_browser",
+                           side_effect=opened.append):
             _cmd_gui(args, panel="agent")
             self.assertEqual(opened, [], "the browser opened before the server answered")
             handed["on_ready"]("http://127.0.0.1:8765/")
@@ -431,7 +432,8 @@ class TestTheBindAddressIsSaidOutLoud(unittest.TestCase):
     def test_a_non_loopback_bind_warns(self):
         said = " ".join(self.warnings_when_binding("0.0.0.0", 8797))
         self.assertIn("not loopback", said)
-        self.assertIn("no login", said)
+        self.assertIn("Only the address printed", said)
+        self.assertIn("unencrypted", said)
         # And says what to do instead, because a warning with no remedy is
         # a warning people learn to scroll past.
         self.assertIn("ssh -L", said)
@@ -2207,6 +2209,7 @@ class TestSixFromLaunchingIt(unittest.TestCase):
 
         class LateSession:
             url, port_was_changed, runtime = f"http://127.0.0.1:{port}/", False, None
+            key, keyed_url = None, url
             root = Path(".")
             httpd = None
 
