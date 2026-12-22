@@ -8,12 +8,14 @@ and caches the result.
 
 from __future__ import annotations
 
+import hmac
 import io
 import csv
 import json
 import logging
 import mimetypes
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -196,6 +198,13 @@ _READ_FROM_THE_RUN_SHOWN = frozenset({
 #: so a script in it, the report dashboard's or anybody's, runs without the
 #: GUI's standing. Its forms, popups and navigation of the page are off.
 ARTIFACT_SANDBOX = "sandbox allow-scripts"
+
+
+#: The address a study's HTML page is read at under a launch key: the ticket
+#: for the study's images as a folder of the path, so the images the page
+#: names beside it are asked for with it. In its sandbox the page has no site
+#: of its own, and the launch's cookie is not sent with what it loads.
+_TICKETED = re.compile(r"/artifacts/~([0-9a-f]{32})/")
 
 
 def _can_run_script(content_type: str) -> bool:
@@ -1443,12 +1452,27 @@ def make_handler(
                     status=500,
                 )
 
+        def _take_the_ticket(self) -> None:
+            """A page's ticket for its study's images (`_TICKETED`) taken out
+            of the path, and kept where it is this launch's for the study
+            open now. One of an earlier launch or study counts for nothing."""
+            self._ticket_held = self._by_ticket_alone = False
+            found = _TICKETED.match(self.path)
+            if found is None:
+                return
+            self.path = "/artifacts/" + self.path[found.end():]
+            key = getattr(self.server, "launch_key", None)
+            if key is not None:
+                self._ticket_held = hmac.compare_digest(
+                    found.group(1), key.images_ticket(app_runtime.data_root()))
+
         def _dispatch(self) -> None:
+            self._take_the_ticket()
             parsed = urlparse(self.path)
             path = parsed.path
             if self._refused_as_not_through_the_proxy():
                 return
-            if self._refused_without_the_key():
+            if self._refused_without_the_key(ticketed=self._ticket_held):
                 return
             if self._refused_as_from_elsewhere(api=path.startswith("/api/")):
                 return
@@ -3215,7 +3239,8 @@ def make_handler(
             self.end_headers()
             return True
 
-        def _refused_without_the_key(self, *, posting: bool = False) -> bool:
+        def _refused_without_the_key(self, *, posting: bool = False,
+                                     ticketed: bool = False) -> bool:
             """Refuse a request that does not carry this launch's key.
 
             The key arrives once in the printed address (``/?key=...``),
@@ -3244,6 +3269,10 @@ def make_handler(
                 self.end_headers()
                 return True
             if asked is None and key is not None and key.admits(self.headers):
+                return False
+            if ticketed:
+                # `_send_artifact` sends it an image of the study or nothing.
+                self._by_ticket_alone = True
                 return False
             if posting:
                 self._drain_request_body()
@@ -3697,6 +3726,23 @@ def make_handler(
                 self.send_error(404, "Artifact not found")
                 return
             content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            if self._by_ticket_alone and (
+                    download or not content_type.startswith("image/")
+                    or not _served_beyond_loopback(root, target)):
+                self.send_error(403, "Only an image of the study is shown in its page")
+                return
+            key = getattr(self.server, "launch_key", None)
+            if ("html" in content_type and not download and not self._ticket_held
+                    and key is not None and hosting is None):
+                asked = urlparse(self.path).query
+                self.send_response(303)
+                self.send_header("Location", f"/artifacts/~{key.images_ticket(root)}/{raw_rel}"
+                                             + (f"?{asked}" if asked else ""))
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             try:
                 handle = target.open("rb")
             except OSError:
@@ -3739,6 +3785,8 @@ def make_handler(
                     # page from nowhere: its scripts work, and it can neither
                     # read this server's answers nor act as the GUI does.
                     self.send_header("Content-Security-Policy", ARTIFACT_SANDBOX)
+                    # Its address holds the ticket for the study's images.
+                    self.send_header("Referrer-Policy", "no-referrer")
                 if download:
                     self.send_header("Content-Disposition", attachment_named(target.name))
                 if status == 206:

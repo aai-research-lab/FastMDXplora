@@ -651,6 +651,114 @@ def test_in_a_browser_the_keyed_address_lands_on_its_page_and_study_files_open(t
     assert errors == [], errors
 
 
+def _a_report_with_figures(study):
+    """A report naming its figures as `report_dashboard` does: lazily, one far
+    down the page, one with a space in its name."""
+    import base64
+
+    figures = study / "analysis" / "rmsd"
+    figures.mkdir(parents=True, exist_ok=True)
+    (figures / "rmsd.png").write_bytes(base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+    (figures / "by residue.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>', encoding="utf-8")
+    (study / "analysis" / "rmsd.txt").write_text("frame,rmsd\n", encoding="utf-8")
+    (study / "report" / "dashboard.html").write_text(
+        "<!doctype html><title>Report</title>"
+        '<img id="near" src="../analysis/rmsd/rmsd.png" loading="lazy"><div style="height:9000px"></div>'
+        '<img id="far" src="../analysis/rmsd/by%20residue.svg?v=2" loading="lazy">'
+        '<a id="data" href="../analysis/rmsd.txt">data</a>', encoding="utf-8")
+
+
+def _bare(started, path, cookie=None, method="GET"):
+    """One request as a program sends it, no redirect followed."""
+    import http.client
+
+    parts = urlsplit(started.url)
+    connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=20)
+    connection.request(method, path, headers={"Cookie": cookie} if cookie else {})
+    answer = connection.getresponse()
+    body = answer.read()
+    connection.close()
+    return answer, body
+
+
+def test_a_page_s_ticket_shows_its_study_s_images_and_nothing_else(tmp_path, config_dir):
+    """Shown in a sandbox, a report sends no cookie with what it loads: each
+    figure, a file of its own, was refused. Its address now holds a ticket
+    for them, which opens nothing else, and only for this study and launch."""
+    study = _study(tmp_path / "study")
+    _a_report_with_figures(study)
+    (study / ".kept").mkdir()
+    (study / ".kept" / "hidden.png").write_bytes(b"x")
+    (study / "analysis" / "named.png").symlink_to(study / "analysis" / "rmsd.txt")
+    (tmp_path / "outside.png").write_bytes(b"x")
+    started = start_dashboard_session(output=str(study), host="127.0.0.1", port=0)
+    try:
+        key = started.key
+        cookie = f"{key.cookie_name}={key.key}"
+        page = "/artifacts/report/dashboard.html"
+        refused, _ = _bare(started, page)
+        moved, _ = _bare(started, page + "?v=3", cookie)
+        ticketed = moved.headers["Location"]
+        shown, _ = _bare(started, ticketed, cookie)
+        base = ticketed.split("report/")[0]
+        given = {path: _bare(started, base + path)[0].status for path in (
+            "analysis/rmsd/rmsd.png", "analysis/rmsd/by%20residue.svg?v=2",
+            "report/dashboard.html", "analysis/rmsd.txt", "analysis/named.png",
+            "analysis/rmsd/rmsd.png?download=1", ".kept/hidden.png", "../outside.png",
+            "%2e%2e/outside.png")}
+        posted, _ = _bare(started, base + "analysis/rmsd/rmsd.png", method="POST")
+        sized = _bare(started, base + "analysis/rmsd/rmsd.png", method="HEAD")[0].status
+        elsewhere = [_bare(started, base.replace("/artifacts/", prefix) + rest)[0].status
+                     for prefix, rest in (("/api/", "app-state"), ("/", ""))]
+        earlier = _bare(started, "/artifacts/~" + "0" * 32 + "/analysis/rmsd/rmsd.png")[0].status
+        again, _ = _bare(started, "/artifacts/~" + "0" * 32 + "/report/dashboard.html", cookie)
+        plain = _bare(started, "/artifacts/analysis/rmsd/rmsd.png")[0].status
+    finally:
+        started.stop()
+    assert refused.status == 403 and refused.headers["Location"] is None
+    assert moved.status == 303 and ticketed.endswith("/report/dashboard.html?v=3")
+    assert key.key not in ticketed
+    assert shown.status == 200
+    assert shown.headers["Content-Security-Policy"] == "sandbox allow-scripts"
+    assert shown.headers["Referrer-Policy"] == "no-referrer"
+    assert [given.pop("analysis/rmsd/rmsd.png"),
+            given.pop("analysis/rmsd/by%20residue.svg?v=2")] == [200, 200]
+    assert set(given.values()) == {403}, given
+    assert posted.status == sized == 403 and elsewhere == [403, 403]
+    assert earlier == plain == 403
+    # A page kept from an earlier launch, opened again with this one's cookie.
+    assert again.status == 303 and again.headers["Location"] == base + "report/dashboard.html"
+    assert key.images_ticket(study) != key.images_ticket(tmp_path / "other")
+    assert key.images_ticket(study) != type(key)().images_ticket(study)
+
+
+def test_in_a_browser_a_report_shows_its_figures(tmp_path, config_dir):
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    study = _study(tmp_path / "study")
+    _a_report_with_figures(study)
+    started = start_dashboard_session(output=str(study), host="127.0.0.1", port=0)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            page = browser.new_page()
+            page.goto(started.url + "/artifacts/report/dashboard.html")
+            for figure in ("#near", "#far"):
+                page.locator(figure).scroll_into_view_if_needed()
+                page.wait_for_function(
+                    "id => document.querySelector(id).complete", arg=figure, timeout=30000)
+                assert page.evaluate("id => document.querySelector(id).naturalWidth", figure) > 0
+            with page.expect_navigation():
+                page.click("#data")
+            assert "frame,rmsd" in page.evaluate("() => document.body.innerText")
+            browser.close()
+    finally:
+        started.stop()
+
+
 def test_fastmdx_gui_stopped_by_sigterm_says_so_and_leaves_no_key(tmp_path):
     """`fastmdx gui` ended by a job's end (SIGTERM): it says it stopped, as
     after a Ctrl-C, exits 143 and leaves no key file."""
