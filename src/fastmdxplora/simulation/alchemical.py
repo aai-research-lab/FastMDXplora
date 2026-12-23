@@ -7,15 +7,19 @@ off first and then its Lennard-Jones interactions, through a schedule of
 intermediate states (``lambda_electrostatics``, ``lambda_sterics``; 1 is the
 group as it is, 0 the group decoupled), with a soft core so atoms can pass
 through it as it fades (Beutler et al., Chem. Phys. Lett. 222, 529 (1994)).
-The group's interactions within itself are kept: it is decoupled, not
-annihilated, so what is measured is its interaction with its surroundings.
+The group keeps its Lennard-Jones interactions within itself, but its charges
+are turned off among themselves too: the exact treatment of PME used here
+allows nothing else. That part is the same in every leg and cancels between
+two; a single leg includes it.
 The states are sampled together by Hamiltonian replica exchange and the free
 energy between them estimated by MBAR (Shirts and Chodera, J. Chem. Phys.
 129, 124105 (2008)), through openmmtools.
 
 ``dG_decouple = G(decoupled) - G(coupled)`` is positive where the group is
-held by its surroundings. A solvation free energy is minus the decoupling
-from water; a binding free energy takes two legs, each a study of its own::
+held by its surroundings. A solvation free energy is the group's discharging
+in vacuum less the decoupling from water, so minus the decoupling alone only
+for a group with no charges acting within itself, such as one water; a
+binding free energy takes two legs, each a study of its own::
 
     dG_bind = dG_decouple(ligand in water) - dG_decouple(ligand in complex)
               - dG_restraint
@@ -40,6 +44,7 @@ at each exchange: the ordinary ensemble, and not one continuous path.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 from dataclasses import dataclass, field
@@ -162,11 +167,12 @@ def run_alchemical(*, system_xml: Path, state_xml: Path, topology_pdb: Path, out
                    timestep_fs: float, friction_per_ps: float, production_steps: int,
                    pressure_bar: float | None, save_selection: str | None,
                    platform: str = "auto", random_seed: int | None = None,
+                   precision: str = "mixed", device_index: str | int | None = None,
+                   barostat_frequency: int = 25, minimize: bool = True,
                    on_progress: Any = None) -> dict[str, Any]:
     """Decouple the group through the schedule, estimate the free energy,
     and write the coupled state's frames as the run's trajectory."""
     try:
-        import mdtraj as md
         import openmm
         from openmm import unit
         from openmmtools import alchemy, states
@@ -178,7 +184,7 @@ def run_alchemical(*, system_xml: Path, state_xml: Path, topology_pdb: Path, out
             MissingDependency("openmmtools", "openmmtools", "openmmtools"),
             MissingDependency("pymbar", "pymbar", "pymbar")]) from exc
 
-    from fastmdxplora.simulation.replica_exchange import copy_state, sample_states
+    from fastmdxplora.simulation.replica_exchange import prepared, sample_states
 
     plan = plan_from_block(block, ligand_resname)
     if not plan.group:
@@ -186,10 +192,10 @@ def run_alchemical(*, system_xml: Path, state_xml: Path, topology_pdb: Path, out
             "The study names no ligand; name the group to decouple in `alchemical.group`.",
             code="config.option.missing_companion")
     output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    system = openmm.XmlSerializer.deserialize(Path(system_xml).read_text(encoding="utf-8"))
-    state = openmm.XmlSerializer.deserialize(Path(state_xml).read_text(encoding="utf-8"))
-    topology = md.load_topology(str(topology_pdb))
+    system, state, topology, pressure = prepared(
+        system_xml=system_xml, state_xml=state_xml, topology_pdb=topology_pdb,
+        temperature_K=temperature_K, pressure_bar=pressure_bar,
+        barostat_frequency=barostat_frequency, random_seed=random_seed)
 
     def select(said: str, role: str) -> list[int]:
         try:
@@ -204,6 +210,8 @@ def run_alchemical(*, system_xml: Path, state_xml: Path, topology_pdb: Path, out
 
     group = select(plan.group, "group")
     restraint_energy = None
+    # The restraint is the sampler's; the snapshot left behind is the system's.
+    restrained = copy.deepcopy(system)
     if plan.restraint:
         receptor = select(plan.restraint["receptor"], "restraint's receptor")
         wall = openmm.CustomCentroidBondForce(
@@ -214,7 +222,7 @@ def run_alchemical(*, system_xml: Path, state_xml: Path, topology_pdb: Path, out
         wall.addGroup(group)
         wall.addBond([0, 1], [])
         wall.setUsesPeriodicBoundaryConditions(system.usesPeriodicBoundaryConditions())
-        system.addForce(wall)
+        restrained.addForce(wall)
         restraint_energy = restraint_free_energy(plan.restraint["radius_nm"],
                                                  plan.restraint["force_constant"],
                                                  temperature_K)
@@ -222,36 +230,35 @@ def run_alchemical(*, system_xml: Path, state_xml: Path, topology_pdb: Path, out
     factory = alchemy.AbsoluteAlchemicalFactory(alchemical_pme_treatment="exact")
     region = alchemy.AlchemicalRegion(alchemical_atoms=group, annihilate_electrostatics=True,
                                       annihilate_sterics=False)
-    alchemical_system = factory.create_alchemical_system(system, region)
-    pressure = None if pressure_bar is None else pressure_bar * unit.bar
-    if not any("Barostat" in type(f).__name__ for f in system.getForces()):
-        pressure = None
+    alchemical_system = factory.create_alchemical_system(restrained, region)
     base = states.ThermodynamicState(alchemical_system, temperature_K * unit.kelvin, pressure)
     thermodynamic = []
     for electrostatic, steric in zip(plan.electrostatics, plan.sterics):
         lambdas = alchemy.AlchemicalState.from_system(alchemical_system)
         lambdas.lambda_electrostatics, lambdas.lambda_sterics = electrostatic, steric
-        thermodynamic.append(states.CompoundThermodynamicState(copy_state(base), [lambdas]))
+        thermodynamic.append(states.CompoundThermodynamicState(base, [lambdas]))
 
-    if plan.exchange_interval_steps > production_steps:
-        raise StudyError(
-            f"The production run is {production_steps} steps and states are exchanged every "
-            f"{plan.exchange_interval_steps}.", code="config.option.out_of_range")
-    iterations = production_steps // plan.exchange_interval_steps
+    def estimate(reporter: Any, held: np.ndarray, first_iteration: int) -> dict[str, Any]:
+        analyzer = MultiStateSamplerAnalyzer(reporter)
+        found, error = analyzer.get_free_energy()
+        return {"free_energy": np.asarray(found), "error": np.asarray(error),
+                "overlap": np.asarray(analyzer.mbar.compute_overlap()["matrix"])}
+
     sampled = sample_states(
-        thermodynamic=thermodynamic, system=alchemical_system, state=state, topology=topology,
-        output_dir=output_dir, storage_name="alchemical.nc", temperature_K=temperature_K,
+        thermodynamic=thermodynamic, kinetic_temperatures=[temperature_K] * len(thermodynamic),
+        system=system, state=state, topology=topology, output_dir=output_dir,
+        storage_name="alchemical.nc", temperature_K=temperature_K, pressure_bar=pressure_bar,
         timestep_fs=timestep_fs, friction_per_ps=friction_per_ps,
         interval=plan.exchange_interval_steps, equilibration=plan.equilibration_iterations,
-        iterations=iterations, save_selection=save_selection, platform=platform,
-        random_seed=random_seed, on_progress=on_progress)
-    reporter = sampled["reporter"]
-    analyzer = MultiStateSamplerAnalyzer(reporter)
-    free_energy, error = analyzer.get_free_energy()
+        production_steps=production_steps, save_selection=save_selection, platform=platform,
+        precision=precision, device_index=device_index, random_seed=random_seed,
+        minimize=minimize, on_progress=on_progress, read=estimate)
+    iterations, estimated = sampled["iterations"], sampled["read"]
+    free_energy, error = estimated["free_energy"], estimated["error"]
     kt = KB * temperature_K
     decouple = float(free_energy[0, -1]) * kt
     uncertainty = float(error[0, -1]) * kt
-    overlap = neighbour_overlap(np.asarray(analyzer.mbar.compute_overlap()["matrix"]))
+    overlap = neighbour_overlap(estimated["overlap"])
     thin = [k for k, value in enumerate(overlap) if value < LOW_OVERLAP]
     record: dict[str, Any] = {
         "group": plan.group, "atoms": len(group),
@@ -261,14 +268,17 @@ def run_alchemical(*, system_xml: Path, state_xml: Path, topology_pdb: Path, out
         "dG_decouple_kj_per_mol": decouple, "uncertainty_kj_per_mol": uncertainty,
         "dG_decouple_kcal_per_mol": decouple / 4.184,
         "meaning": ("G(decoupled) - G(coupled): positive where the group is held by its "
-                    "surroundings. Minus this is its solvation free energy in a box of "
-                    "water; a binding free energy is the solvent leg's less the complex "
-                    "leg's, less the restraint's"),
+                    "surroundings. It includes turning off the group's charges among "
+                    "themselves, so in a box of water minus this is the solvation free "
+                    "energy only of a group with none acting within itself. That part "
+                    "cancels in a binding free energy: the solvent leg's less the "
+                    "complex leg's, less the restraint's"),
         "neighbour_overlap": overlap,
         "estimated_by": "MBAR over every state, through openmmtools",
         "trajectory": ("the frames of whichever replica held the fully coupled state: the "
                        "ordinary ensemble, and not one continuous path"),
     }
+    record.update(sampled["conditions"])
     if restraint_energy is not None:
         record["restraint"] = {**plan.restraint, "dG_restraint_kj_per_mol": restraint_energy,
                                "meaning": "-kT ln(V/V0): the free energy of confining the "
@@ -284,10 +294,7 @@ def run_alchemical(*, system_xml: Path, state_xml: Path, topology_pdb: Path, out
         f"{iterations} exchanges.\ndG_decouple = {decouple:.2f} +- {uncertainty:.2f} kJ/mol\n"
         f"Neighbour overlap: {[round(v, 3) for v in overlap]}\n"
         + (f"{record['thin_overlap']}\n" if thin else ""), encoding="utf-8")
-    used = sampled["cache"].global_context_cache.platform
-    record["platform"] = used.getName() if used is not None else "chosen by OpenMM"
-    reporter.close()
     return {"trajectory": sampled["trajectory"],
             "topology": output_dir / "trajectory_topology.pdb", "frames": sampled["frames"],
-            "record": record,
+            "record": record, "final_state": sampled["final_state"],
             "duration_ns": iterations * plan.exchange_interval_steps * timestep_fs / 1e6}

@@ -94,7 +94,7 @@ requirements:
     - openmm-plumed >=1.0
     # Replica exchange, and the estimators its analysis and an alchemical
     # study use.
-    - openmmtools >=0.23
+    - openmmtools >=0.26
     - pymbar >=4
 
 tests:

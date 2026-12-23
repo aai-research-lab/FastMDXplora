@@ -1079,10 +1079,8 @@ RECORDED = Path(__file__).resolve().parent / "data" / "agent_eval" / "run_2026-1
 #: residues chosen in their topology); no verdict changed. Set again by
 #: `pore-profile` (`pore_profile` among the analyses `include` and `exclude`
 #: accept); no verdict changed. Set again by `mmgbsa`, which gives a
-#: value every frame, `replica-exchange` (`simulation.replica_exchange`),
-#: `alchemical` (`simulation.alchemical`), `ml-potential`
-#: (`setup.ml_potential`) and `membrane-mixture`
-#: (`setup.membrane_composition`); no verdict changed.
+#: value every frame, and for `replica_exchange` in the simulation schema and
+#: `replica_mixing` in the analysis choices; no recorded verdict changed.
 ASKED_NOW = "1bbe1537892718f62e6f432d42d58a018182f23593545bcc8e57afc66c47fa67"
 
 

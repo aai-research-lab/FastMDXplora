@@ -315,6 +315,11 @@ class AnalysisOrchestrator:
         # of the same frames after it.
         plan.sort(key=lambda name: name != _IMAGE_CHECK)
         merged_options = self._merge_options(plan, options)
+        # An alchemical run's states are exchanged as replica exchange's are.
+        exchange_trajectory = any((folder / name).is_file()
+                                  for parent in (self.output_dir, self.output_dir.parent)
+                                  for folder in (parent / "simulation", parent)
+                                  for name in ("replica_exchange.json", "alchemical.json"))
 
         logger.debug("Plan: %s", ", ".join(plan))
 
@@ -323,6 +328,12 @@ class AnalysisOrchestrator:
         image_series: Any = None
         for name in plan:
             cls = get_analysis_class(name)
+            if exchange_trajectory and getattr(cls, "requires_continuous_trajectory", False):
+                self.results[name] = AnalysisResult(
+                    name=name, status="skipped",
+                    message=("Replica-exchange frames switch between replicas; this analysis "
+                             "requires a continuous trajectory and cannot measure kinetics here."))
+                continue
             raw_opts = dict(merged_options[name])
             # Supply the detected ligand residue name to ligand-aware analyses
             # (unless the user already set it). _filter_kwargs drops it for
@@ -378,6 +389,7 @@ class AnalysisOrchestrator:
             # The study this analysis folder is in, whose setup record an
             # analysis may read (the run's cutoff, through `record_access`).
             analysis.study_dir = self.output_dir.parent
+            analysis.replica_exchange = exchange_trajectory
             # Its own trajectory, not the shared one. Superposition in
             # mdtraj rotates coordinates in place, so an analysis that
             # aligns leaves every later analysis reading rotated

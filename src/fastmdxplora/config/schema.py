@@ -1015,18 +1015,17 @@ SIMULATION = PhaseSchema(
         Field("replica_exchange", dict, None,
               "Replica exchange: several copies of the system at different "
               "conditions, swapping now and then, so the one at the run's "
-              "conditions crosses barriers the others cross easily. `method` "
+              "conditions can cross barriers more readily. `method` "
               "is rest2 (the default: the solute alone is heated, by scaling "
-              "its interactions, so a few replicas serve a protein in any "
-              "amount of water) or temperature (the whole system heated, "
-              "which in explicit water needs dozens of replicas). `replicas`, "
+              "its interactions) or temperature (the whole system heated). "
+              "The replica count and ladder need validation for the system. `replicas`, "
               "`max_temperature_K` (the top of the ladder), `solute` (for "
               "rest2, a selection; protein unless named), "
               "`exchange_interval_steps` and `equilibration_iterations`. The "
               "production length is each replica's. The trajectory written "
               "is of whichever replica was at the run's conditions at each "
               "exchange: the right ensemble, and not one continuous path. "
-              "Requires openmmtools.",
+              "Requires openmmtools >= 0.26 and pymbar >= 4.",
               example={"method": "rest2", "replicas": 8, "max_temperature_K": 450,
                        "solute": "protein", "exchange_interval_steps": 500}),
         Field("alchemical", dict, None,

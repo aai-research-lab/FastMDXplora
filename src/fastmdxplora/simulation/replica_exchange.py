@@ -39,8 +39,8 @@ What makes a run worth reading is that the replicas mix. Recorded beside it
 (``replica_exchange.json``): the share of attempted swaps accepted between
 each pair of neighbours (below 0.1 the ladder has a gap, and the replicas
 above it do not reach the bottom), and how many times each replica went from
-the bottom of the ladder to the top and back (a round trip; none, and the
-enhanced sampling did not happen).
+the bottom of the ladder to the top and back (a round trip; none means full ladder
+traversal has not been demonstrated).
 """
 
 from __future__ import annotations
@@ -54,8 +54,14 @@ from typing import Any
 
 import numpy as np
 
-from fastmdxplora.config.loader import ConfigError
 from fastmdxplora.refusals import StudyError
+
+
+def _config_error(message: str, code: str) -> Exception:
+    """A settings error, as the config loader raises them."""
+    from fastmdxplora.config.loader import ConfigError
+
+    return ConfigError(message, code=code)
 
 logger = logging.getLogger(__name__)
 
@@ -78,41 +84,62 @@ class Plan:
 
 def plan_from_block(block: dict[str, Any] | None) -> Plan:
     """The run's replica exchange as asked, its settings checked."""
+    if block is not None and not isinstance(block, dict):
+        raise _config_error("`replica_exchange` must be a block of settings.",
+                            code="config.option.wrong_type")
     block = dict(block or {})
     unknown = sorted(set(block) - KEYS)
     if unknown:
-        raise ConfigError(
+        raise _config_error(
             f"`replica_exchange` has no setting {', '.join(unknown)}; it takes "
             f"{', '.join(sorted(KEYS))}.", code="config.option.unknown")
     method = str(block.get("method", "rest2")).lower()
     if method not in METHODS:
-        raise ConfigError(
+        raise _config_error(
             f"`replica_exchange.method` is rest2 or temperature; it was {method!r}.",
             code="config.option.out_of_range")
-    replicas = int(block.get("replicas", 8 if method == "rest2" else 16))
+    def integer(name: str, default: int) -> int:
+        value = block.get(name, default)
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise _config_error(f"`replica_exchange.{name}` must be an integer.",
+                                code="config.option.wrong_type")
+        return value
+
+    replicas = integer("replicas", 8 if method == "rest2" else 16)
     if not 2 <= replicas <= 128:
-        raise ConfigError(
+        raise _config_error(
             f"`replica_exchange.replicas` is from 2 to 128; it was {replicas}.",
             code="config.option.out_of_range")
-    top = float(block.get("max_temperature_K", 450.0 if method == "rest2" else 400.0))
-    interval = int(block.get("exchange_interval_steps", 500))
+    raw_top = block.get("max_temperature_K", 450.0 if method == "rest2" else 400.0)
+    if isinstance(raw_top, bool) or not isinstance(raw_top, (int, float)):
+        raise _config_error("`replica_exchange.max_temperature_K` must be a number.",
+                            code="config.option.wrong_type")
+    top = float(raw_top)
+    if not math.isfinite(top) or top <= 0:
+        raise _config_error("`replica_exchange.max_temperature_K` must be finite and positive.",
+                            code="config.option.out_of_range")
+    interval = integer("exchange_interval_steps", 500)
     if interval < 10:
-        raise ConfigError(
+        raise _config_error(
             f"`replica_exchange.exchange_interval_steps` is at least 10; it was "
             f"{interval}: swapping more often than the replicas decorrelate only "
             "costs time.", code="config.option.out_of_range")
-    equilibration = int(block.get("equilibration_iterations", 50))
+    equilibration = integer("equilibration_iterations", 50)
     if equilibration < 0:
-        raise ConfigError("`replica_exchange.equilibration_iterations` is at least 0.",
-                          code="config.option.out_of_range")
+        raise _config_error("`replica_exchange.equilibration_iterations` is at least 0.",
+                         code="config.option.out_of_range")
+    solute = block.get("solute", "protein")
+    if not isinstance(solute, str) or not solute.strip():
+        raise _config_error("`replica_exchange.solute` must be a nonempty selection string.",
+                            code="config.option.wrong_type")
     return Plan(method=method, replicas=replicas, max_temperature_K=top,
-                solute=str(block.get("solute") or "protein"),
+                solute=solute,
                 exchange_interval_steps=interval, equilibration_iterations=equilibration)
 
 
 def ladder(low: float, high: float, count: int) -> list[float]:
     """Temperatures from ``low`` to ``high``, geometrically spaced."""
-    if high <= low:
+    if not (math.isfinite(low) and math.isfinite(high) and 0 < low < high):
         raise StudyError(
             f"`replica_exchange.max_temperature_K` ({high:g} K) has to be above the "
             f"run's temperature ({low:g} K).", code="config.option.out_of_range")
@@ -153,7 +180,19 @@ def with_rest2(system: Any, solute: set[int]) -> Any:
             "The force field puts part of its nonbonded terms in a CustomNonbondedForce "
             "(a CHARMM NBFIX, for one), which REST2 here does not scale. Use "
             "`method: temperature`.", code="simulation.method.inapplicable")
+    supported = (openmm.NonbondedForce, openmm.HarmonicBondForce,
+                 openmm.HarmonicAngleForce, openmm.PeriodicTorsionForce,
+                 openmm.CMMotionRemover, openmm.MonteCarloBarostat)
+    unsupported = [type(f).__name__ for f in system.getForces()
+                   if not isinstance(f, supported)]
+    if unsupported:
+        raise StudyError(
+            f"REST2 does not scale these force terms: {', '.join(unsupported)}. "
+            "Use `method: temperature`.", code="simulation.method.inapplicable")
     force = nonbonded[0]
+    if force.getNumParticleParameterOffsets() or force.getNumExceptionParameterOffsets():
+        raise StudyError("REST2 cannot compose with existing nonbonded parameter offsets.",
+                         code="simulation.method.inapplicable")
     force.addGlobalParameter("rest_q", 0.0)
     force.addGlobalParameter("rest_eps", 0.0)
     for index in solute:
@@ -183,6 +222,8 @@ def with_rest2(system: Any, solute: set[int]) -> Any:
             if not inside or not constant._value:
                 continue
             name = "rest_torsion" if inside == 4 else "rest_edge"
+            if torsion.usesPeriodicBoundaryConditions():
+                scaled[name].setUsesPeriodicBoundaryConditions(True)
             scaled[name].addTorsion(a, b, c, d, [periodicity, phase, constant])
             torsion.setTorsionParameters(k, a, b, c, d, periodicity, phase, 0.0)
     # Both are added even where one holds no torsion, so every replica sets
@@ -262,117 +303,221 @@ def mixing_record(plan: Plan, conditions: list[dict[str, float]], states: np.nda
             "More replicas, or a lower top, close it.")
     if not sum(trips):
         record["no_round_trip"] = (
-            "No replica went from the bottom of the ladder to the top and back: the "
-            "replicas did not mix, and the run sampled no better than one copy would. "
-            "A longer run, or a ladder with more acceptance, is needed.")
+            "No replica went from the bottom of the ladder to the top and back: "
+            "this run has not demonstrated traversal of the entire ladder. "
+            "A longer run or a ladder with more acceptance may be needed.")
     return record
 
 
 # ---------------------------------------------------------------------------
 # Running
 
-def sample_states(*, thermodynamic: list[Any], system: Any, state: Any, topology: Any,
-                  output_dir: Path, storage_name: str, temperature_K: float,
-                  timestep_fs: float, friction_per_ps: float, interval: int,
-                  equilibration: int, iterations: int, save_selection: str | None,
-                  platform: str, random_seed: int | None, on_progress: Any) -> dict[str, Any]:
-    """Run openmmtools' replica exchange over ``thermodynamic`` states, then
-    write the frames and energies of whichever replica held the first state
-    at each exchange as the run's trajectory (``production.dcd``) and energy
-    record (``energies.csv``). Shared by replica exchange and alchemical
-    free energy, which differ only in their states."""
+def prepared(*, system_xml: Path, state_xml: Path, topology_pdb: Path, temperature_K: float,
+             pressure_bar: float | None, barostat_frequency: int,
+             random_seed: int | None) -> tuple[Any, Any, Any, Any]:
+    """The equilibrated system, its state and topology, and the pressure, with
+    the system in the ensemble asked for. The ensemble is requested, rather
+    than inferred from whether the setup XML happens to have a barostat (it
+    normally does not)."""
+    import mdtraj as md
+    import openmm
+    from openmm import unit
+
+    from fastmdxplora.simulation.runner import is_membrane_system
+
+    system = openmm.XmlSerializer.deserialize(Path(system_xml).read_text(encoding="utf-8"))
+    state = openmm.XmlSerializer.deserialize(Path(state_xml).read_text(encoding="utf-8"))
+    topology = md.load_topology(str(topology_pdb))
+    if topology.n_atoms != system.getNumParticles():
+        raise StudyError("The exchanged states' topology and system have different atom counts.",
+                         code="simulation.method.inapplicable")
+    if pressure_bar is not None and (not math.isfinite(pressure_bar) or pressure_bar <= 0):
+        raise StudyError("The pressure of exchanged states must be finite and positive.",
+                         code="config.option.out_of_range")
+    pressure = None if pressure_bar is None else pressure_bar * unit.bar
+    if pressure is not None and (not system.usesPeriodicBoundaryConditions()
+                                 or is_membrane_system(topology.to_openmm())):
+        raise StudyError(
+            "NPT replica exchange currently supports periodic, non-membrane systems. "
+            "Membrane pressure coupling has not been implemented for this sampler.",
+            code="simulation.method.inapplicable")
+    for k in reversed(range(system.getNumForces())):
+        if "Barostat" in type(system.getForce(k)).__name__:
+            system.removeForce(k)
+    if pressure is not None:
+        barostat = openmm.MonteCarloBarostat(pressure, temperature_K * unit.kelvin,
+                                             barostat_frequency)
+        if random_seed is not None:
+            barostat.setRandomNumberSeed(int(random_seed) % (2 ** 31))
+        system.addForce(barostat)
+    system.setDefaultPeriodicBoxVectors(*state.getPeriodicBoxVectors())
+    return system, state, topology, pressure
+
+
+def sample_states(*, thermodynamic: list[Any], kinetic_temperatures: list[float], system: Any,
+                  state: Any, topology: Any, output_dir: Path, storage_name: str,
+                  temperature_K: float, pressure_bar: float | None, timestep_fs: float,
+                  friction_per_ps: float, interval: int, equilibration: int,
+                  production_steps: int, save_selection: str | None, platform: str,
+                  precision: str, device_index: str | int | None, random_seed: int | None,
+                  minimize: bool, on_progress: Any, read: Any) -> dict[str, Any]:
+    """Sample ``thermodynamic`` states together by openmmtools' replica
+    exchange, and write the first state's ensemble as the run's trajectory
+    (``production.dcd``), energy record (``energy.csv``) and last snapshot
+    (``state_final.xml``). Shared by replica exchange and alchemical free
+    energy, which differ in their states and in what they ``read`` from the
+    sampler's storage: ``read(reporter, held, first_iteration)`` is called
+    while it is open, ``held`` being the state each replica was in.
+
+    ``system`` is the first state's, without the parameters that move between
+    states, so the snapshot loads into the prepared system. Each frame is
+    sampled after one exchange interval. Storage contains all replicas and
+    their state assignments; the DCD contains the first state only.
+    """
     import mdtraj as md
     import openmm
     from openmm import unit
     from openmmtools import cache, mcmc, states
     from openmmtools.multistate import MultiStateReporter, ReplicaExchangeSampler
 
-    from fastmdxplora.simulation.runner import resolve_save_selection
+    from fastmdxplora.simulation.runner import (
+        _import_openmm, resolve_save_selection, select_platform,
+    )
 
-    # The contexts of an earlier run in this process are let go first:
-    # openmmtools' cache will not change platform while it holds any.
-    cache.global_context_cache.empty()
-    if platform and platform != "auto":
-        cache.global_context_cache.platform = openmm.Platform.getPlatformByName(platform)
-    # Velocities drawn at the run's temperature, the constraints applied:
-    # given none, openmmtools leaves them undefined and the first step
-    # of every replica is NaN.
-    drawn = openmm.Context(system, openmm.VerletIntegrator(0.001),
-                           openmm.Platform.getPlatformByName("Reference"))
-    drawn.setPeriodicBoxVectors(*state.getPeriodicBoxVectors())
-    drawn.setPositions(state.getPositions())
-    drawn.setVelocitiesToTemperature(temperature_K * unit.kelvin,
-                                     int(random_seed or 0) % (2 ** 31))
-    drawn.applyVelocityConstraints(1e-8)
-    sampler_state = states.SamplerState(
-        positions=state.getPositions(asNumpy=True),
-        velocities=drawn.getState(getVelocities=True).getVelocities(asNumpy=True),
-        box_vectors=state.getPeriodicBoxVectors(asNumpy=True))
-    del drawn
+    if (not isinstance(production_steps, int) or isinstance(production_steps, bool)
+            or production_steps < interval or production_steps % interval):
+        raise StudyError(
+            "Exchanged states need a positive production length divisible by "
+            f"exchange_interval_steps ({interval}); it was {production_steps} steps.",
+            code="config.option.out_of_range")
+    iterations = production_steps // interval
+    for name, value in (("timestep_fs", timestep_fs), ("friction_per_ps", friction_per_ps)):
+        if not math.isfinite(value) or value <= 0:
+            raise StudyError(f"{name} must be finite and positive for replica exchange.",
+                             code="config.option.out_of_range")
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    storage = output_dir / storage_name
+    if storage.exists():
+        raise StudyError(
+            f"Replica-exchange storage already exists at {storage}. Use a new output folder.",
+            code="config.option.conflicting")
+
+    selected_platform, properties, platform_name = select_platform(
+        _import_openmm(), requested=platform, precision=precision, device_index=device_index)
+    contexts = cache.ContextCache(platform=selected_platform, platform_properties=properties)
+    kept, described = resolve_save_selection(topology.to_openmm(), save_selection)
+    atoms = np.arange(topology.n_atoms) if kept is None else np.asarray(kept)
+    # Give every replica finite, constrained velocities at its own temperature.
+    # An absent velocity array can leave this backend's initial step undefined.
+    drawn = openmm.Context(system, openmm.VerletIntegrator(0.001), selected_platform, properties)
+    sampler_states = []
+    try:
+        drawn.setPeriodicBoxVectors(*state.getPeriodicBoxVectors())
+        drawn.setPositions(state.getPositions())
+        drawn.applyConstraints(1e-8)
+        for i, kinetic_temperature in enumerate(kinetic_temperatures):
+            seed = 0 if random_seed is None else (int(random_seed) + i) % (2 ** 31)
+            drawn.setVelocitiesToTemperature(kinetic_temperature * unit.kelvin, seed)
+            drawn.applyVelocityConstraints(1e-8)
+            initialized = drawn.getState(getPositions=True, getVelocities=True)
+            sampler_states.append(states.SamplerState(
+                positions=initialized.getPositions(asNumpy=True),
+                velocities=initialized.getVelocities(asNumpy=True),
+                box_vectors=initialized.getPeriodicBoxVectors(asNumpy=True)))
+    finally:
+        del drawn
     move = mcmc.LangevinDynamicsMove(
         timestep=timestep_fs * unit.femtoseconds,
         collision_rate=friction_per_ps / unit.picoseconds,
-        n_steps=interval, reassign_velocities=False)
-    storage = output_dir / storage_name
-    if storage.exists():
-        storage.unlink()
-    # The atoms the study saves are stored every iteration; the whole system
-    # only at checkpoints.
-    kept, described = resolve_save_selection(md.Topology.to_openmm(topology), save_selection)
-    atoms = np.arange(topology.n_atoms) if kept is None else np.asarray(kept)
+        n_steps=interval, reassign_velocities=True)
     reporter = MultiStateReporter(str(storage), checkpoint_interval=max(1, iterations // 20),
                                   analysis_particle_indices=[int(a) for a in atoms])
-    sampler = ReplicaExchangeSampler(mcmc_moves=move, number_of_iterations=iterations,
-                                     replica_mixing_scheme="swap-all")
-    if random_seed is not None:
-        np.random.seed(int(random_seed) % (2 ** 32))
-    sampler.create(thermodynamic_states=thermodynamic, sampler_states=sampler_state,
-                   storage=reporter)
-    sampler.minimize()
-    if equilibration:
-        sampler.equilibrate(equilibration)
-    done = 0
-    while done < iterations:
-        step = min(max(1, iterations // 50), iterations - done)
-        sampler.extend(step) if done else sampler.run(step)
-        done += step
-        if on_progress is not None:
-            on_progress(done, iterations)
+    rng_state = np.random.get_state()
+    try:
+        if random_seed is not None:
+            np.random.seed(int(random_seed) % (2 ** 32))
+        sampler = ReplicaExchangeSampler(mcmc_moves=move, number_of_iterations=iterations,
+                                         replica_mixing_scheme="swap-all",
+                                         online_analysis_interval=None)
+        sampler.energy_context_cache = contexts
+        sampler.sampler_context_cache = contexts
+        sampler.create(thermodynamic_states=thermodynamic, sampler_states=sampler_states,
+                       storage=reporter)
+        if minimize:
+            sampler.minimize(tolerance=10.0 * unit.kilojoule_per_mole / unit.nanometer,
+                             max_iterations=1000)
+        if equilibration:
+            sampler.equilibrate(equilibration)
+        done = 0
+        while done < iterations:
+            step = min(max(1, iterations // 50), iterations - done)
+            sampler.run(step)
+            done += step
+            if on_progress is not None:
+                on_progress(done, iterations)
 
-    # The frames at the conditions of interest, written as the trajectory.
-    held = np.asarray(reporter.read_replica_thermodynamic_states())
-    xyz, boxes = [], []
-    first_iteration = held.shape[0] - iterations
-    for iteration in range(first_iteration, held.shape[0]):
-        replica = int(np.flatnonzero(held[iteration] == 0)[0])
-        sampler_states = reporter.read_sampler_states(iteration=iteration,
-                                                      analysis_particles_only=True)
-        positions = sampler_states[replica].positions.value_in_unit(unit.nanometer)
-        xyz.append(np.asarray(positions))
-        vectors = sampler_states[replica].box_vectors
-        boxes.append(np.asarray(vectors.value_in_unit(unit.nanometer)))
-    saved = topology.subset(atoms)
-    frames = md.Trajectory(np.array(xyz, dtype=np.float32), saved,
-                           time=np.arange(len(xyz)) * interval
-                           * timestep_fs / 1000.0)
-    frames.unitcell_vectors = np.array(boxes, dtype=np.float32)
-    trajectory = output_dir / "production.dcd"
-    frames.save_dcd(str(trajectory))
-    frames[0].save_pdb(str(output_dir / "trajectory_topology.pdb"))
-
-    # The potential energy of the replica at the conditions of interest, at
-    # each exchange, as the run's energy record.
-    energies = np.asarray(reporter.read_energies()[0])
-    kt = (0.0083144626 * temperature_K)
-    with open(output_dir / "energies.csv", "w", encoding="utf-8") as handle:
-        handle.write("time_ps,potential_kj_per_mol\n")
-        for k, iteration in enumerate(range(first_iteration, held.shape[0])):
+        held = np.asarray(reporter.read_replica_thermodynamic_states())
+        xyz, boxes = [], []
+        first_iteration = held.shape[0] - iterations
+        for iteration in range(first_iteration, held.shape[0]):
             replica = int(np.flatnonzero(held[iteration] == 0)[0])
-            handle.write(f"{k * interval * timestep_fs / 1000.0:.3f},"
-                         f"{energies[iteration, replica, 0] * kt:.4f}\n")
-    return {"reporter": reporter, "held": held, "first_iteration": first_iteration,
-            "frames": len(xyz), "described": described, "trajectory": trajectory,
-            "storage": storage, "cache": cache}
+            saved_states = reporter.read_sampler_states(iteration=iteration,
+                                                        analysis_particles_only=True)
+            xyz.append(np.asarray(saved_states[replica].positions.value_in_unit(unit.nanometer)))
+            boxes.append(np.asarray(saved_states[replica].box_vectors.value_in_unit(unit.nanometer)))
+        replica = int(np.flatnonzero(held[-1] == 0)[0])
+        final_context = openmm.Context(system, openmm.VerletIntegrator(0.001),
+                                       selected_platform, properties)
+        try:
+            sampler.sampler_states[replica].apply_to_context(final_context)
+            final_context.setTime(state.getTime() + (production_steps + equilibration * interval)
+                                  * timestep_fs * unit.femtoseconds)
+            final_state = output_dir / "state_final.xml"
+            final_state.write_text(openmm.XmlSerializer.serialize(final_context.getState(
+                getPositions=True, getVelocities=True, getParameters=True, getEnergy=True)),
+                encoding="utf-8")
+        finally:
+            del final_context
+        times = np.arange(1, len(xyz) + 1) * interval * timestep_fs / 1000.0
+        frames = md.Trajectory(np.array(xyz, dtype=np.float32), topology.subset(atoms), time=times)
+        if system.usesPeriodicBoundaryConditions():
+            frames.unitcell_vectors = np.array(boxes, dtype=np.float32)
+        trajectory = output_dir / "production.dcd"
+        frames.save_dcd(str(trajectory))
+        frames[0].save_pdb(str(output_dir / "trajectory_topology.pdb"))
+
+        # Reduced potentials contain pV in NPT. Subtract it before labelling
+        # the column potential energy. 1 bar nm^3 = 0.0602214076 kJ/mol.
+        energies = np.asarray(reporter.read_energies()[0])
+        kt = (unit.MOLAR_GAS_CONSTANT_R * temperature_K * unit.kelvin).value_in_unit(
+            unit.kilojoule_per_mole)
+        with open(output_dir / "energy.csv", "w", encoding="utf-8") as handle:
+            handle.write("Time (ps),Potential Energy (kJ/mol),Box Volume (nm^3)\n")
+            for k, iteration in enumerate(range(first_iteration, held.shape[0])):
+                replica = int(np.flatnonzero(held[iteration] == 0)[0])
+                volume = np.linalg.det(boxes[k])
+                pv = 0.0 if pressure_bar is None else pressure_bar * volume * 0.0602214076
+                handle.write(f"{times[k]:.6f},{energies[iteration, replica, 0] * kt - pv:.8f},"
+                             f"{volume:.8f}\n")
+        return {
+            "trajectory": trajectory, "final_state": final_state, "frames": len(xyz),
+            "iterations": iterations, "read": read(reporter, held, first_iteration),
+            # What was run, for the record the method writes beside it.
+            "conditions": {
+                "saved": described, "frames": len(xyz), "platform": platform_name,
+                "platform_properties": properties, "production_steps": production_steps,
+                "temperature_K": temperature_K, "pressure_bar": pressure_bar,
+                "ensemble": "nvt" if pressure_bar is None else "npt",
+                "timestep_fs": timestep_fs, "integrator": "langevin_middle",
+                "random_seed": random_seed, "equilibration_iterations": equilibration,
+                "minimization": ({"tolerance_kjmol_per_nm": 10.0, "max_iterations": 1000}
+                                 if minimize else None),
+                "storage": storage.name}}
+    finally:
+        reporter.close()
+        contexts.empty()
+        np.random.set_state(rng_state)
 
 
 def run_replica_exchange(*, system_xml: Path, state_xml: Path, topology_pdb: Path,
@@ -380,17 +525,13 @@ def run_replica_exchange(*, system_xml: Path, state_xml: Path, topology_pdb: Pat
                          timestep_fs: float, friction_per_ps: float, production_steps: int,
                          pressure_bar: float | None, save_selection: str | None,
                          platform: str = "auto", random_seed: int | None = None,
+                         precision: str = "mixed", device_index: str | int | None = None,
+                         barostat_frequency: int = 25, minimize: bool = True,
                          on_progress: Any = None) -> dict[str, Any]:
-    """Run replica exchange from a prepared system, and write the frames at
-    the conditions of interest as the run's trajectory.
-
-    Returns the paths written and the mixing record.
-    """
+    """Run copies from an equilibrated state; save the target-state ensemble."""
     try:
-        import mdtraj as md
-        import openmm
+        import pymbar  # noqa: F401 - openmmtools' multistate module needs it
         from openmm import unit
-        import pymbar  # noqa: F401 - its analysis needs it, so it is asked for here
         from openmmtools import states
     except ImportError as exc:
         from fastmdxplora.dependencies import MissingBackendError, MissingDependency
@@ -400,89 +541,72 @@ def run_replica_exchange(*, system_xml: Path, state_xml: Path, topology_pdb: Pat
             MissingDependency("pymbar", "pymbar", "pymbar")]) from exc
 
     plan = plan_from_block(block)
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-    system = openmm.XmlSerializer.deserialize(Path(system_xml).read_text(encoding="utf-8"))
-    state = openmm.XmlSerializer.deserialize(Path(state_xml).read_text(encoding="utf-8"))
-    topology = md.load_topology(str(topology_pdb))
-    if plan.exchange_interval_steps > production_steps:
-        raise StudyError(
-            f"The production run is {production_steps} steps and swaps are tried every "
-            f"{plan.exchange_interval_steps}: no swap would be tried.",
-            code="config.option.out_of_range")
-    iterations = production_steps // plan.exchange_interval_steps
-
     temperatures = ladder(temperature_K, plan.max_temperature_K, plan.replicas)
-    pressure = None if pressure_bar is None else pressure_bar * unit.bar
-    has_barostat = any("Barostat" in type(f).__name__ for f in system.getForces())
-    if not has_barostat:
-        pressure = None
+    output_dir = Path(output_dir)
+    system, state, topology, pressure = prepared(
+        system_xml=system_xml, state_xml=state_xml, topology_pdb=topology_pdb,
+        temperature_K=temperature_K, pressure_bar=pressure_bar,
+        barostat_frequency=barostat_frequency, random_seed=random_seed)
+
     if plan.method == "rest2":
         try:
             solute = {int(i) for i in topology.select(plan.solute)}
-        except Exception as exc:  # noqa: BLE001 - MDTraj's parser raises several
+        except Exception as exc:
             raise StudyError(f"`replica_exchange.solute` {plan.solute!r} is not a "
                              f"selection MDTraj reads: {exc}",
                              code="simulation.cv.selection_empty") from exc
         if not solute:
             raise StudyError(f"`replica_exchange.solute` {plan.solute!r} matched no atoms.",
                              code="simulation.cv.selection_empty")
+        if any((a.index in solute) != (b.index in solute) for a, b in topology.bonds):
+            raise StudyError(
+                "REST2's solute must contain whole molecules: its selection cuts a bond.",
+                code="simulation.method.inapplicable")
         scaled = with_rest2(system, solute)
         RESTState = _rest_state_class()
         base = states.ThermodynamicState(scaled, temperature_K * unit.kelvin, pressure)
-        thermodynamic = []
-        conditions = []
+        thermodynamic, conditions = [], []
         for hot in temperatures:
             rest = RESTState.from_system(scaled)
             for name, value in rest_values(temperature_K / hot).items():
                 setattr(rest, name, value)
             thermodynamic.append(states.CompoundThermodynamicState(
-                copy_state(base), composable_states=[rest]))
+                base, composable_states=[rest]))
             conditions.append({"effective_temperature_K": hot, "scale": temperature_K / hot})
     else:
         thermodynamic = [states.ThermodynamicState(system, t * unit.kelvin, pressure)
                          for t in temperatures]
         conditions = [{"temperature_K": t} for t in temperatures]
 
+    def mixing(reporter: Any, held: np.ndarray, first_iteration: int) -> dict[str, Any]:
+        accepted, proposed = reporter.read_mixing_statistics()
+        return mixing_record(plan, conditions, held[first_iteration:],
+                             np.asarray(accepted)[first_iteration:].sum(axis=0),
+                             np.asarray(proposed)[first_iteration:].sum(axis=0))
+
     sampled = sample_states(
-        thermodynamic=thermodynamic, system=system, state=state, topology=topology,
-        output_dir=output_dir, storage_name="replica_exchange.nc",
-        temperature_K=temperature_K, timestep_fs=timestep_fs,
-        friction_per_ps=friction_per_ps, interval=plan.exchange_interval_steps,
-        equilibration=plan.equilibration_iterations, iterations=iterations,
-        save_selection=save_selection, platform=platform, random_seed=random_seed,
-        on_progress=on_progress)
-    reporter, held = sampled["reporter"], sampled["held"]
-    first_iteration, described = sampled["first_iteration"], sampled["described"]
-    trajectory, storage, cache = sampled["trajectory"], sampled["storage"], sampled["cache"]
-    xyz = range(sampled["frames"])
-    accepted, proposed = reporter.read_mixing_statistics()
-    record = mixing_record(plan, conditions, held[first_iteration:],
-                           np.asarray(accepted).sum(axis=0) if np.ndim(accepted) == 3
-                           else np.asarray(accepted),
-                           np.asarray(proposed).sum(axis=0) if np.ndim(proposed) == 3
-                           else np.asarray(proposed))
-    record.update(saved=described, frames=len(xyz),
-                  solute=plan.solute if plan.method == "rest2" else None,
-                  storage=storage.name)
-    (output_dir / "replica_exchange.json").write_text(json.dumps(record, indent=2),
-                                                     encoding="utf-8")
-    used = cache.global_context_cache.platform
-    record["platform"] = used.getName() if used is not None else "chosen by OpenMM"
+        thermodynamic=thermodynamic,
+        kinetic_temperatures=([temperature_K] * plan.replicas if plan.method == "rest2"
+                              else temperatures),
+        system=system, state=state, topology=topology, output_dir=output_dir,
+        storage_name="replica_exchange.nc", temperature_K=temperature_K,
+        pressure_bar=pressure_bar, timestep_fs=timestep_fs, friction_per_ps=friction_per_ps,
+        interval=plan.exchange_interval_steps, equilibration=plan.equilibration_iterations,
+        production_steps=production_steps, save_selection=save_selection, platform=platform,
+        precision=precision, device_index=device_index, random_seed=random_seed,
+        minimize=minimize, on_progress=on_progress, read=mixing)
+    record = sampled["read"]
+    record.update(sampled["conditions"],
+                  solute=plan.solute if plan.method == "rest2" else None)
+    (output_dir / "replica_exchange.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     (output_dir / "replica_exchange.log").write_text(
-        f"Replica exchange ({plan.method}), {plan.replicas} replicas, {iterations} "
+        f"Replica exchange ({plan.method}), {plan.replicas} replicas, {sampled['iterations']} "
         f"exchanges every {plan.exchange_interval_steps} steps.\n"
         f"Neighbour acceptance: {record['neighbour_acceptance']}\n"
         f"Round trips: {record['round_trips']}\n"
         + "".join(f"{record[k]}\n" for k in ("gaps", "no_round_trip") if k in record),
         encoding="utf-8")
-    reporter.close()
-    return {"trajectory": trajectory, "topology": output_dir / "trajectory_topology.pdb",
-            "frames": len(xyz), "record": record,
-            "duration_ns": iterations * plan.exchange_interval_steps * timestep_fs / 1e6}
-
-
-def copy_state(state: Any) -> Any:
-    import copy
-
-    return copy.deepcopy(state)
+    return {"trajectory": sampled["trajectory"],
+            "topology": output_dir / "trajectory_topology.pdb",
+            "final_state": sampled["final_state"], "frames": sampled["frames"], "record": record,
+            "duration_ns": production_steps * timestep_fs / 1e6}

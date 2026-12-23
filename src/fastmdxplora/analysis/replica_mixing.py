@@ -10,8 +10,7 @@ neighbouring conditions, the share of attempted swaps accepted, and says:
 - where neighbours accepted fewer than 10% of swaps, the ladder has a gap,
   and the replicas above it rarely reach the bottom;
 - how many round trips (bottom to top and back) each replica made; with
-  none, the replicas did not mix and the run sampled no better than one
-  copy would.
+  none, full traversal of the ladder has not been demonstrated.
 
 It does not recompute anything from the trajectory.
 """

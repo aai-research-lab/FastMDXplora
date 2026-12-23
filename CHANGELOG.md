@@ -33,7 +33,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   analysis reports the result, its uncertainty and the overlap between
   neighbouring states, and says where it is thin. One TIP3P water decoupled
   from water gives 6.6 ± 0.4 kcal/mol, against 6.1 to 6.3 published; not
-  yet run on a protein-ligand complex.
+  yet run on a protein-ligand complex. It shares replica exchange's sampler
+  and so its ensemble, final snapshot, energy record and refusals.
 
 - Replica exchange: `simulation.replica_exchange` runs REST2 (the solute's
   interactions scaled, by the force field's own terms) or temperature
@@ -45,7 +46,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   `replica_mixing` analysis, which runs wherever replica exchange ran. It
   cannot be combined with a bias or split into segments. Needs openmmtools
   and pymbar. REST2's scaling is checked to be exact; a whole tri-alanine
-  study runs; not yet validated on a real system.
+  study runs; not yet validated on a representative system or GPU. NVT and
+  isotropic NPT retain their requested ensemble, the final snapshot is from
+  production, and NPT potential energies exclude pV. Diffusion, Markov models
+  and water residence analysis are skipped on the discontinuous target-state
+  trajectory; ordinary autocorrelation error bars are withheld. Settings the
+  sampler cannot honour are refused. Sampler contexts are local to each run.
 
 - Which waters would be costly to displace: the `gist` analysis gives, cube
   by cube about a site, the water's density, its energy with the solute and

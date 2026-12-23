@@ -1220,56 +1220,85 @@ conda-forge's TorchANI 2.2 cannot be compiled by PyTorch 2.9.
 
 ```yaml
 simulation:
-  duration_ns: 20            # each replica's
+  duration_ns: 20            # per replica
+  ensemble: npt
   replica_exchange:
     method: rest2            # or temperature
     replicas: 8
-    max_temperature_K: 450   # the top of the ladder
-    solute: protein          # rest2's hot region
+    max_temperature_K: 450
+    solute: protein          # whole molecules for REST2
     exchange_interval_steps: 500
+    equilibration_iterations: 50
 ```
 
-Several copies of the system run at a ladder of conditions and swap now and
-then by the Metropolis criterion, so the one at the run's conditions crosses
-barriers the others cross easily. The sampler is openmmtools' (Chodera and
-Shirts, 2011), which tries every pair, not only neighbours.
+Replica exchange runs copies at a ladder of conditions and attempts swaps
+using their reduced potentials. The driver uses
+[openmmtools' ReplicaExchangeSampler](https://openmmtools.readthedocs.io/en/stable/api/generated/openmmtools.multistate.ReplicaExchangeSampler.html)
+with its `swap-all` scheme: swaps can involve any pair of states.
 
-**REST2**, the default (Wang, Friesner and Berne, 2011), keeps every
-replica at the run's temperature and scales the solute's interactions by
-`s = T / T_m`: within the solute by `s`, between it and the rest by
-`sqrt(s)`. Only the solute is heated, so a few replicas serve a protein in
-any amount of water. It is done with the force field's own terms (charges by
-`sqrt(s)`, Lennard-Jones depths by `s`, the solute's torsions by `s`), and
-the energy at any scale is exactly `s E(solute) + sqrt(s) E(solute-water) +
-E(rest)`, which the tests check. A force field with a CustomNonbondedForce
-(a CHARMM NBFIX) is refused for REST2.
+**REST2** keeps every replica at the requested bath temperature and scales
+the solute's charges by `sqrt(s)`, Lennard-Jones well depths by `s`, and
+periodic torsions by `s`, where `s = T / T_m`. Solute-solvent nonbonded
+interactions then scale by `sqrt(s)` through the combining rules. Bonds
+and angles remain unchanged. The tests check the resulting energy's
+`a*s + b*sqrt(s) + c` dependence with dispersion correction enabled and
+agreement with the original system at `s = 1`. This implementation requires
+whole solute molecules and standard AMBER-like forces. Custom nonbonded
+terms, existing nonbonded parameter offsets and unsupported force types
+are refused. Use temperature exchange for a different force field.
 
-**Temperature** exchange heats the whole system. In explicit water the
-replicas needed grow with the square root of the atoms: four replicas from
-300 to 330 K on alanine dipeptide in 2,200 atoms of water accepted 10-29%
-of swaps and made no round trip, where REST2 with four replicas to 400 K
-accepted 70%.
+**Temperature exchange** heats the whole system. The replicas span a
+geometric ladder from `temperature_K` to `max_temperature_K`, which must
+be higher. A solvated system generally needs closer temperature spacing
+than a method that scales only the solute. Replica count and ladder spacing
+need validation for the system being studied.
 
-The system is minimised and equilibrated as any run is (into
-`simulation/equilibration/`), and the replicas start from there.
+The ordinary runner first minimises and equilibrates the system into
+`simulation/equilibration/`. The sampler starts from that final state,
+minimises its replicas (10 kJ/mol/nm tolerance, at most 1000 iterations)
+and runs `equilibration_iterations` exchange intervals
+before recording production. NVT production fixes the equilibrated box;
+NPT uses an isotropic barostat at the requested pressure. Membrane NPT
+exchange is currently refused. The integrator is `langevin_middle`.
+Production steps must be a positive multiple of `exchange_interval_steps`;
+a zero-length production still runs an ordinary equilibration-only study.
 
-**What the trajectory is.** `production.dcd` holds, at each exchange, the
-frames of whichever replica was at the run's conditions: the right
-ensemble, and **not one continuous path**. Analyses of structure and of
-averages apply; analyses of motion over time (`diffusion`, `markov_model`,
-autocorrelations and the error bars built on them) do not, and the run's
-notes say so.
+**What the trajectory contains.** `production.dcd` holds the configuration
+at state zero after each exchange interval. Consecutive frames may belong
+to different replicas. Structure distributions and descriptive averages
+can be read from it. Diffusion, Markov models and water residence analysis
+are skipped with an explanation, and structural means carry no error bar
+from the ordinary continuous-trajectory autocorrelation estimator. Exchange
+intervals are sampling intervals, not physical transition times.
 
-**Whether it worked.** `replica_exchange.json`, and the `replica_mixing`
-analysis that reads it, give the share of swaps accepted between each pair
-of neighbours (below 10%, the ladder has a gap) and each replica's round
-trips from the bottom of the ladder to the top and back (none, and the run
-sampled no better than one copy would). Replica exchange cannot be combined
-with a bias, and a run cannot be split into segments.
+**What is recorded.** `replica_exchange.nc` and its checkpoint hold all
+replicas and assignments. `replica_exchange.json` records the ladder,
+actual ensemble, platform, steps and mixing statistics. `energy.csv`
+reports the target state's potential energy (with the pressure-volume term
+removed in NPT). `state_final.xml` is the last target-state configuration,
+not the equilibration snapshot. These single-state snapshots cannot resume
+the full exchange process.
 
-It needs openmmtools and pymbar (`conda install -c conda-forge openmmtools
-pymbar`). Its whole-study path has been run on tri-alanine on a laptop's
-CPU; it has not yet been validated on a real system on a GPU.
+The `replica_mixing` analysis reads neighbour acceptance fractions and
+bottom-to-top-to-bottom round trips from the sampler record. Acceptance
+below 10% is flagged as a possible ladder gap. No round trip means traversal
+of the entire ladder has not been demonstrated; it does not establish that
+sampling is identical to a single replica or that no improvement occurred.
+Even good mixing alone does not establish convergence of a physical observable.
+
+Replica exchange cannot currently be combined with biases, production
+restraints, adaptive stopping, other integrators or single-run checkpoint
+resume. A study must run its exchange production in one piece, and each
+fresh run needs a new sampler storage file.
+
+Install its optional backend with:
+
+```bash
+conda install -c conda-forge 'openmmtools>=0.26' 'pymbar>=4'
+```
+
+The small CPU runs are integration checks. Validation on representative
+systems and GPUs, including BPTI/6PTI, remains outstanding.
 
 ## Alchemical free energy
 
@@ -1287,8 +1316,9 @@ simulation:
 The group's interactions with everything around it are switched off
 through a schedule of states, its charges first and then its Lennard-Jones
 interactions, with a soft core so other atoms can pass through it as it
-fades. Its interactions within itself are kept: it is decoupled, not
-annihilated. The states are sampled together by Hamiltonian replica exchange
+fades. It keeps its Lennard-Jones interactions within itself, but its
+charges are turned off among themselves as well, which the exact treatment
+of PME used here requires. The states are sampled together by Hamiltonian replica exchange
 and the free energy between them is estimated by MBAR, through openmmtools.
 The default schedule has sixteen states (charges off in five steps, then
 the Lennard-Jones in eleven); `lambda_electrostatics` and `lambda_sterics`
@@ -1297,8 +1327,10 @@ Lennard-Jones begins to fade.
 
 The result, `dG_decouple = G(decoupled) - G(coupled)`, is positive where the
 group is held. **One run is one leg.** Minus the decoupling from a box of
-water is the group's solvation free energy. A binding free energy needs two
-studies, the ligand in water and the ligand in the complex:
+water is the solvation free energy only of a group with no charges acting
+within itself, such as one water molecule; for any other the free energy of
+discharging it in vacuum has to be added, which is not computed here. In a
+binding free energy that part cancels between the legs. It needs two studies, the ligand in water and the ligand in the complex:
 
     dG_bind = dG_decouple(water) - dG_decouple(complex) - dG_restraint
 
@@ -1317,9 +1349,13 @@ estimate between two states rests on almost no shared samples: add a state
 there or run longer.
 
 The trajectory written is of whichever replica held the fully coupled
-state: the ordinary ensemble, and not one continuous path. An alchemical run
-cannot be combined with a bias or with replica exchange, nor split into
-segments. It needs openmmtools and pymbar.
+state: the ordinary ensemble, and not one continuous path. The states are
+sampled as [replica exchange](#replica-exchange) samples its own, under the
+same rules: the ensemble asked for is the one run, a membrane at constant
+pressure is refused, analyses of motion over time are skipped, and the run
+cannot be combined with a bias, production restraints, adaptive stopping,
+another integrator or replica exchange, nor split into segments. It needs
+openmmtools and pymbar.
 
 Decoupling one TIP3P water from 2 nm of TIP3P water, through eight states
 for 100 ps each, gave +27.6 ± 1.7 kJ/mol (6.6 kcal/mol), every neighbouring

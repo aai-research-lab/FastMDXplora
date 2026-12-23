@@ -29,9 +29,6 @@ def test_rest2_scales_the_solute_and_leaves_the_rest(dipeptide):
     from fastmdxplora.simulation.replica_exchange import rest_values, with_rest2
 
     system = dipeptide.system
-    for force in system.getForces():
-        if isinstance(force, openmm.NonbondedForce):
-            force.setUseDispersionCorrection(False)
     scaled = with_rest2(system, set(range(22)))
     platform = openmm.Platform.getPlatformByName("Reference")
     context = openmm.Context(scaled, openmm.VerletIntegrator(0.001), platform)
@@ -118,9 +115,10 @@ def test_a_replica_exchange_run_is_not_split():
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("method, top", [("rest2", 400.0), ("temperature", 330.0)])
+@pytest.mark.parametrize("method, top, pressure", [("rest2", 400.0, None),
+                                                   ("temperature", 330.0, 1.0)])
 def test_a_short_run_writes_the_frames_at_the_conditions_of_interest(
-        dipeptide, tmp_path, method, top):
+        dipeptide, tmp_path, method, top, pressure):
     from fastmdxplora.simulation.replica_exchange import run_replica_exchange
 
     context = openmm.Context(dipeptide.system, openmm.VerletIntegrator(0.001))
@@ -136,16 +134,34 @@ def test_a_short_run_writes_the_frames_at_the_conditions_of_interest(
         block={"method": method, "replicas": 3, "max_temperature_K": top,
                "exchange_interval_steps": 20, "equilibration_iterations": 1,
                "solute": "not water"},
-        temperature_K=300.0, timestep_fs=2.0, friction_per_ps=1.0, production_steps=400,
-        pressure_bar=None, save_selection="not water", platform="CPU", random_seed=2)
+        temperature_K=300.0, timestep_fs=2.0, friction_per_ps=1.0, production_steps=100,
+        pressure_bar=pressure, save_selection="not water", platform="CPU", random_seed=2)
     import mdtraj as md
 
     frames = md.load(str(done["trajectory"]), top=str(done["topology"]))
-    assert frames.n_frames == 20 and frames.n_atoms == 22
+    assert frames.n_frames == 5 and frames.n_atoms == 22
     record = json.loads((tmp_path / "run" / "replica_exchange.json").read_text())
     assert record["method"] == method and len(record["neighbour_acceptance"]) == 2
     assert "not one continuous path" in record["trajectory"]
-    assert (tmp_path / "run" / "energies.csv").read_text().startswith("time_ps,")
+    assert record["pressure_bar"] == pressure and record["platform"] == "CPU"
+    assert record["production_steps"] == 100
+    energy = np.loadtxt(tmp_path / "run" / "energy.csv", delimiter=",", skiprows=1)
+    assert energy[[0, -1], 0].tolist() == pytest.approx([0.04, 0.2])
+    assert np.all(np.isfinite(energy[:, 1]))
+    final = openmm.XmlSerializer.deserialize(done["final_state"].read_text())
+    assert final.getTime().value_in_unit(unit.picoseconds) == pytest.approx(0.24)
+    assert np.all(np.isfinite(final.getPositions(asNumpy=True).value_in_unit(unit.nanometer)))
+    # The final target replica's snapshot and the last DCD frame must agree.
+    xyz = final.getPositions(asNumpy=True).value_in_unit(unit.nanometer)
+    assert frames.xyz[-1] == pytest.approx(xyz[:22], abs=1e-5)
+    # The reported NPT energy is U, with the pV term removed.
+    check_system = openmm.XmlSerializer.deserialize((tmp_path / "system.xml").read_text())
+    check = openmm.Context(check_system, openmm.VerletIntegrator(0.001),
+                           openmm.Platform.getPlatformByName("CPU"))
+    check.setPeriodicBoxVectors(*final.getPeriodicBoxVectors())
+    check.setPositions(final.getPositions())
+    measured = check.getState(getEnergy=True).getPotentialEnergy().value_in_unit(KJ)
+    assert energy[-1, 1] == pytest.approx(measured, abs=0.1)
 
 
 def test_the_mixing_analysis_reads_the_record(tmp_path):

@@ -685,59 +685,70 @@ def _setup_from_recorded(run: Path) -> list[str]:
 def _run_replica_exchange(params: dict[str, Any], *, run_arguments: dict[str, Any],
                           system_xml: Path, topology: Path, output_dir: Path,
                           presenter: Any) -> Any:
-    """Replica exchange in place of the single production run, its result
-    given as the runner gives one. The system is first minimised and
-    equilibrated as any run is (into ``equilibration/``), and the replicas
-    start from where that left it."""
-    from fastmdxplora.simulation.runner import run_simulation
-
-    settled = run_simulation(**{**run_arguments,
-                                "output_dir": output_dir / "equilibration",
-                                "duration_ns": 0.0, "production_steps": 0})
-    state_xml = settled.final_state
+    """Replica exchange, or an alchemical run's exchanged states, in place of
+    the single production run, its result given as the runner gives one. The
+    system is first minimised and equilibrated as any run is (into
+    ``equilibration/``), and the replicas start from where that left it."""
+    from fastmdxplora.config.loader import _check_alchemical, _check_replica_exchange
     from fastmdxplora.refusals import StudyError
+    from fastmdxplora.simulation.alchemical import plan_from_block as alchemical_plan
     from fastmdxplora.simulation.alchemical import run_alchemical
-    from fastmdxplora.simulation.replica_exchange import run_replica_exchange
-    from fastmdxplora.simulation.runner import SimulationResult
+    from fastmdxplora.simulation.replica_exchange import plan_from_block, run_replica_exchange
+    from fastmdxplora.simulation.runner import SimulationResult, plan_stages, run_simulation
 
+    alchemical = params.get("alchemical") is not None
+    label = "Alchemical states" if alchemical else "Replica exchange"
+    if alchemical:
+        _check_alchemical(params)
+        interval = alchemical_plan(params["alchemical"]).exchange_interval_steps
+    else:
+        _check_replica_exchange(params)
+        interval = plan_from_block(params["replica_exchange"]).exchange_interval_steps
     timestep = float(params["timestep_fs"])
-    steps = params.get("production_steps")
-    if steps is None:
-        duration = params.get("duration_ns")
-        if duration is None:
-            raise StudyError(
-                "Replica exchange needs a production length: `duration_ns` or "
-                "`production_steps` (each replica's).", code="config.option.missing_companion")
-        steps = int(round(float(duration) * 1e6 / timestep))
-    pressure = params.get("pressure_bar")
-    if pressure is None and params.get("pressure_atm") is not None:
-        pressure = float(params["pressure_atm"]) * 1.01325
+    stages = plan_stages(**{name: run_arguments[name] for name in (
+        "duration_ns", "timestep_fs", "nvt_steps", "npt_steps", "production_steps",
+        "nvt_duration_ns", "npt_duration_ns")})
+    steps = stages["production_steps"]
+    if steps and (steps < interval or steps % interval):
+        raise StudyError(
+            f"{label}: the production length ({steps} steps) must be divisible by "
+            f"exchange_interval_steps ({interval}).", code="config.option.out_of_range")
+    settled = run_simulation(**{**run_arguments,
+                                "output_dir": output_dir / "equilibration" if steps else output_dir,
+                                "duration_ns": 0.0, "production_steps": 0})
+    if not steps:
+        return settled
+    state_xml = settled.final_state
+    pressure = (settled.pressure_bar_used if settled.resolved.get("ensemble") == "npt"
+                else None)
 
     def _said(done: int, total: int) -> None:
         if presenter:
             presenter.progress(label, done, total)
 
-    alchemical = params.get("alchemical") is not None
-    label = "Alchemical states" if alchemical else "Replica exchange"
     if presenter:
         presenter.step(label)
-    shared = dict(
+    shared: dict[str, Any] = dict(
         system_xml=system_xml, state_xml=state_xml, topology_pdb=topology,
-        output_dir=output_dir, temperature_K=float(params["temperature_K"]),
-        timestep_fs=timestep, friction_per_ps=float(params["friction_per_ps"]),
-        production_steps=int(steps),
+        output_dir=output_dir,
+        temperature_K=float(params["temperature_K"]), timestep_fs=timestep,
+        friction_per_ps=float(params["friction_per_ps"]), production_steps=int(steps),
         pressure_bar=None if pressure is None else float(pressure),
         save_selection=params.get("save_selection", "not water"),
         platform=str(params.get("platform") or "auto"),
+        precision=str(params.get("precision") or "mixed"),
+        device_index=params.get("device_index"),
+        barostat_frequency=int(params["barostat_frequency"]),
+        minimize=bool(params["minimize"]),
         random_seed=params.get("random_seed"), on_progress=_said)
     if alchemical:
         from fastmdxplora.analysis.analyze import _detect_ligand_resname
 
-        done = run_alchemical(block=params["alchemical"] or {},
+        done = run_alchemical(block=params["alchemical"],
                               ligand_resname=_detect_ligand_resname(output_dir.parent),
                               **shared)
     else:
-        done = run_replica_exchange(block=params["replica_exchange"] or {}, **shared)
+        done = run_replica_exchange(block=params["replica_exchange"], **shared)
     record = done["record"]
     notes = [record[k] for k in ("gaps", "no_round_trip", "thin_overlap") if k in record]
     notes.append("The trajectory is of whichever replica was at the run's conditions at "
@@ -745,11 +756,15 @@ def _run_replica_exchange(params: dict[str, Any], *, run_arguments: dict[str, An
                  "analysis of motion over time does not apply to it.")
     result = SimulationResult(
         trajectory=done["trajectory"], topology=done["topology"],
-        final_state=Path(state_xml), energy_csv=output_dir / "energies.csv",
+        final_state=done["final_state"], energy_csv=output_dir / "energy.csv",
         log_file=output_dir / ("alchemical.log" if alchemical else "replica_exchange.log"),
         platform_used=str(record.get("platform", "")), n_production_frames=done["frames"],
         duration_ns_actual=float(done["duration_ns"]),
-        resolved={"production_steps": int(steps)}, notes=notes)
+        pressure_bar_used=pressure, barostat="isotropic" if pressure is not None else None,
+        minimized_state=settled.minimized_state,
+        resolved={**settled.resolved, "production_steps": int(steps),
+                  "trajectory_interval_steps": interval},
+        notes=[*settled.notes, *notes])
     return result
 
 
@@ -949,6 +964,9 @@ def run(
                 artifacts.append(result.minimized_state.relative_to(output_dir).as_posix())
             except ValueError:
                 artifacts.append(str(result.minimized_state))
+        if (output_dir / "replica_exchange.json").is_file():
+            artifacts.extend(["replica_exchange.json", "replica_exchange.nc",
+                              "replica_exchange_checkpoint.nc"])
 
         if presenter:
             presenter.step(

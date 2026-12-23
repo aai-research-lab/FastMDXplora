@@ -151,7 +151,7 @@ movies = [
 # estimators: openmmtools runs the replicas and pymbar is what its analysis
 # and an alchemical study's estimate are computed with.
 sampling = [
-    "openmmtools>=0.23",
+    "openmmtools>=0.26",
     "pymbar>=4",
 ]
 # There is deliberately no `plumed` extra. Enhanced sampling needs

@@ -347,3 +347,12 @@ description is part of what is sent, so the suite's three digests were set
 again; every verdict of the three recordings replays as recorded, and the
 runs stand. Whether the Agent answers better from these pages is for a run
 asked again, not claimed here.
+
+
+### What is sent, changed again (replica exchange, 2026-11-10)
+
+The simulation schema gained `replica_exchange`, and the analysis choices
+gained `replica_mixing`. The suite's three digests of the requests were set
+again for those structural changes. All recorded trial verdicts still
+replay unchanged. This is a replay check, not a new model evaluation or
+evidence that the Agent chooses a suitable exchange ladder.
