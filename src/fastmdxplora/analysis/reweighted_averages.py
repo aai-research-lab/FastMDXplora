@@ -583,7 +583,9 @@ def weights_for_run(
     if surface is not None:
         try:
             record = json.loads(surface.read_text(encoding="utf-8"))
-            converged = not bool(record.get("provisional", True))
+            # A record written before a refusal of more than one variable was
+            # labelled provisional says it was not, beside the refusal.
+            converged = not (record.get("refused") or record.get("provisional", True))
         except (OSError, json.JSONDecodeError):
             converged = False
 

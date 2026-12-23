@@ -1213,6 +1213,9 @@ def compute_surface_2d(
 
     return {
         "surface": surface,
+        # As in one dimension: a surface refused is a snapshot of one still
+        # filling, and what reads the record is told so.
+        "provisional": bool(reasons),
         "axes": [axis.tolist() for axis in grid],
         "evidence": evidence,
         "refused": (None if not reasons else

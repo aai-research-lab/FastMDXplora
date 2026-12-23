@@ -773,6 +773,53 @@ class TestASurfaceOverTwoVariablesIsJudgedOneAtATime:
         assert out["refused"] is None
         assert out["surface"].shape == (60, 60)
 
+    def test_a_refused_one_is_labelled_provisional(self, tmp_path):
+        """As a one-variable surface is, in the record its readers read."""
+        import json
+
+        import numpy as np
+
+        from fastmdxplora.simulation.pipeline import _write_metadynamics_surface
+
+        rng = np.random.RandomState(0)
+        n = 1200
+        both = np.column_stack([self._two_basin(rng, n),
+                                self._two_basin(rng, n, centre=0.8, noise=0.2)])
+        self._write(tmp_path / "HILLS", both,
+                    np.tile([0.2, 0.2], (n, 1)), self._heights(n))
+
+        def record():
+            name = _write_metadynamics_surface(tmp_path, None)
+            return json.loads((tmp_path / name).read_text(encoding="utf-8"))
+
+        # With no trajectory of the variables, nobody can say it came back.
+        refused = record()
+        assert refused["refused"] and refused["provisional"] is True
+        assert refused["free_energy_kjmol"] is not None
+
+        (tmp_path / "COLVAR").write_text(
+            "#! FIELDS time cv1 cv2\n" + "\n".join(
+                f"{i} {x:.5f} {y:.5f}" for i, (x, y) in enumerate(both)),
+            encoding="utf-8")
+        accepted = record()
+        assert accepted["refused"] is None and accepted["provisional"] is False
+
+    def test_a_surface_over_three_variables_is_refused_and_provisional(self, tmp_path):
+        import json
+
+        from fastmdxplora.simulation.pipeline import _write_metadynamics_surface
+
+        fields = " ".join(["time", *(f"cv{i}" for i in (1, 2, 3)),
+                           *(f"sigma_cv{i}" for i in (1, 2, 3)), "height", "biasf"])
+        (tmp_path / "HILLS").write_text(
+            f"#! FIELDS {fields}\n" + "\n".join(
+                f"{t} 0.{t} 0.{t} 0.{t} 0.2 0.2 0.2 1.0 10" for t in range(1, 9)) + "\n",
+            encoding="utf-8")
+        name = _write_metadynamics_surface(tmp_path, None)
+        record = json.loads((tmp_path / name).read_text(encoding="utf-8"))
+        assert record["dimensions"] == 3
+        assert record["refused"] and record["provisional"] is True
+
     def test_the_marginal_keeps_the_width_of_a_valley(self):
         """Integrating, not minimising.
 

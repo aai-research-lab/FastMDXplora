@@ -375,7 +375,7 @@ def _write_metadynamics_surface(
         # Whether the surface beside this is a finished answer or a snapshot
         # of a landscape still filling. Both are worth having; only one is
         # worth quoting.
-        "provisional": bool(outcome.get("provisional")),
+        "provisional": bool(outcome.get("provisional") or outcome.get("refused")),
         "evidence": outcome.get("evidence"),
         "dimensions": n_dims,
         "grid": (None if outcome.get("grid") is None

@@ -76,6 +76,19 @@ class TestItDrawsWhatTheRunComputed:
                     if p.is_file()}
         assert {".dat", ".png", ".svg"} <= produced
 
+    def test_an_older_record_refused_and_not_labelled_is_drawn_provisional(
+            self, tmp_path) -> None:
+        run = _record_2d(tmp_path)
+        file = run / "simulation" / "metadynamics_surface.json"
+        record = json.loads(file.read_text(encoding="utf-8"))
+        assert record["provisional"] is False
+        file.write_text(json.dumps({**record, "refused": "cv2 never came back."}),
+                        encoding="utf-8")
+        assert MetadynamicsSurface(output_dir=run / "analysis").run(None).status == "ok"
+        said = "".join(data.read_text(encoding="utf-8")
+                       for data in (run / "analysis").rglob("*.dat"))
+        assert "# provisional: the bias had not converged" in said
+
     def test_it_does_not_recompute_the_hills(self, tmp_path) -> None:
         """Summing them twice would invite two answers, and the trajectory
         of a metadynamics run is not a Boltzmann ensemble anyway.

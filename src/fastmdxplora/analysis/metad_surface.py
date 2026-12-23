@@ -75,7 +75,8 @@ class MetadynamicsSurface(Analysis):
             , code="analysis.data.absent")
         record = json.loads(path.read_text(encoding="utf-8"))
         self._refused = record.get("refused")
-        self._provisional = bool(record.get("provisional"))
+        # Refused is provisional, whatever an earlier version's record says.
+        self._provisional = bool(record.get("provisional") or self._refused)
         self._evidence = record.get("evidence") or {}
         dimensions = int(record.get("dimensions") or 1)
         self._dimensions = dimensions

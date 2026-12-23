@@ -755,6 +755,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - The Config Builder refuses 1 bar typed beside a pressure in atm, with or
   without "Write every setting". The short file left the 1 bar out as the
   default and ran at the other without a word.
+- A metadynamics surface over two variables or more that is refused is
+  recorded as provisional, as a one-variable one is. It was refused and
+  recorded as not provisional, so its figure and data file did not say so,
+  and averages reweighted from the run were said to rest on a converged bias.
+  An older record that is refused and says it is not provisional is read as
+  provisional: run the study's analyses again for them to say so.
 
 ## [2.6.1] - 2026-11-16
 
