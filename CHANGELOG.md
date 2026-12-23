@@ -786,6 +786,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   found. The suite puts stand-ins for `curl`, `wget`, `ssh`, `scp` and `sftp`
   first on PATH, also on a PATH a test lays out from this computer's
   programs, and a test not marked `network` that asks fails by name.
+- `compare_environments` reads a path to one of a run's own files relative to
+  the folder that run recorded, so one study run in two folders agrees. The
+  analysis records the trajectory and topology it read by their whole paths,
+  and `analysis.trajectory` and `analysis.topology` were study differences
+  wherever the folders differed. A run copied elsewhere since is read by the
+  folder it recorded, a path outside the run is compared whole, and
+  `read_within_the_run` names each setting read this way, with the folder and
+  the path in each environment.
 
 ## [2.6.1] - 2026-11-16
 
