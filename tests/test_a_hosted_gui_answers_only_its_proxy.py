@@ -267,6 +267,30 @@ class TestNoPathOnTheServerIsShown:
         for spelling in {str(workspace), str(workspace.resolve()), sys.executable}:
             assert spelling not in text, route
 
+    @pytest.mark.parametrize("error", [OSError("too many links"), RuntimeError("Symlink loop")])
+    def test_what_cannot_be_followed_is_not_offered(self, tmp_path, monkeypatch, error) -> None:
+        """Python says a loop as either, or since 3.13 not at all; and a
+        folder on a share that has gone is an `OSError`. Where it leads is
+        not known, so it is not said to stay in the workspace."""
+        from fastmdxplora.gui.browse import browse
+
+        root = tmp_path.resolve()
+        (root / "kept").mkdir()
+        (root / "gone").mkdir()
+        (root / "gone.yml").write_text("systems: []\n", encoding="utf-8")
+        (root / "kept.yml").write_text("systems: []\n", encoding="utf-8")
+        real = type(root).resolve
+
+        def resolve(path, *args, **kwargs):
+            if path.name.startswith("gone"):
+                raise error
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(type(root), "resolve", resolve)
+        listing = browse(root, within=root)
+        assert [e["name"] for e in listing["entries"]] == ["kept"]
+        assert [f["name"] for f in listing["files"]] == ["kept.yml"]
+
     def test_a_sentence_naming_the_workspace_itself_shows_it_as_home(
         self, hosting, workspace
     ) -> None:
