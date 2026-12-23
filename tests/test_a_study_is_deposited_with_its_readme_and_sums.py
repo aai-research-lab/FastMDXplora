@@ -26,6 +26,7 @@ import pytest
 from fastmdxplora.deposit import SETS, deposit_plan, write_deposit
 from fastmdxplora.gui.exploration import DashboardRuntime
 from fastmdxplora.gui.server import _artifact_records, make_handler
+from tests._launch import keyed
 
 
 def _write(root: Path, rel: str, text: str = "x") -> None:
@@ -191,6 +192,7 @@ def _serving(study: Path, *, allow_control: bool = True):
                                active_root=study)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0),
                                 make_handler(study, runtime=runtime, allow_control=allow_control))
+    keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{httpd.server_address[1]}"

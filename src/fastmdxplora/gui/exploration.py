@@ -88,7 +88,15 @@ _WINDOWS = sys.platform.startswith("win")
 
 
 def _process_alive(pid: int) -> bool:
-    """Alive, and on POSIX not a zombie. Never touches the process."""
+    """Alive, and on POSIX not a zombie. Never touches the process.
+
+    macOS and Linux both answer the zero signal with success for a zombie,
+    whose Z ``ps``, or ``/proc`` where ``ps`` cannot be run, reads below.
+    EPERM comes for another user's process (a colleague's run, or a pid
+    reused since), and proves a process there: only a Z read of it is
+    gone, and where nothing can be read of it (``ps`` not listing it under
+    a ``/proc`` mounted ``hidepid``, or neither ``ps`` nor ``/proc``) it is
+    alive."""
     if _WINDOWS:
         import ctypes
         from ctypes import wintypes
@@ -107,19 +115,23 @@ def _process_alive(pid: int) -> bool:
         finally:
             kernel32.CloseHandle(handle)
 
+    refused = False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
+        refused = True  # another user's process: read by its state, as any other
     try:
         state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
                                capture_output=True, text=True, timeout=2).stdout.strip()
     except (OSError, subprocess.SubprocessError):
-        return True
-    if not state:
-        return False
+        from fastmdxplora.gpu_here import _state_in_proc
+
+        said = _state_in_proc(pid)
+        return said is None or not said.startswith("Z")
+    if not state:  # EPERM: there, and not listed (``hidepid``)
+        return refused
     return not state.startswith("Z")
 
 
@@ -1822,6 +1834,22 @@ class DashboardRuntime:
         # stack it needs is not installed: the phase would fail inside
         # the run with the same message, minutes later and off screen.
         written = _json_mapping_or_yaml(Path(prepared["config_path"]))
+        # Judged as the command line will judge it, before a process is
+        # spawned: a structure file not there, or an id no source could
+        # have, was launched and refused off screen, its folder left.
+        from fastmdxplora.gui.config_builder import check_config_file
+
+        checked = check_config_file(prepared["config_path"], to_run=True,
+                                    defaults=_defaults_found_from(output_dir),
+                                    base=self.exploration_root)
+        if not checked["ok"]:
+            _taken_back(Path(prepared["config_path"]), output_dir, made)
+            # Its code at the top, as the other refusals here carry it; the
+            # file it judged is gone.
+            said = {key: value for key, value in checked.items() if key != "path"}
+            code = (said.get("refusal") or {}).get("code")
+            return {**said, **({"code": code} if code else {}),
+                    "config_path": None, "command": None}
         environment_error = exploration_environment_error(written)
         if environment_error:
             # What this launch wrote taken back, so the same folder can be
@@ -2006,6 +2034,13 @@ class DashboardRuntime:
                 "error": detail,
                 "next_action": "Choose a new output folder; the previous run was preserved.",
             }
+        # Refused here when the chemistry stack it needs is not installed,
+        # as the form's Run is: the run failed in its first second and left
+        # its folder.
+        written = _json_mapping_or_yaml(source)
+        environment_error = exploration_environment_error(written)
+        if environment_error:
+            return {"ok": False, "error": environment_error, **_backend_refusal(written)}
         made = _made_by(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         self.data_stale = False

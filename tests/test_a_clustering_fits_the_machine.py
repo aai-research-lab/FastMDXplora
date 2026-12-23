@@ -14,6 +14,7 @@ import math
 import sys
 import tracemalloc
 
+import matplotlib.pyplot as plt
 import mdtraj as md
 import numpy as np
 import pytest
@@ -157,7 +158,10 @@ class TestTheFullMatrixOnlyWhenAsked:
 
 
 class TestTheMemoryCheck:
-    N = 600
+    #: The map of 1,000 frames, planned at 169.2 MiB, over the least
+    #: planned at any (``RESIDENT_LEAST``), which half as many are planned
+    #: on: refused in nine tenths of the room it is planned in, with a stride.
+    N = 1000
 
     def _refused(self, tmp_path, monkeypatch, available: int):
         monkeypatch.setattr(clustering, "memory_available", lambda: (available, "mocked"))
@@ -167,7 +171,7 @@ class TestTheMemoryCheck:
         from fastmdxplora.refusals import CODES
 
         methods = ["kmeans", "hierarchical"]
-        available = memory_needed(self.N, methods, "rmsd", "average") // 5
+        available = memory_needed(self.N, methods, "rmsd", "average") * 9 // 10
         result = self._refused(tmp_path, monkeypatch, available)
 
         assert result.status == "error"
@@ -199,7 +203,8 @@ class TestTheMemoryCheck:
         """The row gives a refusal's first sentence: it gave the bytes and a
         reading three brackets deep, the stride behind the chip; and the
         refusal was not in the log."""
-        available = memory_needed(self.N, ["kmeans", "hierarchical"], "rmsd", "average") // 5
+        available = memory_needed(self.N, ["kmeans", "hierarchical"], "rmsd",
+                                  "average") * 9 // 10
         with caplog.at_level(logging.ERROR, logger="fastmdx.analysis.cluster"):
             result = self._refused(tmp_path, monkeypatch, available)
         said = result.message.split(": ", 1)[1]
@@ -752,7 +757,7 @@ class TestTheFiguresAreCounted:
             found["peak"] / 2**20, found["needed"] / 2**20)
 
     def test_the_stride_a_refusal_gives_fits_the_room(self, tmp_path):
-        room = 110 * 10**6
+        room = 160 * 10**6
         found = _peak_of_a_run(tmp_path, 2000, room)
         assert found["stride"] > 1
         assert found["peak"] <= room, (found["stride"], found["peak"] / 2**20)
@@ -767,6 +772,48 @@ class TestTheFiguresAreCounted:
         the 4 MiB the whole-run test allows for terms in n alone: 162.5 MiB
         were planned, and that run was over it."""
         assert memory_needed(n, ["kmeans"], "rmsd", "average") >= 169.1 * 2**20
+
+
+#: The most a clustering of a few hundred frames peaked at, resident from
+#: the check in ``fastmdx analyze``'s own process, clustering alone: 500
+#: frames, k-means and average linkage, Python 3.13 (``RESIDENT_LEAST``).
+FEW_FRAMES_PEAK = 74.1 * 2**20
+
+
+class TestAFewFramesArePlannedOnWhatAnyClusteringTakes:
+    """The resident plan of a few hundred frames was the map's alone, 10 to
+    48 MiB, where a run of them peaked at 30 to 74: under a container
+    leaving 14 to 45 MiB at the check, 2,000 frames were refused with a
+    stride of 17 to 6, and each was killed following it."""
+
+    @pytest.mark.parametrize("methods", [["kmeans", "hierarchical"], ["kmeans"],
+                                         ["dbscan"], ["hierarchical"]])
+    @pytest.mark.parametrize("n", [2, 118, 223, 334, 500])
+    def test_the_plan_is_not_under_the_most_a_few_frames_took(self, n, methods):
+        assert memory_needed(n, methods, "rmsd", "average") >= FEW_FRAMES_PEAK
+
+    def test_it_holds_what_a_runner_was_counted_to_take_more(self):
+        """CI's Python 3.10 leg counted a whole DBSCAN run of 2,000 frames
+        at 169.1 MiB, 31 over the most this machine counted of it (138.1).
+        Planned at 76 MiB, 500 frames left 2.2 MiB over the 72.0 to 73.8
+        counted here as the command-line test runs them."""
+        assert clustering.RESIDENT_LEAST >= FEW_FRAMES_PEAK + 31 * 2**20
+
+    @pytest.mark.parametrize("room_mib", [14, 30, 45])
+    def test_under_it_the_refusal_names_no_stride(self, monkeypatch, room_mib):
+        from fastmdxplora.refusals import StudyError, refusal_of
+
+        room = room_mib * 2**20
+        monkeypatch.setattr(clustering, "memory_available",
+                            lambda: (room, "the cgroup v2 limit, mocked"))
+        with pytest.raises(StudyError) as raised:
+            Cluster().compute(_chain(2000))
+        refusal = refusal_of(raised.value)
+        assert refusal.code == "analysis.memory.matrix_too_large"
+        assert refusal.details.get("stride") is None, str(raised.value)
+        assert str(raised.value).startswith("Clustering does not fit in the memory at any "
+                                            "stride."), str(raised.value)
+        assert refusal.details["bytes_needed"] == clustering.RESIDENT_LEAST
 
 
 _ADDRESS_SCRIPT = _CHAIN_SCRIPT + r"""
@@ -1188,13 +1235,14 @@ print(json.dumps({"status": result.status, "message": result.message,
         """2,000 frames in a container leaving 116 MB: "0.2 GB ... the
         container allows 0.1 GB, of which clustering plans on 75%, 87.0
         MB", 152 MB said as 0.2 GB and the room said twice by two
-        derivations."""
+        derivations. 160 MB now, over the room the least plan
+        (``RESIDENT_LEAST``) takes, so a stride is named."""
         import re
 
         from fastmdxplora.refusals import StudyError
 
         monkeypatch.setattr(clustering, "memory_available", lambda: (
-            116 * 10**6, "the cgroup v2 limit, mocked"))
+            160 * 10**6, "the cgroup v2 limit, mocked"))
         monkeypatch.setattr(clustering, "_rlimit_room", lambda: (None, ""))
         with pytest.raises(StudyError) as raised:
             Cluster().compute(_chain(2000))
@@ -1305,6 +1353,47 @@ def _cli(study, room: int, analyses, options: dict | None = None, skip: int = 0)
         capture_output=True, text=True, timeout=900, cwd=study, env=_cli_env())
 
 
+#: ``fastmdx analyze`` in its own process, clustering's resident peak
+#: counted from its memory check to its end.
+_PEAK_FROM_THE_CHECK_SCRIPT = r"""
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from fastmdxplora.analysis import cluster
+study, options = sys.argv[2], sys.argv[3]
+
+def status(name):
+    for line in open("/proc/self/status"):
+        if line.startswith(name + ":"):
+            return int(line.split()[1]) * 1024
+    raise SystemExit("no " + name)
+
+real, at = cluster.memory_available, {}
+
+def at_the_check():
+    if not at:
+        with open("/proc/self/clear_refs", "w") as refs:
+            refs.write("5")
+        at["rss"] = status("VmRSS")
+    return real()
+
+cluster.memory_available = at_the_check
+run = cluster.Cluster.run
+
+def counted(self, traj):
+    result = run(self, traj)
+    print("PEAK", json.dumps({"peak": status("VmHWM") - at["rss"], "status": result.status,
+                              "message": result.message,
+                              "needed": self.findings["memory"]["bytes_needed"],
+                              "frames": self.findings["memory"]["frames"]}), flush=True)
+    return result
+
+cluster.Cluster.run = counted
+from fastmdxplora.cli.main import main
+main(["analyze", "--output", study, "--rerun", "--no-explain", "--options", options,
+      "--analyses", "cluster"])
+"""
+
+
 def _record(study, name: str) -> tuple[dict, dict]:
     """An analysis's row in the manifest, and its findings."""
     from pathlib import Path
@@ -1331,10 +1420,259 @@ def studies(tmp_path_factory):
             for n in (500, 1001, 2000)}
 
 
+#: glibc's ``mallinfo2``, where there is one, for :data:`_ALLOCATOR_SAID`:
+#: set up before the process reads what it holds at its start, since what
+#: ``ctypes`` takes from glibc's heap as it is loaded moves with what the heap
+#: held before (0.12 MiB more in the reading than in the run, here).
+_MALLINFO = r"""
+try:
+    import ctypes
+
+    class _MallInfo2(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_size_t) for name in (
+            "arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks", "fsmblks",
+            "uordblks", "fordblks", "keepcost")]
+
+    _mallinfo2 = ctypes.CDLL(None).mallinfo2
+    _mallinfo2.restype = _MallInfo2
+except (ImportError, OSError, AttributeError):
+    _mallinfo2 = None
+"""
+
+#: ``allocator_said(path)``: what the process's allocators have mapped,
+#: written to ``path`` and read only by the test (:func:`_allocators_said`):
+#: Python's small-object allocator (``sys._debugmallocstats``, through the
+#: process's standard error), then ``/proc/self/maps`` (glibc's ``[heap]``)
+#: and ``/proc/self/status`` (its threads), copied through a buffer mapped
+#: before, so the copy grows no heap, and glibc's ``mallinfo2`` (what of its
+#: heap is in use, what is free, and what it has mapped for blocks of their
+#: own), where there is one (:data:`_MALLINFO`). Said just after the
+#: ``VmSize`` it goes with is read: an arena or a heap step the reading of
+#: ``/proc/self/status`` itself took is in both.
+_ALLOCATOR_SAID = r"""
+said_through = bytearray(1 << 20)
+
+def allocator_said(path):
+    said = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        if _mallinfo2 is not None:
+            info = _mallinfo2()
+            os.write(said, b"== malloc\n%d %d %d\n"
+                     % (info.uordblks, info.fordblks, info.hblkhd))
+        if hasattr(sys, "_debugmallocstats"):
+            os.write(said, b"== allocator\n")
+            sys.stderr.flush()
+            saved = os.dup(2)
+            os.dup2(said, 2)
+            try:
+                sys._debugmallocstats()
+            finally:
+                os.dup2(saved, 2)
+                os.close(saved)
+        for name, source in ((b"== maps\n", "/proc/self/maps"),
+                             (b"== status\n", "/proc/self/status")):
+            os.write(said, name)
+            read = os.open(source, os.O_RDONLY)
+            try:
+                while True:
+                    count = os.readv(read, [said_through])
+                    if count <= 0:
+                        break
+                    os.write(said, memoryview(said_through)[:count])
+            finally:
+                os.close(read)
+    finally:
+        os.close(said)
+"""
+
+#: ``fastmdx analyze`` in its own process, as `python -m fastmdxplora` runs
+#: it, to clustering's memory check: there it prints what the process holds
+#: (the libraries mapped, as the check maps them) past what it held as it
+#: started, and stops. With :data:`_UNDER_THE_LIMIT_SCRIPT`, what a run of
+#: the command line holds at the check is read from a process of its own
+#: kind, under coverage or not. Just after each ``VmSize`` is read, Python's
+#: allocator says what it has mapped (:data:`_ALLOCATOR_SAID`), into the
+#: files ``argv[2]`` + ``.start`` and + ``.check``.
+_TO_THE_CHECK_SCRIPT = r"""
+import os, runpy, sys
+src = sys.argv[1]
+sys.path.insert(0, src)
+
+def held():
+    for line in open("/proc/self/status"):
+        if line.startswith("VmSize:"):
+            return int(line.split()[1]) * 1024
+    raise SystemExit("no VmSize")
+""" + _MALLINFO + r"""
+start = held()
+""" + _ALLOCATOR_SAID + r"""
+said_to = sys.argv[2]
+allocator_said(said_to + ".start")
+from fastmdxplora.analysis import cluster
+
+def at_the_check():
+    cluster.libraries_mapped()
+    at_it = held()
+    allocator_said(said_to + ".check")
+    print("VMCHECK", at_it - start, flush=True)
+    os._exit(0)
+
+cluster.memory_available = at_the_check
+sys.argv = ["fastmdxplora", *sys.argv[3:]]
+runpy.run_module("fastmdxplora", run_name="__main__", alter_sys=True)
+"""
+
+#: ``fastmdx analyze`` in its own process, as :data:`_TO_THE_CHECK_SCRIPT`
+#: runs it, under ``RLIMIT_AS`` set from what this interpreter holds at the
+#: same point of its start: that, what the reading took from there to the
+#: check (``argv[3]``), and the room meant (``argv[4]``). Nothing of the
+#: command line is changed: the libraries are mapped as they are, and once
+#: they are, just after the check reads ``VmSize``, Python's allocator says
+#: what it has mapped into the file ``argv[2]`` + ``.check``, and at its
+#: start into + ``.start``, as the reading's does. It prints what it held at
+#: its start, the limit and its threads, and its threads and ``VmSize`` as
+#: it exits.
+_UNDER_THE_LIMIT_SCRIPT = r"""
+import os, runpy, sys
+src = sys.argv[1]
+sys.path.insert(0, src)
+
+def status(name):
+    for line in open("/proc/self/status"):
+        if line.startswith(name + ":"):
+            return int(line.split()[1])
+    raise SystemExit("no " + name)
+""" + _MALLINFO + r"""
+start = status("VmSize") * 1024
+""" + _ALLOCATOR_SAID + r"""
+said_to = sys.argv[2]
+allocator_said(said_to + ".start")
+import atexit, resource
+limit = start + int(sys.argv[3]) + int(sys.argv[4])
+resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+print("STARTED", start, limit, status("Threads"), flush=True)
+atexit.register(lambda: print("ENDED", status("Threads"), status("VmSize") * 1024, flush=True))
+from fastmdxplora.analysis import cluster
+mapped, status_read, said = cluster.libraries_mapped, cluster._process_status, []
+
+def libraries_mapped(*args, **kwargs):
+    mapped(*args, **kwargs)
+    if not said:
+        said.append("the check reads next")
+
+def process_status():
+    held = status_read()
+    if said == ["the check reads next"]:
+        said.append("said")
+        allocator_said(said_to + ".check")
+    return held
+
+cluster.libraries_mapped, cluster._process_status = libraries_mapped, process_status
+sys.argv = ["fastmdxplora", *sys.argv[5:]]
+runpy.run_module("fastmdxplora", run_name="__main__", alter_sys=True)
+"""
+
+
 #: The room ``ulimit -v 600000`` left tri-alanine's clustering in ``fastmdx
 #: analyze`` after its RMSD, measured (600,000 KiB less a ``VmSize`` of
 #: 548,937,728 bytes at the check, the libraries mapped).
 ROOM_AT_600000 = 600000 * 1024 - 548937728
+
+#: How far the room a run of the 600000 test reads at its check may be from
+#: :data:`ROOM_AT_600000`, past what Python's allocator and glibc's heap
+#: took from its start to the check more or less than in the reading
+#: (:func:`_allocators_said`), for the run to be the one the test means, in
+#: bytes. Past both, the run took from -0.01 to +0.02 MiB more than its
+#: reading in each of 520 runs (Python 3.10, 3.11 and 3.13, 340 of them
+#: under CPU load, 120 with the environment's size stepped), where it had
+#: taken -1.07 to +1.11 MiB more; the plan for its 500 frames (61.0 MiB) is
+#: 1.4 MiB under the room.
+ROOM_READ_WITHIN = 2**20 // 4
+
+#: How far what glibc's malloc holds in use (its main heap, ``[heap]``, one
+#: malloc arena with ``MALLOC_ARENA_MAX=1``, and the blocks it maps on their
+#: own), from the start to the check, may have moved more or less than in the
+#: reading, in bytes; what it holds free is its own. In those 520 runs the
+#: heap's mapping moved -0.20 to +0.19 MiB; where glibc has no ``mallinfo2``
+#: it is the heap's mapping that is held to this.
+HEAP_MOVED_WITHIN = 3 * 2**20 // 8
+
+
+def _allocators_said(path) -> dict:
+    """What a process's allocators said they had mapped
+    (:data:`_ALLOCATOR_SAID`): Python's small-object allocator's arenas
+    (``arenas``, None where it has none) and their bytes (``allocator``),
+    glibc's main heap (``heap``), what of it is in use (``heap_used``) and
+    free (``heap_free``) and the blocks malloc mapped on their own
+    (``mapped``), None where glibc has no ``mallinfo2``, and the threads
+    (``threads``). ``unread``
+    says what could not be read. The map Python's allocator finds its
+    arenas by (128 KiB a node from Python 3.11) is not counted with them:
+    by the check it is taken from glibc's heap, and counted there.
+
+    Python's allocator maps an arena whole, 1 MiB from Python 3.10, and
+    gives it back once it is empty, so what a process holds moves by an
+    arena where the last one fills or empties: as it starts (2 arenas or 3,
+    by the hash seed and the environment's size) and at the check. On CI's
+    ubuntu 3.11 leg the run read 1.02 MiB less room than the reading said,
+    with the clustering whole. Here, of 140 runs with the environment's size
+    stepped, 22 moved by more than 1 MiB from their reading, each by an arena
+    at the start or at the check, and none of 40 with ``PYTHONMALLOC=malloc``
+    by more than 0.11 MiB. glibc's heap moves the same way, by a few pages
+    to its top pad and trim threshold (128 KiB), by the environment's size:
+    in 520 runs it moved -0.20 to +0.19 MiB more than in the reading, and
+    past it and the arenas the run took -0.01 to +0.02 MiB more."""
+    import re
+    from pathlib import Path
+
+    try:
+        text = Path(path).read_text()
+    except OSError as error:
+        return {"unread": f"nothing written ({error.strerror})"}
+    parts = dict(re.findall(r"^== (\w+)\n(.*?)(?=^== |\Z)", text, re.S | re.M))
+    said: dict = {"unread": None, "arenas": None, "allocator": 0, "heap": 0,
+                  "heap_used": None, "heap_free": None, "mapped": None}
+    malloc = parts.get("malloc", "").split()
+    if len(malloc) == 3:
+        said["heap_used"], said["heap_free"], said["mapped"] = (int(part) for part in malloc)
+    allocator = parts.get("allocator", "")
+    if allocator.strip():
+        arenas = re.search(r"# arenas allocated current\s*=\s*([\d,]+)", allocator)
+        size = re.search(r"([\d,]+) bytes/arena", allocator)
+        if arenas is None or size is None:
+            said["unread"] = "Python's allocator said what this test cannot read"
+        else:
+            said["arenas"] = int(arenas.group(1).replace(",", ""))
+            said["allocator"] = said["arenas"] * int(size.group(1).replace(",", ""))
+    said["maps"] = {}
+    for line in parts.get("maps", "").splitlines():
+        fields = line.split(maxsplit=5)
+        if len(fields) < 5 or "-" not in fields[0]:
+            continue
+        low, high = (int(end, 16) for end in fields[0].split("-"))
+        name = (fields[5].strip() if len(fields) > 5 else "anonymous") + " " + fields[1]
+        said["maps"][name] = said["maps"].get(name, 0) + high - low
+        if name.startswith("[heap] "):
+            said["heap"] += high - low
+    threads = re.search(r"^Threads:\s*(\d+)", parts.get("status", ""), re.M)
+    if "maps" not in parts or threads is None:
+        said["unread"] = said["unread"] or "no maps or status"
+    said["threads"] = int(threads.group(1)) if threads else None
+    return said
+
+
+def _maps_moved(reading: dict, run: dict) -> str:
+    """The mappings, by file (or ``anonymous``) and protection, a run held
+    more or less than its reading at the same point, past glibc's heap,
+    16 KiB or more (from :func:`_allocators_said`): ``anonymous ---p`` is
+    mostly threads' guard pages, 4 KiB to a thread."""
+    moved = []
+    for name in sorted(set(reading["maps"]) | set(run["maps"])):
+        step = run["maps"].get(name, 0) - reading["maps"].get(name, 0)
+        if not name.startswith("[heap] ") and (
+                abs(step) >= 2**14 or (step and name == "anonymous ---p")):
+            moved.append(f"{name} {step / 2**10:+,.0f} KiB")
+    return ", ".join(moved) or "none"
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="reads Linux /proc/self/status")
@@ -1348,33 +1686,148 @@ class TestTheCommandLinesOwnProcess:
     command line's own process now, with the libraries mapped before the
     room is read."""
 
-    def test_500_frames_run_whole_under_ulimit_v_600000(self, studies):
-        """Under ``ulimit -v`` itself: what this machine holds at the check
-        read first (an unlimited run stopped there), and the limit set to
-        leave the room 600000 left tri-alanine, 600000 KiB where the two
-        hold the same."""
-        import resource
+    def test_500_frames_run_whole_under_ulimit_v_600000(self, studies, tmp_path):
+        """Under ``ulimit -v`` itself, set in the run's own interpreter as it
+        starts (:data:`_UNDER_THE_LIMIT_SCRIPT`): to what it holds there,
+        what such a run takes from there to the check
+        (:data:`_TO_THE_CHECK_SCRIPT`), and the room ``ulimit -v`` 600000
+        left tri-alanine. The holding was read whole, in a process of another
+        kind: on CI's coverage leg the run held more than that, and was
+        refused its own 500 frames (56.0 MB of room for 64.0 MB).
+
+        What a run holds at the check also moved with the bytecode it found:
+        with the source's caches written by the reading and loaded by the
+        run, or some of them stale, the run held 4 to 8 MiB more than the
+        reading said (Python 3.11: 58.6 and 55.0 MiB of room for 61.0). Every
+        process here compiles into a cache of its own, written by a first
+        reading, so the reading and the run load the same bytecode.
+
+        The limit was set from what another interpreter held at its start,
+        and on CI's ubuntu 3.13 leg the run read 56.9 MB of room for 64.0 MB
+        on 2 runs of 5, 8.1 to 8.2 MiB short. Set from the run's own start, a
+        difference at the start is not in the room; one between the start
+        and the check, the command line's own, still is: the room the run
+        read is asserted, and a run that took more than the reading between
+        the two fails, saying both.
+
+        Past what Python's allocator and glibc's heap took
+        (:func:`_allocators_said`): an arena more or one fewer than in the
+        reading, at the start or at the check, is the allocator's own, and
+        on CI's ubuntu 3.11 leg the run read 61.41 MiB of room for 62.43,
+        1.02 MiB more taken than the reading's, with the clustering whole;
+        the heap moves by a few pages to its pad of 128 KiB the same way.
+        More than two arenas either way fails, so does what glibc's malloc
+        holds in use moved past :data:`HEAP_MOVED_WITHIN` (what it holds free
+        is its own: its heap moved 8.07 MiB on CI's ubuntu 3.13 leg), and so
+        does what the run took past both by more than
+        :data:`ROOM_READ_WITHIN`, naming the threads and the mappings that
+        moved. Up to about 2 MiB of small Python objects, or
+        :data:`HEAP_MOVED_WITHIN` held through malloc, that the command line
+        held only under a limit, before the check, would pass as theirs."""
         import subprocess
         from pathlib import Path
 
         study = studies[500]
-        found = _cli(study, 0, ["rmsd", "cluster"])
-        held = int(next(line.split()[1] for line in found.stdout.splitlines()
-                        if line.startswith("VMCHECK")))
-        limit = held + ROOM_AT_600000
         src = str(Path(clustering.__file__).resolve().parents[2])
+        analyze = ["analyze", "--output", str(study), "--rerun", "--no-explain",
+                   "--analyses", "rmsd", "cluster"]
+        env = {key: value for key, value in _cli_env().items()
+               if key != "PYTHONDONTWRITEBYTECODE"}
+        env["PYTHONPYCACHEPREFIX"] = str(tmp_path / "bytecode")
 
-        def under_the_limit():
-            resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        def ran(script: str, *args: str) -> subprocess.CompletedProcess:
+            return subprocess.run([sys.executable, "-c", script, *args], capture_output=True,
+                                  text=True, timeout=900, cwd=study, env=env)
 
-        env = _cli_env()
-        env["PYTHONPATH"] = src
-        done = subprocess.run(
-            [sys.executable, "-m", "fastmdxplora", "analyze", "--output", str(study),
-             "--rerun", "--no-explain", "--analyses", "rmsd", "cluster"],
-            capture_output=True, text=True, timeout=900, cwd=study, env=env,
-            preexec_fn=under_the_limit)
-        assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-2000:]
+        def said(done: subprocess.CompletedProcess, word: str) -> list[int]:
+            line = next((line for line in done.stdout.splitlines()
+                         if line.startswith(word + " ")), None)
+            assert line is not None, (f"no {word} line, exit {done.returncode}\n"
+                                      + done.stdout[-3000:] + done.stderr[-2000:])
+            return [int(part) for part in line.split()[1:]]
+
+        # The cache written, then read as the run reads it.
+        reading, running = tmp_path / "reading_allocator", tmp_path / "run_allocator"
+        said(ran(_TO_THE_CHECK_SCRIPT, src, str(reading), *analyze), "VMCHECK")
+        growth = said(ran(_TO_THE_CHECK_SCRIPT, src, str(reading), *analyze), "VMCHECK")[0]
+
+        # A record of an earlier run is not read as this run's.
+        (study / "analysis" / "cluster" / "options.json").unlink(missing_ok=True)
+        done = ran(_UNDER_THE_LIMIT_SCRIPT, src, str(running), str(growth),
+                   str(ROOM_AT_600000), *analyze)
+        output = f"exit {done.returncode}\n" + done.stdout[-3000:] + done.stderr[-2000:]
+        start, limit, threads = said(done, "STARTED")
+        try:
+            _, findings = _record(study, "cluster")
+        except (OSError, KeyError, ValueError) as error:
+            pytest.fail(f"no record of the run's clustering ({error!r}); {output}")
+        room = findings.get("memory", {}).get("bytes_address_space")
+        assert room is not None, f"no room in the run's record; {output}"
+        took = limit - room - start
+        ended = next((line.split()[1] for line in done.stdout.splitlines()
+                      if line.startswith("ENDED ")), "not read")
+        # Python's allocator maps an arena whole, and glibc's heap moves by
+        # its pad: what they took from the start to the check more or less
+        # than in the reading is theirs, not the command line's.
+        dumps = {(who, when): _allocators_said(f"{path}.{when}")
+                 for who, path in (("reading", reading), ("run", running))
+                 for when in ("start", "check")}
+        figures = (
+            f"the run read {room / 2**20:.2f} MiB of room at the check, meant "
+            f"{ROOM_AT_600000 / 2**20:.2f}: from its start to the check it took "
+            f"{took / 2**20:.2f} MiB, the reading {growth / 2**20:.2f} "
+            f"({(took - growth) / 2**20:+.2f}")
+        unread = [f"{who}'s {when}: {dump['unread']}"
+                  for (who, when), dump in dumps.items() if dump["unread"]]
+        assert not unread, (f"{figures}); the allocators could not be read at the "
+                            f"{'; '.join(unread)}; {output}")
+
+        def moved(key: str) -> int:
+            return (dumps["run", "check"][key] - dumps["run", "start"][key]
+                    - dumps["reading", "check"][key] + dumps["reading", "start"][key])
+
+        python = dumps["run", "start"]["arenas"] is not None
+        arenas = moved("arenas") if python else 0
+        allocator, heap = moved("allocator"), moved("heap")
+        # What glibc's malloc holds free is its own: a block freed below the
+        # heap's top stays mapped, a top past its threshold is given back,
+        # and a block past the mmap threshold, which moves as blocks are
+        # freed, is mapped on its own rather than in the heap. Its heap moved
+        # 8.07 MiB more than in the reading on CI's ubuntu 3.13 leg, past the
+        # 0.375 MiB this allowed the heap whole; here, the heap's mapping
+        # still, its free part and its part in use each moved 0.13 MiB, the
+        # one against the other. What it holds in use, in the heap or mapped
+        # on its own, is the command line's, and is held to
+        # HEAP_MOVED_WITHIN; what it maps is counted with the room.
+        counted = all(dump["mapped"] is not None for dump in dumps.values())
+        used = moved("heap_used") + moved("mapped") if counted else heap
+        mapped = moved("mapped") if counted else 0
+        figures += (
+            f"; Python's allocator {allocator / 2**20:+.2f} MiB of it"
+            + (f", its arenas {dumps['run', 'start']['arenas']} to "
+               f"{dumps['run', 'check']['arenas']}, the reading's "
+               f"{dumps['reading', 'start']['arenas']} to "
+               f"{dumps['reading', 'check']['arenas']}" if python else ", none here")
+            + f"; glibc's heap {heap / 2**20:+.2f} MiB of it"
+            + (f", {moved('heap_free') / 2**20:+.2f} of it free, and in use "
+               f"{used / 2**20:+.2f} with {mapped / 2**20:+.2f} mapped on its own"
+               if counted else "")
+            + "); threads at its start "
+            f"{threads}, at the check {dumps['run', 'check']['threads']}, the "
+            f"reading's {dumps['reading', 'start']['threads']} and "
+            f"{dumps['reading', 'check']['threads']}, at its end {ended}; mappings "
+            f"the run held past the reading's at the start: "
+            f"{_maps_moved(dumps['reading', 'start'], dumps['run', 'start'])}; at the "
+            f"check: {_maps_moved(dumps['reading', 'check'], dumps['run', 'check'])}")
+        assert abs(arenas) <= 2, (
+            f"Python's allocator took {arenas:+d} arenas more than in the reading, "
+            f"at most 2: {figures}; {output}")
+        assert abs(used) <= HEAP_MOVED_WITHIN, (
+            f"glibc's malloc held {used / 2**20:+.2f} MiB more in use than in the "
+            f"reading, at most {HEAP_MOVED_WITHIN / 2**20:.2f}: {figures}; {output}")
+        assert abs(room + allocator + heap + mapped - ROOM_AT_600000) <= ROOM_READ_WITHIN, (
+            f"{figures}; {output}")
+        assert done.returncode == 0, output
         for name in ("rmsd", "cluster"):
             row, findings = _record(study, name)
             assert row["status"] == "ok", (name, row["message"])
@@ -1444,6 +1897,33 @@ class TestTheCommandLinesOwnProcess:
         row, findings = _record(study, "cluster")
         assert row["status"] == "ok", row["message"]
         assert not findings.get("figures_not_plotted"), findings
+
+    @pytest.mark.parametrize("stride", [17, 6, 4])
+    def test_a_few_frames_peak_within_their_plan(self, studies, stride):
+        """Every 17th, 6th and 4th of 2,000 frames, 118, 334 and 500,
+        clustered alone: their resident peak from the check, 50.6 to 54.2,
+        54.1 to 64.6 and 72.0 to 73.8 MiB counted here, against plans of
+        10.2, 26.0 and 48.3 MiB without ``RESIDENT_LEAST``. A container sized
+        by those plans killed them. At 500 frames this says the margin a
+        runner leaves under the least planned."""
+        import subprocess
+        from pathlib import Path
+
+        if not Path("/proc/self/clear_refs").exists():
+            pytest.skip("the peak resident memory is read from Linux's /proc")
+        study = studies[2000]
+        src = str(Path(clustering.__file__).resolve().parents[2])
+        done = subprocess.run(
+            [sys.executable, "-c", _PEAK_FROM_THE_CHECK_SCRIPT, src, str(study),
+             json.dumps({"cluster": {"stride": stride}})],
+            capture_output=True, text=True, timeout=900, cwd=study, env=_cli_env())
+        line = [row for row in done.stdout.splitlines() if row.startswith("PEAK ")]
+        assert line, done.stdout[-3000:] + done.stderr[-2000:]
+        found = json.loads(line[-1][5:])
+        assert found["status"] == "ok", found["message"]
+        assert found["frames"] == -(-2000 // stride)
+        assert found["peak"] <= found["needed"], (found["peak"] / 2**20,
+                                                  found["needed"] / 2**20)
 
     def test_an_mds_the_check_allows_runs_to_its_end(self, studies):
         """2,000 frames, PCA, MDS and t-SNE with 90 MiB of room at the
@@ -1680,34 +2160,49 @@ class TestAFigureNotPlottedIsToldWhatHelpsIt:
     frames."""
 
     @staticmethod
-    def _run_out_on(monkeypatch, module, ending):
-        real = module.save_figure
+    def _run_out_on(monkeypatch, ending):
+        """``std::bad_alloc`` raised where Agg raises it, in the figure's own
+        ``savefig``, so the real ``save_figure`` closes the figure before the
+        room is told: a stand-in ``save_figure`` raising before it left the
+        figure open, and the room told from it was right only there."""
+        import matplotlib.figure
 
-        def save(fig, path, *args, **kwargs):
-            if str(path).endswith(ending):
+        real = matplotlib.figure.Figure.savefig
+
+        def savefig(fig, fname, *args, **kwargs):
+            if str(fname).endswith(ending):
                 raise MemoryError("std::bad_alloc")
-            return real(fig, path, *args, **kwargs)
+            return real(fig, fname, *args, **kwargs)
 
-        monkeypatch.setattr(module, "save_figure", save)
+        monkeypatch.setattr(matplotlib.figure.Figure, "savefig", savefig)
 
-    @pytest.mark.parametrize("figure", ["cluster_kmeans.png", "cluster_kmeans_counts.png",
-                                        "cluster_hierarchical_dendrogram.png"])
+    @pytest.mark.parametrize("figure,figsize,room", [
+        ("cluster_kmeans.png", None, "26.4 MB"),
+        ("cluster_kmeans.png", (10, 6), "51.7 MB"),
+        ("cluster_kmeans_counts.png", None, "21.4 MB"),
+        ("cluster_hierarchical_dendrogram.png", None, "24.4 MB")])
     def test_a_figure_whose_canvas_is_the_same_is_told_the_room(
-            self, tmp_path, monkeypatch, figure):
-        self._run_out_on(monkeypatch, clustering, figure)
+            self, tmp_path, monkeypatch, figure, figsize, room):
+        """The room is what plotting the figure maps (``figure_needed``),
+        from its own size: told from the figures still open, the figure
+        that ran out saving was closed already, and every figure was told
+        the house figure's 21.8 MB, a timeline of 10 x 6 inches too, where
+        it needed 49.2 MB."""
+        self._run_out_on(monkeypatch, figure)
         monkeypatch.setattr(clustering, "memory_available", lambda: (10**12, _RLIMIT))
-        result = Cluster(output_dir=tmp_path).run(_chain(80))
+        result = Cluster(output_dir=tmp_path, figsize=figsize).run(_chain(80))
         assert result.status == "ok", result.message
         found = json.loads((result.output_dir / "options.json").read_text())["findings"]
         said = (found.get("figures_not_plotted", {}).get(figure)
                 or json.loads((result.output_dir
                                / "cluster_hierarchical_dendrogram_skipped.json").read_text())["reason"])
         assert "Set `" not in said and "stride does not help" in said, said
-        assert "where `ulimit -v` allows about 40.0 MB more" in said, said
+        assert f"where `ulimit -v` leaves about {room} for plotting it." in said, said
+        assert not plt.get_fignums()
 
     def test_the_map_of_few_frames_is_told_the_stride_that_makes_it_smaller(
             self, tmp_path, monkeypatch):
-        self._run_out_on(monkeypatch, clustering, "cluster_rmsd_matrix.png")
+        self._run_out_on(monkeypatch, "cluster_rmsd_matrix.png")
         result = Cluster(output_dir=tmp_path).run(_chain(80))
         found = json.loads((result.output_dir / "options.json").read_text())["findings"]
         said = found["figures_not_plotted"]["cluster_rmsd_matrix.png"]
@@ -1719,23 +2214,249 @@ class TestAFigureNotPlottedIsToldWhatHelpsIt:
         """Past 1,000 frames the map's blocks keep it as many cells across:
         2,000 frames and 1,000 make the same map."""
         assert clustering.map_needed(1000) == clustering.map_needed(2000)
-        self._run_out_on(monkeypatch, clustering, "cluster_rmsd_matrix.png")
+        self._run_out_on(monkeypatch, "cluster_rmsd_matrix.png")
         result = Cluster(output_dir=tmp_path, methods=["kmeans"]).run(_chain(2000))
         found = json.loads((result.output_dir / "options.json").read_text())["findings"]
         said = found["figures_not_plotted"]["cluster_rmsd_matrix.png"]
         assert "Set `" not in said and "stride does not help" in said, said
+        # Its mesh of 1,000 cells across as well: 40 MB was said, where it
+        # needed 128 MB (TestEachFigureIsPlottedInTheRoomItIsSaidToNeed).
+        assert "about 142.0 MB for plotting it." in said or "about 142.0 MB is free" in said, said
 
     @pytest.mark.parametrize("figure", ["dimred_pca.png", "dimred_pca_landscape.png"])
     def test_a_projection_s_figure_is_told_the_room(self, tmp_path, monkeypatch, figure):
-        from fastmdxplora.analysis import dimred as module
+        """Told from its own size, a user's ``figsize`` (the house figure's
+        was told for every one), and the landscape's mesh."""
         from fastmdxplora.analysis.dimred import DimRed
 
-        self._run_out_on(monkeypatch, module, figure)
-        result = DimRed(output_dir=tmp_path).run(_chain(120))
+        self._run_out_on(monkeypatch, figure)
+        result = DimRed(output_dir=tmp_path, figsize=(10, 6)).run(_chain(120))
         assert result.status == "ok", result.message
         found = json.loads((result.output_dir / "options.json").read_text())["findings"]
         said = found["figures_not_plotted"][figure]
         assert "stride: 2" not in said and "stride does not help" in said, said
+        # 2.15 canvases of 3,000 x 1,800 pixels, once, and the landscape's
+        # mesh of 40 bins across.
+        cells = 40 if "landscape" in figure else 0
+        room = (clustering.FIGURE_CANVASES * 4 * 3000 * 1800 + clustering.FIGURE_ONCE_BYTES
+                + clustering.FIGURE_MESH_BYTES_PER_CELL * cells ** 2)
+        assert f"about {room / 1e6:.1f} MB " in said, said
+        assert not plt.get_fignums()
+
+
+#: One of clustering's figures, the first the process plots past the
+#: libraries mapped, made and run out of memory saving it (in the real
+#: ``save_figure``, which closes it), then plotted under ``RLIMIT_AS`` set
+#: at what the process holds, collected, and what :func:`figure_needed`
+#: said from the error. Exits 3 where it runs out.
+_FIGURE_IN_ITS_ROOM_SCRIPT = r"""
+import resource, sys
+sys.path.insert(0, sys.argv[1])
+import matplotlib.figure
+import numpy as np
+from scipy.cluster.hierarchy import linkage
+from fastmdxplora.analysis import cluster as C
+from fastmdxplora.analysis.plotting import close_figures_opened_since, figures_open
+figure, out = sys.argv[2], sys.argv[3]
+n = 1000 if figure == "map of 1,000" else 500
+rng = np.random.default_rng(0)
+labels = rng.integers(0, 5, n)
+tree = linkage(rng.normal(size=(n, 3)), "average")
+distances = np.abs(rng.normal(size=(n, n)))
+C.libraries_mapped()
+
+def made():
+    if figure == "timeline":
+        fig, ax = C.new_figure(title="Frames (hierarchical)")
+        C._plot_cluster_timeline(ax, labels, "hierarchical", frames=np.arange(n))
+    elif figure == "counts":
+        fig, ax = C.new_figure(title="Cluster populations (hierarchical)", figsize=(5.8, 3.6))
+        C._plot_cluster_counts(ax, labels)
+    elif figure == "dendrogram":
+        fig, ax = C.new_figure(title="Hierarchical clustering dendrogram", figsize=(6.5, 3.8))
+        C._plot_hierarchical_dendrogram_from_linkage(ax, tree)
+    else:
+        fig, ax = C.new_figure(title="RMSD between frames", figsize=(5.6, 4.8))
+        C._plot_distance_matrix(ax, distances, np.arange(n), np.arange(n) * 0.01)
+    return fig
+
+# Run out where nothing is rendered yet, so the figure plotted below is
+# still the process's first.
+tight = matplotlib.figure.Figure.tight_layout
+matplotlib.figure.Figure.tight_layout = lambda *a, **k: (_ for _ in ()).throw(
+    MemoryError("std::bad_alloc"))
+before = figures_open()
+try:
+    C.save_figure(made(), out + "/ran_out.png")
+except MemoryError as error:
+    assert not figures_open() - before, "save_figure left the figure open"
+    needed = C.figure_needed(figures_open() - before, error=error,
+                             cells=n if figure.startswith("map") else 0)
+matplotlib.figure.Figure.tight_layout = tight
+close_figures_opened_since(before)
+C.give_back_freed()
+for line in open("/proc/self/status"):
+    if line.startswith("VmSize:"):
+        held = int(line.split()[1]) * 1024
+resource.setrlimit(resource.RLIMIT_AS, (held + needed, resource.RLIM_INFINITY))
+try:
+    C.save_figure(made(), out + "/plotted.png")
+except MemoryError as error:
+    print("RAN OUT", needed, error, flush=True)
+    sys.exit(3)
+print("PLOTTED", needed, flush=True)
+"""
+
+#: A clustering with k-means of the frames given (:func:`_chain`) in a new
+#: process, one of its figures plotted under ``RLIMIT_AS`` set as
+#: :meth:`Cluster._plotted` begins, at what the process holds, collected,
+#: and the room told for a figure of its size run out saving
+#: (:func:`figure_needed` from the error ``save_figure`` raises), and
+#: ``argv[6]`` bytes more. The process runs under a generous limit from its
+#: start, as a run told this room would, so the run itself maps the
+#: libraries before it reads its room (:func:`_rlimit_room`,
+#: :func:`libraries_mapped`, with its warm-up figure); nothing of the figure
+#: itself is plotted before: run out first and plotted again, it was warmed,
+#: and a 13 x 8.4 timeline told 80.98 MiB plotted there, where cold it
+#: needed 82.2. Exits 3 where it runs out, 4 where the run did not map the
+#: libraries before the figure.
+_A_FIGURE_IN_A_RUN_SCRIPT = r"""
+import resource, sys
+sys.path.insert(0, sys.argv[1])
+import mdtraj as md
+import numpy as np
+from fastmdxplora.analysis import cluster as C
+from fastmdxplora.analysis.plotting import PAPER_FIGSIZE, scaled_figsize
+out, target, n = sys.argv[2], sys.argv[3], int(sys.argv[4])
+figsize = None if sys.argv[5] == "house" else tuple(float(v) for v in sys.argv[5].split("x"))
+more = int(sys.argv[6]) if len(sys.argv) > 6 else 0
+rng = np.random.default_rng(0)
+top = md.Topology()
+chain = top.add_chain()
+for i in range(4):
+    top.add_atom("CA", md.element.carbon, top.add_residue("ALA", chain, resSeq=i + 1))
+xyz = rng.normal(0.0, 0.4, (4, 3))[None] + np.cumsum(rng.normal(0.0, 0.01, (n, 4, 3)), 0)
+traj = md.Trajectory(xyz.astype(np.float32), top)
+traj.time = np.arange(n) * 10.0
+the_map = target.startswith("cluster_rmsd_matrix")
+error = MemoryError("std::bad_alloc")
+error.figure_inches = scaled_figsize((5.6, 4.8) if the_map else figsize or PAPER_FIGSIZE)
+error.figure_dpi, error.figure_number = 300, None
+needed = C.figure_needed(set(), error=error,
+                         cells=-(-n // C.map_block(n)) if the_map else 0)
+real, done = C.Cluster._plotted, []
+
+def plotted(self, path, plot):
+    if path.name != target:
+        return real(self, path, plot)
+    # Mapped by the run itself, as a run under a limit maps them before it
+    # reads its room: unmapped, NumPy's first BLAS call fell in the figure
+    # wherever nothing before had made one in this thread, as k-means no
+    # longer does from scikit-learn 1.10, 32 MiB outside the room told.
+    if not C._LIBRARIES_MAPPED:
+        print("NOT MAPPED: the run did not map the libraries before the figure", flush=True)
+        sys.exit(4)
+    C.give_back_freed()
+    held = C._process_status()["VmSize"]
+    resource.setrlimit(resource.RLIMIT_AS, (held + needed + more, resource.RLIM_INFINITY))
+    try:
+        written = real(self, path, plot)
+    finally:
+        resource.setrlimit(resource.RLIMIT_AS, (start_limit, resource.RLIM_INFINITY))
+    done.append(bool(written))
+    return written
+
+C.Cluster._plotted = plotted
+# A limit from the start, far above the run's need, so the run takes the path
+# a run under `ulimit -v` takes; the figure's own room is set in plotted.
+start_limit = C._process_status()["VmSize"] + 4 * 2**30
+resource.setrlimit(resource.RLIMIT_AS, (start_limit, resource.RLIM_INFINITY))
+C.Cluster(output_dir=out, methods=["kmeans"], figsize=figsize).run(traj)
+print(("PLOTTED" if done == [True] else "RAN OUT"), needed, done, flush=True)
+sys.exit(0 if done == [True] else 3)
+"""
+
+
+class TestEachFigureIsPlottedAfterTheOnesBefore:
+    """A figure saved and closed held its canvas until Python's garbage
+    collector next ran, and on Python 3.10 it had not when the next was
+    plotted: under ``ulimit -v`` 600000, tri-alanine's 500 frames, whose
+    plan fitted, ran out plotting the dendrogram (``std::bad_alloc``) with
+    four figures' canvases still held, 56.3 MiB past the check (the run's
+    peak there; 3.13's run peaked at 43.6, as the map was plotted)."""
+
+    def test_no_figure_before_is_held_as_the_next_is_plotted(self, tmp_path, monkeypatch):
+        import weakref
+
+        real = clustering.new_figure
+        made, held = [], []
+
+        def counted(*args, **kwargs):
+            held.append(sum(1 for figure in made if figure() is not None))
+            fig, ax = real(*args, **kwargs)
+            made.append(weakref.ref(fig))
+            return fig, ax
+
+        monkeypatch.setattr(clustering, "new_figure", counted)
+        result = Cluster(output_dir=tmp_path).run(_chain(120))
+        assert result.status == "ok", result.message
+        # The timeline and counts of each method, the dendrogram, the map.
+        assert len(held) == 6, held
+        assert held == [0] * 6, held
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="reads Linux /proc/self/status")
+    @pytest.mark.parametrize("figure", ["timeline", "counts", "dendrogram", "map",
+                                        "map of 1,000"])
+    def test_the_room_a_figure_is_said_to_need_plots_it(self, tmp_path, figure):
+        """Run out of memory saving it, the figure closed, and told the room
+        (``figure_needed``): under ``RLIMIT_AS`` set at what the process
+        holds, collected, and that room, it plots. The map of 1,000 cells
+        binds the mesh's 116 bytes a cell: counted so, it plotted in 130.0
+        MiB on Python 3.10 and 3.11 and 124.5 on 3.13, and is said as 135.1;
+        90 a cell said 110.3."""
+        import subprocess
+        from pathlib import Path
+
+        src = str(Path(clustering.__file__).resolve().parents[2])
+        done = subprocess.run(
+            [sys.executable, "-c", _FIGURE_IN_ITS_ROOM_SCRIPT, src, figure, str(tmp_path)],
+            capture_output=True, text=True, timeout=600, env=_cli_env())
+        assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-3000:]
+        assert "PLOTTED" in done.stdout, done.stdout[-2000:]
+
+    @pytest.mark.skipif(sys.platform != "linux", reason="reads Linux /proc/self/status")
+    @pytest.mark.parametrize("target,frames,figsize,malloc", [
+        ("cluster_kmeans.png", 500, "house", ""), ("cluster_kmeans.png", 500, "10x6", ""),
+        ("cluster_kmeans.png", 500, "13x8.4", ""), ("cluster_kmeans.png", 500, "20x12", ""),
+        ("cluster_kmeans.png", 500, "13x8.4", "fixed"),
+        ("cluster_rmsd_matrix.png", 2000, "house", "")])
+    def test_a_figure_of_a_run_plots_in_the_room_it_is_told(
+            self, tmp_path, target, frames, figsize, malloc):
+        """A figure of a clustering in a new process, as a run that follows
+        the message, plotted under ``RLIMIT_AS`` set at what the process
+        holds, collected, and the room it is told: it plots, with glibc's
+        malloc as it starts and with its thresholds fixed (``malloc``
+        "fixed", as this machine's own environment sets them). Counted so
+        through ``fastmdx analyze`` (:data:`FIGURE_CANVASES`), the first
+        k-means timeline needed at most 23.5 MiB at the house's size, 46.95
+        at 10 x 6, 82.48 at 13 x 8.4 and 176.79 at 20 x 12, where two
+        canvases and 6 MiB told 24.75, 47.2, 80.98 and 170.79. Counted
+        after the figure had run out once in the same process, it was
+        warmed, and two canvases seemed enough. The map of 2,000 frames,
+        1,000 cells across, needed 130.0 MiB on 3.10, 3.11 and 3.13."""
+        import subprocess
+        from pathlib import Path
+
+        env = _cli_env()
+        if malloc == "fixed":
+            env.update(MALLOC_MMAP_THRESHOLD_="67108864", MALLOC_TRIM_THRESHOLD_="268435456")
+        src = str(Path(clustering.__file__).resolve().parents[2])
+        done = subprocess.run(
+            [sys.executable, "-c", _A_FIGURE_IN_A_RUN_SCRIPT, src, str(tmp_path), target,
+             str(frames), figsize],
+            capture_output=True, text=True, timeout=600, env=env)
+        assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-3000:]
+        assert "PLOTTED" in done.stdout, done.stdout[-2000:]
 
 
 class TestTheRefusalSaysWhatToSet:
@@ -1832,6 +2553,27 @@ class TestTheRefusalSaysWhatToSet:
         assert "Set `stride: 2`" in said, said
         assert (result.output_dir / "cluster_rmsd_matrix.png").is_file()
         assert "not saved, the memory ran out: cluster_rmsd_matrix.npz" in result.message
+
+    def test_the_matrix_s_file_of_many_frames_is_said_with_no_canvas(
+            self, tmp_path, monkeypatch):
+        """Past 1,000 frames no stride makes the map's data smaller, and its
+        file was told "Its canvas is the same at any stride ... allows
+        more", of a file, with no number: no room was counted for it, so
+        none is said."""
+        real = np.savez_compressed
+
+        def out(path, *args, **kwargs):
+            if str(path).endswith("cluster_rmsd_matrix.npz"):
+                raise MemoryError("Unable to allocate output buffer.")
+            return real(path, *args, **kwargs)
+
+        monkeypatch.setattr(clustering.np, "savez_compressed", out)
+        result = Cluster(output_dir=tmp_path, methods=["kmeans"]).run(_chain(2000))
+        assert result.status == "ok", result.message
+        found = json.loads((result.output_dir / "options.json").read_text())["findings"]
+        said = found["not_saved"]["cluster_rmsd_matrix.npz"]
+        assert said.endswith("The labels and the other figures are saved."), said
+        assert "canvas" not in said and "Set `" not in said, said
 
     def test_one_refused_before_it_ran_is_recorded_so(self, tmp_path, monkeypatch):
         monkeypatch.setattr(clustering, "memory_available", lambda: (

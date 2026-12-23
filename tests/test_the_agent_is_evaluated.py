@@ -1074,14 +1074,14 @@ RECORDED = Path(__file__).resolve().parent / "data" / "agent_eval" / "run_2026-1
 #: `setup-temp` (`setup.temperature_K` has no default of its own, as unset
 #: it is the run's `simulation.temperature_K`); no verdict changed. Set again
 #: by `setup-honest` (`verlet` and `variable_verlet` not among the integrator's
-#: choices); no verdict changed. Set again by `pore-profile` (`pore_profile`
-#: among the analyses that give a value for every frame, which the Agent is
-#: told of; an analysis that gives none, as `diffusion`, changes nothing here);
-#: no verdict changed. Set again by `mmgbsa`, which gives a value every
-#: frame; no verdict changed. Set again for `replica_exchange` in the
-#: simulation schema and `replica_mixing` in the analysis choices; no
-#: recorded verdict changed.
-ASKED_NOW = "b535b96ba85c3102f7354af9a09b03bee8d1f32481b4ecbc3f9354cc9e0e5fd1"
+#: choices); no verdict changed. Set again by `agent-context-2` (what
+#: `current_view` says it reads: the Analysis page, the Config Builder, the
+#: residues chosen in their topology); no verdict changed. Set again by
+#: `pore-profile` (`pore_profile` among the analyses `include` and `exclude`
+#: accept); no verdict changed. Set again by `mmgbsa`, which gives a
+#: value every frame, and for `replica_exchange` in the simulation schema and
+#: `replica_mixing` in the analysis choices; no recorded verdict changed.
+ASKED_NOW = "9adbd5e405900abc8a20776fc3abc04020d5e4f29834fcfded78409049455856"
 
 
 def _asked_in_own_words(monkeypatch) -> list[str]:
@@ -1442,8 +1442,8 @@ def test_a_version_1_recording_replays_and_another_version_does_not():
 #: cases resolve what is named from the folders here, where the study the
 #: run was asked against is not.
 CONTEXT_ASKED_NOW = {
-    True: "fed8977823275df6988fabb4a3f1f6d55e44d5c4a2b3f8c39826fac308ae35e5",
-    False: "9ca00227f6f4b9cf7edfdc49aa3d2bb2ab01b38580d8a27786a10f26d71fd19f"}
+    True: "4c25477818c170d84fc13e779ce3dc09684361cebfd2e7815a097bfb36464fc7",
+    False: "f92023ba917d18e09be542744d14055310052f645d39ec452af0b95eda35962a"}
 
 
 def _replayed_context_run(monkeypatch, context: bool) -> tuple[dict, dict, list[str]]:

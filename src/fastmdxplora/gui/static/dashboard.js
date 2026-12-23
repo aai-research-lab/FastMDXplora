@@ -21,6 +21,7 @@
     /* Whether `/api/stream` is open; the poll slows while it is. */
     streaming: false,
     changeStream: null,
+    keyNeeded: false,
     lastUpdateMs: 0,
     refreshTimer: null,
     /* The pages are the pages the document has. Naming them here as well
@@ -276,6 +277,12 @@
     // thread landed at the foot of the report.
     const column = document.querySelector(".main");
     if (column) column.scrollTop = 0;
+    // At a phone's width the page scrolls as a whole, not the column
+    // (dashboard.css, max-width 800px: the body scrolls): it opened at the
+    // last page's scroll there.
+    [document.scrollingElement, document.body].forEach((scroller) => {
+      if (scroller) scroller.scrollTop = 0;
+    });
     // Each page a step of its own, so Back and Forward go between them;
     // an address only put right replaces its step.
     const address = addressOfPage(page, place);
@@ -494,6 +501,10 @@
   function onSettingsChanged() {
     readSettings();
     renderTopBar(state.status, state.health);
+    // The times it says, in the hours just chosen, now: from the next
+    // answer, a change made while a poll was in flight kept the old hours.
+    if (state.appState?.active_run) renderLiveProgress(state.status || {});
+    if (state.lastUpdateMs) updateRefreshedAt();
     emit("settings-updated", currentSettings());
     schedulePoll(0);
   }
@@ -506,8 +517,90 @@
       cache: "no-store",
       headers: {"X-FastMDX": "live"},
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status} on ${url}`);
+    if (!response.ok) {
+      const error = new Error(`HTTP ${response.status} on ${url}`);
+      // Refused for want of this launch's key (server.py's
+      // `_refused_without_the_key`), not for anything asked.
+      error.status = response.status;
+      error.keyNeeded = response.status === 403
+        && response.headers.get("X-FastMDX-Refused") === "launch-key";
+      throw error;
+    }
     return response.json();
+  }
+
+  /* The GUI started again on its port: this tab holds the key of the launch
+   * before, and every request is refused until the new address is opened in
+   * this browser. Said, and asked after now and then; it said "The server
+   * did not answer" and asked some 160 times a minute without end. */
+  const KEY_NEEDED_POLL_MS = 15000;
+  function setKeyNeeded(needed) {
+    if (needed === state.keyNeeded) return;
+    state.keyNeeded = needed;
+    const said = byId("gui-restarted");
+    if (said) {
+      said.hidden = !needed;
+      // Shown whole each time, whatever was pressed the time before.
+      said.classList.remove("is-folded");
+      byId("gui-restarted-again").textContent = "Try again";
+      byId("gui-restarted-fold").textContent = "Hide";
+      byId("gui-restarted-fold").setAttribute("aria-expanded", "true");
+    }
+    if (!needed) return;
+    // A modal dialog makes all outside it inert, this notice too.
+    document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
+    // Another tab given the new address: this one is looked at next.
+    if (!setKeyNeeded.wired) {
+      setKeyNeeded.wired = true;
+      const look = () => {
+        if (state.keyNeeded && document.visibilityState === "visible") schedulePoll(0);
+      };
+      document.addEventListener("visibilitychange", look);
+      window.addEventListener("focus", look);
+      const again = byId("gui-restarted-again");
+      again?.addEventListener("click", async () => {
+        const focused = document.activeElement === again;
+        again.disabled = true;
+        again.textContent = "Asking…";
+        const answered = await keyThere();
+        again.disabled = false;
+        // A disabled button loses the focus.
+        if (focused && document.activeElement === document.body) again.focus();
+        again.textContent = answered === true ? "Try again"
+          : answered === null ? "No answer. Try again" : "Still refused. Try again";
+        if (!state.keyNeeded) schedulePoll(0);
+      });
+      // Put away, it leaves its first words and what it covered.
+      const fold = byId("gui-restarted-fold");
+      fold?.addEventListener("click", () => {
+        const folded = byId("gui-restarted").classList.toggle("is-folded");
+        fold.textContent = folded ? "What to do" : "Hide";
+        fold.setAttribute("aria-expanded", String(!folded));
+      });
+    }
+  }
+
+  /* Whether the server answers this tab: one request, paused or not. False
+   * where it refuses, null where it is not there to ask. */
+  async function keyThere() {
+    try {
+      await fetchJSON("/api/app-state");
+    } catch (error) {
+      // Refused still, or not there to ask. Any other answer had the key.
+      if (error.keyNeeded) {
+        setKeyNeeded(true);
+        updateConnectionState();
+        return false;
+      }
+      if (!error.status) return null;
+    }
+    if (!state.keyNeeded) return true;
+    setKeyNeeded(false);
+    streamOpenedMs = 0;
+    // What was refused meanwhile is over, though a paused page asks no more.
+    state.apiErrors = {};
+    updateConnectionState();
+    return true;
   }
 
   /* The server says when the study changes (`GET /api/stream`), and the
@@ -521,7 +614,7 @@
   let changedWhilePolling = false;
 
   function openChangeStream() {
-    if (typeof window.EventSource !== "function") return;
+    if (state.changeStream || typeof window.EventSource !== "function") return;
     let source;
     try {
       source = new EventSource("/api/stream");
@@ -529,8 +622,10 @@
       return;
     }
     // Each connection's first event is sent at once, for a page that
-    // reconnected having missed a change. A page that has asked since the
-    // connection opened, or is asking now, has missed nothing.
+    // reconnected having missed a change. A page that asked after the
+    // connection opened has missed nothing; one that asked before may have
+    // read the server before a change the stream already holds as seen, so
+    // it asks again, once its answer is in.
     let first = true;
     let openedAt = Date.now();
     // Counted as streaming only once an event has arrived: a proxy that
@@ -540,13 +635,20 @@
       first = true;
       openedAt = Date.now();
     });
-    source.addEventListener("error", () => { state.streaming = false; });
+    source.addEventListener("error", () => {
+      state.streaming = false;
+      // Refused, it is closed for good; the next answer opens another.
+      if (source.readyState !== 2 || state.changeStream !== source) return;
+      state.changeStream = null;
+      // Why is asked now, not at the slow poll the stream allowed.
+      keyThere().then(() => schedulePoll(0));
+    });
     source.addEventListener("change", () => {
       state.streaming = true;
       const wasFirst = first;
       first = false;
       if (state.paused) return;
-      if (wasFirst && (polling || state.lastUpdateMs >= openedAt)) return;
+      if (wasFirst && lastAskedMs >= openedAt) return;
       if (polling) {
         // Asked again once this answer is in, so a change made while it
         // was being read is not left to the slow poll.
@@ -561,21 +663,34 @@
       }, 150);
     });
     state.changeStream = source;
+    streamOpenedMs = Date.now();
+  }
+
+  /* A stream the server refused or ended is opened again once the server
+   * answers, at most twice a minute. */
+  let streamOpenedMs = 0;
+  function reopenChangeStream() {
+    if (!state.changeStream && Date.now() - streamOpenedMs > STREAMING_POLL_MS) openChangeStream();
   }
 
   function nextPollMs() {
+    if (state.keyNeeded) return KEY_NEEDED_POLL_MS;
     return state.streaming ? Math.max(state.pollIntervalMs, STREAMING_POLL_MS) : state.pollIntervalMs;
   }
 
   function schedulePoll(delayMs) {
     if (state.refreshTimer) window.clearTimeout(state.refreshTimer);
     state.refreshTimer = window.setTimeout(async () => {
-      if (!state.paused) {
+      // Paused, whether the key is there is still asked, as the notice says.
+      if (!state.paused || state.keyNeeded) {
         try {
           await pollNow();
         } catch (error) {
           console.warn("dashboard poll error", error);
         }
+      } else {
+        // A paused page learns of a restart by its stream alone.
+        reopenChangeStream();
       }
       schedulePoll(nextPollMs());
     }, Math.max(0, delayMs));
@@ -597,8 +712,15 @@
   }
 
   let pollsAsked = 0;
+  // When the last poll was asked (not when it was answered): its reads on
+  // the server come after this.
+  let lastAskedMs = 0;
   async function pollOnce() {
+    if (state.keyNeeded) {
+      if (!await keyThere() || state.paused) return;
+    }
     const number = ++pollsAsked;
+    lastAskedMs = Date.now();
     const names = ["app", "status", "metrics", "events", "results", "structure", "playback"];
     const urls = [
       "/api/app-state", "/api/status", `/api/metrics?most=${chartHistorySamples}`,
@@ -622,6 +744,7 @@
       const name = names[index];
       if (result.status === "rejected") {
         state.apiErrors[name] = String(result.reason || "request failed");
+        if (result.reason?.keyNeeded) setKeyNeeded(true);
         console.warn(`dashboard ${name} request failed`, result.reason);
         return;
       }
@@ -664,6 +787,7 @@
     if (successes) {
       state.lastUpdateMs = Date.now();
       updateRefreshedAt();
+      reopenChangeStream();
     }
     updateConnectionState();
   }
@@ -860,10 +984,10 @@
     // by the topbar and the health panel; this row answers a different
     // question -- whether the page is still being told anything.
     const ageSeconds = state.lastUpdateMs ? (Date.now() - state.lastUpdateMs) / 1000 : Infinity;
-    const requestFailed = Object.keys(state.apiErrors).length > 0;
+    const requestFailed = state.keyNeeded || Object.keys(state.apiErrors).length > 0;
     const connection = !requestFailed
       ? "live"
-      : (ageSeconds > 30 ? "lost" : "reconnecting");
+      : (ageSeconds > 30 || state.keyNeeded ? "lost" : "reconnecting");
 
     setText("sidebar-connection-state", connection);
     byId("sidebar-connection-state")?.setAttribute("data-connection", connection);
@@ -881,9 +1005,14 @@
     const date = new Date(state.lastUpdateMs);
     const use24 = byId("setting-time-format")?.value !== "12h";
     // A time is enough for "updated at": the page is open today.
-    const text = use24
-      ? date.toLocaleTimeString([], {hour12: false})
-      : date.toLocaleTimeString();
+    // 12 hours asked for in so many words: left to the browser, an en-GB
+    // locale said "15:53:16" with Settings at 12 hours.
+    // The hour's form asked for in so many words, as every time on the
+    // page: left to the browser, an en-GB locale said "15:53:16" at 12
+    // hours and a ja-JP one "9:05:07" at 24.
+    const text = date.toLocaleTimeString([], {hour: use24 ? "2-digit" : "numeric",
+                                              minute: "2-digit", second: "2-digit",
+                                              hour12: !use24});
     setText("refreshed-at", text);
   }
 
@@ -1408,7 +1537,24 @@
     }
   }
 
+  function renderOverviewReportLink() {
+    const link = byId("overview-report-link");
+    if (!link) return;
+    const runs = state.appState?.runs;
+    const phases = Array.isArray(state.results?.phases) ? state.results.phases : [];
+    const reports = Array.isArray(state.results?.reports) ? state.results.reports : [];
+    const artifacts = Array.isArray(state.results?.artifacts) ? state.results.artifacts : [];
+    const hasReport = Array.isArray(runs)
+      ? artifacts.some((artifact) => artifact.path === "comparison/comparison_report.md")
+        || runs.some((run) => run.state === "completed" || run.so_far)
+      : phases.some((phase) => String(phase.name || "").toLowerCase() === "report"
+        && phaseVisualState(phase.status) === "completed")
+        && reports.some((report) => report.path === "report/report.md");
+    link.hidden = !state.appState?.active_run || !hasReport;
+  }
+
   function renderTopBar(status, health) {
+    renderOverviewReportLink();
     if (!state.appState?.active_run) {
       setClassName("topbar-status-dot", "status-dot status-dot-waiting");
       setText("topbar-status-text", "Ready");
@@ -1805,7 +1951,7 @@
     }
     return {
       title: "No live record",
-      body: "This study kept no record of its simulation as it ran: it stopped before "
+      body: "This study saved no record of its simulation as it ran: it stopped before "
         + "the simulation began, or ran with simulation.live_telemetry off.",
       offerToStart: false,
     };
@@ -1835,8 +1981,11 @@
       // The Overview's line under the study's name is read from these
       // cells: left as they were, a study just opened said the last one's
       // length, wall time and last update until its own first status.
-      ["live-simtime-cell", "live-elapsed-cell", "live-lastupdate-cell"]
+      ["live-simtime-cell", "live-elapsed-cell", "live-lastupdate-cell", "live-checkpoint-cell"]
         .forEach((id) => setText(id, "\u2014"));
+      // Nor the last one's time and checkpoint in full, on hover.
+      setTitle("live-lastupdate-cell", "");
+      setTitle("live-checkpoint-cell", "");
       setText("live-simtime-label", "");
       const note = byId("live-simtime-note");
       if (note) {
@@ -1887,7 +2036,8 @@
     setText("live-checkpoint-cell", checkpoint ? inTheStudy(checkpoint) : "\u2014");
     setTitle("live-checkpoint-cell", checkpoint);
     setText("live-lastupdate-cell", formatWhen(status.last_update_timestamp));
-    setTitle("live-lastupdate-cell", formatTimestamp(status.last_update_timestamp));
+    setTitle("live-lastupdate-cell", status.last_update_timestamp
+      ? formatTimestamp(status.last_update_timestamp) : "");
     setText("live-card-step", valueOrDash(status.current_step));
   }
 
@@ -1985,20 +2135,9 @@
   }
 
   function renderAnalysisSections(payload) {
-    // Categorised panels and quick actions, matching the generated report.
+    // Categorised panels, matching the generated report.
     // When the report phase has produced its curated charts these panels use
     // them; otherwise they fall back to each analysis's own figure.
-    // No report links here. The markdown report, the slides, the bundle and
-    // the analysis manifest are all deliverables of the report phase, and the
-    // Report tab lists every one of them with its size and date. Repeating
-    // four of them on this tab made this the place people looked, and the
-    // Report tab the place they did not.
-    const actionHost = byId("analysis-quick-actions");
-    if (actionHost) {
-      actionHost.innerHTML = "";
-      actionHost.hidden = true;
-    }
-
     const sections = withUnfinished(
       Array.isArray(payload.analysis_sections) ? payload.analysis_sections : [],
       Array.isArray(payload.analyses) ? payload.analyses : []);
@@ -2913,7 +3052,7 @@
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return String(value);
     const now = new Date();
-    const time = {hour: "2-digit", minute: "2-digit", hour12: !uses24Hours()};
+    const time = {hour: uses24Hours() ? "2-digit" : "numeric", minute: "2-digit", hour12: !uses24Hours()};
     if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString([], time);
     if (date.getFullYear() === now.getFullYear()) {
       return date.toLocaleString([], {day: "numeric", month: "short", ...time});
@@ -2921,10 +3060,15 @@
     return date.toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"});
   }
 
+  /* A moment in full (a title), in Settings' hours as the cell under it. */
   function formatTimestamp(value) {
     if (!value) return "—";
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+    if (Number.isNaN(date.getTime())) return String(value);
+    const use24 = uses24Hours();
+    return date.toLocaleString([], {year: "numeric", month: "short", day: "numeric",
+                                    hour: use24 ? "2-digit" : "numeric", minute: "2-digit",
+                                    second: "2-digit", hour12: !use24});
   }
 
   /* Settings' Time choice, which the log's times and the last update now
@@ -2939,7 +3083,9 @@
     const date = new Date(value);
     return Number.isNaN(date.getTime())
       ? String(value)
-      : date.toLocaleTimeString([], {hour12: !uses24Hours()});
+      : date.toLocaleTimeString([], {hour: uses24Hours() ? "2-digit" : "numeric",
+                                     minute: "2-digit", second: "2-digit",
+                                     hour12: !uses24Hours()});
   }
 
   /* A simulated length in the unit it reads in: picoseconds under one

@@ -53,3 +53,20 @@ body.study-switching .page-shell,
 body.study-switching .side-panel,
 body.study-switching .agent-drawer { visibility: hidden; }
 @media print { .study-tabs { display: none; } }
+
+/* The GUI started again, this tab without its new key: at the foot of every
+   page and over the Agent, wherever the page is scrolled, as nothing on it
+   is up to date; clear of the navigation and of a panel's close button. */
+.gui-restarted { position: fixed; bottom: 36px; left: 50%; transform: translateX(-50%); z-index: 10000;
+  width: max-content; max-width: min(820px, calc(100vw - 16px)); box-sizing: border-box; display: flex;
+  align-items: center; gap: 12px 16px; padding: 12px 16px; color: var(--text-primary);
+  border: 1px solid var(--accent-orange); border-radius: 10px; background: var(--panel-glass);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25); }
+.gui-restarted[hidden], .gui-restarted.is-folded .gui-restarted-more,
+.gui-restarted.is-folded #gui-restarted-again { display: none; }
+.gui-restarted.is-folded { padding: 4px 6px 4px 12px; }
+.gui-restarted p { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gui-restarted-acts { flex: none; display: flex; gap: 8px; }
+@media (max-width: 600px) { .gui-restarted:not(.is-folded) { flex-direction: column; align-items: flex-start; }
+  /* Above the Agent's box, which is at the foot of a phone. */
+  .gui-restarted.is-folded { bottom: 124px; } }
