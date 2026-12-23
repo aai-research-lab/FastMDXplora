@@ -129,7 +129,7 @@ the study root for umbrella sampling. Those three are what the
 
 ## analysis
 
-**Analyses the trajectory.** Twenty-eight analyses of the system, plus three
+**Analyses the trajectory.** Twenty-nine analyses of the system, plus three
 that read what a biased run itself produced.
 
 Each writes its data, its figure, and the settings it actually used. The full

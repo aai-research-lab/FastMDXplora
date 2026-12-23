@@ -304,7 +304,7 @@ The registry is open:
 ```python
 from fastmdxplora.analysis import available_analyses, get_analysis_class, register_analysis
 
-available_analyses()              # the 31 names, in execution order
+available_analyses()              # the 32 names, in execution order
 get_analysis_class("rmsd")
 register_analysis("my_analysis", MyAnalysis)
 ```
@@ -644,7 +644,7 @@ read before comparing a result against another tool.
    :no-index:
 ```
 
-The full per-analysis reference (every one of the 31 classes, its options and
+The full per-analysis reference (every one of the 32 classes, its options and
 what each changes) is in [The FastMDXplora analyses](analyses.md).
 
 ---

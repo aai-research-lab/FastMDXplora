@@ -1,6 +1,6 @@
 # The FastMDXplora analyses
 
-Twenty-eight analyses of the trajectory, and three more that read what a biased
+Twenty-nine analyses of the trajectory, and three more that read what a biased
 run itself produced.
 
 Each writes its data, its figure, and the settings it actually used:
@@ -703,8 +703,9 @@ width of the reweighted distribution, not an error.
 **What is corrected:** the analyses reporting one value per frame (RMSD,
 radius of gyration, hydrogen bonds, SASA, the fraction of native contacts,
 ligand RMSD, the coordination number, the end-to-end distance, the distance
-between two selections, the area per lipid and the bilayer thickness) along
-with cluster populations, which are weighted counts. Where clustering took
+between two selections, the area per lipid, the bilayer thickness and the
+narrowest pore radius) along with cluster populations, which are weighted
+counts. Where clustering took
 every k-th frame (past `max_frames`, or a `stride` or `start` of its own),
 each frame clustered carries its own weight, read from the frames its record
 says it clustered, and the table says how many frames that was. Labels whose
