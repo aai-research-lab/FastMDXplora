@@ -25,8 +25,7 @@ changed and why, and the paper reports both.
   L40S GPUs under Slurm, one GPU per job; a job may run several runs of one
   study on its GPU at once (`execution.devices`). All of an experiment's
   simulations run on the L40S, so no result rests on which GPU model ran it.
-  V7 is the exception, by design, and so is V3-2r, registered later, which
-  runs on the Workstation's RTX 4090. Each run's Manifest records the node and
+  V7 is the exception, by design. Each run's Manifest records the node and
   GPU.
 - **Seeds:** every preparation sets `setup.random_seed` and every run sets
   `simulation.random_seed`; a run through `setup_from` takes its preparation's.
@@ -65,7 +64,7 @@ The paper says which numbers moved between releases and why.
 |---|---|
 | `V3-1-tip3p-density.md` | TIP3P density at 298 K and 1 bar |
 | `V3-2-alanine-dipeptide.md` | Metadynamics basins against an unbiased reference |
-| `V3-2r-metadynamics-replicas.md` | Four more seeds of V3-2's metadynamics (registered after V3-2 was judged; on the Workstation) |
+| `V3-2r-metadynamics-replicas.md` | Four more seeds of V3-2's metadynamics (registered after V3-2 was judged) |
 | `V4a-ubiquitin-bfactors.md` | RMSF against crystallographic B-factors (1UBQ) |
 | `V5r-calibration.md` | Single-run standard errors against ten replicas |
 | `V6-guardrail-corpus.md` | The labelled corpus, as a regression set |

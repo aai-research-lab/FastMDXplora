@@ -20,14 +20,12 @@ with that reference, and how far apart are they?
   that between preparations.
   Config: `configs/V3-2r-metadynamics.yml`.
 - **Reference:** V3 arm 2's five unbiased runs, not run again.
-- **Where:** FastMDXplora 2.6.1, the same container image, on the lab
-  Workstation's RTX 4090 and not the cluster's L40S, an exception to the
-  README's rule. The four runs share the GPU. A difference from the
-  reference could therefore come from the GPU model as well.
+- **Where:** FastMDXplora 2.6.1, the same container image, on one of the
+  cluster's L40S GPUs, as for V3 arm 2. The four runs share the GPU.
 - **Time of registration:** the time GitHub received the push of the commit
   that adds this file, on the branch that is then merged to `main` by fast
   forward, so the commit keeps its hash. The README names the push to `main`;
-  this file is an exception to that too.
+  this file is an exception to that.
 
 ## Statistics
 
@@ -77,3 +75,10 @@ that holds zero does not show there is none; and seed 1's values.
 Seed 1, against the reference (kJ/mol above PPII): alpha-R 1.291 against
 1.667 +- 0.054; beta 3.329 against 3.538 +- 0.017; alpha-L/C7ax 7.090 against
 8.045 +- 1.106, not determined.
+
+## Correction, before any run
+
+As first pushed (commit `00d6f1e2`), this file placed the runs on the lab
+Workstation's RTX 4090. They were moved to the cluster's L40S, the GPU model of
+seed 1 and the reference, before any of them started. Nothing else changed.
+No run starts before the push of this correction.
