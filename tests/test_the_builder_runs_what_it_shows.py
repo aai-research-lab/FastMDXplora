@@ -716,6 +716,150 @@ class TestInTheBuilder:
         assert not page.errors
         page.context.close()
 
+    def test_the_fields_say_the_results_folder_s_own_defaults(self, browser, home_gui) -> None:
+        """The plan and the run took the results folder's 350 K, and the
+        field said "Your default 310 K", the workspace's."""
+        _, studies, url = home_gui
+        (studies / "small.pdb").write_text(_peptide(), encoding="utf-8")
+        (studies / "fastmdx-defaults.yml").write_text(
+            "setup:\n  ph: 7.0\nsimulation:\n  temperature_K: 310\n", encoding="utf-8")
+        hot, plain = studies.parent / "hot", studies.parent / "plain"
+        hot.mkdir()
+        plain.mkdir()
+        (hot / "fastmdx-defaults.yml").write_text(
+            "simulation:\n  temperature_K: 350\nexecution:\n  workers: 2\n", encoding="utf-8")
+        page = _builder(browser, url, system="small.pdb")
+        said = """(want) => { const at = (phase, name) => document.querySelector(
+            `#run-settings .builder-field[data-phase="${phase}"][data-setting="${name}"]`);
+            const words = (one) => (one && one.querySelector('.builder-default') || {}).textContent;
+            const t = at('simulation', 'temperature_K');
+            return JSON.stringify([words(t), t.querySelector('input').placeholder,
+              words(at('setup', 'ph'))]) === JSON.stringify(want); }"""
+        page.wait_for_function(said, arg=["Your default 310 K", "310", "Your default 7"])
+        _type(page, "#run-output", str(hot / "run"))
+        page.wait_for_function(said, arg=["Your default 350 K", "350", "Default 7.4"])
+        assert str(hot / "fastmdx-defaults.yml") in page.text_content("#run-output-note")
+        assert "350 K" in page.text_content("#run-plan")
+        # A value typed as the folder's is no change, and the workspace's is.
+        for kelvin, changed in (("350", False), ("310", True)):
+            _type(page, "#set-simulation-temperature_K", kelvin)
+            assert page.evaluate("() => document.querySelector('#set-simulation-temperature_K')"
+                                 ".closest('.builder-field').classList.contains('is-changed')") is changed
+        # Where the folder has none, FastMDXplora's own; words being typed stay.
+        page.fill("#run-output", str(plain / "run"))
+        page.dispatch_event("#run-output", "change")
+        page.click("#set-simulation-temperature_K")
+        page.keyboard.press("End")
+        page.keyboard.type("5")
+        page.wait_for_function(said, arg=["Default 300 K", "300", "Default 7.4"])
+        assert page.input_value("#set-simulation-temperature_K") == "3105"
+        assert page.evaluate("() => document.activeElement.id") == "set-simulation-temperature_K"
+        _type(page, "#run-output", "here")
+        page.wait_for_function(said, arg=["Your default 310 K", "310", "Your default 7"])
+        assert "defaults for it" not in page.text_content("#run-output-note")
+        # A form not ready to be checked, a value refused on its box, too.
+        _type(page, "#set-simulation-temperature_K", "-5")
+        _type(page, "#run-output", str(hot / "run"))
+        page.wait_for_function(said, arg=["Your default 350 K", "350", "Default 7.4"])
+        _type(page, "#run-output", "here")
+        page.wait_for_function(said, arg=["Your default 310 K", "310", "Your default 7"])
+        # Workers your defaults give, and no mode, run in parallel.
+        _type(page, "#set-simulation-temperature_K", "")
+        _type(page, "#run-output", str(hot / "run"))
+        page.wait_for_function("() => document.getElementById('set-execution-mode').value === 'parallel'")
+        # The folder's file changed, and New study shown again.
+        page.evaluate("() => window.FastMDXDashboard.navigate('overview')")
+        (hot / "fastmdx-defaults.yml").write_text(
+            "simulation:\n  temperature_K: 371\nexecution:\n  mode: parallel\n", encoding="utf-8")
+        page.evaluate("() => window.FastMDXDashboard.navigate('run')")
+        page.wait_for_function(said, arg=["Your default 371 K", "371", "Default 7.4"])
+        _type(page, "#set-execution-workers", "4")
+        assert page.evaluate("() => document.getElementById('set-execution-mode').value") == "parallel"
+        assert not page.errors
+        page.context.close()
+
+    def test_a_start_refused_for_another_window_s_run_is_over_with_it(
+            self, browser, home_gui, monkeypatch) -> None:
+        """It was said for as long as the page was open, whatever the form
+        became and after that run had ended."""
+        import subprocess
+        import sys
+
+        from fastmdxplora import runs_here
+
+        _, studies, url = home_gui
+        monkeypatch.setattr("fastmdxplora.gpu_here.nvidia_smi_here", lambda: None)
+        (studies / "small.pdb").write_text(_peptide(), encoding="utf-8")
+        (studies / "good.yml").write_text("systems: [{system: small.pdb}]\n", encoding="utf-8")
+        theirs = studies / "theirs"
+        theirs.mkdir()
+        command = [sys.executable, "-m", "fastmdxplora", "explore", "--output", str(theirs)]
+        process = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)",
+                                    *command[1:]])
+        try:
+            runs_here.record_start(studies, theirs, process.pid, command, by="the GUI")
+            page = _builder(browser, url, system="small.pdb")
+            status = "document.getElementById('run-status').textContent"
+            note = "document.getElementById('run-note').textContent"
+            page.wait_for_function(f"() => /hecks pass/.test({status})")
+            page.evaluate("() => document.getElementById('run-start-button').click()")
+            page.wait_for_function(f"() => /^theirs .* is running/.test({note})")
+            # Another form, and it would be refused still.
+            with page.expect_response("**/api/start-waits"):
+                _type(page, "#set-simulation-temperature_K", "310")
+            page.wait_for_timeout(500)
+            assert "is running" in page.evaluate(f"() => {note}")
+            assert page.evaluate(f"() => {status}").startswith("Not started: theirs")
+            page.evaluate("() => window.FastMDXRun.setStart('config')")
+            page.fill("#run-config-path", str(studies / "good.yml"))
+            page.click("#run-check-config")
+            page.wait_for_function(f"() => {status} === 'Checks pass'")
+            page.evaluate("() => document.getElementById('run-as-is').click()")
+            page.wait_for_function(f"() => /^Not started: theirs/.test({status})")
+            process.kill()
+            process.wait()
+            # Nothing pressed: the end of that run is enough, for the form,
+            # and for the file once it is shown again.
+            page.evaluate("() => window.FastMDXRun.setStart('structure')")
+            page.wait_for_function(f"() => /hecks pass/.test({status}) && {note} === ''",
+                                   timeout=20000)
+            page.wait_for_timeout(6000)
+            page.evaluate("() => window.FastMDXRun.setStart('config')")
+            page.wait_for_function(f"() => {status} === 'Checks pass' && {note} === ''",
+                                   timeout=20000)
+            assert not page.errors
+            page.context.close()
+        finally:
+            process.kill()
+            process.wait()
+
+    def test_a_start_refused_for_one_being_made_stands_while_it_is(self, home_gui) -> None:
+        import subprocess
+        import sys
+
+        from fastmdxplora.runs_here import STARTING_FILE
+
+        _, studies, url = home_gui
+        (studies / "small.pdb").write_text(_peptide(), encoding="utf-8")
+        form = {"system": "small.pdb"}
+        assert _post(url + "/api/start-waits", {"form": form}) == {"ok": True, "waits": None}
+        holder = subprocess.Popen(
+            [sys.executable, "-c", "import sys, time; from pathlib import Path\n"
+             "from fastmdxplora.runs_here import starting_in\n"
+             "with starting_in(Path(sys.argv[1])):\n print('held', flush=True); time.sleep(120)",
+             str(studies)], stdout=subprocess.PIPE, text=True)
+        try:
+            assert holder.stdout.readline().strip() == "held"
+            assert (studies / STARTING_FILE).is_file()
+            assert "being started" in _post(url + "/api/start-waits", {"form": form})["waits"]
+            # A form that cannot be read says nothing of what would wait.
+            assert _post(url + "/api/start-waits", {"form": {**form, "sweep": [
+                {"axis": "simulation.temperature_K", "values": "[1,"}]}}) == {"ok": False}
+        finally:
+            holder.kill()
+            holder.wait()
+        assert _post(url + "/api/start-waits", {"form": form})["waits"] is None
+
     def test_a_refused_start_put_right_does_not_come_back(self, browser, home_gui) -> None:
         """A structure not there refused by Run, then put in its place: chosen
         again after another, the refusal came back under "Checks pass"."""
@@ -1091,6 +1235,18 @@ class TestTheThirdRound:
         assert made["ok"], made
         written = yaml.safe_load(made["yaml"])
         assert "pressure_bar" not in (written.get("simulation") or {})
+
+    @pytest.mark.parametrize("full", [False, True])
+    @pytest.mark.parametrize("bar", ["1", "2"])
+    def test_a_bar_typed_beside_a_swept_atm_is_refused_as_both_given(self, bar, full) -> None:
+        """1 bar, FastMDXplora's own, was left out unsaid; 2 bar was refused."""
+        from fastmdxplora.gui.config_builder import config_yaml
+
+        made = config_yaml({**_state(pressure_bar=bar),
+                            "sweep": [{"axis": "simulation.pressure_atm", "values": "1, 2"}]},
+                           full=full)
+        assert not made["ok"]
+        assert "sweeps simulation.pressure_atm" in made["error"]
 
     def test_your_defaults_written_in_are_said_and_kept_out_of_the_command(
             self, tmp_path) -> None:

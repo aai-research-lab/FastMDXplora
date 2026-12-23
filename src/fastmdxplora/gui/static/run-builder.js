@@ -97,13 +97,113 @@
    * a config opened as the page loads and the saved draft wait on the same
    * answer, so neither can land after the other by chance. */
   let schemaAsked = null;
+  /* As answered, with the workspace's defaults; `state.schema` is what the
+   * form is drawn from, with the results folder's where it has its own. */
+  let schemaRead = null;
+  let defaultsThere = null;
+
+  function takeSchema(schema) {
+    schemaRead = schema;
+    state.schema = withDefaultsThere(schema);
+    state.defaultsRefused = (schema && schema.defaults_refused) || "";
+  }
+
+  function settingsOf(schema) {
+    const all = [];
+    Object.keys(schema.phases || {}).forEach((phase) => {
+      const block = schema.phases[phase];
+      block.fields.concat(...(block.groups || []).map((group) => group.fields))
+        .forEach((field) => all.push([phase, field]));
+    });
+    (schema.execution_options || []).forEach((field) => all.push([EXECUTION_KEY, field]));
+    return all;
+  }
+
+  function withDefaultsThere(schema) {
+    if (!defaultsThere || !schema || !schema.phases) return schema;
+    const drawn = JSON.parse(JSON.stringify(schema));
+    settingsOf(drawn).forEach(([phase, field]) => {
+      const name = `${phase === EXECUTION_KEY ? "execution" : phase}.${field.name}`;
+      if (Object.prototype.hasOwnProperty.call(defaultsThere.given, name)) {
+        field.default = defaultsThere.given[name];
+        field.default_from = defaultsThere.path;
+      } else if (field.default_from) {
+        field.default = field.default_own;
+        delete field.default_from;
+      }
+    });
+    return drawn;
+  }
+
+  /* The defaults the run will find from the results folder named, where they
+   * are not the workspace's: each field says the one it is left at. It said
+   * "Your default 310 K" of a study the plan and the run gave 350 K. */
+  let folderFollowed = "";
+  function followTheFolder(there, folder) {
+    folderFollowed = folder;
+    if (JSON.stringify(there) === JSON.stringify(defaultsThere)) return;
+    defaultsThere = there;
+    const shown = (schema) => settingsOf(schema).map(([, field]) =>
+      JSON.stringify([field.default, field.default_from || ""]));
+    const before = shown(state.schema);
+    state.schema = withDefaultsThere(schemaRead);
+    const now = shown(state.schema);
+    settingsOf(state.schema).forEach(([phase, field], at) => {
+      if (before[at] !== now[at]) sayDefaultAgain(phase, field);
+    });
+    describeOutput();
+    sayMode();
+    renderChanged();
+  }
+
+  /* The form not ready to be checked (no structure yet, a value refused on
+   * its box) and another folder named: its defaults alone are asked for. */
+  async function askTheFolder() {
+    const seq = checkSeq;
+    const folder = folderAsked();
+    if (!state.start || state.start === "config" || folder === folderFollowed) return;
+    try {
+      const response = await fetch("/api/config", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(currentState()),
+      });
+      const built = await response.json();
+      if (seq === checkSeq && built.defaults_there !== undefined) followTheFolder(built.defaults_there, folder);
+    } catch (error) { /* asked again with the next change */ }
+  }
+
+  /* A field at its new default. One being typed in is left as it is, but
+   * for the words that say the default. */
+  function sayDefaultAgain(phase, field) {
+    const wrap = wrapOf(phase, field.name);
+    if (!wrap) return;
+    const typing = document.activeElement;
+    if (!wrap.contains(typing) || !typing.matches("textarea, input:not([type='checkbox'])")) {
+      redrawField(phase, field.name);
+      return;
+    }
+    const fresh = control(phase, field);
+    const said = fresh.querySelector(":scope > .builder-head > .builder-default");
+    const old = wrap.querySelector(":scope > .builder-head > .builder-default");
+    if (old) old.remove();
+    if (said) wrap.querySelector(":scope > .builder-head").appendChild(said);
+    const box = fresh.querySelector(":scope > input, :scope > select");
+    const shown = wrap.querySelector(":scope > input, :scope > select");
+    if (box && shown && box.type === shown.type) {
+      // A reason being typed beside a choice: the choice says its default.
+      if (shown.placeholder !== undefined) shown.placeholder = box.placeholder;
+      else shown.replaceWith(box);
+      if (shown.type === "checkbox") shown.checked = box.checked;
+    }
+    markField(phase, field.name);
+  }
+
   function loadSchema() {
     if (state.schema) return Promise.resolve(state.schema);
     if (!schemaAsked) {
       schemaAsked = fetch("/api/schema").then((response) => response.json())
         .then((schema) => {
-          state.schema = schema;
-          state.defaultsRefused = (schema && schema.defaults_refused) || "";
+          takeSchema(schema);
           return schema;
         })
         .catch((error) => { schemaAsked = null; throw error; });
@@ -2641,15 +2741,20 @@
     // The choices are the schema's: its default, and the other one, which
     // workers or devices given ask for.
     const usual = field.default;
-    const asked = field.choices.find((choice) => choice !== usual);
+    const own = field.default_own === undefined ? usual : field.default_own;
+    const asked = field.choices.find((choice) => choice !== own);
+    const byYours = (state.schema.execution_options || []).some((each) =>
+      ["workers", "devices"].includes(each.name) && each.default_from && !isEmpty(each.default));
     const given = state.values[EXECUTION_KEY] || {};
-    const implied = !given[field.name] && Boolean(given.workers || (Array.isArray(given.devices)
+    // (A mode your defaults give is the run's, whatever the workers.)
+    const implied = !given[field.name] && !field.default_from && Boolean(byYours || given.workers || (Array.isArray(given.devices)
       ? given.devices.length : given.devices));
     Array.from(box.options).forEach((option) => {
       if (option.value === asked) {
-        option.textContent = implied ? `${asked} (the workers or devices given ask for it)` : asked;
-      } else if (option.value === usual) {
-        option.textContent = implied ? usual : `${usual} (default)`;
+        option.textContent = implied ? `${asked} (the workers or devices given ask for it)`
+          : asked === usual ? `${asked} (default)` : asked;
+      } else {
+        option.textContent = implied || option.value !== usual ? option.value : `${usual} (default)`;
       }
     });
     if (!given[field.name]) box.value = implied ? asked : usual;
@@ -2714,7 +2819,7 @@
     const last = startStanding();
     const taken = folderRefused() || (last && last.about === "folder" ? last.words : "");
     // In the order the note under Run says them (`refusalStanding`).
-    if (taken && !(last && (last.about === "running" || !last.about))) {
+    if (taken && !(last && ["running", "others", ""].includes(last.about))) {
       return ["refused", "Will not start here: " + reasonOf(taken)];
     }
     if (last) return ["refused", "Not started: " + reasonOf(last.words)];
@@ -2789,7 +2894,8 @@
 
   /* The last start refused, and what the refusal is about: its results
    * folder ("folder"), what was asked ("config"), the software it needs
-   * ("software"), a run going on ("running"), no answer ("server"), or
+   * ("software"), a run going on ("running"), other work going on here
+   * ("others", asked until it is over), no answer ("server"), or
    * something else (""), which only another start can tell is over. One for
    * the form and one for a file: a file's refusal took the place of the
    * form's, which was gone on coming back. */
@@ -2827,10 +2933,63 @@
       : JSON.stringify(currentState());
   }
 
+  /* A start refused for other work going here (another window's run, an AI
+   * app's, no room on a GPU) is over when that ends or the study changes,
+   * and neither is told to this page: asked, of the study as it is now,
+   * while the refusal stands. It stayed for as long as the page was open. */
+  const WAITS_ASKED_MS = 5000;
+  let waitsTimer = null;
+  async function askWhetherItWaits() {
+    clearTimeout(waitsTimer);
+    const which = side();
+    const held = startsRefused[which];
+    const again = () => {
+      clearTimeout(waitsTimer);
+      if (["form", "file"].some((one) => startsRefused[one]?.about === "others")) {
+        waitsTimer = setTimeout(askWhetherItWaits, WAITS_ASKED_MS);
+      }
+    };
+    // The other side's, or a form not ready: asked when it is shown again.
+    if (!held || held.about !== "others" || !ready()) {
+      again();
+      return;
+    }
+    const asked = startAsked();
+    let answer = null;
+    try {
+      const response = await fetch("/api/start-waits", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(which === "file" ? { path: el("run-config-path").value.trim() }
+          : { form: currentState() }),
+      });
+      answer = await response.json();
+    } catch (error) { /* asked again below */ }
+    if (startsRefused[which] === held && which === side() && answer && answer.ok
+        && asked === startAsked() && !launchesPending) {
+      if (answer.waits) held.words = answer.waits; else startsRefused[which] = null;
+      if (which === "file") {
+        if (state.configVerdict) setStatus(...checksPass());
+        renderNote();
+      } else if (state.built) sayChecked();
+    }
+    again();
+  }
+
+  /* What a start's refusal is about: the server's word for it, or other work
+   * going here, by its code. */
+  const OTHERS = ["run_going", "no_room", "run_starting"].map((one) => "environment.workspace." + one);
+  function aboutOf(started) {
+    return started.refused_for || (OTHERS.includes(started.code) ? "others" : "");
+  }
+
   function sayStartRefused(which, words, about, asked, folder) {
     // The side that asked, whichever is shown as the answer comes.
     startsRefused[which] = { words, about, asked, folder, needs: phasesAsked(which) };
     renderNote();
+    if (about === "others") {
+      clearTimeout(waitsTimer);
+      waitsTimer = setTimeout(askWhetherItWaits, WAITS_ASKED_MS);
+    }
     // What changed since the last check is asked again.
     if (state.start !== "config") scheduleCheck();
   }
@@ -2880,7 +3039,7 @@
     }
     const last = startStanding();
     // Whatever its folder, nothing starts while a run is going.
-    if (last && (last.about === "running" || !last.about)) return last;
+    if (last && ["running", "others", ""].includes(last.about)) return last;
     // A failed run's folder is its own: how it failed is said first.
     if (folderRefused()) return { words: (failureSaid ? "The last run failed: " + failureSaid + " " : "")
       + folderRefused() };
@@ -2980,6 +3139,7 @@
       state.built = null;
       showCode(null);
       renderReviewLive();
+      checkTimer = setTimeout(askTheFolder, CHECK_DELAY_MS);
       return;
     }
     checkTimer = setTimeout(checkNow, CHECK_DELAY_MS);
@@ -2987,6 +3147,7 @@
 
   async function checkNow() {
     const seq = ++checkSeq;
+    const folder = folderAsked();
     let built;
     try {
       const response = await fetch("/api/config", {
@@ -3001,6 +3162,7 @@
     const before = JSON.stringify(state.built && state.built.not_applicable);
     const refusedBefore = Boolean(state.built && !state.built.ok);
     state.built = built;
+    if (built.defaults_there !== undefined) followTheFolder(built.defaults_there, folder);
     showCode(built);
     renderReviewLive();
     if (built.ok && JSON.stringify(built.not_applicable) !== before
@@ -3008,6 +3170,7 @@
     if (!ready()) return;
     overWithTheCheck(refusedBefore, built);
     sayChecked();
+    askWhetherItWaits();
   }
 
   /* The last start's refusal, over where the form's check says so: it
@@ -3991,7 +4154,7 @@
     } finally { launchesPending -= 1; }
     window.FastMDXDashboard?.studyChangeAnswered?.(started && started.ok ? started.study_key || "" : "");
     if (!started.ok) {
-      sayStartRefused("file", started.error || "Could not start.", started.refused_for || "", file, file);
+      sayStartRefused("file", started.error || "Could not start.", aboutOf(started), file, file);
       if (started.refused_for === "folder" && file === startAsked() && state.configVerdict) {
         state.configVerdict.folder_refused = started.error;
       }
@@ -4051,6 +4214,7 @@
     });
     updateSummary();
     saveDraft();
+    if (state.start === "config") askWhetherItWaits();
     return verdict;
   }
 
@@ -4152,7 +4316,7 @@
     } finally { launchesPending -= 1; }
     window.FastMDXDashboard?.studyChangeAnswered?.(started && started.ok ? started.study_key || "" : "");
     if (!started.ok) {
-      sayStartRefused("form", started.error || "Could not start.", started.refused_for || "", sent, folder);
+      sayStartRefused("form", started.error || "Could not start.", aboutOf(started), sent, folder);
       sayRefusal(started);
       button.disabled = false;
       if (phone) phone.disabled = false;
@@ -4424,7 +4588,8 @@
     const absolute = name.startsWith("/") || name.startsWith("~") || /^[A-Za-z]:[\\/]/.test(name);
     const separator = where.includes("\\") ? "\\" : "/";
     const full = absolute ? name : (where ? `${where}${separator}${name}` : name);
-    text(el("run-output-note"), `Results will be saved in ${full}`);
+    text(el("run-output-note"), `Results will be saved in ${full}`
+      + (defaultsThere && defaultsThere.path && folderFollowed === folderAsked() ? `. Your defaults for it: ${defaultsThere.path}` : ""));
   }
 
   /* A trajectory usually sits beside the structure it moves: found there
@@ -4656,6 +4821,8 @@
      * study is shown): refused, Run here is quiet and says why. */
     defaultsRefused: (said) => {
       const now = String(said || "");
+      // The results folder's own file may have changed meanwhile.
+      if (defaultsThere && state.start && state.start !== "config") scheduleCheck();
       if (now === state.defaultsRefused) return;
       state.defaultsRefused = now;
       updateSummary();
@@ -4666,13 +4833,12 @@
      * drawn from them (new-study.js, when the folder's defaults changed). */
     schema: (again) => (again ? fetch("/api/schema").then((response) => response.json())
       .then((schema) => {
-        state.schema = schema;
-        state.defaultsRefused = (schema && schema.defaults_refused) || "";
+        takeSchema(schema);
         schemaAsked = Promise.resolve(schema);
         describeOutput();
         renderAll();
         return schema;
-      }) : loadSchema()),
+      }) : loadSchema().then(() => schemaRead)),
   };
 
   /* A Config draft this browser could not keep, or changed here since

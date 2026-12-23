@@ -620,7 +620,8 @@ the per-analysis options, the `sweep`, the `execution` block and the
 systems yet opens too, to be given one. **Run on this machine as it is** leaves
 the file untouched.
 
-With a `fastmdx-defaults.yml` where the study will run, each setting it gives
+With a `fastmdx-defaults.yml` where the study will run (found from the results
+folder, where one is named), each setting it gives
 is marked **Your default** on its field, and the review's plan says the value
 the run will take with it, marked as yours; where systems give their own
 value, the plan names each with its systems ("310 K, 1 bar (plain); 320 K,

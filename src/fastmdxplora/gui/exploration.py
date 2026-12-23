@@ -1697,6 +1697,21 @@ class DashboardRuntime:
             return None
         return may_start(self._rule_folders(), None, walk=False).refused
 
+    def still_waits(self, config: Mapping[str, Any] | None,
+                    output_dir: Path | None) -> str | None:
+        """Whether a start refused for other work here (another window's run,
+        an AI app's, one being started, no room on a GPU) would be refused
+        for it now: why, or None."""
+        from fastmdxplora.runs_here import may_start, start_under_way
+
+        starting = start_under_way(*self._rule_folders())
+        if starting:
+            return starting
+        refused = self._others_running() or may_start(
+            self._rule_folders(), dict(config) if config else None, self.exploration_root,
+            walk=False, target=output_dir).refused
+        return str(refused["error"]) if refused else None
+
     def _spawn_now(self, command: list[str], output_dir: Path,
                    dashboard_url: str | None, *,
                    env: Mapping[str, str] | None = None,

@@ -79,6 +79,25 @@ def _asked_of_the_disk(ask: Any) -> Any:
         return None
 
 
+def _defaults_of_the_form(app_runtime: Any, request: dict[str, Any],
+                          hosted: bool) -> tuple[Any, Any]:
+    """Your defaults as Run will be given them for the form's study: those
+    found from its results folder where it names one, else the workspace's;
+    and that folder (None where none is named)."""
+    from fastmdxplora.config.loader import ConfigError
+    from fastmdxplora.gui.agent_panel import your_defaults
+    from fastmdxplora.gui.exploration import _defaults_found_from
+
+    asked_for = None if hosted else _asked_of_the_disk(
+        lambda: app_runtime.folder_asked_for(request))
+    if asked_for is not None:
+        return _defaults_found_from(asked_for), asked_for
+    try:
+        return your_defaults(app_runtime), None
+    except ConfigError:
+        return None, None
+
+
 def _imported_by_the_routes() -> tuple[str, ...]:
     """Every module of the package the routes can reach (route_imports.py),
     imported once by the thread that builds the server, before any request
@@ -2868,6 +2887,35 @@ def make_handler(
                         _folder_taken_said(where, hosted=hosting is not None))
                 self._send_json(checked)
                 return
+            if path == "/api/start-waits":
+                # A start refused because other work is going here (another
+                # window's run, an AI app's): asked again, of the form or the
+                # file as it is now, so the refusal goes when that work ends.
+                asked = payload if isinstance(payload, dict) else {}
+                if asked.get("path"):
+                    named = self._path_for(asked.get("path"))
+                    if named is None:
+                        return
+                    from fastmdxplora.gui.exploration import _json_mapping_or_yaml
+
+                    config = _json_mapping_or_yaml(Path(named))
+                    where = _asked_of_the_disk(
+                        lambda: app_runtime.output_of_existing_config(named))
+                else:
+                    from fastmdxplora.gui.config_builder import build_config
+
+                    form = asked.get("form") if isinstance(asked.get("form"), dict) else {}
+                    yours, where = _defaults_of_the_form(app_runtime, form, hosting is not None)
+                    try:
+                        config = build_config(form, defaults=yours)
+                    except Exception:  # noqa: BLE001 -- a value half typed, said by the check
+                        config = {}
+                if not config:
+                    # What would start is not known, so nor is whether it waits.
+                    self._send_json({"ok": False})
+                    return
+                self._send_json({"ok": True, "waits": app_runtime.still_waits(config, where)})
+                return
             if path == "/api/preview-system":
                 # What the form's study will build and cost, while the form
                 # is still open: the box, the particle count, the time on
@@ -2930,23 +2978,10 @@ def make_handler(
                 # loopback the folder's file is neither shown nor said, as the
                 # schema's route offers FastMDXplora's own values there: the
                 # config is drawn from those, as the form's fields are.
-                from fastmdxplora.config.loader import ConfigError
-                from fastmdxplora.gui.agent_panel import your_defaults
-
-                yours = None
+                yours = asked_for = None
                 if allow_control:
-                    try:
-                        yours = your_defaults(app_runtime)
-                    except ConfigError:
-                        yours = None
-                    # In a folder of its own, the defaults the run finds there.
-                    asked_for = (_asked_of_the_disk(
-                        lambda: app_runtime.folder_asked_for(request))
-                        if hosting is None else None)
-                    if asked_for is not None:
-                        from fastmdxplora.gui.exploration import _defaults_found_from
-
-                        yours = _defaults_found_from(asked_for)
+                    yours, asked_for = _defaults_of_the_form(
+                        app_runtime, request, hosting is not None)
                 # On a person's own machine what can be seen before a run is
                 # judged too (a structure file not there); beyond loopback,
                 # and hosted, this route reads no file, so it is not.
@@ -2959,6 +2994,14 @@ def make_handler(
                     # would refuse its folder.
                     built["folder_refused"] = _asked_of_the_disk(
                         lambda: app_runtime.folder_refused(request))
+                if judged_from is not None:
+                    # Where the form's captions say the workspace's defaults
+                    # and the run takes the results folder's.
+                    from fastmdxplora.gui.schema_payload import defaults_there
+
+                    built["defaults_there"] = None if asked_for is None else (
+                        _asked_of_the_disk(lambda: defaults_there(
+                            asked_for, app_runtime.exploration_root)))
                 self._send_json(built)
                 return
             if path == "/api/explore/stop":

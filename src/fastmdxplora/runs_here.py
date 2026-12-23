@@ -93,6 +93,23 @@ def starting_in(*folders: Path) -> Iterator[None]:
                     _unlock(handle)
 
 
+def start_under_way(*folders: Path) -> str:
+    """Why a start in these folders would be refused for one being made by
+    another process right now, or "". The lock is let go at once."""
+    with _HELD:
+        for root in {Path(folder).resolve() for folder in folders}:
+            path = root / STARTING_FILE
+            if _held_here.get(root) or not path.is_file():
+                continue
+            try:
+                handle = _lock(path)
+            except StartRefused as exc:
+                return str(exc)
+            if handle is not None:
+                _unlock(handle)
+    return ""
+
+
 def _lock(path: Path) -> int | None:
     """The lock on ``path``, as an open file; None where none can be had."""
     from fastmdxplora.orchestrator import this_machine

@@ -204,7 +204,11 @@ def build_config(state: dict[str, Any], *, full: bool = False,
     # reads it: the top-level keys are copied out before the phase list is
     # consulted, and canonicalising later left the earlier spelling
     # uncopied and every phase reading as running.
-    from fastmdxplora.config.loader import ONE_SPELLING_READ, canonical_phase_keys, same_setting
+    from fastmdxplora.config.loader import (
+        ONE_SPELLING_READ,
+        canonical_phase_keys,
+        same_setting,
+    )
 
     state = canonical_phase_keys(dict(state))
     config: dict[str, Any] = {}
@@ -334,6 +338,8 @@ def build_config(state: dict[str, Any], *, full: bool = False,
         if axes:
             config["sweep"] = normalize_sweep(axes)
 
+    swept = set(config.get("sweep") or ())
+    swept_as_read = swept & set().union(*ONE_SPELLING_READ)
     for phase, group in PHASE_SCHEMAS.items():
         block = state.get(phase)
         if not isinstance(block, dict):
@@ -361,9 +367,11 @@ def build_config(state: dict[str, Any], *, full: bool = False,
                     phase, {}).get(name, value) and not (
                     # Nor where yours give its other spelling: 1 bar chosen
                     # beside your `pressure_atm: 2` ran at 2 atm. (A system's
-                    # own pressure, in either, is still that system's.)
+                    # own pressure, in either, is still that system's.) Nor
+                    # where the sweep varies the other: refused as both given,
+                    # as 2 bar is.
                     (same_setting(f"{phase}.{name}") - {f"{phase}.{name}"})
-                    & {f"{phase}.{key}" for key in left_at.get(phase, {})}) and not any(
+                    & ({f"{phase}.{key}" for key in left_at.get(phase, {})} | swept_as_read)) and not any(
                     # Nor where the form gives its other spelling too: 1 bar
                     # beside 3 atm ran at 3 atm unsaid. The check judges both.
                     f"{phase}.{name}" in pair and f"{phase}.{other}" in pair
@@ -379,7 +387,6 @@ def build_config(state: dict[str, Any], *, full: bool = False,
             # whose other spelling is chosen, here or by a system, is left to
             # it (a default `pressure_bar` beside a chosen `pressure_atm` is
             # the pressure the run would take).
-            swept = set(config.get("sweep") or ())
             spelled = {f"{phase}.{name}" for name in chosen} | {
                 f"{phase}.{key}" for entry in config.get("systems") or ()
                 if isinstance(entry, dict) and isinstance(entry.get(phase), dict)
