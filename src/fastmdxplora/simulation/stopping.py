@@ -143,6 +143,42 @@ def judgeable_analyses() -> list[str]:
                   if getattr(cls, "time_series", False))
 
 
+def _refuse_an_unknown_analysis(name: str, judgeable: list[str]) -> None:
+    """Refuse a name no analysis has as that, with the nearest that exists.
+    `rmsdd` was said to record "no single mean to judge", as if it were an
+    analysis. The nearest of all of them, not of those a rule can judge:
+    `rmsff` is `rmsf`, which has no mean, never `rmsd`."""
+    import difflib
+
+    from fastmdxplora.analysis.orchestrator import _REGISTRY
+
+    if name in _REGISTRY:
+        return
+    near = next(iter(difflib.get_close_matches(
+        name.strip().lower().replace("-", "_"), sorted(_REGISTRY), n=1, cutoff=0.6)), None)
+    meant = near if near in judgeable else None
+    raise StudyError(
+        f"No analysis is called {name!r}, so simulation.stop_when has nothing to judge."
+        + (f" Did you mean {near}?" if meant else
+           f" The nearest is {near}, which records no single mean to judge." if near else "")
+        + f" It can judge: {', '.join(judgeable)}.",
+        code="analysis.unknown", option="simulation.stop_when.measures.analysis",
+        given=name, permitted=judgeable, suggestion=meant)
+
+
+def _a_run_may_choose_its_analyses(config: dict[str, Any]) -> bool:
+    """Whether a system of the study, or its sweep, sets which analyses run,
+    in place of the study's own `analysis.include` or `exclude`."""
+    systems = config.get("systems")
+    of_a_system = any(
+        isinstance(entry, dict) and isinstance(entry.get("analysis"), dict)
+        and {"include", "exclude"} & set(entry["analysis"])
+        for entry in (systems if isinstance(systems, (list, tuple)) else ()))
+    sweep = config.get("sweep")
+    return of_a_system or (isinstance(sweep, dict) and bool(
+        {"analysis.include", "analysis.exclude"} & set(sweep)))
+
+
 def replicas_of(config: dict[str, Any]) -> tuple[bool, int]:
     """Whether a study's runs are replicas, and how many runs it makes.
 
@@ -202,6 +238,7 @@ def check_stopping(config: dict[str, Any], *, replicas: bool, runs: int,
     judgeable = judgeable_analyses()
     for target in targets:
         if target.analysis not in judgeable:
+            _refuse_an_unknown_analysis(target.analysis, judgeable)
             # A rule over an analysis with no mean per frame would run to
             # its ceiling, judging nothing, and call that undetermined.
             raise StudyError(
@@ -271,8 +308,20 @@ def check_stopping(config: dict[str, Any], *, replicas: bool, runs: int,
         if missing:
             raise StudyError(
                 f"simulation.stop_when judges {', '.join(missing)}, which analysis.include "
-                "does not run.", code="config.option.missing_companion",
+                "does not run. Add it there, or judge one it runs.",
+                code="config.option.missing_companion",
                 option="analysis.include", requires=missing)
+    left_out = analysis.get("exclude") if isinstance(analysis, dict) else None
+    if isinstance(left_out, str):
+        left_out = [part.strip() for part in left_out.split(",")]
+    missing = [t.analysis for t in targets if t.analysis in (left_out or ())]
+    if missing and not _a_run_may_choose_its_analyses(config):
+        # Its first piece ran, and then there was nothing to judge.
+        raise StudyError(
+            f"simulation.stop_when judges {', '.join(missing)}, which analysis.exclude "
+            "leaves out. Take it out of there, or judge one the study runs.",
+            code="config.option.conflicting",
+            options=["simulation.stop_when", "analysis.exclude"])
     return targets
 
 

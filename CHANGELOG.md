@@ -805,6 +805,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   hosted") is asked for again by itself, once. A job that ran and failed
   never is, and a run that has one, or whose branch has a later run, is
   left as it is.
+- A stopping rule (`simulation.stop_when`) naming an analysis that does not
+  exist is refused as that, with the nearest name. `rmsdd` was said to
+  record "no single mean to judge". One naming an analysis that the study's
+  own `analysis.exclude` leaves out is refused before the first piece runs,
+  not after it.
 
 ## [2.6.1] - 2026-11-16
 
