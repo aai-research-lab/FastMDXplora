@@ -417,7 +417,7 @@ def resolve_ligand_chemistry(
     ValueError
         Where no route works, saying which would.
     """
-    copies = _copies(traj.topology, atom_indices)
+    copies = _copies(traj.topology, atom_indices) if len(atom_indices) > 1 else None
     if copies:
         return _combined([
             resolve_ligand_chemistry(traj, resname, copy, supplied=supplied,
