@@ -211,6 +211,11 @@ def _study_in_one_paragraph(project_root: Path) -> str | None:
     # for manifests written before that nesting.
     temperature = sim.get("temperature_K")
     at = f" at {temperature:g} K" if isinstance(temperature, (int, float)) else ""
+    from fastmdxplora.simulation.ensembles import holds_no_temperature
+
+    if holds_no_temperature(sim.get("integrator"), sim.get("friction_per_ps")):
+        # It was asked for that temperature and held at none.
+        at = " with no thermostat"
     if outside:
         duration = None
         said.append(("and was simulated" if said else "The system was simulated")
@@ -261,7 +266,7 @@ def _what_the_run_supports(project_root: Path) -> str | None:
     if not records:
         return None
 
-    # The three states are exclusive, so the counts add up. A first version
+    # The four states are exclusive, so the counts add up. A first version
     # counted "equilibrated" and "could not be judged" from overlapping
     # conditions and reported three and six out of six.
     total = len(records)
@@ -271,7 +276,8 @@ def _what_the_run_supports(project_root: Path) -> str | None:
     drifting = sum(
         1 for r in records
         if r.get("equilibrated", r.get("settled")) is False)
-    unjudged = total - equilibrated - drifting
+    constant = sum(1 for r in records if r.get("constant"))
+    unjudged = total - equilibrated - drifting - constant
     # Equilibrated and adequately sampled are different questions. A real
     # study reported all five observables equilibrated while two held six
     # and ten
@@ -304,6 +310,9 @@ def _what_the_run_supports(project_root: Path) -> str | None:
                         "not determined)" if thin else ""))
     if drifting:
         parts.append(f"{drifting} had not")
+    if constant:
+        parts.append(f"{constant} {'was' if constant == 1 else 'were'} the same in "
+                     "every frame averaged and not judged")
     if unjudged:
         parts.append(f"{unjudged} could not be judged from a run this length")
     return (f"Of {total} {what} assessed, " + ", ".join(parts)
@@ -811,8 +820,21 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
             lines.append("")
             if selection:
                 lines.append(f"- `selection`: `{_code_text(selection)}`")
+            # The stride the frames were taken at where it is not the one
+            # set (`max_frames` raised it): "`stride`: `1`" stood beside
+            # "counted on every 3rd frame".
+            frames_read = (per_analysis.get("findings") or {}).get("frames") or {}
+            used = frames_read.get("stride") if isinstance(frames_read, dict) else None
             for k, v in shown:
-                lines.append(f"- `{_code_text(k)}`: `{_code_text(v)}`")
+                line = f"- `{_code_text(k)}`: `{_code_text(v)}`"
+                if (k == "stride" and isinstance(used, int) and not isinstance(used, bool)
+                        and used != v):
+                    ending = ("th" if 10 <= used % 100 <= 20
+                              else {1: "st", 2: "nd", 3: "rd"}.get(used % 10, "th"))
+                    line += (f": every {used}{ending} frame was used, the least stride "
+                             f"`max_frames: {_code_text(frames_read.get('max_frames'))}` "
+                             "allows")
+                lines.append(line)
 
         # What the analysis worked out, said in a sentence rather than
         # printed. The structures behind these run to pages of atom indices,
@@ -1122,8 +1144,9 @@ def _convergence_section(project_root: Path) -> str:
             f"{record['effective_samples']:.1f} | {mean} | "
             + (uncertainty or "not determined")
             + " | "
-            + {True: "yes", False: "no", None: "too short to say"}[
-                record.get("equilibrated", record.get("settled"))]
+            + ("not judged, the same in every frame averaged" if record.get("constant") else
+               {True: "yes", False: "no", None: "too short to say"}[
+                   record.get("equilibrated", record.get("settled"))])
             + " |"
         )
     lines.append("")
@@ -1397,6 +1420,11 @@ def _findings_notes(findings: dict[str, Any]) -> list[str]:
         notes.append(reason)
     if findings.get("made_whole"):
         notes.append(str(findings["made_whole"]))
+    # A clustering's populations counted at a stride (`max_frames`, or a
+    # stride of its own): a fraction is of the frames clustered.
+    counted = findings.get("populations")
+    if isinstance(counted, dict) and counted.get("said"):
+        notes.append(str(counted["said"]))
     # How close the solute came to its own images: the image check's own
     # paragraph, said once, in its section; on each other analysis whose
     # frames it met its image in, a line pointing there.

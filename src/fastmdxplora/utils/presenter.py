@@ -802,6 +802,12 @@ class SessionPresenter:
             )
 
             dashboard_link = f"http://{display_host}:{dashboard_port}"
+            # The GUI this command started has said its address, with its
+            # key or where that is saved; without the key it is refused, and
+            # its port is another where the one asked for was busy.
+            launches = _sys.modules.get("fastmdxplora.gui.launch_key")
+            if launches is not None and launches.serving():
+                dashboard_link = "open the address with the key, as said above"
         started = _time.strftime("%Y-%m-%d %H:%M:%S")
 
         H = chr(0x2500)
@@ -939,7 +945,13 @@ class SessionPresenter:
                 f"{configured('setup', 'ion_concentration_M') or ion_conc} M",
                 "cyan",
             )
-            kv("Force Field", configured("setup", "forcefield") or forcefield, "cyan")
+            # A list of XML files given is what is simulated: "amber-openff
+            # (auto)" was said beside a CHARMM36 list.
+            setup_block = from_config.get("setup") if isinstance(from_config.get("setup"), dict) else {}
+            files = setup_block.get("force_field")
+            kv("Force Field",
+               ", ".join(str(f) for f in files) if isinstance(files, list) and files
+               else configured("setup", "forcefield") or forcefield, "cyan")
         if will_run("simulation"):
             section("SIMULATION", "orange")
             kv("NVT", f"{format_steps(nvt_steps)} steps", "orange")

@@ -789,7 +789,8 @@ SIMULATION = PhaseSchema(
               example=1.0,
               minimum=0.0),
         Field("friction_per_ps", (int, float), 1.0,
-              "Langevin thermostat friction coefficient in 1/ps.",
+              "Langevin thermostat friction coefficient in 1/ps, above 0: "
+              "at 0 there is no thermostat, and it is refused.",
               minimum=0.0),
         Field("barostat_frequency", int, 25,
               "MC barostat volume-move attempt interval in steps.",

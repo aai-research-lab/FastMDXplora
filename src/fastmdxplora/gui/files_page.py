@@ -45,7 +45,7 @@ __all__ = ["FOLDED", "Links", "files_model", "human_size", "render", "render_fol
 FOLDED = frozenset({"record", "previous", "scratch"})
 
 #: What a folded section's heading says of it besides its size.
-_PHASE_NOTE = {"previous": "one copy of each phase kept",
+_PHASE_NOTE = {"previous": "one copy of each phase saved",
                "scratch": "the Viewer's, written again when needed, and the live view's snapshots"}
 
 #: Analyses the study writes outside `analysis/`, by their folder.
@@ -386,7 +386,10 @@ def _tiles_of(root: Path, prefix: str, run: str, by_path: dict[str, dict[str, An
         if isinstance(frames, (int, float)) and frames > 0:
             said.append(f"{int(frames):,} frames")
             if isinstance(span, (int, float)) and span > 0:
-                said[-1] += f" over {_number(span)} ns"
+                # A length under 1 ns in ps, as every page says it: "100
+                # frames over 0.01 ns" was 10 ps.
+                said[-1] += (f" over {_number(span * 1000)} ps" if span < 1
+                             else f" over {_number(span)} ns")
                 if frames > 1:
                     said.append(f"one every {_number(span * 1000 / frames)} ps")
         if opens_with is not None:
@@ -785,7 +788,7 @@ def _toolbar(model: dict[str, Any], links: Links) -> str:
 
 #: The phases the bar of space shows, each in its own colour.
 _USAGE = (("setup", "Setup"), ("simulation", "Simulation"), ("analysis", "Analysis"),
-          ("report", "Report"), ("other", "Records and kept"), ("previous", "Set aside"),
+          ("report", "Report"), ("other", "Records and what is saved"), ("previous", "Set aside"),
           ("scratch", "Scratch"))
 
 

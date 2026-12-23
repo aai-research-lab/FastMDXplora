@@ -35,7 +35,11 @@ from typing import Any, Callable
 
 from fastmdxplora import record_access as _records
 from fastmdxplora.utils.logging import get_logger
-from fastmdxplora.simulation.ensembles import resolve_ensemble
+from fastmdxplora.simulation.ensembles import (
+    ENSEMBLES,
+    WITHOUT_A_THERMOSTAT,
+    resolve_ensemble,
+)
 from fastmdxplora.simulation.lengths import (
     DEFAULT_NPT_NS, DEFAULT_NVT_NS, DEFAULT_PRODUCTION_NS, DEFAULT_TIMESTEP_FS, steps_in,
 )
@@ -81,14 +85,6 @@ SUPPORTED_INTEGRATORS = (
     "verlet",
     *VARIABLE_STEP_INTEGRATORS,
 )
-
-#: The integrators with no thermostat. Every stage this runner has holds a
-#: temperature (the NVT stage, NPT, and production in either ensemble), and
-#: nothing else in the system keeps one, so with these each of them is
-#: constant-energy dynamics instead: a "300 K" run from a minimised structure
-#: settles near 175 K as the kinetic energy it starts with fills the
-#: potential, and a Monte Carlo barostat over it samples no defined ensemble.
-WITHOUT_A_THERMOSTAT = ("verlet", "variable_verlet")
 
 #: How far a hydrogen's random displacement in one Brownian step may go,
 #: in nm. The step is sqrt(2 kT dt / (m gamma)) and the dynamics has no
@@ -146,6 +142,18 @@ def check_integrator(name: str, *, temperature_K: float, friction_per_ps: float,
                 code="config.option.conflicting",
                 options=["simulation.integrator", "simulation.friction_per_ps",
                          "simulation.timestep_fs"])
+    if float(friction_per_ps) == 0.0:
+        raise StudyError(
+            f"A friction of 0 per ps leaves the {key} "
+            "integrator with no thermostat, and every stage of a run holds a "
+            "temperature: the NVT stage, NPT, and production in either "
+            "ensemble. With it each would be constant-energy dynamics, usually "
+            f"settling well below the {float(temperature_K):g} K asked for, and a "
+            "barostat over it samples no defined ensemble. Set "
+            "`friction_per_ps` above 0; 1 is the default, and 0.1 disturbs "
+            "the dynamics less while still holding the temperature.",
+            code="config.option.out_of_range", option="friction_per_ps",
+            context="simulation", given=float(friction_per_ps))
 
 
 def chose_its_own_step(simulation_dir: str | Path) -> bool:
@@ -961,6 +969,10 @@ _ctrl_c_heard = False
 #: The signal of the first stop heard (SIGTERM for the GUI's Stop), so a
 #: stop now is named by both it took (`StopNow.said`).
 _first_stop_signal: int | None = None
+#: Every stop signal the command's studies heard (`_QUIET_ONCE_STOPPED`), not
+#: the GUI's Stop: a job's end (SIGTERM) ends the GUI of `explore --dashboard`
+#: with its study. Emptied as each command begins and ends (`cli.main.main`).
+_stop_signals_heard: set[int] = set()
 #: How many stops now this process has raised (`_a_stop_now`), and the
 #: signals of the last, so what records a phase it ended as stopped
 #: (`orchestrator._run_phase`) can be told it was one and let it on
@@ -1053,8 +1065,9 @@ def _a_stop_asked_here() -> None:
 #: Said where a Ctrl-C is the stop under way (`_a_stop_heard`'s "again"
 #: for a Ctrl-C), by the study's process and a run's production: nothing
 #: said, a person pressed again, and that meant now.
-CTRL_C_UNDER_WAY = ("Ctrl+C received: the stop asked already is under way (a run in "
-                    "production ends at its next frame). Press Ctrl+C again to stop now.")
+CTRL_C_UNDER_WAY = ("Ctrl+C received: the stop asked already is under way (a run still in "
+                    "production ends at its next frame; after a broken pool, the run whose "
+                    "worker was killed has ended already). Press Ctrl+C again to stop now.")
 
 
 #: Set in a worker of a parallel study's pool: its parent says the stop
@@ -1205,6 +1218,8 @@ def _a_stop_heard(number: int | None = None) -> str:
     import time
 
     global _first_stop_at, _ctrl_c_heard, _first_stop_signal
+    if number is not None and _QUIET_ONCE_STOPPED:
+        _stop_signals_heard.add(int(number))
     now = time.monotonic()
     ctrl_c = number == _signal.SIGINT
     if _first_stop_at is None:
@@ -2629,11 +2644,15 @@ def _the_set_s_sidecar_waits(checkpoint: Path) -> bool:
 
 
 def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
-                       npt_steps: int, timestep_fs: float) -> dict[str, Any] | None:
+                       npt_steps: int, timestep_fs: float,
+                       ensemble: str | None = None) -> dict[str, Any] | None:
     """Refuse a plan that would not continue the checkpoint.
 
     A production checkpoint continues only into a run that neither
-    minimises nor equilibrates and keeps the timestep. A checkpoint with no
+    minimises nor equilibrates, keeps the timestep, and keeps the ensemble
+    unless ``ensemble`` states another: left unset it is read off the NPT
+    stage, and a continuation has none, so an NPT run was carried on at
+    constant volume without a word. A checkpoint with no
     sidecar loads as it always did, with a warning naming the risk: there
     is nothing to check it against, and refusing would lock out every
     checkpoint made before this existed.
@@ -2647,6 +2666,7 @@ def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
             "snapshot, not the same trajectory.", Path(path).name)
         return None
     stage = str(side.get("stage") or "").lower()
+    written = str(side.get("ensemble") or "").lower()
     if stage == "production" and (minimize or nvt_steps > 0 or npt_steps > 0):
         from fastmdxplora.refusals import StudyError
 
@@ -2658,8 +2678,10 @@ def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
                                         (f"run {npt_steps} NPT steps on it", npt_steps > 0)) if on)
             + ", which throws away its velocities and makes the continuation "
               "a new run from a snapshot rather than the same trajectory. Set "
-              "`minimize: false`, `nvt_steps: 0`, `npt_steps: 0` -- or use "
-              "segments, which do this.",
+              "`minimize: false`, `nvt_steps: 0`, `npt_steps: 0`"
+            + (f", `ensemble: {written}`" if written in ENSEMBLES else "")
+            + ". Or name the study's folder in `resume_from`, which does this "
+              "and joins the pieces.",
             code="simulation.resume.would_reequilibrate",
             details={"path": str(path), "stage": stage, "step": side.get("step"),
                      "minimize": minimize, "nvt_steps": nvt_steps, "npt_steps": npt_steps})
@@ -2673,6 +2695,24 @@ def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
             "carries is for the other. Keep the timestep the run had.",
             code="simulation.resume.timestep_differs",
             details={"path": str(path), "written_fs": written_fs, "requested_fs": timestep_fs})
+    if stage == "production" and written in ENSEMBLES:
+        now = resolve_ensemble({"ensemble": ensemble, "npt_steps": npt_steps})
+        if now != written and str(ensemble or "").lower() not in ENSEMBLES:
+            from fastmdxplora.refusals import StudyError
+
+            raise StudyError(
+                f"{Path(path).name} was written during {written.upper()} production; "
+                f"this run would carry it on in {now.upper()}, since it has no NPT "
+                f"stage and states no ensemble. Set `ensemble: {written}` to carry "
+                f"the run on as it was, or `ensemble: {now}` if {now.upper()} is "
+                "what is meant.",
+                code="simulation.resume.ensemble_differs",
+                details={"path": str(path), "written": written, "resolved": now})
+        if now != written:
+            logger.warning(
+                "%s was written during %s production and this run continues it in "
+                "%s, as `ensemble` asks: the two are different ensembles, not one "
+                "trajectory.", Path(path).name, written.upper(), now.upper())
     return side
 
 
@@ -3360,7 +3400,7 @@ def run_simulation(
         # wrote it; the plan says what this run would do to it.
         check_continuation(resume_from, minimize=bool(minimize),
                            nvt_steps=int(plan["nvt_steps"]), npt_steps=int(plan["npt_steps"]),
-                           timestep_fs=float(timestep_fs))
+                           timestep_fs=float(timestep_fs), ensemble=ensemble)
         # require_seal: the predecessor is sealed on a clean finish, so a
         # missing seal means it was killed. Resuming one is allowed only
         # when the caller says so by passing resume_unsealed, which a study
@@ -3753,11 +3793,14 @@ def run_simulation(
             # exactly these runs. Reported rather than corrected, because
             # skipping NPT is a legitimate choice and how far off the density
             # is depends on the system -- but it should not be silent.
-            _warn_density_was_never_equilibrated(
-                simulation, system, temperature_K=temperature_K)
-            # The measured number, then why it is a number worth reading.
-            if on_explain:
-                on_explain("ensemble_choice")
+            # Not of a continuation: its box is its checkpoint's, which the
+            # run before it may have equilibrated.
+            if resume_from is None:
+                _warn_density_was_never_equilibrated(
+                    simulation, system, temperature_K=temperature_K)
+                # The measured number, then why it is a number worth reading.
+                if on_explain:
+                    on_explain("ensemble_choice")
 
         # `npt_steps` says how long to equilibrate at constant pressure;
         # `ensemble` says what production runs in. Resolved above, because

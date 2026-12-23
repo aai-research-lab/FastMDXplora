@@ -19,6 +19,7 @@ from pathlib import Path
 import pytest
 
 from fastmdxplora import movies
+from fastmdxplora.gui.launch_key import KEY_HEADER
 from fastmdxplora.movies import (
     Encoder,
     add_frame,
@@ -347,6 +348,7 @@ def test_the_gui_makes_a_movie_with_the_study(tmp_path, monkeypatch):
         connection.putrequest("POST", f"/api/movies/{started['id']}/frame")
         connection.putheader("Content-Type", "image/png")
         connection.putheader("Origin", base)
+        connection.putheader(KEY_HEADER, session.key.key)
         connection.putheader("Content-Length", str(movies.MOST_A_FRAME_MAY_BE + 1))
         connection.endheaders()
         answer = connection.getresponse()
@@ -356,6 +358,7 @@ def test_the_gui_makes_a_movie_with_the_study(tmp_path, monkeypatch):
             connection = http.client.HTTPConnection(host, int(port), timeout=60)
             connection.putrequest("POST", f"/api/movies/{started['id']}/frame")
             connection.putheader("Origin", base)
+            connection.putheader(KEY_HEADER, session.key.key)
             connection.putheader("Content-Length", length)
             connection.endheaders()
             answer = connection.getresponse()

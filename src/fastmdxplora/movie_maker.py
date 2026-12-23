@@ -119,7 +119,7 @@ def make_movie(study: str | Path, *, name: str = "movie", view: str | None = Non
                                                   "height": 900})
                 page.set_default_timeout(300_000)
                 tell("Opening the study's Viewer…")
-                page.goto(session.url + "#viewer", wait_until="domcontentloaded")
+                page.goto(session.keyed_url + "#viewer", wait_until="domcontentloaded")
                 if not page.evaluate(
                         "() => !!document.createElement('canvas').getContext('webgl2')"
                         " || !!document.createElement('canvas').getContext('webgl')"):

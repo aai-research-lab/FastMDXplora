@@ -40,6 +40,7 @@ dispatched to a subprocess via a module-level worker function.
 from __future__ import annotations
 
 import json
+import math
 import os
 import signal as _signal
 import time
@@ -331,6 +332,21 @@ def _not_started_by_a_stop(result: Any) -> bool:
     """Whether a run was not started because its study was asked to stop."""
     return (getattr(result, "status", None) == "skipped"
             and str(getattr(result, "message", "") or "").startswith(NOT_STARTED_BY_A_STOP))
+
+
+def _what_runs_it_again() -> dict[str, Any]:
+    """What runs the study again, its setup first, as its records say it
+    (`run_again`, `run_again_argv`, `run_again_cwd`), while a budget study
+    runs its setup stage and pricing (`runner.run_again_before_its_price`);
+    empty otherwise."""
+    from fastmdxplora.simulation.runner import (run_again_argv, run_again_before_its_price,
+                                                run_again_cwd)
+
+    again = run_again_before_its_price()
+    if not again:
+        return {}
+    return {"run_again": again, "run_again_argv": run_again_argv(),
+            "run_again_cwd": run_again_cwd()}
 
 
 def _begun_here(folder: Path) -> bool:
@@ -910,20 +926,20 @@ def _threads_for_each(n_workers: int) -> int:
     return max(1, cores // max(1, n_workers))
 
 
-#: Coordinates a standard-state binding free energy means anything along.
-#: A distance between two groups has a volume element; a torsion does not.
-COORDINATES_WITH_A_VOLUME = ("ligand_distance", "distance")
-
-
 def _the_coordinate_has_a_volume(plan: Any) -> bool:
     """Whether a standard-state correction has anything to correct.
 
     The correction is about the volume a ligand gives up on binding. Along a
     torsion there is no volume and no concentration, so a number computed
     there would be a category error rather than an inaccuracy.
+
+    The coordinates with a volume are `umbrella.SHELL_COORDINATES`, the same
+    list that decides where `pmf.json` carries W(r) beside A(r), so a study
+    given a binding free energy is one whose curve is plotted as W(r).
     """
-    return getattr(plan, "collective_variable", None) in \
-        COORDINATES_WITH_A_VOLUME
+    from fastmdxplora.simulation.umbrella import SHELL_COORDINATES
+
+    return getattr(plan, "collective_variable", None) in SHELL_COORDINATES
 
 
 def _a_binding_free_energy_belongs_here(payload: dict[str, Any],
@@ -948,6 +964,40 @@ class _WindowsRanOtherwise(StudyError):
     default_code = "config.option.conflicting"
 
 
+def _a_finite_number(value: Any) -> bool:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
+def _the_binding_s_interval(binding: dict[str, Any]) -> list[str]:
+    """The binding free energy's interval as the console says it, with its
+    level, or why there is none (`delta_g_no_interval`).
+
+    A record from before the interval was t's (no `delta_g_confidence_level`)
+    says neither: its `delta_g_confidence_kjmol` was the resamples'
+    percentiles, which held the answer too seldom to be called 95%. An
+    interval whose error is a floor (`delta_g_uncertainty_is_a_floor`) is
+    said as at least that wide.
+    """
+    level = binding.get("delta_g_confidence_level")
+    if not _a_finite_number(level):
+        return []
+    interval = binding.get("delta_g_confidence_kjmol")
+    if (isinstance(interval, (list, tuple)) and len(interval) == 2
+            and all(_a_finite_number(bound) for bound in interval)):
+        from fastmdxplora.simulation.binding import FLOOR_SAID
+
+        label = f"{level:.0%} interval:"
+        return [f"{label:<16}{interval[0]:.1f} to {interval[1]:.1f} kJ/mol"
+                + (f" {FLOOR_SAID}" if binding.get(
+                    "delta_g_uncertainty_is_a_floor") is True else "")]
+    reason = str(binding.get("delta_g_no_interval") or "").strip()
+    if not reason:
+        return []
+    reason = reason.removeprefix("There is no interval: ")
+    return [f"No interval:    {reason[:1].upper()}{reason[1:]}"]
+
+
 def _what_the_binding_says(binding: "dict[str, Any] | None") -> list[str]:
     """The binding free energy as the console says it, with its warnings.
 
@@ -960,15 +1010,65 @@ def _what_the_binding_says(binding: "dict[str, Any] | None") -> list[str]:
     value = binding.get("delta_g_kjmol")
     if value is not None:
         error = binding.get("delta_g_standard_error_kjmol")
-        spread = f" +/- {error:.1f}" if error is not None else ""
+        spread = f" +/- {error:.1f}" if _a_finite_number(error) else ""
         lines.append(f"Binding:        {value:.1f}{spread} kJ/mol "
                      "(standard state, 1 M)")
+        lines.extend(_the_binding_s_interval(binding))
     elif binding.get("refused"):
+        from fastmdxplora.simulation.binding import the_kt_refusal
+
+        # A kT refusal whole: what it means at 1 M and, near kT, that it is
+        # marginal. Its first sentence alone read the same for a free
+        # particle and for a well 0.04 kJ/mol short of kT.
+        refused = str(binding["refused"])
         lines.append("Binding:        not reported -- "
-                     + str(binding["refused"]).split(". ")[0].rstrip(".") + ".")
+                     + (refused if the_kt_refusal(binding)
+                        else refused.split(". ")[0].rstrip(".") + "."))
+    from fastmdxplora.simulation.binding import (
+        BULK_RESIDUAL_KJMOL, the_depth_s_verdict)
+
+    # Said once: where the interval's line says no bootstrap was run, the
+    # tail's warning does not say it again.
+    said_no_bootstrap = any("bootstrap_resamples: 0" in line for line in lines)
+
+    if value is not None and the_depth_s_verdict(binding):
+        lines.append(f"Warning:        {the_depth_s_verdict(binding)}")
+
+    if value is not None and binding.get("bulk_judged_by") == (
+            f"{BULK_RESIDUAL_KJMOL} kJ/mol alone"):
+        lines.append(
+            f"Warning:        The tail was judged against "
+            f"{BULK_RESIDUAL_KJMOL} kJ/mol alone and its tilt was not "
+            "judged" + (": the study ran no bootstrap "
+                        "(bootstrap_resamples: 0)."
+                        if "bootstrap_resamples: 0" in str(
+                            binding.get("bulk_judged") or "")
+                        and not said_no_bootstrap else "."))
+    given = binding.get("delta_g_resamples")
+    missing = binding.get("delta_g_resamples_without_a_number")
+    if (value is not None and isinstance(given, int) and isinstance(missing, int)
+            and given + missing and missing > 0.1 * (given + missing)):
+        # The interval is made of the resamples that gave a number, and
+        # those that did not are not a random few: said, so a narrow error
+        # from half a bootstrap is not read as a whole one.
+        lines.append(
+            f"Warning:        {missing} of {given + missing} resamples gave no "
+            f"binding free energy; its error is from the other {given}.")
     for warning in (binding.get("reference") or {}).get("warnings") or []:
         lines.append(f"Warning:        {warning}")
     return lines
+
+
+def _finite_or_null(value: Any) -> Any:
+    """`value` with every NaN or infinite float replaced by None, through
+    dicts, lists and tuples, so that it can be written as strict JSON."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: _finite_or_null(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite_or_null(item) for item in value]
+    return value
 
 
 def _a_prepared_system_is_there(setup_dir: Path) -> bool:
@@ -2842,6 +2942,10 @@ class BatchExplorer:
         except (OSError, yaml.YAMLError) as exc:
             logger.warning("The report was not written again: %s", exc)
             return
+        from fastmdxplora.config.recorded import as_a_record
+
+        # Its record, given to the run as a Config.
+        config = as_a_record(config)
         manifest = _json_or_none(run / "manifest.json")
         config = {key: value for key, value in config.items() if key != "exclude_phase"}
         config["output"] = str(run)
@@ -3389,11 +3493,21 @@ class BatchExplorer:
             # without widening it, and computing them per resample would mean
             # resolving the cone thirty thousand times for no change in the
             # spread.
-            def _binding_from(where, curve, _t=temperature):
+            # Where the windows' centres are, so W's minimum is searched
+            # there and not in a sparse end bin beyond them.
+            span = (min(w.centre for w in plan.windows),
+                    max(w.centre for w in plan.windows))
+
+            def _binding_from(where, curve, _t=temperature, _span=span):
                 from fastmdxplora.simulation.binding import binding_free_energy
 
+                # The tail is judged once, on the real curve, against these
+                # same resamples; a resample judged on its own would be
+                # refused by its own noise, and the interval would be made of
+                # the resamples whose tails happened to be flattest.
                 return binding_free_energy(
-                    where, curve, temperature_K=_t).get("delta_g_kjmol")
+                    where, curve, temperature_K=_t, covered_nm=_span,
+                    judge_the_bulk=False).get("delta_g_kjmol")
 
             wants_binding = _the_coordinate_has_a_volume(plan)
             # The caller's count, else the study's own (its umbrella block's
@@ -3451,7 +3565,7 @@ class BatchExplorer:
                 # than assumed to be zero.
                 from fastmdxplora.simulation.umbrella import (
                     cone_the_windows_ran_under,
-                    wall_bias_where_the_bound_state_is,
+                    wall_bias_by_window,
                 )
 
                 # What the windows ran under, not what the config asked for.
@@ -3459,16 +3573,11 @@ class BatchExplorer:
                 # config at all, and a config edited since the windows
                 # finished would correct by a cone that did not run.
                 cone = cone_the_windows_ran_under(directories)
-                wall = None
-                if cone is not None:
-                    minimum = min(
-                        (point for point in zip(
-                            payload["pmf"]["coordinate"],
-                            payload["pmf"]["free_energy_kjmol"])
-                         if point[1] is not None),
-                        key=lambda point: point[1], default=(0.0, 0.0))[0]
-                    wall = wall_bias_where_the_bound_state_is(
-                        directories, plan, bound_below=float(minimum) * 1.25)
+                # Every window's, so the wall is judged up to the cutoff the
+                # integral picks rather than a range fixed before the curve
+                # is read.
+                wall = (None if cone is None
+                        else wall_bias_by_window(directories, plan))
                 if plan.cone is not None and cone is None:
                     # Asked for a cone and no window recorded one. The
                     # correction is worth several kJ/mol, so a number without
@@ -3484,16 +3593,39 @@ class BatchExplorer:
                     payload["binding"] = binding_free_energy(
                         payload["pmf"]["coordinate"],
                         payload["pmf"]["free_energy_kjmol"],
-                        temperature_K=temperature,
+                        temperature_K=temperature, covered_nm=payload.get("covered"),
                         cone=cone, wall_bias_kjmol=wall,
                         resampled=payload.get("derived"),
+                        errors_kjmol=(payload["pmf"].get("uncertainty") or {})
+                        .get("standard_error"),
+                        resample_curves_kjmol=(
+                            payload["pmf"].get("uncertainty") or {})
+                        .get("resample_curves_kjmol"),
+                        bulk_fixed_because=(
+                            "the study ran no bootstrap "
+                            "(`bootstrap_resamples: 0`)"
+                            if not how_many["bootstrap_resamples"] else None),
                     )
                     payload["binding"] = self._with_the_reference_checked(
                         payload["binding"], payload["pmf"], plan, directories,
                         temperature=temperature, cone=cone)
+                if (payload["binding"].get("refused")
+                        and isinstance(payload.get("derived"), dict)):
+                    # The resamples' statistic is the uncorrected number and
+                    # rides along unjudged, so a study whose binding free
+                    # energy was refused would otherwise still show one here.
+                    payload["derived"] = {
+                        "value": None,
+                        "note": ("The binding free energy was refused (see "
+                                 "`binding.refused`), so its resamples' "
+                                 "interval is not given.")}
 
         destination = Path(self.output_dir) / "pmf.json"
-        destination.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        # Strict JSON: a NaN or an infinity is saved as null, which jq and a
+        # browser's JSON.parse read, where the bare tokens refuse the file.
+        destination.write_text(
+            json.dumps(_finite_or_null(payload), indent=2, allow_nan=False),
+            encoding="utf-8")
 
         # Cleared before anything is drawn, so a refusal cannot leave the
         # previous run's figure in place. `--force` clears the run
@@ -3516,6 +3648,11 @@ class BatchExplorer:
         else:
             drawn_note = f", plotted in {drawn.parent.name}/" if drawn else ""
             print(f"Free energy:    {destination}{drawn_note}")
+            from fastmdxplora.simulation.umbrella import the_barrier_in_a_line
+
+            barrier_line = the_barrier_in_a_line(payload)
+            if barrier_line:
+                print(f"Barrier:        {barrier_line}")
         for line in _what_the_binding_says(payload.get("binding")):
             print(line)
 
@@ -3563,9 +3700,18 @@ class BatchExplorer:
                       .get("index") is not None), {})
         window = with_general_selection_names(dict(first), "ligand_distance")
         centres = {w.index: float(w.centre) for w in plan.windows}
-        points = [(y, x) for x, y in zip(pmf.get("coordinate") or [],
-                                         pmf.get("free_energy_kjmol") or [])
-                  if y is not None]
+        # The well is W(r)'s minimum, A(r) + 2kT ln r, which the record
+        # saves; A's own minimum sits further out and can be in bulk.
+        from fastmdxplora.simulation.umbrella import KB_KJ
+
+        # Between the windows' centres, as the binding searches it.
+        low = min((float(w.centre) for w in plan.windows), default=-math.inf)
+        high = max((float(w.centre) for w in plan.windows), default=math.inf)
+        every = [(y + 2.0 * KB_KJ * temperature * math.log(x), x)
+                 for x, y in zip(pmf.get("coordinate") or [],
+                                 pmf.get("free_energy_kjmol") or [])
+                 if y is not None and x is not None and x > 0]
+        points = [p for p in every if low <= p[1] <= high] or every
         bound_at = (binding.get("minimum_at_nm")
                     or (min(points)[1] if points else None))
         bulk_from = binding.get("bulk_from_nm")
@@ -3597,8 +3743,16 @@ class BatchExplorer:
         if checks.get("refused") and binding.get("delta_g_kjmol") is not None:
             kept = {key: binding.get(key) for key in (
                 "bulk_residual_kjmol", "bulk_from_nm", "minimum_at_nm",
+                "bulk_judged", "bulk_judged_by", "bulk_worst_at_nm",
+                "bulk_allowed_kjmol", "bulk_tilt_kjmol",
+                "bulk_tilt_error_kjmol", "bulk_tilt_allowed_kjmol",
+                "bulk_resamples_used", "bulk_error_multiplier",
+                "bulk_tilt_multiplier",
                 "bound_cutoff_nm", "cone", "cone_correction_kjmol",
-                "cone_wall_bias_kjmol", "standard_volume_nm3")}
+                "cone_wall_bias_kjmol", "cone_wall_infinite",
+                "cone_wall_checked_up_to_nm", "cone_wall_windows",
+                "cone_wall_bit_in", "cone_wall_not_read_in",
+                "cone_wall_judged", "standard_volume_nm3")}
             return {"delta_g_kjmol": None, **kept, "reference": checks,
                     "refused": checks["refused"]}
         return {**binding, "reference": checks}
@@ -3827,12 +3981,17 @@ class BatchExplorer:
 
     # ------------------------------------------------------------------
     def _not_started(self, specs) -> list["RunResult"]:
-        """The runs a stopped study did not start, each saying so."""
-        return [_skipped_run_result(
-            spec, self._run_output_dir(spec),
-            f"{NOT_STARTED_BY_A_STOP} `fastmdx resume "
-            f"{self.output_dir}` runs it, and carries on the runs that were "
-            "stopped.") for spec in specs]
+        """The runs a stopped study did not start, each saying so, and what
+        runs them: in a budget study's setup stage, the study run again,
+        its setup first, where a resume ran setup alone."""
+        from fastmdxplora.simulation.runner import run_again_before_its_price
+
+        again = run_again_before_its_price()
+        said = (f"{again[0].upper()}{again[1:]}." if again else
+                f"`fastmdx resume {self.output_dir}` runs it, and carries on the runs "
+                "that were stopped.")
+        return [_skipped_run_result(spec, self._run_output_dir(spec),
+                                    f"{NOT_STARTED_BY_A_STOP} {said}") for spec in specs]
 
     def _stopped_at_once(self, spec, now: BaseException) -> "RunResult":
         """A run going as its study was stopped now (a second stop), read from
@@ -4286,6 +4445,11 @@ class BatchExplorer:
         ended = self._round_ended() if round_said else None
         if ended is not None:
             manifest["round_ended"] = ended.as_record()
+        # A budget study stopped in its setup stage: what runs it again, said
+        # where the study heard the stop. A stop as a run's setup ended left
+        # no run's record saying it, and its fixes named `fastmdx resume`,
+        # which ran setup alone and read it finished.
+        manifest.update(_what_runs_it_again() if self._stop_asked() else {})
         path = self.output_dir / "batch_manifest.json"
         from fastmdxplora.orchestrator import _put_in_place
 

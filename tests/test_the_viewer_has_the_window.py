@@ -19,6 +19,8 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
+from playwright.sync_api import TimeoutError as PlaywrightTimeout  # noqa: E402
+
 from tests.test_the_drawing_scripts_run_in_a_browser import _write_study  # noqa: E402
 
 
@@ -132,9 +134,13 @@ def test_a_closed_column_is_shown_while_its_button_is_pointed_at(browser, sessio
     for button, column, which in (("#sidebar-expand", ".sidebar", "sidebar"),
                                   ("#side-expand", "#side-panel", "panel")):
         # The column shown covers the button, so the pointer is moved, not
-        # a hover that waits for the button to take it.
+        # a hover that waits for the button to take it: from away, in steps,
+        # as a hand moves it. A first move from nowhere is reported with no
+        # movement by Chromium 161, as a pointer at rest is, and the column
+        # is rightly not shown for that (frame.js, peekWhilePointedAt).
         spot = tab.locator(button).bounding_box()
-        tab.mouse.move(spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2)
+        tab.mouse.move(720, 450)
+        tab.mouse.move(spot["x"] + spot["width"] / 2, spot["y"] + spot["height"] / 2, steps=5)
         tab.wait_for_timeout(100)
         shown = tab.evaluate(f"""() => [document.body.classList.contains('{which}-peek'),
             document.querySelector('{column}').getBoundingClientRect().width]""")
@@ -143,9 +149,17 @@ def test_a_closed_column_is_shown_while_its_button_is_pointed_at(browser, sessio
         tab.mouse.move(box["x"] + box["width"] / 2, box["y"] + 200)
         tab.wait_for_timeout(500)
         stays = tab.evaluate(f"() => document.body.classList.contains('{which}-peek')")
-        # Away, and it goes; the column is still closed.
+        # Away, and it goes; the column is still closed. It goes 250 ms
+        # after the pointer leaves, by a timer the page's own work can hold
+        # back (the Viewer loading held it 1.5 s on Chromium 161), so it is
+        # waited for: a timer that ran late is not read as one that never
+        # ran, and one that never runs still fails here.
         tab.mouse.move(720, 450)
-        tab.wait_for_timeout(500)
+        try:
+            tab.wait_for_function(
+                f"() => !document.body.classList.contains('{which}-peek')", timeout=10000)
+        except PlaywrightTimeout:
+            pass
         gone = tab.evaluate(f"() => document.body.classList.contains('{which}-peek')")
         assert shown[0] and shown[1] > 150, which
         assert stays and not gone, which
@@ -153,12 +167,33 @@ def test_a_closed_column_is_shown_while_its_button_is_pointed_at(browser, sessio
     tab.context.close()
 
 
+def test_a_column_is_not_shown_for_a_pointer_at_rest(browser, session) -> None:
+    """A mousemove with no movement, the event Chromium sends when a button
+    appears under a pointer at rest (the folded sidebar's mark is in the
+    window's corner, where a pointer often is as the Viewer opens), shows
+    nothing; one with movement shows the column (frame.js,
+    peekWhilePointedAt). Dispatched here: headless Chromium sends none."""
+    tab = _open(browser, session, page="viewer")
+    assert _closed(tab)[0], "the sidebar is folded on the Viewer before the event"
+    shown = []
+    for movement in (0, 3):
+        tab.evaluate(f"""() => document.getElementById('sidebar-expand').dispatchEvent(
+            new MouseEvent('mousemove', {{bubbles: true, clientX: 20, clientY: 20,
+                                         movementX: {movement}, movementY: {movement}}}))""")
+        tab.wait_for_timeout(100)
+        shown.append(tab.evaluate("() => document.body.classList.contains('sidebar-peek')"))
+    tab.context.close()
+    assert shown == [False, True]
+
+
 def test_a_click_keeps_a_column_on_the_viewer(browser, session) -> None:
     tab = _open(browser, session, page="viewer")
     # Pointed at, the column shows and the button moves to its edge, where
     # it is clicked.
     spot = tab.locator("#sidebar-expand").bounding_box()
-    tab.mouse.move(spot["x"] + 4, spot["y"] + spot["height"] / 2)
+    # From away, in steps: a first move from nowhere has no movement.
+    tab.mouse.move(720, 450)
+    tab.mouse.move(spot["x"] + 4, spot["y"] + spot["height"] / 2, steps=5)
     tab.wait_for_timeout(100)
     # Its hint, which is off the element while it is shown (tooltips.js).
     title = tab.evaluate("() => window.FastMDXTooltips.titleOf("

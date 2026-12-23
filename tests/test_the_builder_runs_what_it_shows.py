@@ -299,6 +299,9 @@ class TestRunAsItStands:
     def test_it_goes_to_the_config_s_own_output(self, home_gui, monkeypatch) -> None:
         session, studies, url = home_gui
         runtime = session.runtime
+        # Where it goes, not whether this machine has the chemistry stack.
+        monkeypatch.setattr("fastmdxplora.gui.exploration.exploration_environment_error",
+                            lambda _config: None)
         spawned: list = []
 
         def spawn(command, output_dir, dashboard_url, *, config_path=None):
@@ -644,7 +647,7 @@ class TestCheckItReadsWhereTheRunReads:
         path.write_text("simulation:\n  duration_ns: 0.001\n", encoding="utf-8")
         answer = _post(url + "/api/check-config", {"path": str(path)})
         assert answer["ok"] is False
-        assert "Add one under `systems:`" in answer["error"], answer["error"]
+        assert "Add one under systems" in answer["error"], answer["error"]
         assert "not invented" not in answer["error"]
 
 

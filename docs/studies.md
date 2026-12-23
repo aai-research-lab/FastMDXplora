@@ -9,8 +9,9 @@ Each is a setting on the `setup` or `simulation` block of a
 [Config](config.md), so each is available from the [GUI](gui.md), the
 [CLI](cli.md) and the [API](api.md) without anything further. The three biasing
 methods take a **block** of settings rather than one value, so they are
-Config-only in practice — the GUI gives them a box you write the block into,
-one setting per line, exactly as it appears in a file.
+written as a block: in a file, in the GUI's box (one setting per line, exactly
+as it appears in a file), or as YAML to `--simulate-umbrella`,
+`--simulate-steered` and `--simulate-metadynamics`.
 
 ---
 
@@ -67,7 +68,7 @@ A distance, angle or torsion with **no `target`** is held where it is in the
 prepared structure, the one position restraints hold to (minimisation runs
 with the restraints on), and the value it was held at is recorded with the
 run. In a periodic box every separation is the nearest image, as the forces
-measure it. A target is in nm or radians; one outside what the coordinate can
+compute it. A target is in nm or radians; one outside what the coordinate can
 be (an angle of 109.5, meant in degrees) is refused.
 
 A `restraint_release` other than the default cannot be given with
@@ -89,8 +90,8 @@ constrained atom cannot move; a restrained one can, and the restraint says
 what it cost.
 
 **They are released before production.** A biased production run samples the
-bias, and quantities of flexibility computed from one — RMSF, clustering,
-dimensionality reduction — describe the restraint as much as the system.
+bias, and quantities of flexibility computed from one (RMSF, clustering,
+dimensionality reduction) describe the restraint as much as the system.
 Keeping them is possible with `restrain_production: true`, which holds them
 at their full force constants from the first step to the last (letting go
 during equilibration only to take hold again when production starts is the
@@ -126,8 +127,8 @@ fastmdx explore --system 1AFO \
 ```
 
 That is a membrane protein from a PDB identifier to a finished report in one
-command. Seven lipids are available — POPC, POPE, DLPC, DLPE, DMPC, DOPC and
-DPPC — and OpenMM packs the bilayer, so no external packing tool is needed.
+command. Seven lipids are available (POPC, POPE, DLPC, DLPE, DMPC, DOPC and
+DPPC) and OpenMM packs the bilayer, so no external packing tool is needed.
 
 ### Placement, the barostat, and checking the bilayer
 
@@ -155,8 +156,8 @@ biases it. **Nine** are available.
 
 Choosing one is the decision every biasing method turns on. Metadynamics fills
 the free energy landscape along whatever you bias and reports a free energy as
-a function of it. If the variable does not distinguish the states that matter —
-if two genuinely different arrangements share a value — the surface converges
+a function of it. If the variable does not distinguish the states that matter
+(if two genuinely different arrangements share a value) the surface converges
 and describes something that is not the system. It does not announce itself,
 and running longer does not fix it.
 
@@ -169,14 +170,14 @@ So each variable states what it does **not** separate:
 | `distance` | separation of two groups | arrangements putting the centres equally far apart |
 | `coordination` | bound from unbound, without breaking when the ligand rotates | one close contact from several distant ones, which is the price of that robustness |
 | `torsion` | rotameric states of one bond | anything coupled to that bond |
-| `angle` | a hinge open from a hinge closed | the two ways of reaching the same angle — an angle has no sign, and a torsion does |
+| `angle` | a hinge open from a hinge closed | the two ways of reaching the same angle: an angle has no sign, and a torsion does |
 | `radius_of_gyration` | folded from extended | a correct fold from a compact wrong one |
 | `membrane_depth` | how deeply something sits in a bilayer, against the bilayer's own centre | the two leaflets, unless the sign is kept, or headgroups from passage through them |
 | `q` | folded from unfolded, through hundreds of contacts at once rather than one distance | two structures keeping the same contacts in a different arrangement, and anything the reference does not contain |
 
 `coordination` is the second most used variable after `distance`.
 `membrane_depth` is defined against the bilayer's own centre rather than a
-fixed plane — a membrane drifts, and depth against a fixed plane becomes depth
+fixed plane: a membrane drifts, and depth against a fixed plane becomes depth
 against nothing. `q` is biased over exactly the contacts the
 [`qvalue` analysis](analyses.md) counts, so the coordinate a surface is plotted
 along is the one the run reports.
@@ -190,7 +191,7 @@ Which selections each variable needs is in
 
 PLUMED can express almost any enhanced-sampling scheme, and the cost of that is
 a language to learn before running the commonest one. Most metadynamics on a
-protein–ligand system biases one of a handful of things, and those do not need
+protein-ligand system biases one of a handful of things, and those do not need
 a language:
 
 ```yaml
@@ -204,15 +205,15 @@ simulation:
 ```
 
 The block becomes PLUMED input, written to `metadynamics.plumed` beside the
-results — with `plumed.dat`, the resolved script actually attached to the run,
-next to it — and the existing PLUMED integration runs it. Anything more elaborate is still
-written by hand and passed as `plumed` — this is a shorter path to the common
+results (with `plumed.dat`, the resolved script actually attached to the run,
+next to it) and the existing PLUMED integration runs it. Anything more elaborate is still
+written by hand and passed as `plumed`: this is a shorter path to the common
 case, not a replacement for the general one.
 
 Runs are **well-tempered by default.** Plain metadynamics deposits at full
 height forever, so the bias never converges and no free energy is recoverable.
 
-`sigma` — the hill width — has **no default and is refused if missing.** It
+`sigma` (the hill width) has **no default and is refused if missing.** It
 should be about the size of the fluctuations within a single state: around
 0.05 nm for a distance or an RMSD, around 0.35 rad for a torsion. There is no
 value that is right for an arbitrary coordinate, and a wrong one either smears
@@ -224,7 +225,7 @@ energy.
 
 **The bias is kept on a grid wherever the variable has a real bound.** Without
 one, PLUMED adds up every hill deposited so far at every step, and a long run
-slows without end: on one torsion run, the slowing measured over its first
+slows without end: on one torsion run, the slowing timed over its first
 8,000 hills puts 100 ns at about 19 hours, against about 7 on a grid.
 A grid only works if the variable can never leave it, since PLUMED stops the
 run when it does, so the bound has to be one the variable cannot cross:
@@ -276,7 +277,7 @@ over the binding site mouth, narrowing into a cylinder out in the solvent.
 ```
 
 **The axis has to be given.** It is the direction the ligand leaves by, and
-nothing here can work that out from the structure — a funnel pointed the wrong
+nothing here can work that out from the structure: a funnel pointed the wrong
 way blocks the exit instead of following it. Pick atoms on the far side of the
 exit channel from the site.
 
@@ -311,8 +312,8 @@ selections, its own `sigma` and its own walls.
 **The surface is judged one dimension at a time**, on the free energy along
 each variable with the other integrated out. That is the point of doing it that
 way: a run can fill a torsion thoroughly while the distance it was also biasing
-never left one basin, and a single verdict would either pass it — hiding the
-stuck coordinate — or fail it, burying the good one. A refusal names the
+never left one basin, and a single verdict would either pass it (hiding the
+stuck coordinate) or fail it, burying the good one. A refusal names the
 dimension it is about.
 
 Periodicity is per variable too. A torsion biased against a distance is
@@ -324,7 +325,7 @@ definition rather than from a single flag.
 Every analysis still runs on a metadynamics trajectory, and every mean they
 report is an average over the flattened ensemble rather than the real one. The
 analysis phase corrects the ones a weighted average is meaningful for and
-labels the rest — see
+labels the rest: see
 [Averages on a biased run](analyses.md#averages-on-a-biased-run).
 
 ### What PLUMED is still needed for
@@ -333,15 +334,15 @@ This covers well-tempered metadynamics on one or two of the nine variables,
 with walls or a funnel. Beyond that, write PLUMED input and pass it as
 `plumed`:
 
-- **Three or more collective variables** — a surface across three coordinates
+- **Three or more collective variables**: a surface across three coordinates
   is not something to read off a page, and this does not generate one.
-- **Reweighting to a variable that was not biased** — averages over the biased
+- **Reweighting to a variable that was not biased**: averages over the biased
   run are corrected automatically, but projecting the free energy onto a
   *different* coordinate is PLUMED's job.
 - **Multiple walkers**, path collective variables, and the rest of PLUMED.
 
 The two mechanisms are the same underneath. `plumed` takes the script text
-itself — which then travels inside the Config — or a path to a `.dat` file.
+itself (which then travels inside the Config) or a path to a `.dat` file.
 
 ---
 
@@ -356,8 +357,7 @@ simulation:
   steered:
     collective_variable: ligand_distance
     site_selection: "resid 84 to 121 and name CA"
-    from: 0.4          # nm — where the coordinate starts
-    to: 3.0            # where to pull it
+    to: 3.0            # nm, where to pull it
     steps: 5000000     # over which the anchor travels
 ```
 
@@ -372,23 +372,63 @@ recovers a free energy from an ensemble of pulls, but the average is dominated
 by rare low-work trajectories, so it needs many repeats and converges badly
 when the pulling is fast.
 
-FastMDXplora reports the pulling rate and the work, and does not claim a free
-energy from a steered run.
+FastMDXplora reports the work and the pulling rate, and does not claim a free
+energy from a steered run. The rate is said when the pull is prepared
+("Steered pull prepared: ... (X per ns)", on the console and in
+`fastmdxplora.log`; with `from` left out, from the anchor computed on the
+structure the run starts from). `simulation/steered_work.json` records
+`pull_rate_per_ns` only where `from` is given, and null where it is left out.
 
-`from` has to be the value the coordinate **actually has** at the start. It is
-refused rather than guessed, because a pull that begins somewhere the molecule
-is not spends its first half hauling the system to the anchor and reports work
-that means nothing. Compute it before writing the Config:
+Leave `from`, where the pull starts, out unless you want the pull to start
+somewhere else. Left out, it is computed from the
+structure the run starts from, and computed again from the equilibrated state
+just before production, so the anchor is where the system is when the force is
+attached; if the second cannot be computed, the run says so and keeps the
+first. A pull that begins somewhere the molecule is not spends its first part
+hauling the system to the anchor and reports work that means nothing. A `from`
+you give is used as given, and neither value is computed. Left out, it is
+refused (`simulation.bias.parameter_missing`) where it cannot be computed: the
+variable is not one read from coordinates alone (`distance`,
+`ligand_distance`, `radius_of_gyration` and `torsion` are).
+
+To check where a pull started, read `from` in `simulation/steered_work.json`,
+the coordinate PLUMED recorded first, and, with `from` left out, the run's
+`fastmdxplora.log`, where "Pull re-anchored at ... nm, computed from the
+equilibrated state" gives the anchor production started from (or a warning
+says it kept the first).
+
+**A pull that seeds umbrella windows in the same Config** (a `steered` block
+beside `umbrella`) needs `from` given, for now. Before any window runs, the
+study checks the pull against the one prepared system its windows share, from
+its topology alone, so a `from` left out there is refused
+(`simulation.cv.selection_empty`) once that system is prepared and before
+anything is simulated. Prepare it first with `fastmdx explore --config
+study.yml --include setup`: it prepares the system, then stops with that
+refusal and exit status 1, and the prepared system is saved and reused by the
+next run.
+
+Take the value on it: the first value of `pair_distance` over the same two
+groups, with `--trajectory` and `--topology` both the prepared
+`shared_setup/setup/topology.pdb` under the study's output (`LIG` is
+`ligand_name`'s default):
 
 ```bash
-fastmdx analyze --trajectory equilibrated.dcd --topology system.pdb --analyses rg
+fastmdx analyze --trajectory runs/study/shared_setup/setup/topology.pdb \
+  --topology runs/study/shared_setup/setup/topology.pdb --analyses pair_distance \
+  --options '{pair_distance: {selection_a: "resname LIG", selection_b: "resid 84 to 121 and name CA"}}'
 ```
+
+A `from` given there is used as given and not computed again at production.
+Or run the pull as a study of its own, where `from` is computed, with
+`simulation.save_selection: all` (a seed is a complete set of positions), and
+point the umbrella study at it with both `simulation.setup_from` and
+`umbrella.seed_from` (see [Where the windows start](#where-the-windows-start)).
 
 On a correct pull the work profile starts at zero and increases; work that goes
 negative early is the anchor being in the wrong place.
 
 **What a pull is genuinely good for is generating starting structures.** Pull
-once, take frames along the way, and each is a window for umbrella sampling —
+once, take frames along the way, and each is a window for umbrella sampling,
 which does give a free energy, from equilibrium sampling at each position
 rather than from work done in a hurry.
 
@@ -424,7 +464,7 @@ With several cards, `devices: [0, 1]` pins one window per GPU. With one card,
 `workers` on its own puts that many windows on it at once, and for umbrella
 sampling that is usually worth doing: a window is a small system and one of
 them rarely keeps a large GPU busy. Thirty windows of trypsin and benzamidine,
-three at a time on one RTX 4090, ran at about 390 ns/day aggregate — a little
+three at a time on one RTX 4090, ran at about 390 ns/day aggregate: a little
 over 21 hours for a study that would otherwise have gone one window after
 another. How many fit depends on the system and the card, so try two or three
 on a short run and read the ns/day the log reports before committing a long
@@ -450,7 +490,7 @@ or a softer force constant so each wanders further. Sampling for longer does
 not.
 
 How much is enough is `minimum_overlap`, three per cent by default. That is
-enough to stitch and it is thin — on a real study, pairs sharing seven per cent
+enough to stitch and it is thin: on a real study, pairs sharing seven per cent
 passed while a reader might reasonably want fifteen. Raise it where the free
 energy matters:
 
@@ -467,8 +507,10 @@ interval to a few per cent and is the part of recombination that takes time:
 on seventeen windows the curve took a twentieth of a second and its interval
 fourteen seconds. `bootstrap_resamples` sets the count, fewer for a quick look,
 more for a figure, 0 for the curve alone; the count used is in `pmf.json`.
-The curve is zeroed at its lowest bin, which noise puts low, so the curve and a
-barrier read off it sit about 0.8 of their error high. The interval has no
+The curve is zeroed at its lowest bin, which noise puts low, so the curve sits
+about 0.7 of its error high; a barrier read off it also carries the bins'
+width, which puts a narrow one low, so no direction is claimed for a barrier
+(below). The interval has no
 width at that bin, recorded as `pmf.uncertainty.zeroed_at`; the offset is said
 in `pmf.uncertainty.zero` and `summary.barrier_zero`, not corrected, and
 `pmf.uncertainty.resamples_left_out` counts the resamples empty there and so
@@ -486,7 +528,7 @@ the system escapes towards the nearest minimum.
 
 A restraint at `k` keeps a window within two sigma of its centre against a
 free-energy gradient of `2·sqrt(k·kT)`, and no further. On a coordinate with a
-steep stretch — a ligand leaving a salt bridge, a torsion crossing a barrier —
+steep stretch (a ligand leaving a salt bridge, a torsion crossing a barrier)
 that number decides whether the windows there hold their centres at all:
 
 | k (kJ/mol/nm²) | sigma (nm) | holds against |
@@ -508,14 +550,14 @@ per window, and `centres` takes the spacing those windows need:
     force_constant: [3000, 3000, 3000, 13000, 13000, 13000, 13000, 3000, 3000]
 ```
 
-Windows held at different constants recombine correctly — each window's bias is
-built from its own — so the only thing to get right is the overlap, and half
+Windows held at different constants recombine correctly (each window's bias is
+built from its own) so the only thing to get right is the overlap, and half
 the spacing buys back what twice the stiffness costs.
 
 **How to know which windows need it, and what to set.** Run the study. A window
-that could not be held reports the surface that beat it — it comes
+that could not be held reports the surface that beat it (it comes
 to rest where the restraint's pull matches the free energy's, so its
-displacement times its force constant is the gradient there — and the refusal
+displacement times its force constant is the gradient there) and the refusal
 does that arithmetic for you, per window:
 
 ```
@@ -572,7 +614,7 @@ Those two lists go into the Config as they are.
 the free energy's, so `k` times its displacement is the gradient `G` there. Two
 requirements then fix the design together: a window has to stay within half the
 distance to its neighbour, which sets the constant from below, and neighbours
-have to overlap — `d ≤ 2.5·sigma` — which sets it from above. Asking a window
+have to overlap (`d ≤ 2.5·sigma`) which sets it from above. Asking a window
 to use four fifths of the room it is allowed and solving both at once leaves
 
     d = 2.5 kT / G        k = G² / kT
@@ -599,6 +641,104 @@ Three things worth reading beside the answer, all in `next_study`:
 Three hundred picoseconds is enough: a displacement converges like a mean, and
 1,500 samples fix the gradient to about 6 kJ/mol/nm.
 
+### What the curve says: W(r), A(r) and the barrier
+
+Along a distance between two centres (`ligand_distance`, `distance`) the
+recombination gives the free energy of the distance's distribution,
+`A(r) = -kT ln P(r)`, which still holds the room in a shell, `4πr²`: with
+nothing interacting it falls as `-2kT ln r`. The curve plotted, and named
+on the figure's axis, is the potential of mean force,
+`W(r) = A(r) + 2kT ln r`, flat once the two no longer interact, with `kT`
+at the study's own `simulation.temperature_K`. `pmf.json` saves both, in
+kJ/mol against r in nm: `pmf.free_energy_kjmol` is A(r), zero at its
+lowest bin, and `pmf.potential_of_mean_force_kjmol` is W(r), zero at its
+lowest bin between the outermost windows' centres; `pmf.curves` says which
+is which. Beyond those centres a bin is read from one window's tail, and
+the bin at the end of the grid holds the extreme sample and reads low, so
+that stretch is plotted faint and dashed and W is not zeroed there: zeroed
+at the end bin, a free particle's W sat 2.7 kJ/mol above a dip that read as
+a contact well. The binding free energy, its bulk check and the next
+study's design read A(r), since the integral is over the distribution and a
+window comes to rest against the gradient of A(r). The bound state starts
+at W(r)'s minimum, the well: A's minimum sits `2kT ln(r_outer / r_well)`
+further out and can be in bulk, and read there a 6 kJ/mol well at 0.45 nm
+was integrated out to 1.6 nm and given a binding free energy more negative
+than a 12 kJ/mol well's. That minimum is searched between the outermost
+windows' centres, as the summary and the figure read W, since a sparse end
+bin below the first window can read lower than the well; and an empty bin
+in the bound range is judged on W against it. Where that minimum is less
+than kT below the bulk reference there is no bound state as this study
+defines one, since its bound range ends where W comes back within kT of
+bulk, and the binding free energy is refused: a free particle's flat W is
+refused so, and a well that shallow does not bind measurably at 1 M. The
+rule judges the real curve only; each bootstrap resample follows its
+verdict, as it does the bulk's, since resamples refused by their own depth
+are the weakest and an interval made without them loses its weak side (a
+3 kJ/mol well's [-2.07, -0.35] was cut to [-2.07, -0.81]). `binding`
+saves the well's depth (`well_depth_kjmol`) and its error
+(`well_depth_error_kjmol`, from the depth's spread over the resamples, or
+the bins' standard errors). Where the depth is within its error of kT,
+on either side, `well_depth_marginal` is true: a refusal says in its text
+that the verdict is marginal and longer sampling could give a number, and
+a number given is marked marginal, since longer sampling could find no
+bound state. The console and the GUI give a kT refusal whole, its meaning
+at 1 M and its marginal sentence with it, and add a line to a marginal
+number. The console also says when more than a tenth of the resamples
+gave no binding free energy, since its error is then from the rest. The
+barrier and the minima in `summary` are read off W(r), as
+`summary.read_off` says: read off A(r) a radial curve's highest point is the wall at the first window, and a depth moves with the
+range the windows spanned, by `2kT ln(r2 / r1)`. The `.dat` file beside
+the figure has both columns. Along any other coordinate there is one curve
+and it is read as it is, its `.dat` header giving the coordinate's unit.
+
+**A barrier is a peak** that stands above the lowest point on each side by
+at least 2.5 kJ/mol and by its rise's error times a multiplier, and the
+peaks are judged as a family. The barrier quoted is the highest peak, so
+its noise is that of the largest rise the noise makes anywhere on the
+curve: judged one peak at a time against twice its own error, a flat turn
+at 90 frames a window quoted a barrier on 20 seeds in 20, and at 300 frames
+on 7 in 20. The multiplier is the 95th percentile, over the bootstrap's
+resampled curves, of the largest departure of any rise from the curve's
+own over that rise's error, so a curve with no barrier quotes one about 5%
+of the time (`BARRIER_FALSE_RATE`): on those turns 2 in 100 at 90 frames and
+1 in 60 at 300, with the spread widened (`spread_factor`); 10 in 100 and 2
+in 60 with blocks of 2g and no widening, as up to 2.6.0, where 72 samples a
+window left the bootstrap's errors a little small. A rise's error is its own
+spread over the resamples where 20 or more hold both bins, since a
+difference carries none of the zero's
+noise that each bin's error holds; else the two bins' standard errors
+together, with Sidak's multiplier over every pair of bins; with no
+bootstrap, the 2.5 kJ/mol alone, and a flat curve's noise can then pass
+it. Along a distance the rises are W's and so are the resamples they are
+judged against: A's resamples moved onto W bin by bin as the curve was
+(`summary.resamples_on`). Judged against A's, every departure carried
+`2kT ln(r_i / r_j)`, the multiplier came out at 21 to 26 in place of about
+3.8, and an escape barrier 5 kJ/mol above bulk was refused as noise.
+`summary.barrier_judged_by` says how the barrier given (or the highest
+peak refused) was judged, `summary.barrier_multiplier` the multiplier and
+`summary.barrier_error_kjmol` the barrier's error. A peak clearing
+2.5 kJ/mol and not its error is refused rather than flagged, since a number
+in `barrier_kjmol` is the one quoted: it is listed in
+`summary.within_error` with its rise, that rise's error and what it
+needed; where no barrier is left `summary.barrier_refused` says why; where
+the refused peak is the curve's highest point, `highest_kjmol` is null and
+`highest_withheld` says why; and where a lower peak stands,
+`summary.barrier_note` says a higher one was refused. The console and the
+comparison report give the barrier in one line, or that it was refused and
+why, as in `Barrier: 19.9 +/- 0.3 kJ/mol at 3.09 rad, on the free energy,
+its error from sampling only (the zero and the bins' width can each move it
+by about that much).` The
+curve's zero puts a barrier high and a bin's width puts a narrow one low
+(a 20 kJ/mol escape barrier at 3000 frames came out 19.43 to 19.87, each
++/- 0.15 to 0.23), so neither direction is claimed. With no bootstrap the
+line says the 2.5 kJ/mol margin alone judged it.
+
+**On a full turn the seam is one place.** Windows tiling a torsion's turn
+are recombined on a grid from -π to π, so the seam is the edge between the
+first and last bins, every bin is as wide, and a barrier at ±π is read
+across it, the two end bins being neighbours. A curve given with bins at
+both -π and +π reads them as one bin, their mean.
+
 ### The sphere a distance coordinate leaves open
 
 A window on a distance holds the ligand at a radius and leaves it free to be
@@ -606,12 +746,34 @@ anywhere on the sphere of that radius. That is what the `−2kT ln r` in the bul
 reference is about: the room at radius r is `4πr²`, so a free ligand is more
 likely to be found at 2 nm than at 1 nm for no energetic reason at all.
 
+**How the tail is judged to be bulk.** In bulk `A(r) + 2kT ln r` is a constant,
+so the outer quarter of the curve is checked for two things: how far each point
+of that sum departs from its mean there, and how far the tail tilts across its
+length (the least-squares slope against r, times the length). Each is allowed
+the larger of 0.6 kJ/mol and a multiple of its own spread over the bootstrap's
+resampled curves (saved under `uncertainty` as `resample_curves_kjmol`):
+Šidák's bound for the points and a two-sided limit for the tilt, each at a 2.5%
+chance, on Student's t with one fewer degrees of freedom than the resamples
+(3.37 for 15 points and 2.33 for the tilt with 40 resamples; 3.14 and 2.24 with
+very many), so that a tail truly in bulk is refused by its noise alone no more
+than about 5% of the time. The spread is read off the resamples rather than off
+the curve's error bars, because each error bar holds the noise of the bin the
+curve is zeroed at, which every point of the tail shares and which cancels in a
+departure, so an allowance made from them is several times too wide. Where a
+study has fewer than 20 resamples holding a free energy in every bin of the
+tail (`bootstrap_resamples: 0` or a small count, or a record saved before they
+were), 0.6 kJ/mol is the whole allowance for each point and the tilt is not
+judged. `binding` in `pmf.json` says which was judged in `bulk_judged` and
+`bulk_judged_by` (`bulk_allowed_kjmol` at `bulk_worst_at_nm`, `bulk_tilt_kjmol`
+against `bulk_tilt_allowed_kjmol`), and a refusal names the point or the tilt
+and both numbers.
+
 Two things have to be true for that reference to mean anything, and on a real
 site neither is:
 
 - **The sphere has to be open.** A coordinate defined to a group of backbone
   atoms has its origin inside the protein. On trypsin's S1 site, 12% of the
-  sphere at 1.0 nm is outside the protein and 50% at 2.0 — so the room grows as
+  sphere at 1.0 nm is outside the protein and 50% at 2.0, so the room grows as
   `r^4.3`, not `r²`, and no length of run makes `−2kT ln r` the right shape.
 - **The ligand has to visit it.** A sphere of radius 2 nm has 50 nm² of
   surface. A ligand held there crosses a few nm² in ten nanoseconds, so one
@@ -633,7 +795,7 @@ to a cap:
 ```
 
 The cap's area is `Ω r²` with `Ω = 2π(1 − cos θ)`, still exactly proportional
-to `r²` — so the reference is right by construction — and at 30° the cap is 7%
+to `r²` (so the reference is right by construction) and at 30° the cap is 7%
 of a sphere, which a ligand covers in a fraction of the time.
 
 #### Where the axis and the angle come from
@@ -645,22 +807,22 @@ starts on it, so a cone determined there is a cone every window begins inside.
 Both numbers are results rather than preferences:
 
 - **The axis** is the direction the ligand leaves by, which is rarely the line
-  out of the protein's centre — on trypsin's S1 site the two are 42–61° apart.
+  out of the protein's centre: on trypsin's S1 site the two are 42 to 61° apart.
   It is found by searching four thousand directions for the one that holds the
   path in the smallest cone, *not* by averaging the path: a route that leaves a
   pocket sideways and then swings into bulk has a mean far from both of its
   ends, and on that study the mean gave 107° where the search gave 61°.
 - **The group** is the backbone alpha carbons lying opposite that direction,
-  within 0.4–2.0 nm of the site. Several group sizes are tried and the one that
+  within 0.4 to 2.0 nm of the site. Several group sizes are tried and the one that
   holds the path in the smallest angle is kept, so the size is a result too.
-- **The half-angle** is computed through that group — frame by frame, exactly
-  the angle PLUMED will restrain — at the 98th percentile of the path, widened
+- **The half-angle** is computed through that group (frame by frame, exactly
+  the angle PLUMED will restrain) at the 98th percentile of the path, widened
   by a fifth.
 
 The result is written to `seeds/cone.json`, which carries what the wall
 was sized against: `held_within_deg` is how far the path strays from the axis,
-`bound_end_deg` the same for the bound end — the half that decides whether the
-wall bites — and `worst_deg` the single worst frame.
+`bound_end_deg` the same for the bound end (the half that decides whether the
+wall bites) and `worst_deg` the single worst frame.
 
 `keep` and `margin` adjust the last step, and `axis_selection` names the group
 yourself and leaves only the angle to be determined:
@@ -686,7 +848,7 @@ rather than pointing at a fixed corner of the box.
 
 Two refusals rather than a number that looks like one. A named group sitting
 where the ligand goes, instead of behind the site, asks for a cone of most of a
-sphere — that is refused, naming the group, rather than clipped to something
+sphere: that is refused, naming the group, rather than clipped to something
 shaped like a restraint. So is a pull that leaves in no consistent direction: a
 ligand taking several routes out needs a coordinate that follows one of them,
 not a wall around all of them.
@@ -710,7 +872,7 @@ for its *distance* from the site and inherits whatever angle that frame
 happened to have, so the two have to be reconciled before a window starts. A
 window beginning outside its own cone is pushed by the wall from its first
 step: it does not crash, no later gate sees it, the window equilibrates somewhere
-the seeding did not intend — and a cone excluding where the ligand was is a
+the seeding did not intend, and a cone excluding where the ligand was is a
 cone cutting the state the binding free energy is computed over.
 
 A cone determined from the pull contains the path it came from, so this passes by
@@ -725,7 +887,7 @@ what happens there is the system's own. A harmonic restraint on the angle would
 pull the ligand towards the axis everywhere, including in the bound state.
 
 **What it costs.** The bulk state under a cone is `4π/Ω` smaller than a free
-ligand's, while a bound pose that fits inside the cone loses nothing — so a
+ligand's, while a bound pose that fits inside the cone loses nothing, so a
 binding free energy computed this way is too negative by `kT ln(4π/Ω)` until
 that is added back. The study records the number: the plan's `cone` block
 carries `share_of_a_sphere` and `correction_kjmol`, computed by integrating the
@@ -733,18 +895,104 @@ wall's own Boltzmann factor rather than assuming a hard edge, because the wall
 is soft and the ligand leans on it.
 
 **What the correction rests on, and how that is checked.** The bulk state gives
-up room; the bound state gives up none — *provided the bound pose fits inside
+up room; the bound state gives up none: *provided the bound pose fits inside
 the cone*. A cone too narrow for it has removed part of the population the
 binding integral is taken over, and no analytic term puts that back. So every
 window writes the wall's bias beside its coordinate, and the binding free
 energy is **refused** where the wall carried more than 0.25 kJ/mol in the
 windows holding the bound state, naming the number and asking for a wider
-angle. Where no such column exists the result says `cone_wall_checked: false`
+angle. The windows of one study share one cone, so a wider angle means every
+window runs again, not only those named: `fastmdx explore -c <config>
+--force-overwrite` with the new `half_angle_deg` in the config.
+`--rerun-window` cannot do it. Every window with frames after equilibration at or inside the cutoff the
+integral uses is judged, wherever it was centred (a window held just outside a
+steep well is pulled into it), and it is judged on those frames alone: the mean
+of the wall's bias over its frames in the bound range, so a window that touched
+the cutoff once and met the wall further out is not taken for a wall over the
+bound state. A window is judged however few its frames inside, and the count is
+recorded. The windows judged are in `cone_wall_judged` (with `frames_inside`
+and `frames_unread`) and `cone_wall_windows` up to
+`cone_wall_checked_up_to_nm`, those that bit in `cone_wall_bit_in`. An infinite
+bias is a wall that bit, saved as `null` with `cone_wall_infinite: true` (and
+`infinite` on its window), since `pmf.json` is strict JSON; a window with no
+bias read is saved with `bias_kjmol: null` and `read: false`. A refusal saves
+how the tail and the wall were judged, as a number does. A frame whose bias is not a number is left out and
+counted; a judged window with no bias read on its frames inside (one whose
+COLVAR lacks the `cone.bias` column, say) is named in `cone_wall_not_read_in`
+and the number is refused, as it is where no window sampled the bound range at
+all. Where no window has the column the result says `cone_wall_checked: false`
 rather than implying the check passed.
 
 `pmf.json` carries both numbers: `delta_g_before_the_cone_kjmol` is what the
 curve says, `delta_g_kjmol` is what it means, and `cone_correction_kjmol` is
 the step between them.
+
+**The interval on the binding free energy.** `delta_g_confidence_kjmol` is the
+number +/- Student's t at 95% times its standard error
+(`delta_g_standard_error_kjmol`, the spread of the binding free energy over the
+bootstrap's resamples), on one fewer degrees of freedom than the resamples that
+gave a number (`delta_g_resamples`): 2.02 standard errors with 40, 1.97 with
+200. `delta_g_confidence_multiplier`, `delta_g_confidence_degrees_of_freedom`,
+`delta_g_confidence_level` and `delta_g_confidence_from` say how it was made.
+The corrections shift it and do not widen it, as they do the number. The
+interval was the resamples' own 2.5th and 97.5th percentiles before, and on
+umbrella studies of wells with an exact answer (16 windows from 0.55 to
+2.05 nm, 3000 frames each, a 30° cone, the narrow and the broad wells, 40
+resamples) those held the exact binding free energy in 931 of 1023 studies
+(91.0% +/- 0.9%), while the standard error was right: the number's spread from
+study to study was 0.97 and 1.01 times the median standard error. Of 40
+values the 97.5th percentile is read between the largest two, about 1.77
+standard errors from the middle where 1.96 is meant. On the same studies the
+t interval held it in 976 of 1023 (95.4% +/- 0.7%; 357 of 375 on the narrow
+well and 619 of 648 on the broad), and in 169 of 180 (93.9% +/- 1.8%) where
+more than two resamples gave no number. With 200 resamples it held it in 107
+of 115 (93% +/- 2.4%, against 104 for the percentiles), too few studies to
+tell from 95%. Those studies' frames were independent, and MD's are not. On
+correlated frames a block bootstrap's error runs low: each block misses the
+correlation reaching past its ends, and the resamples are centred on the
+run's own mean. With blocks of two correlation times, as before, that put
+the standard error about 10% low and the interval held the exact answer in
+527 of 574 studies of one AR(1) series each (30000 frames at rho 0.9 on a
+12 kJ/mol well, 40 resamples, a correlation time of about 19 frames that
+the block rule estimated at about 15 to 16): 91.8% +/- 1.1%, with
+`correlation_resolved` true in every one. Blocks are now three correlation
+times (`BLOCKS_PER_CORRELATION_TIME` in `uncertainty.py`) and the resamples'
+spread is widened for both losses (`spread_factor`, saved beside the
+band as `pmf.uncertainty.spread_factor`, about 1.1). One factor serves every
+window, the largest that the windows long enough to resolve their correlation
+time need: a window too short for its blocks is widened at most about 1.2, and
+its error is a floor, said as such. On the same series the interval held the
+exact answer in 550 of 574 (95.8% +/- 0.8%), and in 232
+of 242 at rho 0.98 (95.9% +/- 1.3%; 225 before). On umbrella studies with
+correlated frames (the broad well above, each window's 3000 frames an AR(1)
+series at rho 0.9) it held it in 547 of 579 (94.5% +/- 0.9%; 508 of 554,
+91.7%, before), and the number's spread from study to study was 0.99 times
+the median standard error (1.14 before). The tail's check reads the
+resampled curves, now as wide as the error, and refused 20 of those 600
+studies where it refused 46, though their tails are flat. On independent
+frames nothing moved (575 of 599, 576 before). Two cases still read low:
+a run of only about 30 correlation times (92.6% to 93.5% on AR(1) series of
+a mean, the error read off about ten blocks), and a correlation with a slow
+tail beside a fast decay, which the widening, reckoned for one exponential
+decay, undoes only in part (92% on 3000 frames with half the correlation at 66
+frames, 94.6% on 10000). The percentiles, widened about the resamples' mean by
+`spread_factor` as the error is, are saved beside it as
+`delta_g_percentile_interval_kjmol`, for comparison, and are not a 95%
+interval. Where the resamples give no spread there is no interval:
+`delta_g_confidence_kjmol` and `delta_g_standard_error_kjmol` are `null` and
+`delta_g_no_interval` says why, as with `bootstrap_resamples: 1` (one resample
+has no spread, and its percentiles made an interval of no width) or where every
+resample gave the same number (a standard error of rounding counts as none: at
+most 1e-12 times the number before the cone and standard-state corrections, the
+number the bootstrap resampled, or 1e-12 kJ/mol where that is under 1). With no
+bootstrap (`bootstrap_resamples: 0`) there is none either, and
+`delta_g_no_interval` says so. `confidence_low` and `confidence_high` in
+`derived` are the resamples' percentiles widened by `spread_factor`, before the
+cone and standard-state corrections and with no t multiplier, of no width with
+one resample; `delta_g_spread_factor` is the factor. An interval whose block
+length is a lower bound is still a floor (`delta_g_uncertainty_is_a_floor`),
+whatever its multiplier, and the console and the GUI say it as that interval
+"or wider (a window is too short for its correlation time)".
 
 **The check that comes with it.** The correction depends on the angle and the
 answer must not. Run two cone angles and compare: 20° and 45° differ by
@@ -763,11 +1011,11 @@ quantities from their trajectories and records them under `binding.reference` in
   of the sphere at its radius (of the cap, under a cone) and counted as free
   where none of its heavy atoms comes within 0.4 nm of anything that is not
   solvent. The reference assumes all of it is open, so a share `f` that is
-  not makes the answer too negative by `kT ln(1/f)`. Where that exceeds the
-  0.6 kJ/mol the tail's shape is allowed, the number is **withheld**, with the
-  radius, the share and the cost. On trypsin with benzamidine the cap was 18%
-  to 58% open across the outer range, about 3 kJ/mol; no length of run
-  changes that.
+  not makes the answer too negative by `kT ln(1/f)`. Where that exceeds
+  0.6 kJ/mol, the floor of what the tail's shape is allowed, the number is
+  **withheld**, with the radius, the share and the cost. On trypsin with
+  benzamidine the cap was 18% to 58% open across the outer range, about
+  3 kJ/mol; no length of run changes that.
 - **Whether the system has a membrane.** Bulk is then a slab of water. Without
   a cone the number is withheld; with one, the cap is computed as above, the
   bilayer counting as something the ligand is not free beside.
@@ -790,8 +1038,16 @@ number for this box with water's dielectric constant, and how many ions there
 are to screen it. It is an estimate of size and sign, not a correction, and it
 shrinks with the box's volume.
 
-The console says the binding free energy, or why it was withheld, and each
-warning, below the line naming `pmf.json`.
+The console says the binding free energy, or why it was withheld, its 95%
+interval or why there is none, and each warning, below the line naming
+`pmf.json`:
+
+```
+Binding:        -10.4 +/- 0.3 kJ/mol (standard state, 1 M)
+95% interval:   -10.9 to -9.8 kJ/mol
+```
+
+The GUI's answer from the records says the same.
 
 ### Running windows again in place
 
@@ -805,7 +1061,7 @@ fastmdx explore --config study.yml --rerun-window 9
 ```
 
 Window 9 runs again in `runs/window-09`, from the same prepared system and the
-same starting structure; every other window is kept as it is, and the free energy is
+same starting structure; every other window is left as it is, and the free energy is
 recombined from the whole set. The earlier run of window 9 is moved to
 `superseded/`, not deleted. From Python, `explore(rerun_windows=[9])`.
 
@@ -832,7 +1088,7 @@ rather than recombined with the wrong springs.
 ### One system, many windows
 
 The windows are the same molecule held at different points along the
-coordinate, so FastMDXplora prepares it **once** — into `shared_setup/` — and
+coordinate, so FastMDXplora prepares it **once** (into `shared_setup/`) and
 every window simulates from that.
 
 This matters beyond the minutes saved. Unseeded, setup does not place
@@ -865,8 +1121,8 @@ It names a run that completed: the `setup` directory holding `system.xml`,
 `state.xml` and `topology.pdb`, or a directory with `setup/` or
 `shared_setup/setup/` under it.
 
-**Naming one turns preparation off.** Anything taken from the named run — a
-frame to start from, or the seeds from a pull run in it — belongs to that
+**Naming one turns preparation off.** Anything taken from the named run (a
+frame to start from, or the seeds from a pull run in it) belongs to that
 molecule, and preparing a second one gives a second set of atoms. A study that
 said `setup_from` and prepared anyway stopped ten seconds later with *"the
 prepared system has 36075 particles and the pull's trajectory has 36087"*. A
@@ -886,7 +1142,9 @@ find it; a different preparation at the old path is refused
 Windows started from a single structure are strained at the far end of the
 range, and the strain relaxes into the sampling as drift. The usual source is a
 steered run: pull once, take a frame near each window's centre, and each window
-begins near where it will sit.
+begins near where it will sit. A `steered` block beside `umbrella` needs its
+`from` given for now, or the pull can be a study of its own named with
+`umbrella.seed_from` (see [Steered molecular dynamics](#steered-molecular-dynamics)).
 
 Each window's start is written to `seeds/window-NN/`: a copy of the prepared
 system, the chosen frame as `state.xml`, and `seeded_from.json`, which names the
@@ -900,8 +1158,8 @@ window begins away from where it equilibrates and counting the approach biases t
 histogram towards where the run started.
 
 A recombination is only attempted once the histograms have something in them.
-Below `minimum_samples` — 200 values per window, after equilibration is
-discarded — the overlaps are reported as observations and nothing is concluded
+Below `minimum_samples` (200 values per window, after equilibration is
+discarded) the overlaps are reported as observations and nothing is concluded
 from them: an overlap is the area two histograms share, and from tens of points
 that number is noise. A smoke test that wants to reach the recombination can
 lower the threshold.
@@ -913,13 +1171,13 @@ study stitch at the three per cent default while believing otherwise.
 **If the windows never reach their centres, the recombination says so** rather
 than reporting the gap that leaves. A study seeded from one bound structure came
 back with four windows held at 0.3, 0.5, 0.7 and 0.9 nm all sampling below 0.5,
-and two more held at 1.1 and 1.3 both equilibrated at 1.19 — the restraints had
+and two more held at 1.1 and 1.3 both equilibrated at 1.19: the restraints had
 lost, and the hole between 1.24 and 1.41 was the symptom. The remedy there is
 to seed from a steered run or hold harder; a softer force constant, which is
 what a genuine gap wants, would make it worse.
 
-A short run puts windows away from their centres too — a restraint needs time
-to pull a system to where it is held — so where the sampling is also thin the
+A short run puts windows away from their centres too (a restraint needs time
+to pull a system to where it is held) so where the sampling is also thin the
 two cannot be told apart, and the message says so rather than choosing.
 
 ---
@@ -927,8 +1185,8 @@ two cannot be told apart, and the message says so rather than choosing.
 ## When a run fails
 
 A simulation that ends with "the coordinates are not finite" has said almost
-nothing, and the advice that usually follows — lower the timestep, lower the
-temperature, raise the friction — is a list of things that sometimes help,
+nothing, and the advice that usually follows (lower the timestep, lower the
+temperature, raise the friction) is a list of things that sometimes help,
 offered without knowing which applies.
 
 The state at failure says more. Which atoms went non-finite, and what they
@@ -941,7 +1199,7 @@ belong to, distinguishes:
   restrained equilibration exists to survive.
 - **Most of the system at once**: an integration failure, which is the case the
   usual advice is actually for.
-- **One residue type**: something local — a strained ring, or an atom that
+- **One residue type**: something local: a strained ring, or an atom that
   preparation added in a poor position.
 
 Where the evidence points nowhere, the message says so. That is more useful
@@ -949,14 +1207,14 @@ than a confident list that happens not to apply.
 
 **Nothing is retried.** A run that exploded because its ligand is wrong will
 explode again more slowly at half the timestep, and a rescue that produces a
-trajectory from a broken system is worse than a failure — the failure is
+trajectory from a broken system is worse than a failure: the failure is
 visible.
 
 ---
 
 ## See also
 
-- **[Worked examples](examples.md)** — complete Configs for each of these
-- **[Selections in a Config](selections.md)** — what each variable needs named
-- **[The FastMDXplora analyses](analyses.md)** — what `pmf`, `metad_surface` and `steered_work` read
-- **[Production runs and GPUs](production.md)** — scheduling a study of many windows
+- **[Worked examples](examples.md)**: complete Configs for each of these
+- **[Selections in a Config](selections.md)**: what each variable needs named
+- **[The FastMDXplora analyses](analyses.md)**: what `pmf`, `metad_surface` and `steered_work` read
+- **[Production runs and GPUs](production.md)**: scheduling a study of many windows

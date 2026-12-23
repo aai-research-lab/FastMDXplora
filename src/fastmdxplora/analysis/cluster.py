@@ -38,11 +38,14 @@ the superposed Cartesian coordinates. Outputs per method:
     float32, only where ``save_full_matrix`` asks for it; its size is said
     in the log before it is written. 31,000 frames make 3.8 GB of it.
 
-Every frame is clustered by default, the equilibration from the starting
-structure included; ``start`` begins later, ``stride`` takes every k-th
-frame from there, and the record says how many frames were clustered and
-whether the equilibration the RMSD detects is among them
-(:mod:`fastmdxplora.analysis.starting_frame`).
+At most :data:`MAX_FRAMES` frames are clustered by default, the
+equilibration from the starting structure included: past them, every k-th
+frame is, k the least stride that leaves at most that many (``max_frames``,
+``null`` for every frame, or every ``stride``-th). ``start`` begins later, ``stride`` takes every
+k-th frame from there, and the record says how many frames were clustered,
+at what stride, and whether the equilibration the RMSD detects is among them
+(:mod:`fastmdxplora.analysis.starting_frame`); each cluster's frames are
+counted on the frames clustered (``findings.populations``).
 
 **Memory is checked before the matrix is made.** The frames' pairwise
 matrix grows with the square of their number (128,000 frames want 131 GB
@@ -120,6 +123,27 @@ VALID_FEATURES = ("rmsd", "coordinates")
 #: further, to the cells it shows.
 MOST_MAP_CELLS = 1000
 
+#: The most frames a clustering clusters unless it is told otherwise
+#: (``max_frames``): past them, every k-th frame is clustered, k the least
+#: stride that leaves at most this many. The matrix and its copies grow with
+#: the square of the frames, so this bounds them: 5,000 frames are planned
+#: at 625 MB for k-means and average linkage (:func:`matrix_needed`, 25 n^2
+#: bytes), where a run of 128,000 frames was killed making 131 GB of its
+#: matrix. Frames closer together than the correlation time add little to a
+#: clustering; ``max_frames: null``, or a larger number, clusters more, and
+#: the memory check still applies to them.
+MAX_FRAMES = 5000
+
+
+def stride_for(given: int, max_frames: int | None) -> int:
+    """The least stride that leaves at most ``max_frames`` of ``given``
+    frames: 1 where they are no more than that, or where ``max_frames`` is
+    None (every frame)."""
+    if max_frames is None or given <= max_frames:
+        return 1
+    return -(-int(given) // int(max_frames))
+
+
 #: The share of this machine's available memory a clustering plans on, the
 #: rest left for the trajectory already loaded, the figures and the machine.
 MEMORY_SHARE = 0.75
@@ -142,15 +166,42 @@ ROWS_BYTES = 64 * 2**20
 #: same scikit-learn and Matplotlib), 142.4 to 142.6; DBSCAN 138.0 to
 #: 145.3 on 3.11 and 3.13, 138.6 to 142.4 on 3.10. Planned with room over
 #: the largest, 161.0 MiB, besides the 4 MiB of terms in n alone left to
-#: the share not planned on: 162.5 MiB, at most 1.18 times a peak.
+#: the share not planned on, it was 162.5 MiB, and CI's ubuntu-latest
+#: Python 3.10 leg (the same packages) measured DBSCAN with a wide ``eps``
+#: at 169.1, where this machine measured 138.1 to 149.0 in 18 runs on
+#: 3.10, 3.11 and 3.13 with glibc's defaults, and nothing of DBSCAN's held
+#: as the map began (7.9 to 8.1 MiB over the start, where k-means and
+#: average linkage held 9.8 to 15.1). Planned over that: 169.2 MiB, at most
+#: 1.23 times a peak (DBSCAN's least, 138.1 on 3.11).
 #: Plotted alone in a new process the map peaked at 141 to 142 MiB, and
 #: 136 bytes a cell were planned; in a run, glibc's threshold for giving an
 #: array a mapping of its own has risen to the size of the largest array of
 #: up to 32 MiB freed before (at 2,000 frames, one n by n), so the map's
 #: arrays come from the heap, and what they leave there freed stays
 #: resident: the spread on 3.10 and the two groups on 3.11.
-FIGURE_BYTES_PER_CELL = 154
+FIGURE_BYTES_PER_CELL = 161
 FIGURE_BYTES = 8 * 2**20
+
+#: The least resident memory a clustering is planned on, at any number of
+#: frames, in bytes: what the libraries take the first time they run in the
+#: process (k-means' threads, SciPy's linkage, Matplotlib's canvases at 300
+#: dpi), and the timeline, counts and dendrogram figures, which are the
+#: same at any number of frames. Counted in ``fastmdx analyze``'s own
+#: process, clustering alone, as the peak resident memory from the check
+#: (glibc's defaults), every 17th to every 4th of 2,000 frames (118 to 500
+#: frames): with k-means and average linkage 38.4 to 74.1 MiB on Python 3.10,
+#: 3.11 and 3.13 (the most, 74.1, at 500 frames on 3.13), k-means alone 31.9
+#: to 64.9, DBSCAN 30.1 to 55.9, average linkage alone 40.3 to 67.9. Without
+#: it the plan of a few hundred frames was the map's alone, 10 to 48 MiB:
+#: under a container leaving 14 to 45 MiB, the refusal named a stride of 17
+#: to 6, and each was killed. Counted again as the command-line test runs
+#: it (two threads, one malloc arena), 500 frames peaked at 72.0 to 73.8 MiB
+#: on 3.10, 3.11 and 3.13, 2.2 MiB under the 76 first planned: too little
+#: for a runner that takes more, and CI's Python 3.10 leg counted a whole
+#: DBSCAN run of 2,000 frames at 169.1 MiB, 31 over the most this machine
+#: counted of it (138.1). Planned on the most counted here, 74.1, and those
+#: 31 MiB: a room under about 148 MB is refused at any stride.
+RESIDENT_LEAST = 106 * 2**20
 
 
 def builds_matrix(methods: Sequence[str], features: str, linkage: str) -> bool:
@@ -167,11 +218,12 @@ def builds_matrix(methods: Sequence[str], features: str, linkage: str) -> bool:
 
 
 def memory_needed(n: int, methods: Sequence[str], features: str, linkage: str) -> int:
-    """The peak bytes, of order n squared, that clustering ``n`` frames makes:
-    the larger of what the clustering makes of their matrix
-    (:func:`matrix_needed`) and what plotting its map makes once the matrix
-    is freed (:func:`map_needed`)."""
-    return max(matrix_needed(n, methods, features, linkage), map_needed(n))
+    """The peak bytes that clustering ``n`` frames makes: the larger of what
+    the clustering makes of their matrix (:func:`matrix_needed`) and what
+    plotting its map makes once the matrix is freed (:func:`map_needed`),
+    and :data:`RESIDENT_LEAST` at the least."""
+    return max(matrix_needed(n, methods, features, linkage), map_needed(n),
+               RESIDENT_LEAST)
 
 
 def matrix_needed(n: int, methods: Sequence[str], features: str, linkage: str) -> int:
@@ -255,7 +307,7 @@ def map_needed(n: int) -> int:
     is freed: its cells in float64 (8 bytes a cell), and Matplotlib's mesh
     of them and its rendering (:data:`FIGURE_BYTES_PER_CELL` a cell, and
     :data:`FIGURE_BYTES` once). 1,000 frames, and each whole multiple of
-    them, make a map 1,000 cells across, about 163 MiB."""
+    them, make a map 1,000 cells across, about 169 MiB."""
     cells = -(-int(n) // map_block(n)) if n > 0 else 0
     return int(FIGURE_BYTES + (FIGURE_BYTES_PER_CELL + 8) * float(cells) * float(cells))
 
@@ -370,29 +422,93 @@ def address_margin_said(n: int, methods: Sequence[str], features: str,
 ADDRESS_SHARE = 1.0
 
 
-#: What a figure not plotted for memory is said to need more of, in
-#: bytes, where its canvas is the same at any stride (every figure but the
-#: map of at most :data:`MOST_MAP_CELLS` frames). Measured in
-#: ``fastmdx analyze`` under ``ulimit -v``, clustering run first with
-#: k-means, hierarchical and DBSCAN on every second of tri-alanine's 500
-#: frames: the dendrogram and DBSCAN's figure were not plotted at the least
-#: limit the check allowed, and every figure was 40 MB above it. Setting
-#: the stride said there left the same figures not plotted at any stride.
-FIGURE_MORE_BYTES = 40 * 10**6
+#: What plotting a figure maps past what the process held, in canvases of
+#: its pixels at the dpi it is saved at (4 bytes a pixel), and once, in
+#: bytes: what a figure not plotted for memory is said to need
+#: (:func:`figure_needed`), where its canvas is the same at any stride.
+#: Counted as the least room past a collected start in which the first
+#: figure of ``fastmdx analyze --analyses cluster`` (k-means, 500 frames),
+#: its timeline, plots in a new process, the limit set as
+#: :meth:`Cluster._plotted` begins (bisected at 0.25 MiB, one malloc arena,
+#: glibc's malloc settings otherwise unset, as the tests run it, and again
+#: with this machine's ``MALLOC_MMAP_THRESHOLD_`` of 64 MiB and
+#: ``MALLOC_TRIM_THRESHOLD_`` of 256 MiB): at the house's size (canvas 9.37
+#: MiB) 23.50 MiB on Python 3.10, 22.50 on 3.11 and 22.75 on 3.13; at
+#: 10 x 6 inches (20.60) 46.95, 45.70 and 45.95; at 13 x 8.4 (37.49)
+#: 82.48, 81.23 and 81.23; at 20 x 12 (82.40) 176.79, 175.54 and 175.54
+#: (the tests' own script, 176.54 on 3.13), the most of the two settings
+#: each (the thresholds fixed asked more on 3.10 only). Past two canvases
+#: that is 4.75 MiB at the house's size and 12.0 at 20 x 12: about a tenth
+#: of a canvas more, and 3.8 MiB. Planned
+#: on 2.15 canvases and 5 MiB: 1.65 MiB over the most counted at the
+#: house's size, 2.34 at 10 x 6, 3.13 at 13 x 8.4 and 5.36 at 20 x 12. On
+#: Python 3.10 a first figure maps 3.5 MiB more than a timeline plotted
+#: after it (20.0), and on 3.11 and 3.13 about 13 more (9.5); the counts
+#: and the dendrogram after it needed 15.0 and 18.0 MiB on 3.10, 7.0 and
+#: 8.5 on 3.11 and 3.13. Two canvases and 6 MiB, counted on a figure that
+#: had run out once in the same process, told 80.98 MiB at 13 x 8.4 and
+#: 170.79 at 20 x 12. 40 MB had been said for every figure, and then the
+#: house figure's 20.75 MiB, told from the figures still open where the
+#: one that ran out saving was closed already.
+FIGURE_CANVASES = 2.15
+FIGURE_ONCE_BYTES = 5 * 2**20
+
+#: What a mesh maps besides its canvases, a cell of it squared, in bytes
+#: (:func:`figure_needed`): the map's, and the projections' landscape's.
+#: Counted as the figures above, with glibc's malloc settings unset, the
+#: map of 2,000 frames, 1,000 cells across, needed 130.0 MiB on Python
+#: 3.10, 3.11 and 3.13 (two of its canvases and 6 MiB 24.46 MiB: 111 bytes
+#: a cell), and the map of 1,000 random distances alone, plotted first,
+#: 130.0 on 3.10 and 3.11 and 124.5 on 3.13. Planned on 116, with 2.15
+#: canvases and 5 MiB 135.5 MiB, 5.5 over; at 112 it was said as 127.3
+#: MiB, 2.7 under. The map of at
+#: most 1,000 frames is told the stride that makes it smaller instead.
+FIGURE_MESH_BYTES_PER_CELL = 116
 
 
-def figure_more_said(memory: dict[str, Any]) -> str:
+def figure_needed(numbers: Any, dpi: int = 300, cells: int = 0,
+                  error: BaseException | None = None) -> int:
+    """What plotting a figure maps, in bytes: :data:`FIGURE_CANVASES`
+    canvases of its pixels at ``dpi`` and :data:`FIGURE_ONCE_BYTES`, and a
+    mesh of ``cells`` across (:data:`FIGURE_MESH_BYTES_PER_CELL`). The
+    figure is the one ``error`` was raised saving (its size and dpi carried
+    on it by :func:`~fastmdxplora.analysis.plotting.save_figure`, which
+    closes it), and those of ``numbers`` (Matplotlib's figure numbers) still
+    open, where the memory ran out before saving. Told from the figures
+    still open alone, a figure that ran out saving was closed, and every one
+    was told the house figure's room: a timeline of 13 x 8.4 inches 21.8
+    MB, where it needed 86.5 MB (82.48 MiB). Neither (the memory ran out
+    making the figure), the house figure's canvas."""
+    from fastmdxplora.analysis.plotting import PAPER_FIGSIZE, scaled_figsize
+
+    said = getattr(error, "figure_inches", None)
+    saved_number = getattr(error, "figure_number", None)
+    sizes = [(plt.figure(number).get_size_inches(), dpi) for number in sorted(numbers)
+             if plt.fignum_exists(number) and number != saved_number]
+    if said is not None:
+        sizes.append((said, int(getattr(error, "figure_dpi", dpi))))
+    if not sizes:
+        sizes = [(scaled_figsize(PAPER_FIGSIZE), dpi)]
+    canvases = sum(4 * round(float(width) * at) * round(float(height) * at)
+                   for (width, height), at in sizes)
+    return int(FIGURE_CANVASES * canvases + FIGURE_ONCE_BYTES
+               + FIGURE_MESH_BYTES_PER_CELL * float(cells) * float(cells))
+
+
+def figure_more_said(memory: dict[str, Any], needed: int) -> str:
     """What helps a figure not plotted for memory whose canvas is the same
     at any stride, said by the room the check read (``memory``, the
-    record's ``findings.memory``): a ``ulimit -v`` or a container allowing
-    :data:`FIGURE_MORE_BYTES` more, or as much more memory free."""
-    more = _gigabytes(FIGURE_MORE_BYTES)
+    record's ``findings.memory``): a ``ulimit -v`` or a container leaving
+    ``needed`` (:func:`figure_needed`) for plotting it, or as much memory
+    free. Said as what the figure maps, not what it was short of: "allows
+    about 84.9 MB more" was said of a figure that plotted with 5.5 MB more."""
+    room = _gigabytes(needed)
     if memory.get("bytes_address_space") is not None:
-        where = f"where `ulimit -v` allows about {more} more"
+        where = f"where `ulimit -v` leaves about {room} for plotting it"
     elif str(memory.get("available_read_from", "")).startswith("the cgroup"):
-        where = f"where the container allows about {more} more"
+        where = f"where the container leaves about {room} for plotting it"
     else:
-        where = f"where about {more} more memory is free"
+        where = f"where about {room} is free for plotting it"
     return (f"Its canvas is the same at any stride, so a stride does not help: run it "
             f"{where}.")
 
@@ -496,21 +612,40 @@ def give_back_freed() -> None:
     neighbours are many small arrays from glibc's heap, about 58 MiB at
     2,000 frames, and a medoid's block of rows of one cluster of every
     frame 30 MiB: still resident when the map was plotted after them."""
-    import ctypes
-    import ctypes.util
     import gc
-    import sys
 
     gc.collect()
-    if not sys.platform.startswith("linux"):
-        return
-    try:
-        libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
-        trim = libc.malloc_trim
-    except (OSError, AttributeError):  # musl, or no C library found
-        return
-    trim.argtypes = [ctypes.c_size_t]
-    trim(0)
+    trim = _malloc_trim()
+    if trim is not None:
+        trim(0)
+
+
+#: glibc's ``malloc_trim``, found once (:func:`_malloc_trim`): ``None`` not
+#: looked for yet, ``False`` where there is none.
+_MALLOC_TRIM: Any = None
+
+
+def _malloc_trim() -> Any:
+    """glibc's ``malloc_trim``, or None (not Linux, musl, no C library
+    found). Found once: ``find_library`` runs ``ldconfig -p``, about 8 ms,
+    and :func:`give_back_freed` runs before each figure."""
+    global _MALLOC_TRIM
+    if _MALLOC_TRIM is None:
+        import ctypes
+        import ctypes.util
+        import sys
+
+        _MALLOC_TRIM = False
+        if sys.platform.startswith("linux"):
+            try:
+                libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
+                trim = libc.malloc_trim
+            except (OSError, AttributeError):  # musl, or no C library found
+                trim = None
+            if trim is not None:
+                trim.argtypes = [ctypes.c_size_t]
+                _MALLOC_TRIM = trim
+    return _MALLOC_TRIM or None
 
 
 def _machine_available() -> tuple[int | None, str]:
@@ -967,6 +1102,16 @@ def room_said(available: int, read_from: str, said: str | None = None) -> str:
     return f"this machine has {said} available"
 
 
+def _whole_at_least_one(value: Any) -> bool:
+    """Whether ``value`` is a whole number of 1 or more (not a bool)."""
+    if isinstance(value, bool):
+        return False
+    try:
+        return int(value) == value and int(value) >= 1
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def _ordinal(k: int) -> str:
     """2nd, 3rd, 11th, 22nd."""
     if 10 <= k % 100 <= 20:
@@ -1025,12 +1170,19 @@ class Cluster(Analysis):
         detects in the RMSD of the selected atoms from the first frame. How
         many frames were clustered, from where, and whether the equilibration
         is among them is recorded under ``findings.frames`` either way.
+    max_frames : int or None, default 5000
+        The most frames clustered: past them, every k-th frame from
+        ``start`` is clustered, k the least stride of at least ``stride``
+        that leaves at most this many, and the stride is recorded under
+        ``findings.frames``. ``null`` (None) leaves the frames to
+        ``stride`` alone, every frame at its default.
     stride : int, default 1
-        Cluster every k-th frame from ``start``. Every frame by default. The
-        pairwise matrix grows with the square of the frames, so this is what
-        a clustering refused for memory asks for (it names the stride that
-        fits); the other analyses keep every frame. Frames closer together
-        than the correlation time add little to a clustering.
+        Cluster every k-th frame from ``start``, or every k-th of more
+        where that would leave more than ``max_frames`` (said so). The
+        pairwise matrix grows with the square of the frames, so this is
+        what a clustering refused for memory asks for (it names the stride
+        that fits); the other analyses read every frame. Frames closer
+        together than the correlation time add little to a clustering.
     save_full_matrix : bool, default False
         Also write the whole frame-by-frame RMSD as
         ``cluster_rmsd_matrix_full.npy`` (float32, n by n), its size said in
@@ -1077,6 +1229,7 @@ class Cluster(Analysis):
         random_state: int = 42,
         n_init: int = 10,
         start: float | str = 0.0,
+        max_frames: int | None = MAX_FRAMES,
         stride: int = 1,
         save_full_matrix: bool = False,
         **kwargs: Any,
@@ -1106,13 +1259,23 @@ class Cluster(Analysis):
         self.linkage: str = str(linkage)
         self.random_state: int = int(random_state)
         self.n_init: int = int(n_init)
-        if isinstance(stride, bool) or int(stride) != stride or int(stride) < 1:
+        if not _whole_at_least_one(stride):
             raise StudyError(
                 f"`stride` is the k of every k-th frame, a whole number of 1 or "
                 f"more; {stride!r} was given.",
                 code="analysis.option.out_of_range", option="stride",
                 given=stride, frames=None)
         self.stride: int = int(stride)
+        if max_frames is not None and not _whole_at_least_one(max_frames):
+            raise StudyError(
+                f"`max_frames` is the most frames clustered, a whole number of 1 or "
+                f"more, or null to leave the frames to `stride`; {max_frames!r} was "
+                "given.",
+                code="analysis.option.out_of_range", option="max_frames",
+                given=max_frames, frames=None)
+        self.max_frames: int | None = None if max_frames is None else int(max_frames)
+        # The stride the frames were clustered at, once they are chosen.
+        self._stride: int = self.stride
         self.save_full_matrix: bool = bool(save_full_matrix)
         self.options.update(
             methods=self.methods,
@@ -1124,6 +1287,7 @@ class Cluster(Analysis):
             random_state=self.random_state,
             n_init=self.n_init,
             stride=self.stride,
+            max_frames=self.max_frames,
             save_full_matrix=self.save_full_matrix,
         )
         self.start: float | str | None = start_as_given(start)
@@ -1142,17 +1306,36 @@ class Cluster(Analysis):
         atom_idx = self.select_atoms(traj)
         refuse_too_few_to_align(self, traj, atom_idx)
         first, record = first_frame(traj, atom_idx, self.start)
-        if self.stride > 1:
-            clustered = -(-(traj.n_frames - first) // self.stride)
-            record["stride"] = self.stride
+        given = traj.n_frames - first
+        stride = max(self.stride, stride_for(given, self.max_frames))
+        self._stride = stride
+        if stride > 1:
+            clustered = -(-given // stride)
+            record["stride"] = stride
             record["n_frames_clustered"] = clustered
-            record["said"] = (f"{record['said']} Every {_ordinal(self.stride)} frame "
-                              f"of those was clustered (`stride: {self.stride}`), "
-                              f"{clustered} frames.")
+            if stride == self.stride:
+                why = f"as `stride: {stride}` asks."
+            else:
+                record["max_frames"] = self.max_frames
+                asked = (f", where `stride: {self.stride}` asked for every "
+                         f"{_ordinal(self.stride)}" if self.stride > 1 else "")
+                why = (f"the least stride that leaves at most {self.max_frames:,} "
+                       f"(`max_frames: {self.max_frames}`){asked}. "
+                       + self._every_frame_said())
+            record["said"] = (f"{record['said']} Every {_ordinal(stride)} frame of "
+                              f"those was clustered, {clustered:,} frames, {why}")
+            if stride != self.stride:
+                # On the console too: the cap chose it, not a setting given.
+                logger.info("Clustering every %s frame, %s of the %s analysed: the least "
+                            "stride that leaves at most %s (`max_frames: %s`). %s",
+                            _ordinal(stride), f"{clustered:,}", f"{given:,}",
+                            f"{self.max_frames:,}", self.max_frames,
+                            self._every_frame_said())
         self.findings["frames"] = record
+        self.findings.pop("populations", None)  # counted again, method by method
         self._first_frame = first
-        if first or self.stride > 1:
-            traj = traj[first::self.stride]
+        if first or stride > 1:
+            traj = traj[first::stride]
         # Kept for the medoids and the frame times written beside the labels.
         self._clustered = traj
 
@@ -1180,13 +1363,13 @@ class Cluster(Analysis):
                 self._distances = self._embedding = None
                 raise StudyError(
                     f"Clustering {n_frames:,} frames ran out of memory as it ran "
-                    f"({error}), though the check planned it would fit. Set `stride: {2 * self.stride}` under the analysis's "
+                    f"({error}), though the check planned it would fit. Set `stride: {2 * self._stride}` under the analysis's "
                     "`options: {cluster: ...}` to cluster half as many frames; the "
                     "other analyses keep every frame.",
                     code="analysis.memory.matrix_too_large", frames=n_frames,
                     bytes_needed=self.findings["memory"].get("bytes_needed"),
                     bytes_available=self.findings["memory"].get("bytes_available"),
-                    stride=2 * self.stride) from error
+                    stride=2 * self._stride) from error
 
     def _clustered_by_each_method(self, traj: md.Trajectory,
                                   atom_idx: np.ndarray) -> dict[str, np.ndarray]:
@@ -1294,11 +1477,15 @@ class Cluster(Analysis):
         self._refused_before_it_ran = True
         need, room, room_from, mapped = over[-1]
         given = int(record["n_frames_analysed"])
-        stride = self.stride
+        # From the stride the frames were chosen at: one under it would
+        # cluster more frames than were refused.
+        stride = self._stride
         while stride < given and short(-(-given // stride)):
             stride += 1
         fits = -(-given // stride)
         starting = (f" from frame {first}" if first else "")
+        if self._stride > 1:
+            starting += f" (every {_ordinal(self._stride)} of {given:,})"
         if short(fits):
             # Even a frame or two: the map's figure, or what the figures
             # map, alone is more than the room planned on.
@@ -1383,6 +1570,7 @@ class Cluster(Analysis):
                                            frames=self._frames_given(len(labels)))
                     ax.set_xlabel(self._user_xlabel or "Frame")
                     ax.set_ylabel(self._user_ylabel or "Cluster")
+                    self._noted(fig)
                     save_figure(fig, path)
 
                 artifacts.extend(self._plotted(fig_path, timeline))
@@ -1396,6 +1584,7 @@ class Cluster(Analysis):
                         figsize=(5.8, 3.6),
                     )
                     _plot_cluster_counts(ax_counts, labels)
+                    self._noted(fig_counts)
                     save_figure(fig_counts, path)
 
                 artifacts.extend(self._plotted(counts_path, counts))
@@ -1406,17 +1595,26 @@ class Cluster(Analysis):
                     dendro_path = self.output_dir / "cluster_hierarchical_dendrogram.png"
                     skip_path = self.output_dir / "cluster_hierarchical_dendrogram_skipped.json"
                     before_the_dendrogram = figures_open()
-                    try:
-                        linkage_matrix = self._hierarchy
-                        linkage_path = self.output_dir / "hierarchical_linkage.npy"
-                        np.save(linkage_path, linkage_matrix)
-                        artifacts.append(linkage_path)
+
+                    def dendrogram(path: Path = dendro_path) -> None:
+                        # In a function of its own, so nothing holds the
+                        # figure once it is saved and closed: a local of
+                        # this method held it until the clustering ended.
                         fig_den, ax_den = new_figure(
                             title="Hierarchical clustering dendrogram",
                             figsize=(6.5, 3.8),
                         )
-                        _plot_hierarchical_dendrogram_from_linkage(ax_den, linkage_matrix)
-                        save_figure(fig_den, dendro_path)
+                        _plot_hierarchical_dendrogram_from_linkage(ax_den, self._hierarchy)
+                        self._noted(fig_den)
+                        save_figure(fig_den, path)
+
+                    try:
+                        linkage_path = self.output_dir / "hierarchical_linkage.npy"
+                        np.save(linkage_path, self._hierarchy)
+                        artifacts.append(linkage_path)
+                        # What the figures before it held, freed (`_plotted`).
+                        give_back_freed()
+                        dendrogram()
                         artifacts.append(dendro_path)
                         dendro_svg_path = dendro_path.with_suffix(".svg")
                         if dendro_svg_path.is_file():
@@ -1424,8 +1622,10 @@ class Cluster(Analysis):
                         if skip_path.exists():
                             skip_path.unlink()
                     except Exception as dendro_exc:  # noqa: BLE001
+                        needed = figure_needed(figures_open() - before_the_dendrogram,
+                                               error=dendro_exc)
                         close_figures_opened_since(before_the_dendrogram)
-                        reason = (self._not_plotted(dendro_path, dendro_exc)
+                        reason = (self._not_plotted(dendro_path, dendro_exc, needed=needed)
                                   if ran_out(dendro_exc) else str(dendro_exc))
                         skip_path.write_text(
                             json.dumps(
@@ -1520,7 +1720,7 @@ class Cluster(Analysis):
 
     def _frames_given(self, n: int) -> np.ndarray:
         """Each clustered frame's index in the trajectory given."""
-        return self._first_frame + self.stride * np.arange(n)
+        return self._first_frame + self._stride * np.arange(n)
 
     def _distance_rows(self, rows: np.ndarray | slice,
                        columns: np.ndarray | None = None) -> np.ndarray:
@@ -1577,6 +1777,9 @@ class Cluster(Analysis):
                      f"consecutive clustered frames, {averaged.shape[0]} across."
                      if block > 1 else "The map shows every pair of clustered frames."),
         }
+        if self._map_stride_said():
+            # Said below the map, here and in the GUI.
+            self.findings["matrix"]["stride_said"] = self._map_stride_said()
         data_path = self.output_dir / "cluster_rmsd_matrix.npz"
         written = []
         try:
@@ -1611,6 +1814,7 @@ class Cluster(Analysis):
         def the_map() -> None:
             fig, ax = new_figure(title=title, figsize=(5.6, 4.8))
             _plot_distance_matrix(ax, averaged, frames, times, block=block)
+            self._noted(fig, the_map=True)
             save_figure(fig, figure_path)
 
         return written + self._plotted(figure_path, the_map)
@@ -1621,45 +1825,67 @@ class Cluster(Analysis):
         (``figures_not_plotted``, :meth:`_not_plotted`), and the other
         figures and files are still saved. Under ``ulimit -v`` a figure
         clustering planned for ended the analysis with ``std::bad_alloc``,
-        and the files after it were lost."""
+        and the files after it were lost.
+
+        Plotted once what the figures before it held is freed
+        (:func:`give_back_freed`): a figure saved and closed held its
+        canvas until Python's garbage collector next ran, and on Python
+        3.10 four were held as the dendrogram was plotted, 56.3 MiB past
+        the check under ``ulimit -v`` 600000, where it ran out in a run the
+        plan fitted."""
+        give_back_freed()
         opened = figures_open()
         try:
             plot()
         except (MemoryError, OSError) as error:
             if not ran_out(error):
                 raise
+            needed = figure_needed(figures_open() - opened, error=error, cells=(
+                int(self.findings.get("matrix", {}).get("cells") or 0)
+                if path.name.startswith("cluster_rmsd_matrix") else 0))
             close_figures_opened_since(opened)
             for leftover in (path, path.with_suffix(".svg")):
                 leftover.unlink(missing_ok=True)
-            self._not_plotted(path, error)
+            self._not_plotted(path, error, needed=needed)
             return []
         return [path] + ([path.with_suffix(".svg")]
                          if path.with_suffix(".svg").is_file() else [])
 
-    def _not_plotted(self, path: Path, error: BaseException, saving: bool = False) -> str:
+    def _not_plotted(self, path: Path, error: BaseException, saving: bool = False,
+                     needed: int | None = None) -> str:
         """What a figure the memory ran out plotting says, or the map's data
         it ran out saving (``saving``), recorded and logged: the rest saved,
         and what helps. A stride, only for the map of at most
         :data:`MOST_MAP_CELLS` frames, whose cells halving the frames makes
         fewer (past it, the map's blocks keep it as many cells across); for
         any other figure, whose canvas is the same at any stride,
-        the room to add (:func:`figure_more_said`): "Set `stride: 4`" was
-        said for the dendrogram, and followed, it was not plotted again."""
+        the room to add (:func:`figure_more_said`), what plotting it maps
+        (``needed``, :func:`figure_needed`): "Set `stride: 4`" was said for
+        the dendrogram, and followed, it was not plotted again."""
         n = int(self.findings.get("matrix", {}).get("frames") or 0)
         halved = path.name.startswith("cluster_rmsd_matrix") and n > 1 and (
             map_needed(-(-n // 2)) < map_needed(n))
-        helps = (f"Set `stride: {2 * self.stride}` under the analysis's "
-                 "`options: {cluster: ...}` to "
-                 + ("save" if saving else "plot") + " the map of half as many frames."
-                 if halved else figure_more_said(self.findings.get("memory", {})))
+        if halved:
+            helps = (f" Set `stride: {2 * self._stride}` under the analysis's "
+                     "`options: {cluster: ...}` to "
+                     + ("save" if saving else "plot") + " the map of half as many frames.")
+        elif saving:
+            # The map's data past MOST_MAP_CELLS frames: no room was counted
+            # for its zip's buffer, so none is said ("Its canvas ... allows
+            # more" was said of a file, with no number).
+            helps = ""
+        else:
+            helps = " " + figure_more_said(
+                self.findings.get("memory", {}),
+                needed if needed is not None else figure_needed(set()))
         if saving:
             said = (f"{path.name} was not saved: the memory ran out saving it "
-                    f"({error}). The labels and the other figures are saved. {helps}")
+                    f"({error}). The labels and the other figures are saved.{helps}")
             self.findings.setdefault("not_saved", {})[path.name] = said
             logger.warning(said)
             return said
         said = (f"{path.name} was not plotted: the memory ran out plotting it "
-                f"({error}). Its data is saved. {helps}")
+                f"({error}). Its data is saved.{helps}")
         self.findings.setdefault("figures_not_plotted", {})[path.name] = said
         logger.warning(said)
         return said
@@ -1743,7 +1969,85 @@ class Cluster(Analysis):
         pd.DataFrame(rows, columns=["cluster", "frames", "fraction", "medoid_frame",
                                     "medoid_time_ns"]).to_csv(table_path, index=False)
         written.insert(0, table_path)
+        self._record_populations(method, labels, rows)
         return written
+
+    def _record_populations(self, method: str, labels: np.ndarray,
+                            rows: list[dict[str, Any]]) -> None:
+        """Each cluster's frames and fraction, under ``findings.populations``
+        with the stride they were counted at: a fraction is of the frames
+        clustered, and at a stride those are every k-th frame, said so."""
+        n = len(labels)
+        stride = self._stride
+        frames = self.findings.get("frames") or {}
+        given = int(frames.get("n_frames_analysed", n))
+        found = self.findings.setdefault("populations", {})
+        found.update(stride=int(stride), n_frames_clustered=int(n),
+                     n_frames_analysed=given)
+        entry: dict[str, Any] = {"clusters": [
+            {"cluster": row["cluster"], "frames": row["frames"],
+             "fraction": row["fraction"]} for row in rows]}
+        noise = int(np.count_nonzero(np.asarray(labels) == -1))
+        if noise:
+            entry["noise_frames"] = noise
+        found.setdefault("by_method", {})[method] = entry
+        said = self._stride_said()
+        if said:
+            found["said"] = said
+        else:
+            found.pop("said", None)
+
+    def _every_frame_said(self) -> str:
+        """What clusters every frame, from the settings this one was given:
+        ``max_frames: null`` where the stride is the cap's alone."""
+        if self.stride == 1:
+            return "`max_frames: null` clusters every frame."
+        return "`stride: 1` with `max_frames: null` clusters every frame."
+
+    def _stride_said(self) -> str:
+        """That the clustering took every k-th frame, the setting that chose
+        it, and what clusters every frame; "" at every frame. Said under
+        ``findings.populations``, in the report, on the clustering's
+        figures (PNG and SVG) and on the GUI's: the GUI's Conformations
+        section and the figures said nothing of it, and a count of 5,000
+        frames read as the whole of a run of 10,000."""
+        stride = self._stride
+        if stride <= 1 or self._clustered is None:
+            return ""
+        n = int(self._clustered.n_frames)
+        frames = self.findings.get("frames") or {}
+        given = int(frames.get("n_frames_analysed", n))
+        why = (f"`stride: {stride}`" if stride == self.stride
+               else f"`max_frames: {self.max_frames}`")
+        return (f"Cluster populations were counted on every {_ordinal(stride)} frame "
+                f"({why}): each cluster's frames are of the {n:,} clustered, of "
+                f"{given:,} analysed, and its fraction is of those {n:,}. "
+                + self._every_frame_said())
+
+    def _map_stride_said(self) -> str:
+        """That the RMSD map is of every k-th frame, the setting that chose
+        it, and what clusters every frame; "" at every frame. The map's note
+        spoke of cluster populations."""
+        said = self._stride_said()
+        if not said:
+            return ""
+        stride = self._stride
+        n = int(self._clustered.n_frames)
+        given = int((self.findings.get("frames") or {}).get("n_frames_analysed", n))
+        why = (f"`stride: {stride}`" if stride == self.stride
+               else f"`max_frames: {self.max_frames}`")
+        return (f"The map is of every {_ordinal(stride)} frame ({why}), the {n:,} "
+                f"clustered of {given:,} analysed. " + self._every_frame_said())
+
+    def _noted(self, fig: Any, the_map: bool = False) -> None:
+        """The stride said below a clustering's figure, where it took every
+        k-th frame (:meth:`_stride_said`, :meth:`_map_stride_said` for the
+        map), as a projection's figure says the methods refused: without the
+        record's code marks, which a figure printed as they are."""
+        said = self._map_stride_said() if the_map else self._stride_said()
+        if said:
+            fig.text(0.5, -0.02, said.replace("`", ""), ha="center", va="top",
+                     fontsize=7, wrap=True)
 
     # Required by the ABC but not used (run() is overridden)
     def plot(self, result: dict[str, np.ndarray], ax: plt.Axes) -> None:

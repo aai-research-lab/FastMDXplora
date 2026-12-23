@@ -40,7 +40,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from fastmdxplora.sharing import HOME, HOST, STUDY, ShareRefused
+from fastmdxplora.sharing import HOME, HOST, STUDY, UNWRITABLE, ShareRefused, unwritable_folder
 from fastmdxplora.sharing import crate as packing_list
 
 __all__ = ["DEFAULT_LICENSE", "TEXT_SUFFIXES", "chosen_files", "finished_manifest",
@@ -1369,9 +1369,26 @@ def share_study(root: str | Path, to: str | Path, *, everything: bool = False,
                        authors=authors, published=published, identifier=identifier,
                        said=said)
     except OSError as exc:
+        target = Path(to).expanduser()
+        named = Path(os.path.abspath(exc.filename)) if exc.filename else None
+        folder = Path(os.path.abspath(target.parent))
+        # The archive's folder, a file in it, or one of the folders above it
+        # that could not be made.
+        if exc.errno in UNWRITABLE and named is not None \
+                and (named == folder or folder in named.parents or named in folder.parents):
+            # Only a write refused where the archive goes: a file of the
+            # study that cannot be read is refused as such before this.
+            where = unwritable_folder(exc, target.parent)
+            raise ShareRefused(
+                f"The shared study could not be written to {where}: that folder cannot be "
+                f"written ({exc.strerror}); "
+                + ("no archive is there now (the one packed before was taken away first). "
+                   if getattr(exc, "replaced", False) else "nothing was written. ")
+                + "Write it to a folder you can write to.",
+                code="environment.share.unwritable", path=str(where)) from exc
         if exc.errno not in (errno.ENOSPC, errno.EDQUOT, errno.EFBIG):
             raise
-        where = Path(exc.filename).parent if exc.filename else Path(to).expanduser().parent
+        where = Path(exc.filename).parent if exc.filename else target.parent
         spooled = Path(tempfile.gettempdir())
         if any(part.startswith("fastmdx-share-") for part in where.parts):
             # Large files are written there on their way into the archive.

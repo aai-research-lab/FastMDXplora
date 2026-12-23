@@ -1,0 +1,24 @@
+# C3: the three systems from 181L, prepared only. The wild type is expected
+# to be refused here.
+output: runs/c3-prepared
+systems:
+  - system: structures/181L.pdb
+    id: t4-L99A
+  - system: structures/181L.pdb
+    id: t4-L99A-M102Q
+    setup:
+      mutations: [M102Q]
+  - system: structures/181L.pdb
+    id: t4-wildtype
+    setup:
+      mutations: [A99L]
+include_phase: [setup]
+setup:
+  random_seed: 1
+  ph: 7.0
+  ligand: structures/BNZ_ideal.sdf
+  ligand_name: BNZ
+  solvent_padding_nm: 2.0
+  box_shape: dodecahedron
+  ion_concentration_M: 0.15
+  temperature_K: 300
