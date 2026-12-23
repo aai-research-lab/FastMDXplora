@@ -801,6 +801,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   `__version__`, among it. PROPKA is `null` where a run did not use it,
   installed or not, as when the study gave its ligand as a file; a run whose
   setup worked out a ligand's protonation records its version.
+- CI: a job GitHub never gave a runner ("not acquired by Runner of type
+  hosted") is asked for again by itself, once. A job that ran and failed
+  never is, and a run that has one, or whose branch has a later run, is
+  left as it is.
 
 ## [2.6.1] - 2026-11-16
 
