@@ -151,8 +151,8 @@ def test_a_short_leg_keeps_its_ensemble_and_leaves_a_snapshot_that_loads(
     """One water decoupled from a small box: too short to believe, long
     enough to show what is written. At constant pressure the box moves,
     though the prepared system has no barostat of its own."""
+    openmm = pytest.importorskip("openmm")
     import mdtraj as md
-    import openmm
     from openmm import app, unit
     from openmmtools import testsystems
 
