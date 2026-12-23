@@ -1733,3 +1733,21 @@ def test_a_study_stopped_with_nothing_of_a_run_to_clear_says_to_resume(tmp_path)
     with pytest.raises(OutputExistsError, match="fastmdx resume"):
         refuse_while_part_cleared(tmp_path, ["analysis"])
     refuse_while_part_cleared(tmp_path, ["setup", "simulation"])
+
+
+@pytest.mark.parametrize("data", [
+    {"analysis": {"selection": "name CA, name CB"}},
+    {"simulation": {"save_selection": "protien or"}}])
+def test_a_selection_your_defaults_give_that_does_not_parse_names_the_file(
+        tmp_path, monkeypatch, capsys, data):
+    """`fastmdx explore` refused it of the study, which gives none."""
+    from fastmdxplora.cli.main import main
+
+    written = _write(tmp_path / "lab", data)
+    with pytest.raises(ConfigError, match="is not an MDTraj selection") as refused:
+        read_defaults(written)
+    assert str(written) in str(refused.value)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path / "lab")
+    assert main(["explore", "-s", "1L2Y", "--output", "run", "--dry-run"]) == 2
+    assert str(written) in capsys.readouterr().err

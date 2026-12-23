@@ -318,6 +318,15 @@ def read_defaults(path: str | Path) -> YourDefaults:
     except ConfigError as exc:
         raise ConfigError(f"{where}: {exc}", code=exc.code,
                           **exc.refusal.details) from exc
+    from fastmdxplora.config.before_run import refuse_what_can_be_seen
+
+    try:
+        # A selection it gives that MDTraj cannot parse was refused of each
+        # study in turn, by a setting the study did not have.
+        refuse_what_can_be_seen(data)
+    except ConfigError as exc:
+        raise ConfigError(f"{where}: {exc}", code=exc.code,
+                          **exc.refusal.details) from exc
     given = {f"{block}.{key}" for block, settings in data.items() for key in settings}
     if not isinstance(decisions, dict):
         raise ConfigError(
