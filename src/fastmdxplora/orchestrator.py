@@ -495,6 +495,14 @@ class FastMDXplora:
             **{f"setup_{key}": str(setup[key])
                for key in ("ph", "ion_concentration_M", "forcefield")
                if setup.get(key) is not None},
+            # A list of files is what is simulated, whichever gave it: the
+            # study, the system's own block or a flag.
+            **({"setup_force_field": ", ".join(
+                [files] if isinstance(files, str) else [str(one) for one in files])}
+               if (files := setup.get("force_field")) else {}),
+            # Its options whole: what they leave out is not looked for in
+            # the config file, whose value a flag or a system may have replaced.
+            of_the_run="yes",
         )
 
         # The banner already shows system/output to the user; this log

@@ -471,6 +471,14 @@ class SessionPresenter:
             value = block.get(key)
             return "" if value is None else str(value)
 
+        def of_this_run(field: str, phase: str, key: str) -> str:
+            """The run's own value where it was given (a system's own
+            setting is over the study's), else the config's."""
+            given = fields.get(field)
+            if given not in (None, "") or fields.get("of_the_run"):
+                return str(given or "")
+            return configured(phase, key)
+
         def argv_list(*names: str) -> list[str]:
             """A multi-value option from the command line, or an empty list.
 
@@ -939,19 +947,22 @@ class SessionPresenter:
         # inaccuracy: it is the log saying the run did something it did not.
         if will_run("setup"):
             section("SETUP", "cyan")
-            kv("pH", configured("setup", "ph") or setup_ph, "cyan")
+            kv("pH", of_this_run("setup_ph", "setup", "ph") or setup_ph, "cyan")
             kv(
                 "Ion Conc.",
-                f"{configured('setup', 'ion_concentration_M') or ion_conc} M",
+                f"{of_this_run('setup_ion_concentration_M', 'setup', 'ion_concentration_M') or ion_conc} M",
                 "cyan",
             )
             # A list of XML files given is what is simulated: "amber-openff
             # (auto)" was said beside a CHARMM36 list.
             setup_block = from_config.get("setup") if isinstance(from_config.get("setup"), dict) else {}
-            files = setup_block.get("force_field")
+            files = None if fields.get("of_the_run") else setup_block.get("force_field")
+            named = of_this_run("setup_forcefield", "setup", "forcefield")
             kv("Force Field",
-               ", ".join(str(f) for f in files) if isinstance(files, list) and files
-               else configured("setup", "forcefield") or forcefield, "cyan")
+               fields.get("setup_force_field")
+               or (", ".join(str(f) for f in files) if isinstance(files, list) and files
+                   # `auto` is said by what it chose.
+                   else named if named.lower() != "auto" else "") or forcefield, "cyan")
         if will_run("simulation"):
             section("SIMULATION", "orange")
             kv("NVT", f"{format_steps(nvt_steps)} steps", "orange")
@@ -961,7 +972,7 @@ class SessionPresenter:
             kv("Timestep", f"{timestep} fs", "orange")
             kv(
                 "Temperature",
-                f"{configured('simulation', 'temperature_K') or temperature} K",
+                f"{of_this_run('temperature_K', 'simulation', 'temperature_K') or temperature} K",
                 "orange",
             )
             kv("Friction", f"{friction} / ps", "orange")
