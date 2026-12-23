@@ -810,6 +810,19 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   record "no single mean to judge". One naming an analysis that the study's
   own `analysis.exclude` leaves out is refused before the first piece runs,
   not after it.
+- Named a results folder with a `fastmdx-defaults.yml` of its own, New study's
+  fields say that file's values as your defaults, as the plan and the run take
+  them; they said the workspace's.
+- "Sequential" chosen in New study beside workers, or over your defaults, is
+  written; it was left out and the study ran in parallel. So is any other
+  scheduling setting put back to FastMDXplora's own over yours.
+- 1 bar typed beside a sweep of `pressure_atm` is refused as 2 bar is; it was
+  left out unsaid.
+- New study's refusal for a run of another window goes when that run ends or
+  the study may start.
+- A value out of its range taken back by its own button no longer holds Run.
+- The side panel's "Not loaded here" names the scripts and styles a page asks
+  for before its `<base>`.
 
 ## [2.6.1] - 2026-11-16
 

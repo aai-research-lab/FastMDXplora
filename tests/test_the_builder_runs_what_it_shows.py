@@ -761,8 +761,18 @@ class TestInTheBuilder:
         _type(page, "#set-simulation-temperature_K", "-5")
         _type(page, "#run-output", str(hot / "run"))
         page.wait_for_function(said, arg=["Your default 350 K", "350", "Default 7.4"])
+        assert "at least 0" in page.evaluate("() => document.getElementById("
+                                             "'set-simulation-temperature_K').parentElement.textContent")
+        # Another folder under the same file: still named.
+        _type(page, "#run-output", str(hot / "run2"))
+        page.wait_for_function("() => /run2. Your defaults for it: .*hot/.test("
+                               "document.getElementById('run-output-note').textContent)")
         _type(page, "#run-output", "here")
         page.wait_for_function(said, arg=["Your default 310 K", "310", "Your default 7"])
+        # Taken back by its own button, it holds Run no longer.
+        page.evaluate("() => document.getElementById('set-simulation-temperature_K')"
+                      ".closest('.builder-field').querySelector('.builder-revert').click()")
+        page.wait_for_function("() => !document.getElementById('run-start-button').disabled")
         # Workers your defaults give, and no mode, run in parallel.
         _type(page, "#set-simulation-temperature_K", "")
         _type(page, "#run-output", str(hot / "run"))
@@ -1247,6 +1257,24 @@ class TestTheThirdRound:
                            full=full)
         assert not made["ok"]
         assert "sweeps simulation.pressure_atm" in made["error"]
+
+    @pytest.mark.parametrize("yours, chosen, runs", [
+        ("mode: parallel", {"mode": "sequential"}, {"mode": "sequential"}),
+        ("workers: 3", {"mode": "sequential"}, {"mode": "sequential", "workers": 3}),
+        ("continue_on_error: false", {"continue_on_error": True}, {"continue_on_error": True}),
+        (None, {"mode": "sequential", "workers": "4"}, {"mode": "sequential", "workers": 4}),
+        (None, {"mode": "sequential"}, {}),
+    ])
+    def test_scheduling_set_back_to_fastmdxplora_s_own_is_kept(
+            self, tmp_path, yours, chosen, runs) -> None:
+        """Sequential chosen over workers, or over your defaults, was left out
+        and the study ran in parallel."""
+        from fastmdxplora.config.defaults_file import with_defaults
+        from fastmdxplora.gui.config_builder import build_config
+
+        given = _yours(tmp_path, f"execution:\n  {yours}\n") if yours else None
+        config = build_config({**_state(), "__execution__": chosen}, defaults=given)
+        assert (with_defaults(config, given)[0].get("execution") or {}) == runs
 
     def test_your_defaults_written_in_are_said_and_kept_out_of_the_command(
             self, tmp_path) -> None:

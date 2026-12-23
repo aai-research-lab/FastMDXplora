@@ -141,7 +141,10 @@
   let folderFollowed = "";
   function followTheFolder(there, folder) {
     folderFollowed = folder;
-    if (JSON.stringify(there) === JSON.stringify(defaultsThere)) return;
+    if (JSON.stringify(there) === JSON.stringify(defaultsThere)) {
+      describeOutput();
+      return;
+    }
     defaultsThere = there;
     const shown = (schema) => settingsOf(schema).map(([, field]) =>
       JSON.stringify([field.default, field.default_from || ""]));
@@ -991,6 +994,8 @@
     fresh.className = wrap.className;
     fresh.classList.toggle("is-changed", isChanged(phase, name));
     wrap.replaceWith(fresh);
+    const box = fresh.querySelector(":scope > input[type='number']");
+    if (box) checkLimits(fresh, field, box.value);
     restoreFocus(focus);
   }
 
@@ -4822,7 +4827,10 @@
     defaultsRefused: (said) => {
       const now = String(said || "");
       // The results folder's own file may have changed meanwhile.
-      if (defaultsThere && state.start && state.start !== "config") scheduleCheck();
+      if (folderAsked() && state.start && state.start !== "config") {
+        folderFollowed = null;
+        scheduleCheck();
+      }
       if (now === state.defaultsRefused) return;
       state.defaultsRefused = now;
       updateSummary();

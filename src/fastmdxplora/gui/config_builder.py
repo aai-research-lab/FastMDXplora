@@ -309,6 +309,13 @@ def build_config(state: dict[str, Any], *, full: bool = False,
 
         fields = {f.name: f for f in EXECUTION.fields}
         kept: dict[str, Any] = {}
+        usual = {} if (state.get("simulation") or {}).get("resume_from") else (
+            (getattr(defaults, "values", None) or {}).get("execution") or {})
+        # Workers or devices with no mode run in parallel (the explorer's
+        # rule), so `sequential` chosen beside them is written, as is
+        # FastMDXplora's own value chosen over yours: both ran as if unsaid.
+        side_by_side = any(scheduling.get(name) not in (None, "", [], {}) or usual.get(name)
+                           for name in ("workers", "devices"))
         for name, raw in scheduling.items():
             field = fields.get(name)
             if field is None:
@@ -316,7 +323,8 @@ def build_config(state: dict[str, Any], *, full: bool = False,
             value = _coerce(raw, field)
             if value is None:
                 continue
-            if not full and value == field.default:
+            if not full and value == field.default and usual.get(name, value) == value and not (
+                    name == "mode" and side_by_side):
                 continue
             kept[name] = value
         if kept:
