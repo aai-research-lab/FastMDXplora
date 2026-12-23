@@ -1332,26 +1332,32 @@
    * without one. Said above it, where a page with no style or a dead script
    * looked broken. Read from the page's text, nothing in it run or loaded. */
   var NOT_LOADED = [
-    ["script[src]", "src", "script", "scripts"],
-    ["link[rel~='stylesheet' i][href]", "href", "style sheet", "style sheets"],
+    // (The last: read as the page comes, so from its own folder where it is
+    // named before a `<base>`. The others wait for the page.)
+    ["script[src]", "src", "script", "scripts", true],
+    ["link[rel~='stylesheet' i][href]", "href", "style sheet", "style sheets", true],
     ["video[src], video source[src]", "src", "video", "videos"],
     ["audio[src], audio source[src]", "src", "sound", "sounds"],
-    ["iframe[src], embed[src], frame[src]", "src", "page or file in a frame", "pages or files in frames"],
+    ["iframe[src], frame[src]", "src", "page or file in a frame", "pages or files in frames", true],
+    ["embed[src]", "src", "page or file in a frame", "pages or files in frames"],
     ["object[data]", "data", "page or file in a frame", "pages or files in frames"],
   ];
   function sayWhatIsNotLoaded(item, kept, body) {
     fetch(item.href).then(function (r) { return r.ok ? r.text() : ""; }).then(function (text) {
       if (previewed !== kept || !text) return;
       var page = new DOMParser().parseFromString(text, "text/html");
-      var beside = location.origin + artifactAddress(item.path);
+      var own = location.origin + artifactAddress(item.path);
+      var beside = own;
       var base = page.querySelector("base[href]");
-      try { if (base) beside = new URL(base.getAttribute("href"), beside).href; } catch (error) { /* as none */ }
+      try { if (base) beside = new URL(base.getAttribute("href"), own).href; } catch (error) { /* as none */ }
       var counted = {};
       NOT_LOADED.forEach(function (kind) {
         var seen = {};
         Array.prototype.forEach.call(page.querySelectorAll(kind[0]), function (one) {
           var at;
-          try { at = new URL(one.getAttribute(kind[1]), beside); } catch (error) { return; }
+          var before = kind[4] && base
+            && (one.compareDocumentPosition(base) & Node.DOCUMENT_POSITION_FOLLOWING);
+          try { at = new URL(one.getAttribute(kind[1]), before ? own : beside); } catch (error) { return; }
           if (at.origin !== location.origin || /\.(png|jpe?g|gif|svg|webp)$/i.test(at.pathname)) return;
           seen[at.href] = true;
         });

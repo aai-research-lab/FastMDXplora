@@ -34,6 +34,10 @@ def session(tmp_path):
         "[the notes](<../my%20notes/read.md>) [a site](https://example.org/)\n", encoding="utf-8")
     (study / "my notes" / "read.md").write_text("![one](../figures/a%20b.png)\n", encoding="utf-8")
     (study / "my notes" / "own.html").write_text(OWN, encoding="utf-8")
+    (study / "my notes" / "based.html").write_text(
+        "<script src='own.js'></script><link rel='stylesheet' href='own.css'>"
+        "<base href='https://example.org/x/'>"
+        "<script src='theirs.js'></script><iframe src='theirs.html'></iframe>", encoding="utf-8")
     (study / "my notes" / "whole.html").write_text(
         "<h1>Whole</h1><script>1</script><img src='../figures/a%20b.png'>", encoding="utf-8")
     session = start_dashboard_session(output=str(study), host="127.0.0.1", port=0)
@@ -101,6 +105,10 @@ def test_a_page_of_one_s_own_says_what_of_it_is_not_loaded(opened) -> None:
     said = page.wait_for_selector("#side-preview-body .side-preview-not-loaded").text_content()
     assert said.startswith("Not loaded here: 2 scripts, 1 style sheet and 1 video named beside "
                            "this page."), said
+    # Named before a `<base>`, a script and a style sheet are of its folder.
+    _shown(page, "my notes/based.html")
+    page.wait_for_function("""() => (document.querySelector('.side-preview-not-loaded') || {textContent: ''})
+        .textContent.startsWith('Not loaded here: 1 script and 1 style sheet named beside')""")
     # Nothing is said of a page that loads whole, its images among it.
     _shown(page, "my notes/whole.html")
     page.wait_for_selector("#side-preview-body iframe[src]")
