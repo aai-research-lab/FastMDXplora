@@ -229,3 +229,157 @@ def _this_computer_reads_no_gpu(monkeypatch):
     from fastmdxplora import gpu_here
 
     monkeypatch.setattr(gpu_here, "nvidia_smi_here", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def _no_test_asks_a_hosted_ai_provider(monkeypatch):
+    """No test reads a person's AI key or asks a hosted provider. Saving a
+    choice or opening Settings asks the provider for its list, so tests
+    that only meant to save one sent their stand-in key to Anthropic, and
+    on a computer with ANTHROPIC_API_KEY set they sent that key, and read a
+    live list where they expected the written one. Each provider's key
+    variable is unset here, and a request to a hosted provider's address is
+    refused as if it could not be reached. Tests of what a provider answers
+    serve it from 127.0.0.1 or stand in for ``urlopen`` themselves."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    from fastmdxplora.agent.models import PROVIDERS
+
+    hosts = set()
+    for spec in PROVIDERS.values():
+        monkeypatch.delenv(spec["env"], raising=False)
+        addresses = [spec.get("url"), spec.get("models_url")]
+        addresses += [example[1] for example in spec.get("examples", ())]
+        for address in addresses:
+            host = urllib.parse.urlsplit(address or "").hostname
+            if host and host != "localhost":
+                hosts.add(host)
+    real = urllib.request.urlopen
+
+    def urlopen(request, *args, **kwargs):
+        url = getattr(request, "full_url", request)
+        host = urllib.parse.urlsplit(str(url)).hostname
+        if host in hosts:
+            raise urllib.error.URLError(f"a test asked {host}, which no test asks")
+        return real(request, *args, **kwargs)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+
+def _loopback_key(url: str):
+    """The launch key of a GUI this process serves at ``url``, where ``url``
+    is on loopback; None otherwise."""
+    from urllib.parse import urlsplit
+
+    from fastmdxplora.gui import launch_key
+
+    parts = urlsplit(str(url))
+    if parts.hostname not in ("127.0.0.1", "localhost", "::1") or not parts.port:
+        return None
+    return launch_key.for_port(parts.port)
+
+
+_NO_KEY = ("If this is a GUI on one's own machine, it has no launch key here: "
+           "start it with start_test_server or start_dashboard_session, or wrap a "
+           "server built with make_handler in tests._launch.keyed(server). A hosted "
+           "GUI has none and asks for its proxy's secret instead.")
+
+
+def _on_loopback(url: str) -> bool:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(str(url))
+    return parts.hostname in ("127.0.0.1", "localhost", "::1") and bool(parts.port)
+
+
+@pytest.fixture(autouse=True)
+def _each_test_s_launches_end_with_it():
+    """A key a test's server was given is not sent to a later server that
+    happens to get the same port."""
+    from fastmdxplora.gui import launch_key
+
+    with launch_key._live_lock:
+        before = dict(launch_key._live)
+    yield
+    with launch_key._live_lock:
+        launch_key._live.clear()
+        launch_key._live.update(before)
+
+
+#: Whether the running test is marked ``no_launch_key``, set before any of its
+#: fixtures, so a fixture of its class or module sees it too.
+_KEYLESS = {"now": False}
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    _KEYLESS["now"] = item.get_closest_marker("no_launch_key") is not None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _a_test_holds_the_key_of_the_gui_it_started():
+    """A request a test makes to a GUI it started carries that launch's key,
+    as a person's browser does after opening the address the GUI printed.
+
+    With `urllib`, a request to a GUI this process serves on loopback gets
+    the `X-FastMDX-Key` header. A Playwright page that goes to such a GUI
+    gets the launch's cookie first, unless the address already holds the
+    key, so the real hand-over is what a test of it sees. Nothing in the
+    product is switched off. `http.client`, `requests`, async Playwright and
+    `context.request` before any `goto` send nothing; a test of the refusal
+    itself is marked ``no_launch_key``. How to start a GUI in a test is in
+    `tests/_launch.py`.
+
+    For the whole session: a page opened by a fixture of a class or module is
+    opened before any fixture of one test."""
+    import urllib.error
+    import urllib.request
+
+    from fastmdxplora.gui.launch_key import KEY_HEADER, KEY_PARAMETER
+
+    opened = urllib.request.OpenerDirector.open
+
+    def open_with_the_key(self, fullurl, *args, **kwargs):
+        url = fullurl.full_url if isinstance(fullurl, urllib.request.Request) else fullurl
+        if _KEYLESS["now"]:
+            return opened(self, fullurl, *args, **kwargs)
+        key = _loopback_key(url)
+        if key is None:
+            try:
+                return opened(self, fullurl, *args, **kwargs)
+            except urllib.error.HTTPError as refusal:
+                if refusal.code == 403 and _on_loopback(url) and hasattr(refusal, "add_note"):
+                    refusal.add_note(_NO_KEY)
+                raise
+        if not isinstance(fullurl, urllib.request.Request):
+            fullurl = urllib.request.Request(fullurl)
+        if not fullurl.has_header(KEY_HEADER.capitalize()):
+            fullurl.add_header(KEY_HEADER, key.key)
+        return opened(self, fullurl, *args, **kwargs)
+
+    try:
+        from playwright.sync_api._generated import Page
+    except ImportError:  # pragma: no cover - the browser tests skip then
+        Page = None
+    went = Page.goto if Page else None
+
+    def goto_with_the_cookie(self, url, *args, **kwargs):
+        key = None if _KEYLESS["now"] else _loopback_key(url)
+        if key is not None:
+            from urllib.parse import parse_qs, urlsplit
+
+            parts = urlsplit(str(url))
+            if KEY_PARAMETER not in parse_qs(parts.query):
+                self.context.add_cookies([{
+                    "name": key.cookie_name, "value": key.key,
+                    "url": f"{parts.scheme}://{parts.netloc}/",
+                    "httpOnly": True, "sameSite": "Lax"}])
+        return went(self, url, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(urllib.request.OpenerDirector, "open", open_with_the_key)
+        if Page:
+            patched.setattr(Page, "goto", goto_with_the_cookie)
+        yield

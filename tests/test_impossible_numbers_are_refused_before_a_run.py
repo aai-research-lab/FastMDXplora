@@ -72,7 +72,7 @@ class ImpossibleNumbersAreRefused(unittest.TestCase):
                            "production_steps": 1000,
                            "trajectory_interval_steps": 100,
                            "checkpoint_interval_steps": 0,
-                           "friction_per_ps": 0, "pressure_atm": 1.0},
+                           "friction_per_ps": 0.01, "pressure_atm": 1.0},
             "analysis": {"stride": 1, "first": 0},
             "execution": {"workers": 1},
         })

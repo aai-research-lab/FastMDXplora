@@ -104,7 +104,7 @@ def test_the_command_asks_for_anthropic_only(monkeypatch, tmp_path):
     from fastmdxplora.cli.main import _choose_model
 
     monkeypatch.setattr(models, "list_models", lambda choice, **kw: ())
-    for answers, kept in ((["1", "", "", "1h"], "1h"), (["2", "", ""], "auto")):
+    for answers, kept in ((["1", "", "claude-sonnet-5-5", "1h"], "1h"), (["2", "", "gpt-6.2-sol"], "auto")):
         replies = iter(answers)
         monkeypatch.setattr("builtins.input", lambda prompt="", replies=replies: next(replies))
         assert _choose_model() == 0

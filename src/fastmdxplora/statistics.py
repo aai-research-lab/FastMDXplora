@@ -641,6 +641,26 @@ def summarise(
                     lambda: _for_the_mean(values), minimum_effective_samples)
 
 
+def _constant(values: np.ndarray, discard: int) -> "tuple[Equilibrated, Withholding]":
+    """:func:`summarise` of frames that all hold one value. By their range:
+    the standard deviation of a repeated 0.3 is 1e-17, not 0, and its frames
+    read as correlated, asking for a longer run."""
+    if float(np.ptp(values)) == 0.0:
+        # Nothing was approached, so nothing is left out.
+        discard = 0
+    frames = values.size - discard
+    held = Equilibrated(
+        discard=discard, inefficiency=float(frames), effective_samples=1.0,
+        mean=float(values[-1]), standard_error=float("nan"), standard_deviation=0.0,
+        degrees_of_freedom=1.0)
+    return held, Withholding(
+        f"The same value, {held.mean:.4g}, in every one of the {frames} frames averaged: "
+        "there is no spread to put an error on, so none is given. A longer run helps "
+        "only if the quantity goes on to change; if it should have varied here, check "
+        "what was selected.",
+        code="analysis.sampling.no_variance")
+
+
 def _summary(
     values: np.ndarray,
     discard: int,
@@ -653,6 +673,8 @@ def _summary(
     the inefficiency of what is kept, ``for_kept`` its :func:`_for_the_mean`
     and ``for_whole`` a callable giving the whole series'."""
     kept = values[discard:]
+    if float(np.ptp(kept)) == 0.0:
+        return _constant(values, discard)
     spread = float(np.std(kept, ddof=1))
     g, dof = for_kept
     error = spread * float(np.sqrt(g / kept.size))
@@ -766,6 +788,17 @@ def _summary(
     return equilibrated, None
 
 
+def _length(ns: float) -> str:
+    """Picoseconds under one nanosecond ("65.6 ps"), nanoseconds to three
+    figures from there, as the pages give a length, and never in powers of
+    ten ("12350 ns", not "1.23e+04 ns")."""
+    said = f"{ns:.3g}"
+    if abs(ns) < 1.0 or "e" in said:
+        from fastmdxplora.simulation.sampling_ask import length_said
+        return length_said(ns)
+    return f"{said} ns"
+
+
 @dataclass(frozen=True)
 class Shortfall:
     """How much more of a run a claim would need.
@@ -824,7 +857,7 @@ class Shortfall:
             return (f"{self.have:.1f} independent samples, which meets the "
                     f"{self.target:g} asked for.")
         duration = ("" if self.more_ns is None
-                    else f", about {self.more_ns:.3g} ns more")
+                    else f", about {_length(self.more_ns)} more")
         if not self.resolved:
             return (
                 f"The run is too short to resolve its own correlation time, so "
@@ -1486,6 +1519,7 @@ class Pooled:
 #: one and of several.
 _LEFT_OUT = {"short": ("too short for a mean of its own", "too short for means of their own"),
              "moving": ("still drifting within itself", "still drifting within themselves"),
+             "constant": ("the same in every frame", "the same in every frame"),
              "unresolved": ("its correlation not resolved", "their correlation not resolved")}
 
 
@@ -1646,8 +1680,9 @@ def summarise_segments(
     # would not cure it.
     # Which segments the test leaves out, and why, for its refusal to say.
     out = [(index, "short") for index, _why in withheld]
-    out += [(index, "moving" if _code_of(why) == "analysis.sampling.still_drifting"
-             else "unresolved")
+    out += [(index, {"analysis.sampling.still_drifting": "moving",
+                     "analysis.sampling.no_variance": "constant"}.get(
+                         _code_of(why), "unresolved"))
             for index, ok, why in zip(kept_at, resolved, reasons) if not ok]
     left_out = _left_out_said(out)
     scatter, drifting, refusal = _drift_test(
@@ -1700,10 +1735,21 @@ def summarise_segments(
             needed=DRIFT_IN_SPREAD if by_spread else DRIFT_IN_ERRORS,
         )
 
+    constant = [index for index, why in zip(kept_at, reasons)
+                if _code_of(why) == "analysis.sampling.no_variance"]
+    if constant and int((~resolved).sum()) == len(constant):
+        return None, Withholding(
+            f"{len(constant)} of {len(pieces)} segments of this joined run "
+            f"{'holds' if len(constant) == 1 else 'hold'} one value in every frame averaged (numbered "
+            f"{', '.join(str(i) for i in constant)} from zero), so there is no spread to "
+            "weigh them by and no pooled error is given. Longer segments help only if "
+            "the quantity goes on to change in them.",
+            code="analysis.sampling.no_variance")
     if not resolved.all():
-        unresolved = [index for index, ok in zip(kept_at, resolved) if not ok]
-        worst = min((p for p, ok in zip(pieces, resolved) if not ok),
-                    key=lambda p: p.effective_samples)
+        short = [(index, piece) for index, piece, ok in zip(kept_at, pieces, resolved)
+                 if not ok and index not in constant]
+        unresolved = [index for index, _piece in short]
+        worst = min((piece for _index, piece in short), key=lambda p: p.effective_samples)
         return None, Withholding(
             f"{len(unresolved)} of {len(pieces)} segments of this joined run "
             f"are not long against their own correlation time (numbered "
@@ -1747,16 +1793,19 @@ def summarise_segments(
 
     qualification = ""
     if scatter > HETEROGENEITY_QUALIFY_ABOVE:
-        if 3 <= len(pieces) <= 4 and not _beyond_chance(scatter, len(pieces)):
-            # A ratio above 2 arises by chance in 1 of 7 stationary runs of
-            # three segments: qualified, but not said to be more than that.
+        # The ratio is of variances; said of a scatter, its root.
+        times = float(np.sqrt(scatter))
+        if not _beyond_chance(scatter, len(pieces)):
+            # A ratio above 2 arises by chance in 1 of 6 stationary runs of
+            # two segments, 1 of 7 of three and 1 of 11 of five: qualified,
+            # but not said to be more than that.
             qualification = (
-                f"The segment means scatter {scatter:.1f} times more than their "
-                "own standard errors predict. Treat the error on this mean as a "
-                "lower bound.")
+                f"The segment means scatter {times:.1f} times as far as their "
+                "own standard errors predict, which chance alone can do. Treat the "
+                "error on this mean as a lower bound.")
         elif 3 <= len(pieces) <= 4:
             qualification = (
-                f"The segment means scatter {scatter:.1f} times more than their "
+                f"The segment means scatter {times:.1f} times as far as their "
                 "own standard errors predict, without a straight-line trend "
                 "that stands against both those errors and their own scatter "
                 "about the line. This does not establish "
@@ -1768,19 +1817,19 @@ def summarise_segments(
             # of a temperature climbing from 177.8 to 185.5 K.
             qualification = (
                 "The two segment means disagree beyond their own standard "
-                f"errors (they scatter {scatter:.1f} times more than those "
+                f"errors (they scatter {times:.1f} times as far as those "
                 "predict), and two segments cannot tell a drift from offsets "
                 "between them. Treat the error on this mean as a lower bound.")
         else:
             # Five or more: the order test, which can reach 2/120 at five,
             # did not call drift.
             qualification = (
-                f"The segment means scatter {scatter:.1f} times more than their "
+                f"The segment means scatter {times:.1f} times as far as their "
                 "own standard errors predict, in no order the test for drift "
-                "calls. That says the per-segment errors are too small, "
-                "usually because the statistical inefficiency did not fully "
-                "capture the correlation. Treat the error on this mean as a "
-                "lower bound.")
+                "calls. Either the per-segment errors are too small, the "
+                "statistical inefficiency not having captured all of the "
+                "correlation, or the segments sit at different values. Treat "
+                "the error on this mean as a lower bound.")
 
     return Pooled(
         segments=tuple(pieces),
@@ -1798,13 +1847,22 @@ def _beyond_chance(scatter: float, count: int) -> bool:
     """Whether segment means scatter beyond chance at
     :data:`DRIFT_SIGNIFICANT_BELOW`: Cochran's Q (``scatter`` times
     ``count - 1``) against its chi-square on ``count - 1`` degrees of
-    freedom, for three or four means (survival functions exp(-Q/2) and
-    erfc(sqrt(Q/2)) + sqrt(2Q/pi) exp(-Q/2)). Not a number counts as beyond."""
-    q = float(scatter) * (count - 1)
-    if not math.isfinite(q):
+    freedom. Not a number counts as beyond."""
+    freedom = count - 1
+    half = float(scatter) * freedom / 2.0
+    if not math.isfinite(half):
         return True
-    survival = (math.exp(-q / 2.0) if count == 3 else
-                math.erfc(math.sqrt(q / 2.0)) + math.sqrt(2.0 * q / math.pi) * math.exp(-q / 2.0))
+    # The survival function in closed form: exp(-Q/2) times a finite sum, and
+    # erfc(sqrt(Q/2)) before it where the degrees of freedom are odd.
+    if freedom % 2:
+        survival, term, power = math.erfc(math.sqrt(half)), 2.0 * math.sqrt(
+            half / math.pi) * math.exp(-half), 1.5
+    else:
+        survival, term, power = 0.0, math.exp(-half), 1.0
+    for _ in range(freedom // 2):
+        survival += term
+        term *= half / power
+        power += 1.0
     return survival < DRIFT_SIGNIFICANT_BELOW
 
 
@@ -1892,10 +1950,10 @@ def _drift_test(means: np.ndarray, precisions: np.ndarray,
     )
 
 
-#: Observed scatter of segment means over what their own standard errors
-#: predict. One means they agree. Above this they do not, which says the
-#: per-segment errors are too small -- the usual cause being correlation
-#: the inefficiency did not fully capture.
+#: The variance of segment means over what their own standard errors predict
+#: (:func:`heterogeneity_ratio`). One means they agree. Above this the pooled
+#: mean carries a note, which says whether chance alone could do it
+#: (:func:`_beyond_chance`).
 HETEROGENEITY_QUALIFY_ABOVE = 2.0
 
 #: The significance threshold for a segment-mean trend, and the lack-of-fit
@@ -2152,9 +2210,8 @@ def heterogeneity_ratio(means: np.ndarray, weights: np.ndarray) -> float:
 
     Cochran's Q divided by its degrees of freedom. One means the segments
     agree as well as their own standard errors say they should. Much above
-    one means they do not, and the honest reading is that the per-segment
-    errors are too small rather than that the segments disagree about
-    physics.
+    one means they do not: the per-segment errors are too small, or the
+    segments sit at different values.
 
     Reported as a ratio rather than a p-value on purpose. A ratio of three
     is plainly too much and needs no distribution to say so, and reaching
@@ -2550,6 +2607,9 @@ def convergence_of(values: Any, times: Any = None) -> dict[str, Any]:
     counted = [(s, suffix[s][0], float((n - s) / suffix[s][0]))
                for s in candidates if n - s >= 3]
     discard, g_raw, _most = _latest_within_tolerance(counted)
+    if float(np.ptp(series)) == 0.0:
+        # Nothing is left out of a constant (`_constant`).
+        discard, g_raw = 0, suffix[0][0]
     kept = series[discard:]
     g_kept, pairs_kept = suffix[discard]
     g_whole, pairs_whole = suffix[0]

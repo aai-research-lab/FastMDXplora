@@ -224,11 +224,11 @@ folder (the one your account names, or the one `HOME` names), or at the top of
 the file system, is refused, since its folder is what
 travels; where no home folder can be found at all, every Config is refused,
 since its folder could be your home folder (set `HOME` and send it again);
-and nothing in a place keys and credentials are kept (`.ssh`,
+and nothing in a place keys and credentials are saved (`.ssh`,
 `.gnupg`, `.aws`, `.kube` and the like, and FastMDXplora's own settings) is
 ever sent: a folder that travels is refused if one is anywhere in it, reached
 directly or through a link. Nor is a Config, or a prepared study it names,
-kept where programs keep their settings and tokens, and no results folder
+saved where programs keep their settings and tokens, and no results folder
 is fetched into such a place: a folder directly in your home folder whose
 name starts with a dot (`~/.config`, `~/.local`), or that is `AppData` or
 `Library` (its `CloudStorage` and `Mobile Documents` aside); the folders
@@ -380,7 +380,7 @@ room has gone.
 
 What a run needs is learned from the runs on that machine. Each job's script
 reads its processes' GPU memory every 15 s, and once a job that ran one run at
-a time on the GPU chosen for it has ended done, the most it held is kept with
+a time on the GPU chosen for it has ended done, the most it held is saved with
 the particles its runs on the GPU (CUDA or OpenCL; nothing is learned where one
 was shorter than three readings, read perhaps before it held its memory) had
 and their precision (`gpu_memory/<machine>.json` in the settings folder; only
@@ -665,7 +665,7 @@ A study's Config never names a machine. `gpu-box` is an alias in your own
 `~/.ssh/config` and means nothing in anyone else's, so a Config that named it
 would stop being something that runs anywhere.
 
-The records are kept with your other settings, one file per machine:
+The records are saved with your other settings, one file per machine:
 `~/.config/fastmdxplora/machines/<name>.json` (`%APPDATA%\fastmdxplora` on
 Windows), or under `FASTMDXPLORA_CONFIG_DIR` where that is set. Beside them,
 `gpu_memory/<name>.json` keeps the GPU memory the last 20 runs there held,

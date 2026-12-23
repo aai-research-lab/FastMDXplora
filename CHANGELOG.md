@@ -41,6 +41,708 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   it did: a package in `packages/` that is not installed is read from where
   it sits.
 
+### Added
+
+- The Agent knows where you are on three more pages, as where to look and
+  never as what is so (`current_view`). On the Analysis page, the section
+  being read and the analysis it is of, whose record is read first. In the
+  Config Builder, the step in view, the setting last worked on, the
+  study-wide settings changed from their defaults (the first twenty and how
+  many in all, as typed) and whether the form holds changes not in a Config
+  downloaded, launched or opened in this window; the setting is read from
+  the config schema (its default, choices, bounds and help), and the file
+  open in the reader is read as on any page. In the Viewer, **Ask about...**
+  on the canvas opens the Agent beside it with the residues chosen named in
+  its box, and each is found in the topology the study's analyses read as
+  the Viewer's panel finds a residue clicked (the selection that picks it
+  alone, and its atoms), or said why not; a selection typed is checked there
+  too. The three digests of what is sent are set again; every recorded
+  verdict replays as recorded.
+
+### Changed
+
+- The GUI answers only the launch whose key it was given. Each launch makes
+  a key and prints its address once with it (`/?key=...`); `fastmdx gui`
+  opens that address. The first request trades the key for a cookie named
+  for the launch and the address bar shows the bare address; a script sends
+  the key in the `X-FastMDX-Key` header. Every other request, from any
+  account or program, is refused with a page saying to open the printed
+  address, which is also saved for your account alone in
+  `gui-keys/<machine>-<port>.url` in your settings folder until the GUI
+  stops: two GUIs on two nodes with one home folder each have their own. Over
+  SSH, or in a remote editor's terminal, no browser is opened and the address
+  to open is said, with the port to forward. On a
+  shared machine another account was answered in full on loopback. A
+  bookmark of the bare address shows that page after the browser closes:
+  open the printed address again. Hosted, the proxy's secret stays the trust
+  and no key is made. A study's own HTML document no longer loads scripts and
+  styles it names beside it in the study (shown in a sandbox, it sends no
+  cookie); the study's images, a report's figures among them, it still shows,
+  by a ticket in its address good for those alone.
+- The Agent's mode is shown by its name alone (Seeker, Ranger) under the
+  composer, in the settings menu, on the Settings page and in the status bar;
+  what it is and does ("built-in, assisted" and its note) is said under the
+  choice, on the Settings page and on hover.
+- Settings marks the words found in the settings its search shows.
+- `fastmdx agent model` removes the saved key when `-` is typed for it; there
+  was no way but deleting `model.json`. Its closing lines say what was saved
+  and where the key will come from in sentences of their own, say when no key
+  is saved and the environment variable is not set either (it said "will be
+  read at call time" with a tick), and name the address whose key is removed
+  when a compatible server's choice is replaced. "Key read from" says
+  "the saved file" or the variable in the environment, or that there is
+  neither.
+- Anthropic has no AI model written in, as OpenAI has none:
+  `claude-sonnet-4-6` was offered, and preselected on the Agent page,
+  wherever Anthropic's list could not be read, and would go stale as `gpt-5`
+  did. The newest `claude-sonnet` Anthropic lists for the key is offered;
+  where none can be read the reason is said and the name is typed.
+
+### Fixed
+
+- "Scattering 73.3 times what their own errors predict" gave a ratio of
+  variances as a scatter; replicas and segments are now said to scatter 8.6
+  times as far. The verdicts are the same.
+- Two segments, or five and more, whose means differ no more than chance
+  allows are said so, not told that they disagree beyond their errors. Five
+  and more that do differ are no longer told that their errors are too small:
+  they may sit at different values.
+- A quantity with the same value in every frame is withheld for that
+  (`analysis.sampling.no_variance`), in the record, the report's checks, a
+  joined run and a reweighted mean; it was told to run longer.
+- A reweighted mean refused for its correlation gives the inefficiency it was
+  judged on, in its text and its record; it could say more than the 25
+  samples it was refused for not holding.
+- `python -m fastmdxplora.validation.cross_tool observables` places the
+  molecules as the analyses image them before it measures. Its reference
+  RMSD selected `name CA`, which also takes a calcium ion (resname CA)
+  wrapped on its own across the box, and its reference Rg read raw
+  coordinates, where a ligand in the Rg selection can sit in another
+  periodic copy; on trypsin the 2.6.1 command missed its 1e-3 nm threshold
+  for these two reasons (0.698 nm on RMSD in 9,972 of 10,000 frames; 0.145
+  nm on Rg in the 2,059 frames the bound benzamidine sat in another copy).
+  It now selects `protein and name CA`, places a protein's chains together
+  by their closest contact, and moves each other molecule of the Rg
+  selection whole to its copy nearest the protein, searched exactly so a
+  dodecahedron or octahedron is placed right too, saying in how many frames
+  it moved one. Against the run's own `rmsd` and `rg` it agrees to under
+  1e-5 nm on an ion and a wrapped ligand, a ligand far out in a
+  dodecahedron, a ligand of two residues, a water across the box face and
+  a protein of two chains, for a trajectory written with each molecule
+  whole, as OpenMM writes it (on the reference frame itself MDTraj's
+  float32 superposition reads up to about 2e-4 nm where the reference
+  reads 0). The RMSD uses the run's recorded reference frame. Where the
+  run's rmsd selection or superposition differs from the reference's, the
+  Rg selection includes water (which the run wraps into the box rather
+  than placing beside the protein), or a selection takes different atoms
+  in MDTraj and MDAnalysis (whose `protein` leaves out SEP, TPO, PTR and
+  the NH2 and NHE caps), that observable is printed NOT COMPARED rather
+  than judged. A frame identical to the reference reads an RMSD of
+  0 where MDAnalysis can give NaN. `observables` no longer needs ProLIF.
+  No result of a 2.6.1 run changes.
+- `friction_per_ps: 0` is refused where a study is checked and where it
+  runs: Langevin dynamics at a friction of 0 has no thermostat, as `verlet`
+  has none, and a "300 K" water box sat at 197 to 201 K. An older study
+  run that way, or with `verlet`, is not extended or carried on, and
+  is told what to do instead; its analyses and report still run, and the
+  report's Summary, Methods and slides say it had no thermostat.
+- A production checkpoint named by `simulation.resume_from` is no longer
+  carried on at constant volume unsaid. A continuation has no NPT stage, and
+  with no `ensemble` stated that read as NVT, so an NPT run continued as the
+  refusal of a second equilibration advised became an NVT one. It is refused
+  (`simulation.resume.ensemble_differs`) until `ensemble` is stated, the
+  advice names it, and a continuation is no longer warned that its density
+  was never equilibrated. Extending a study by its folder was right.
+- The report's Methods state hydrogen mass repartitioning
+  (`setup.hydrogen_mass_amu`), without which a 4 fs protocol could not be
+  repeated, and `setup.neutralize: false`.
+- `cross_tool observables` tells the protein's molecules apart by the
+  topology's bonds (MDTraj's, as the run finds them), not by chain
+  identifier, and anchors on the molecules the run anchors on: two chains
+  written under one identifier were placed as one, 1.98 nm off the run's
+  RMSD and 1.80 nm off its Rg on a dimer wrapped chain by chain, and a free
+  residue MDTraj calls protein and MDAnalysis does not (SAH, UNK) was
+  placed by its centroid where the run places it by its contact. Where
+  MDTraj and MDAnalysis read a different number of atoms it says so and
+  falls back to chain identifiers. Molecules are placed, not made whole,
+  so a trajectory must be written with each molecule whole, as OpenMM
+  writes it. Its NOT COMPARED cases print no count of molecules moved, and
+  its water check reads the water names setup knows.
+- The report's Methods name which of the structure's non-polymer
+  components were kept and which removed, grouped by why, from what setup
+  decided of each: water and ions in words and counted ("a calcium ion
+  (CA) coordinated by the protein", "143 crystallographic water
+  molecules"), a removed glycan with where it was attached, others by
+  their PDB component codes; beside a supplied ligand, the ions kept and
+  every other non-standard residue removed; a structure with none said so.
+  A fixed text for the `auto` policy said crystallographic water was
+  removed where it was kept on request, never named a kept ion, said every
+  ligand that could be parameterised was kept beside a supplied one, and
+  described the input's components for a prepared structure (`fixed_pdb`)
+  used as given. `keep_heterogens: true` is said as the `keep` policy (it
+  was given `auto`'s removals), and `drop` with `keep_water` says the
+  water was retained.
+- The report's Methods say how protonation was chosen: protein residues from
+  OpenMM's fixed per-residue thresholds (Asp and Glu deprotonated above pH
+  4.4, Lys protonated at or below 10.0, Cys at or below 8.5 unless
+  disulfide-bonded, histidine doubly protonated at or below 6.5 and above it
+  HIE or HID by its hydrogen bonds, uncapped termini charged), not computed
+  pKa values; hydrogens already in the input retained outside residues
+  mutated, replaced or set by hand; states set by hand named; a prepared
+  structure (`fixed_pdb`) used as given; a ligand found in the structure
+  from the pKa PROPKA computed for it in the complex, one with no ionizable
+  group said so, and a supplied ligand file as it is. They said PDBFixer's
+  pH "sets the protonation of ionizable side chains", which read as a
+  calculation, and gave PROPKA's for every ligand. Production at constant
+  volume after an NPT stage is said to keep the box that stage ended with.
+  Several ligands are named once each, not as a Python list, and a net
+  charge of 0 is not written +0.
+- `setup.protonation_margin: 0` is run as 0; it ran as 1.0.
+- A reason that `rdf` or `coordination_number` finds no hill near a shell
+  gives the curve's highest bin as its highest point, and says it is one
+  bin: on sparse counts it gave the bin at the smoothed curve's tallest
+  hill, which could hold no pair (0.000 at 0.243 nm, beside where the
+  curve first leaves 0 at 0.260 nm, five atoms over ten frames).
+- `coordination_number`'s `cutoff: rdf` reads each half of a run in that
+  half's own cell: the level its pairs predict far out took the whole
+  run's volume, though each half's g(r) is normalised by its own frames'
+  (a run whose box changes, as under constant pressure).
+- Where `rdf` or `coordination_number` reads no first shell and the curve
+  has no shell to describe (still climbing, no hill near one, or a hill
+  short of one), the reason gives what the curve measures: where it first
+  leaves 0 and, where they can be read, what it averages over its last
+  three smoothing widths, with its standard error (where the curve past
+  0.8 nm fills them and a line fitted to it there is level within noise),
+  and from where, smoothed, it stays above 90% of that (where 10% of it is
+  clear of noise), so a `cutoff` can be chosen from its own numbers. A
+  curve still climbing is given only where it leaves 0. The smoothing
+  width said is the one used (0.050 nm at bins of 0.01 nm; it was always
+  said to be 0.035 nm).
+- The plan says "temperature swept" or "pressure swept" where a sweep varies
+  them, not "300 K, 1 bar (default)", and no "(default)" beside production
+  where its timestep was chosen; the run's banner names the force field
+  files a study gives, not "amber-openff (auto)"; a selection that does not
+  parse is told to change that setting, not to "use one of the values the
+  refusal lists", which listed none; a Config with no system shows its
+  example on one line as it is written, `systems: [{system: 1L2Y}]`.
+- The Config Builder refuses before it starts a run what the command line
+  would refuse: a structure file not there, or an id no source could have,
+  is said under the form and Run starts nothing; it said "Checks pass" and
+  launched a study that exited at once, leaving its folder. "Run as it
+  stands" refuses a file whose chemistry stack is not installed, as the
+  form's Run does.
+- An OpenAI or Anthropic key could be sent to another server: with an
+  OpenAI-compatible server saved on the Agent's settings, choosing OpenAI or
+  Anthropic there left that server's address saved with the choice, and
+  every request then went to it with the key. A provider with an address of
+  its own is now asked only there: the page sends no address for it, none
+  is saved with it, and a choice saved before with one is read without it.
+- OpenAI has no AI model written in any more. `gpt-5`, offered where
+  OpenAI's list could not be read, was shut down on 11 Dec 2026, so a person
+  given it had an AI model that refused its first request (#105).
+  `fastmdx agent model` now asks for the key first and offers the newest
+  `gpt-N`, `gpt-N.M` or `gpt-N.M-sol` OpenAI lists for it; where none can be
+  read it says why, and the name is typed. On the Agent page, saving with
+  the name left empty takes the newest the provider lists for the key given
+  (for Anthropic too, the newest `claude-sonnet` rather than the written
+  one). A key saved before stays saved when the choice is made again with the
+  key left empty; it was dropped. A choice already saved as `gpt-5` still fails
+  on its first request until another is chosen.
+- A reason `rdf` or `coordination_number` gives for naming no first peak
+  calls a hill a shell only where the curve's fall from it is more than
+  noise makes over the stretch the fall covers, not more than two values
+  differ by. A fall is the widest gap among every value over that stretch,
+  and on a level stretch of noise under bulk, with no shell in it, up to
+  half of such curves were told they had a shell under bulk that a longer
+  run would not change, and given a `cutoff` at a dip of their noise; now 1
+  to 5 in 100, fewer the longer the range. Such a hill is said to fall less
+  than noise makes over its stretch. A shell under bulk whose trough is
+  about as deep as that noise is now told more data would tell. The peak
+  named, the cutoff taken and the refusals made are as before: a stricter
+  bar for naming passed over the first shell of one frame of a simple cubic
+  lattice and named its second, with 25 neighbours.
+- A first peak of g(r) stands above the level the curve holds far out where
+  there is one: the level its pairs' count makes it hold past its range in
+  the cell (g - 1 integrates to 0 over the cell, so a deficit inside the
+  range is made up beyond it), where that stands over 1 by more than noise
+  and the curve's last stretch past 0.8 nm agrees; elsewhere above 1, as
+  before. Anything taking up room in a finite box (a solute, a gap) leaves
+  the far curve above 1, and a wiggle on that level was named a first peak
+  (eight solutes depleting their water to 0.8 nm in a 3 nm box over 3,000
+  frames: a first peak of 1.033 at 0.93 nm on a level of 1.026; a seeded
+  sweep of 90 such builds named 3, now none). A level read from the curve
+  alone took a crest of a bead liquid's second shell for one (beads of 0.5
+  nm: 11 of 1,080 noisy curves lost their first peak) and moved with `r_max`
+  (an LJ solute's shell of water hydrogens at 0.59 nm read at some ranges
+  and not others); both read again, at every range. A weak shell beside a
+  real level is measured from it too, so one that cleared the bar only by
+  the level's excess no longer reads (in `rdf`, and in
+  `coordination_number`'s `cutoff: rdf`, which then refuses). Water and ion
+  pairs, crystals, gases and solutes in gaps read as before, at the default
+  range and short ones.
+- `rdf`'s first peak and `coordination_number`'s `cutoff: rdf` take the
+  first shell g(r) resolves, not its tallest point: water O-H's
+  hydrogen-bond peak (0.183 nm) was passed over for the 0.32 nm one, so its
+  coordination number was refused or read as about 30 (the next shell's; now
+  3.8 at 0.243 nm, two of them its own hydrogens), and a simple cubic
+  lattice, whose first two shells stand equally tall, read 18 to 81
+  neighbours, or was refused, where it has 6. A shell is a hill the curve
+  then falls well away from; its peak is resolved where it clears its bar
+  and, with bins narrower than 0.0175 nm, a bin beside it stands three
+  scatters clear of bulk or it clears twice the bar alone. An unresolved
+  first shell (a hill the curve falls away from) is refused, never passed
+  over for a later one, and the refusal says why and what would tell: a
+  curve still climbing at the end of the range (a protein against its water,
+  whose g(r) climbs to just over bulk at half the box), a shell under bulk
+  (around a protein's polar N and O, whose volume holds g(r) under 1; where
+  the curve falls from it is said, for a `cutoff` to be given), frames of
+  one configuration, or a hill too low, too narrow or falling too little for
+  its noise (the first hill that came near a shell, its fall and the fall
+  needed are said, from the search's own numbers). A trough that does not
+  fall clear below bulk ends the first shell where the curve climbs from it
+  into the next (simple cubic at 0.03 nm was read past it, at 25 to 81
+  neighbours, and now reads 6 from about 3 frames; from one frame it can
+  still be read past; BCC of lattice constant 0.33 nm with atoms displaced
+  0.007 nm now reads its 8 first neighbours from about 3 frames, where it
+  read 14). A short run draws more pairs (about 1e8 pair distances over the
+  run, up to 2,000,000 pairs, never fewer than before; the default protein
+  against water O over 45 frames takes about 2 times as long in `rdf` and 3
+  to 5 times in `coordination_number`), for less counting noise in the first
+  shell's bins (200,000 pairs among 36,000 water oxygens are about one pair
+  a frame in each bin of the first shell at bulk density), so fewer frames
+  can resolve a minimum. The counts are held in at most 2,000 blocks of
+  consecutive frames: the scatter is as before up to 2,000 frames, and past
+  them the same per bin to a median within 1% (a frozen run read as one
+  frame); 20,000 frames of 1,000 bins took 1.1 GB at its peak, now 0.5 GB.
+- `coordination_number`'s `cutoff: rdf` reads a trough where g(r) is exactly
+  0 between two shells: a bin empty in every frame read as one observation,
+  so the empty gap's scatter grew with the run (4 times its sides' at 50
+  frames, 28 times at 1,000) and the trough was refused at any length (6
+  neighbours and nothing else within 0.4 nm, refused from 50 to 1,000
+  frames, now 6.0). Such a bin takes the correlation of the nearest bin
+  whose 7-bin window held a count (inside the excluded core too); a count
+  that never changes without being 0, and frames of one configuration, are
+  read as before. Where no first shell is resolved, a frozen run is never
+  told a longer run would help; a shell under bulk names a molecule's own
+  volume as the likeliest cause, not the only one; a hill clear in one bin
+  alone is said to be not resolved as a shell, not noise; a cutoff where the
+  curve is back at bulk is said to count bulk atoms too; a level trough's
+  count is said to change by 1% or less, not to be the same; and two halves
+  of one configuration are not shown agreeing.
+- A frozen run (one configuration repeated) is asked for frames that move
+  only where they would help: `coordination_number`'s trough refusals no
+  longer tell it to run for longer, and a frozen curve still climbing at the
+  end is offered a range reaching further, not frames that move alone. A
+  range with no pair in it past 0.15 nm says so and asks for a range
+  reaching further, frozen or not (it was told its frames were all alike, or
+  to run longer). A shell under bulk's suggested cutoff is the lowest point
+  before the curve climbs back out (to bulk, above the shell by more than
+  noise, or well out of the trough), not a wobble on a level shell (0.357 nm
+  where the trough was at 0.45 nm). An `r_max` with no bin past 0.15 nm says
+  no first peak is looked for. The trough refusal no longer says the curve
+  goes lower where it cannot, and gives its smoothing width as it is.
+- The Container workflow runs on Ubuntu 24.04, not `ubuntu-latest`, which is
+  now 26.04, where the pinned Apptainer package cannot be installed (it
+  needs `libfuse3-3`, which 26.04 replaces with `libfuse3-4`), so 2.6.1's
+  image was not built.
+- A test of the refusal to share a copied study no longer fails where a
+  temporary folder's name holds the record's concept ("c7"), as macOS's
+  `/var/folders/<two characters>/` can.
+- With the folder's defaults file refused, New study no longer says "Checks
+  pass" beside an enabled Run: a start there is refused, so Run is not offered
+  and the status says why until the file is put right.
+- In Settings, This folder: a scroll wheel over a number box no longer
+  changes a lab default; Enter then Tab sends a value once, and one typed
+  while the last is being saved is saved after it; a read of the file that
+  changes nothing keeps a change's Undo and the focus.
+- A one-study setting given as `null` in the defaults file is told one
+  remedy, to take it out of the file.
+- The study pages say what the records say: a trajectory under 1 ns is said
+  in ps on Files ("100 frames over 10 ps"), and Files' times follow the 24 or
+  12 hours Settings says; end-to-end distance is named so over time; a stopped
+  run is said at its stage's own step; "Coloured by RMSF" names the frames
+  RMSF used; the Viewer's States show the medoid the cluster analysis
+  recorded; the Viewer's XTC frames carry their times and a stopped run's
+  frames the interval it ran with; Information names the force field's files
+  beside the preset; a failed analysis's row keeps its reason; Analyze again
+  on a study never analysed leaves unticked, with why, the analyses its
+  Config leaves nothing for; at a phone's width a page opens at its top.
+- The Viewer's States sentence names only the way its medoids were found;
+  Files' 12-hour times say "3:47 PM", as the status bar does; a failed
+  analysis's row is not cut after "e.g."; the status bar's hover for the
+  Agent's mode and Unvalidated's description no longer repeat themselves.
+- The States sentence gives only the reason a recorded medoid was not used,
+  and a clustering that found no state says so; the Overview's last update
+  and the Timeline say 12-hour times as the status bar does ("7:05 AM").
+- Eight tests no longer fail on a slow runner: the `ulimit -v` 600000
+  clustering test holds what glibc's malloc has in use to its bound, not
+  the size of its heap, whose free part is the allocator's own; four tests
+  of words typed as a run starts read the run's thread once its save has
+  landed; the overlay's zoom is pressed again on a plot drawn anew; and two
+  tests of a parallel study stopped now send the second SIGTERM once the
+  study has said it heard the first.
+- Tests: the 12-hour time tests read the pages in an en-US browser, so they
+  pass where the machine's locale says "am" (en-GB), and across midnight.
+- Opening a shared study into a folder that cannot be written (no
+  permission, or a disk mounted read-only), packing one into such a folder
+  with `--share`, or saving its `shared_to.json` in a study folder that
+  cannot be written ended in a traceback. Each is refused
+  (`environment.share.unwritable`), naming the folder; nothing is written or
+  opened there.
+- Opening a shared study's archive saved in a folder that may not be entered
+  ended in a traceback; it is said to be an archive that could not be read,
+  as one whose own permissions refuse it is.
+- Compare's empty state names the palette's shortcut as this computer
+  types it (Ctrl K off a Mac), not always ⌘K. Compare's charts zoom and
+  export on their own, apart from the Analysis page's time range; an
+  exported chart keeps its analysis's name, and its CSV names each study as
+  the legend does. The Overview's Report link shows only where there is
+  a report to open: a run's written report, or a study of runs with a run
+  finished or carried so far. Loading another folder puts the menu item
+  back as it was, opened or refused. The machine item in the status bar
+  opens Remote jobs, and says so, only when jobs are recorded; otherwise it
+  is marked as doing nothing (`aria-disabled`). The Analysis
+  page's empty quick-actions area and the payload that filled it are gone.
+  (Prince Otegbulu, #70, #76 to #80)
+- The Overview's stopping card shows a change to the study's rule record
+  within seconds when the change is asked for while the card is reading:
+  the ask was dropped, and the card stayed on the old record until the
+  next half-minute poll.
+- A remote job's "sent" time and the Agent's "Running version, started"
+  line follow Settings' 12 or 24 hours, as the other pages do; the
+  Viewer's timeline marks no medoid numbered past the frames analysed; the
+  States sentence says one state and one frame in the singular, and a
+  clustering with no state does not say its frames twice.
+- The side panel's close button stays on the panel at its least width
+  (280px), where it was pushed off the edge; tabs that do not fit beside
+  it are in a More menu, the open tab always in the row.
+- The status bar's "updated" clock says 12 hours when Settings asks for
+  them in any browser: an en-GB browser said "15:53:16".
+- The last times said in the browser's own hours follow Settings' 12 or 24
+  hours: the side panel's log, the notices, Files' times in full, the
+  Overview's last update in full, a study's last active time in All
+  studies and a remote job's "Asked at"; the status bar's clock says 24
+  hours with two figures ("09:05:07") in any browser.
+- The side panel's Files reader: the file list is no longer fetched on
+  every poll while its tab is not shown; a file asked for that the study
+  no longer holds is said so, where nothing was said; a table too long to
+  send whole shows its first and last rows whole, with one row between
+  saying how many bytes of its middle are not shown, where that line was a
+  row of its own and the rows either side were cut mid-row; a table of
+  words (.dat) whose lines start with spaces keeps its columns.
+- The side panel's reader shows a table of words as MD programs write them
+  with its notes ("#", "@" and "&" lines) out of its rows, and its columns
+  named as the program names them (PLUMED's FIELDS, GROMACS's axis labels
+  and legends, a "#" line just before the numbers, or a first line of
+  words, or FastMDXplora's own line of names), else numbered; the first
+  note was the header and the others rows. A .dat written as CSV
+  (`cluster_<method>.dat`) is read as CSV, where it was one column, its
+  notes out of its rows too.
+- The side panel closed with the focus in it gives the focus to the
+  button that opens it, and opened from that button gives it to the open
+  tab, where it fell to the page.
+- A table in the side panel's reader is sorted from the keyboard: each
+  heading is a button, and says how its column is sorted.
+- A study switched while the page was reading the server is shown within
+  seconds: the page took a poll asked before its change stream opened as
+  having seen the switch, and the server looked at the study for the
+  stream after sending the headers the page counts it open on; the switch
+  waited for the 30 s poll.
+- The side panel's reader says a .dat's notes in words above its table
+  (a surface's "provisional", a banner folded), where View showed them
+  nowhere.
+- The side panel's buttons name the panel and say whether it is shown (a
+  peek counts as shown); a table's sorted column alone says how it is
+  sorted, with an arrow shown (not read out); More's tabs are one
+  stop for Tab, and Shift+Tab from them goes back to More, the menu closed.
+- All studies' table says only its sorted column's sort, and its arrow is
+  shown, not read out as part of the heading's name.
+- The Overview's last update, the line under the study's name that repeats
+  it, and the status bar's clock follow a change of Settings' hours at
+  once, where they waited for the next status answer and could keep the
+  old hours when the change was made while one was being read.
+- A setting named as another MD program or habit names it is refused with
+  the setting it means here and what to know of it, in the message and in
+  its fix: `dt`, `deltaT` or `stepSize` was offered nothing and is now
+  `simulation.timestep_fs`, in fs (0.002 ps is 2 fs); `frictionCoeff`,
+  `gamma` or `gamma_ln` is `friction_per_ps` (`collision_frequency` was
+  offered `barostat_frequency`); `T`, `temp`, `temp0` or `ref_t` is the
+  thermostat's `simulation.temperature_K`, also where it was given under
+  `setup`, whose `temperature_K` gives only the starting velocities
+  (`gen_temp`, `tempi`; `gen_temp` was offered `agent`); under `setup`
+  a temperature such as `target_temperature` is the thermostat's (it was
+  offered setup's own), and an initial one is the starting velocities';
+  `nsteps`, `nstlim`, `numsteps`, `timesteps` or another plain count of a
+  run's steps is the production run's `production_steps` (`nsteps`,
+  `numsteps`, `total_steps` and `steps` were offered `nvt_steps`, the first
+  equilibration's); a stage's length given as a time (`production_ns`,
+  `nvt_time`, `npt_ps`, `production_length`) is its `*_duration_ns`, where
+  it was offered the stage's steps; output intervals (`nstxout`,
+  `nstenergy`, `ntwx`, `dcdfreq`, `restartfreq`) are the trajectory, log
+  or checkpoint interval; `ref_p` or `pres0` is `pressure_bar`; a cutoff is
+  `setup.nonbonded_cutoff_nm`, in nm (AMBER's `cut` and NAMD's `cutoff`
+  are in angstroms); `timestep_ps`, `switchdist`, `emtol`, `maxcyc`,
+  `langevinTemp`, `langevinDamping` and `salt` are offered theirs with the
+  unit; a setting of `setup` given under `simulation`, or the other way, is
+  offered where it is set (`constraints` was offered `restrain`); and so on
+  a sweep's axis. Each was accepted with no word once renamed as offered.
+  For a setup or simulation setting, a misspelt name is offered its
+  nearest setting only where that measures the same thing, in the same
+  unit, and is about the same thing, and nothing otherwise (`restartfreq`
+  was offered `barostat_frequency`, `timestep_ps` `timestep_fs`,
+  `solvent_padding_A` `solvent_padding_nm`, `seed` `steered`,
+  `output_interval` the dashboard's `telemetry_interval`); one spelled
+  without a unit is told the setting's (`solvent_padding` is in nm), a
+  temperature in Celsius is told it is in kelvin, and NTP is read as NPT
+  (`ntp_steps` was offered `nvt_steps`). A lower-case `t` is not taken for
+  a temperature.
+- A value a setting does not accept is offered the accepted one it misspells
+  or is another name of (`ntp` is `npt`, `SPME` is `PME`, `cubic` is
+  `cube`), and none where it is another thing a letter or two away, which
+  was accepted with no word once put in: `nve` was offered `nvt`,
+  `nonbonded_method: cutoff` `NoCutoff`, `LJPME` `PME`, `platform: gpu`
+  `CPU`, `membrane: POPG` `POPE`, which has no net charge, `DSPC` `DPPC`,
+  `forcefield: charmm36m` `charmm36`, a release without those parameters,
+  and `agent: validated` `unvalidated`. A lipid, a force field or an ensemble is
+  never matched by spelling, and the refusal of `charmm36m`, of `nve` and of
+  a lipid says what to know.
+- The fix for a misspelt setting says its unit where the message does
+  (`solvent_padding` is `solvent_padding_nm`: it is in nm).
+- An AI provider's key or a Zenodo token is never shown in an error. One with
+  its line's end (pasted so, or read from a file ending in one) raised
+  Python's own error, which quotes the whole key; it is now sent without it.
+  If such an error is in a log you have shared, make a new key. A token
+  Zenodo's answer quotes back is taken out of it, as an AI provider's was,
+  and a key is no longer sent on to another address its server redirects to:
+  that address is said, to be given in its place.
+- What is given as a key or an address is checked before it is saved, in the
+  terminal and on the page. More than a key (a line break, a space or a curly
+  quote inside, quotes around it, `Bearer` or a variable's name before it) is
+  refused unshown (`environment.credentials.malformed`), as is a key pasted
+  on several lines in a terminal, whose first line was saved over a good key
+  and whose second was taken for the AI model's name. An address with no
+  `http://`, or with a password in it, could never be asked, took the last
+  address's key with it, and was said with its password; it is refused
+  (`environment.model.address`). A variable holding only a line's end is no
+  key, and a key refused from the environment is said to be from there.
+- The Agent says what a refusal from its AI model's provider means and what
+  to do, with the provider's own words after, where it said "refused the
+  request (N)" and the raw answer: a key refused
+  (`environment.credentials.refused`), an AI model the provider has not got
+  for the key, as one retired (`environment.model.unknown`; a choice saved
+  as `gpt-5` is told to choose another, #105; on a server of one's own, a
+  name not there or not loaded), an address with no AI model's endpoint, a
+  rate or quota limit, and the provider's own failure. A server of one's own
+  is named by its address. The Agent's evaluation stops on a key refused or
+  an AI model not there, as it did on one not chosen.
+- The Overview's last update has no hover text when its record gives no
+  time, where it said a dash; a study switched to with no live record yet
+  keeps none of the study left's checkpoint or time in its hidden cells.
+- The GUI stopped by SIGTERM (a job's end) or SIGHUP (a closed terminal)
+  says "GUI stopped (SIGTERM)." or "(SIGHUP)." as it says "GUI stopped."
+  after a Ctrl-C, where it said nothing; with its terminal gone, a study
+  still running is no longer said in a traceback that ended it with exit 1.
+- A Ctrl-C to a GUI whose output's reader is gone (`fastmdx gui | tee log`,
+  tee ended first) stops it quietly with exit 0, where it ended in a
+  BrokenPipeError (exit 1, or 120 with "Exception ignored" as Python
+  exited).
+- The Files page, drawn again as a run writes, keeps the focus on the
+  same file's same button, or on its section's where the file is gone; it
+  fell to the top of the page at every change. Find's caret stays where it
+  was, and a row's menu open meanwhile gives the focus back to its button.
+  rate limit, and the provider's own failure. An account with no credit left
+  or at its spending limit is said so and asked once
+  (`environment.credentials.no_credit`), where a 429 for it was asked four
+  times over some seconds and said to be a rate limit; a country the
+  provider does not answer from, and a text its moderation refused, are no
+  longer said to be a refused key; a wrong name answered with a 400, as
+  some OpenAI-compatible servers do, is said to be one; a request too large
+  for the account's rate limit is asked once. The provider's sentence is
+  shown rather than its whole answer. An error part way through a reply is
+  raised in every shape a provider sends it, where one beside a choice left
+  the reply cut off and taken as finished, and never says the key. A server
+  of one's own is named by its address. The Agent's evaluation stops on a key
+  refused, an account with no credit or an AI model not there, as it did on
+  one not chosen.
+- A report's links work in the GUI's side panel: its files open in a tab
+  or are saved, and "Open full size" opens the figure, by the GUI's own
+  hand, where the report's sandbox let none of it happen. In a tab of its
+  own, "Open full size" opens there, and Download says to use the Files
+  page. A report written before this keeps its old links until its report
+  phase is run again.
+- A report kept open in a tab of its own while the GUI opened another study
+  opens none of that study's figures or data files: such a link says to open the
+  report again from the GUI, where the other study's file of the same name
+  opened.
+- The GUI's address, where its key is saved, and "Press Ctrl+C to stop."
+  are written out as they are said: to a file (a batch job's output) they
+  waited in Python's buffer until the GUI ended. A stop that comes while
+  `fastmdx gui` says them, or as the GUI kept after a `--dashboard` study
+  says where it runs, stops it as one that comes later does.
+- A browser tab left open as the GUI is started again says so, and what
+  address to open, where it said "The server did not answer" and asked
+  some 160 times a minute without end; once the new address is open in the
+  same browser the tab goes on by itself, its live updates too.
+- `explore --dashboard` in a batch job ends with its study: a SIGTERM (a
+  job's end) while the study ran stopped it, and the GUI then waited for a
+  Ctrl-C until the scheduler killed the job. A Ctrl-C at a terminal and the
+  GUI's Stop still leave the GUI up to look at the study. A closed terminal
+  (SIGHUP) while the study ran no longer leaves the GUI's key file.
+- The command shown for a study (the Config Builder, and the line in its file)
+  says a value that is FastMDXplora's own where your `fastmdx-defaults.yml`
+  says another: 300 K given beside a default of 310 K was left out, and the
+  command ran 310 K in that folder.
+
+## [2.6.1] - 2026-11-16
+
+This release changes the errors a study gives, how umbrella studies are read,
+and what is run by default, so numbers, verdicts and refusals can differ from
+2.6.0's. A block bootstrap's blocks are three correlation times, not two, and
+its resamples' spread is widened by `uncertainty.spread_factor` (about 1.1 on
+correlated frames, saved beside each error it widens), so a PMF's band, a
+binding free energy's error and interval and a reweighted mean's error are
+wider, and a barrier or a bulk tail judged against them can now be withheld,
+refused or passed where it was not (the tail's check refused 20 of 600 umbrella
+studies, against 46). A binding free energy's 95% interval is the number +/-
+Student's t times its standard error, on one fewer degrees of freedom than the
+resamples that gave a number, where it was their 2.5th and 97.5th percentiles
+(saved beside it). Counted on studies with an exact answer, it held the answer
+on correlated frames in 550 of 574 one-series studies (95.8%) and 547 of 579
+umbrella studies (94.5%), and on independent frames in 575 of 599. A PMF's
+resamples are zeroed at the curve's lowest bin, not their own, and on the 100
+sets of `validation.pmf_coverage` its band held the truth in 91.3% of bins,
+from 75.5%; the curve sits about 0.7 of its error high, which is said and not
+corrected. A slow tail beside a fast decay still gives too narrow an interval
+on a mean (it held the answer 92% of the time on 3000 frames with half the
+correlation at 66 frames).
+
+Umbrella studies give other barriers and binding free energies. A barrier is a
+peak standing above the curve on both sides, judged with the curve's other
+peaks as a family, so a curve with none quotes one at most about 5% of the time
+by design (counted: a flat turn at 90 frames a window quoted one on 2 seeds in
+100), and no direction is claimed for how far it may be off, since the curve's
+zero puts a barrier high and the bins' width puts a narrow one low. Along a
+distance WHAM solves on a grid eight times finer; the figure and the summary
+are W(r) = A(r) + 2kT ln r, zero between the outermost windows' centres; and
+the binding free energy's bound state starts at W's minimum there. The binding
+free energy is refused where W's well is less than kT below bulk
+(`well_depth_kjmol`), or marked marginal within its error of kT, so a free
+particle is refused on every seed tried. Its bulk tail is judged against the
+resampled curves, the cone's wall in every window with frames inside the
+cutoff, a full turn is read on a grid from -pi to pi, and `pmf.json` is written
+as strict JSON. `fastmdx report` or `analyze` over an umbrella study saved
+before recomputes its record.
+
+More means are withheld. A mean whose frames still trend is withheld when the
+trend is large against its own error (about two in five of a slow decay's
+means, all of which were called determined before, and a stationary series'
+about once in a hundred), and a joined run of three or four segments can now be
+called drifting (mean rules version 5), with a note of how large a drift that
+few segments could miss. One reader (`statistics.withheld_reason`) decides a
+withheld mean on every page, and no error is given beside one; a mean an
+earlier version called determined on fewer independent samples than this
+version needs reads "not determined" until it is analysed again. Replicas'
+spread is set against their predicted error at a factor from how many there are
+(2.3 for 2, 2.0 for 3, 1.5 for 10), not a fixed 2. Every study with a solute in
+a periodic box is checked against its own images first (`image_check`, unless
+it is excluded by name), and a mean whose solute came within the cutoff of its
+own image in the frames it uses is noted as possibly biased, its verdict and
+error unchanged (`end_to_end` alone withholds its error).
+
+What is run changes. The default padding (`setup.solvent_padding_nm`) is 2.0
+nm, not 1.0, so a new study has more water (about twice the atoms for a
+10-residue peptide). A bilayer is packed with no lipid in a protein's pores:
+the lipids OpenMM's packing would leave in one are removed, with enough from
+the other leaflet to make the leaflets equal, and once the bilayer is packed
+water is added to the pores they were in where at least 20% of the side-chain
+atoms lining them are N or O, so a porin such as 2POR or 2OMF is built with
+fewer lipids and with water in its pores (2POR packed on its first attempt with
+each of two seeds, where it ran away to NaN on 4 of 5 attempts before). Setup
+records `pore_lipids_removed`, `pore_balancing_lipids_removed`,
+`pore_waters_added` and `pore_regions_left_dry`, and the methods say so; where
+the cleared patch cannot be used (OpenMM's own packing, run on it first, places
+its lipids otherwise or cannot be run, or the leaflets cannot be made equal),
+the bilayer is packed as before and `pore_lipids_left_in` and the methods say
+so. A protein with no lipid in a pore builds as before. `verlet` and
+`variable_verlet` are refused, as they hold no temperature, and `brownian`
+below the friction its step needs. CHARMM36 runs without the dispersion
+correction its file turns off, a force-field list takes its family's cutoff
+scheme, and `amber-fb15` runs with TIP3P-FB. Each restraint is held at its own
+force constant, a torsion restraint is 2k(1 - cos x), twice as stiff as 2.6.0's
+for one k, and a distance, angle or torsion restraint given no target is held
+where it is in the prepared structure. `setup.temperature_K` left unset is the
+run's temperature. A Config is checked whole before it runs (a system entry's
+settings, each swept value, a timestep of 0, NaN anywhere), and a run whose
+named analysis failed exits 1. A ligand's pose from the structure is matched by
+the file's bond orders, stereochemistry and bond lengths and refused as another
+molecule, a stereoisomer no match explains or overlapping hydrogens; its
+hydrogens are built from internal coordinates, and setup saves a copy of each
+ligand file with its SHA-256. A free nucleobase or N-methyl amide deposited as
+a HETATM takes its pose from the structure; a sugar whose C1 is within 2.8 A of
+an asparagine's ND2 with no LINK record is read as an N-glycan's first sugar
+(1HZH now prepares), and a second sugar near one asparagine is asked about as a
+free sugar. `rdf`'s first peak and `coordination_number`'s cutoff are judged
+against g(r)'s own scatter and refused where the minimum is not located; `rdf`
+and `coordination_number` stop at half the cell's shortest lattice vector, not
+half its shortest edge; an analysis handed molecules split across the box makes
+them whole first; `bfactor_comparison` and `ligand_rmsf` leave out the
+equilibration; and `rmsd`, `cluster` and `dimred` refuse fewer than three atoms
+to superpose on.
+
+Clustering clusters at most 5,000 frames by default (`max_frames`), every k-th
+frame past them, with the populations said as of those frames, and plans its
+memory before it runs, refusing with the stride that fits; a figure the memory
+runs out plotting is left out and said. The whole RMSD matrix is saved only
+with `save_full_matrix: true`, and the bundle leaves out any matrix past 100
+MB. `fastmdx resume` and a study's rounds read a study's state from one
+derivation: a study is carried on by one process at a time under its lock, its
+process record stamped every 5 minutes, a study whose process is recorded on
+another machine or container resumed from here only once its records have been
+quiet for an hour, or at once with `--taken-over`, a failed round said failed
+(never "Batch complete"), and every stop asked exits 130 unless a run ended in
+an error of its own. In a study of replicas, a run whose records are written
+again from the start the replicas share has its report written again from them,
+so its numbers are those of that start. The docs were checked against the code
+(counts, flags, settings and behaviour) and hold no em or en dashes. The GUI
+adds one Settings page, a Display size, Compare, a Timeline and a Problems tab,
+and reads only inside the study it shows. A study of several runs is shared as
+one file, which 2.6.1 or later opens. `threadpoolctl` (2.0 or later) is now a
+required dependency. The demo study is not yet published for 2.6.1: `fastmdx
+gui --demo` refuses, saying so (code `environment.demo.absent`), and **Open the
+demo study** is not shown.
+
+What can break for a 2.6.0 user. A Config 2.6.0 accepted can now be refused,
+such as one with a misspelt setting in a system entry, a swept value its
+setting cannot take, a timestep of 0 or NaN anywhere, a defaults file that sets
+one study's settings, `brownian` below the friction its step needs, or `verlet`
+or `variable_verlet`, which are withdrawn; and a study 2.6.0 prepared or ran
+can be refused where a ligand's pose from the structure is a stereoisomer no
+match explains or has overlapping hydrogens, or where `rmsd`, `cluster` or
+`dimred` has fewer than three atoms to superpose on. A new study's padding is
+2.0 nm, not 1.0, unless the study or its defaults set it. A bilayer round a
+protein with lipids in its pores holds fewer lipids, and water in the
+polar-lined pores, so its lipid and atom counts differ from 2.6.0's. A torsion
+restraint is twice as stiff for the same k.
+`batch.aggregate.CALIBRATION_FACTOR` is removed (`calibration_factor(n)`
+replaces it), as are `batch.explorer.COORDINATES_WITH_A_VOLUME`
+(`simulation.umbrella`'s `SHELL_COORDINATES` replaces it) and
+`mcp.remote_tools.LIST_MACHINES` and `REMOTE_TOOLS`. Clustering no longer
+writes `hierarchical_distance_matrix.npy`; `cluster_rmsd_matrix.npz` holds a
+map at most 1,000 cells across, the matrix averaged in blocks (`block` saved
+beside it), and the whole matrix is written, as `cluster_rmsd_matrix_full.npy`,
+only with `save_full_matrix: true`. Past 5,000 frames clustering labels every
+k-th frame by default, so `cluster_<method>.dat` has a row per frame clustered,
+not per frame: read its `frame` column, not the row number (`max_frames: null`
+for every frame). `fastmdx resume` of a study whose process was recorded on
+another node or container is refused within an hour of its records' last write
+unless given `--taken-over`, so a Slurm or PBS requeue, or a container
+restarted on another node, within the hour needs it. Some exit codes change: a
+study stopped by SIGTERM or the GUI's Stop exits 130, not 1; a stopping rule's
+failed round exits 1, not 0; `fastmdx agent --autonomous`, or a study with a
+budget, that stopped or failed exits 130 or 1, not 0; `fastmdx resume` stopped
+when asked exits 130, not 1; and a run whose named analysis failed exits 1.
+`pmf.json` saves a NaN or an infinity as `null`.
+
 ### Behaviour changes
 
 - Along a distance a barrier's rises on W(r) are judged against W's
@@ -467,10 +1169,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   86.2% between the window centres, from 74.7%; the mean gauge does not
   move (89.5%). `pmf.json` says where the band is zeroed
   (`pmf.uncertainty.zeroed_at`), how many resamples had nothing in that bin
-  and were left out (`pmf.uncertainty.resamples_left_out`), and that the curve, and
-  a barrier read off it, sit about 0.8 of their error high
-  (`pmf.uncertainty.zero`, `summary.barrier_zero`); that offset is said, not
-  corrected. A barrier's two-error gate reads the new errors.
+  and were left out (`pmf.uncertainty.resamples_left_out`), and that the
+  curve sits about 0.7 of its error high (`pmf.uncertainty.zero`; 0.8 as
+  first counted, before the bootstrap's blocks were widened), with no
+  direction claimed for a barrier (`summary.barrier_zero`); that offset is
+  said, not corrected. A barrier's two-error gate reads the new errors.
 - `validation.environments` reads the input structure's SHA-256 from
   `setup/setup_parameters.json` (`input.structure.sha256`), where setup
   writes it; it read `manifest.json`, which does not carry it, so the
@@ -767,6 +1470,123 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Setup: a bilayer is packed with no lipid inside the protein's pores.
+  OpenMM's `addMembrane` removes only the lipids that overlap the protein
+  shrunk to half its width, then grows it back by position. A porin's
+  barrels shrunk about the trimer's axis left lipids where the pores would
+  be, and the walls cut through them: 2POR's packings ran away to NaN on
+  most nights (4 of 5 attempts here), each time on a lipid that had started
+  in a pore, and the one that packed held lipids in its pores. The pores
+  are now mapped (slices 0.6 nm thick laid twice half a slice apart, 0.2 nm
+  disks on a 0.1 nm grid, enclosed holes of 1.5 nm2 or more; a space the
+  subunits enclose, as 2POR's trimer centre, counts), the lipids OpenMM
+  would leave with a heavy atom in one are removed from its patch, with
+  enough from the other leaflet to make the leaflets equal, farthest from
+  the protein and at least 3 nm apart. Once the bilayer is packed, water is
+  added only to the pore regions a removed lipid was in, and only where at
+  least 20% of the side-chain atoms lining them are N or O: a porin's
+  lumen, not bacteriorhodopsin's central cavity, which natively holds
+  lipids. No ions are added, so the salt is diluted by 0.9% for 2POR.
+  Before the patch is used, OpenMM's own `addMembrane` is run on it and on
+  the lipid's name as far as its relaxation, with no force field (about
+  13 s for 2POR), and must place the same box and water and the patch's
+  lipids where its own tiling does; where it does not, or where it no
+  longer makes its context by the name the check replaces, or takes over
+  120 s, or where the leaflets cannot be made equal, the bilayer is packed
+  from OpenMM's patch as before, the log says why, the manifest records
+  `pore_lipids_left_in`, and the methods say those lipids were left there.
+  2POR packed on the first attempt with packing seeds (`packing_seed`)
+  1863626584 and 975501023: 31 and 32 pore lipids and 11 and 14 more
+  removed, 725 and 726 waters added, 309,528 and 309,248 atoms, 400 and 398
+  POPC. The manifest records `pore_lipids_removed`,
+  `pore_balancing_lipids_removed`, `pore_waters_added` and
+  `pore_regions_left_dry`, and the methods say so where any were removed.
+  Results change: a protein with lipids in its pores, a porin such as 2OMF
+  too, is now built with fewer lipids and with water in its pores. A
+  protein with no lipid in a pore builds exactly as before: with POPC, none
+  of KcsA, rhodopsin, the beta2 receptor, 6B73, OmpA, bacteriorhodopsin's
+  trimer, aquaporin-1, MscL, alpha-hemolysin, a c15 ring or GLIC loses a
+  lipid. With other lipids, aquaporin-1 loses 8 (DLPC) or 1 (DPPC), MscL 1
+  (POPE, DLPE, DOPC, DPPC), whose pores take water, and bacteriorhodopsin's
+  trimer 1 (POPE), whose cavity is left dry. A docs search for "membrane
+  lipids" finds the section on choosing the lipid.
+
+- Tests: the test of 500 frames under `ulimit -v` 600000 allows Python's
+  small-object allocator and glibc's heap what they take of their own.
+  Python's maps its arenas 1 MiB at a time and gives one back once it is
+  empty, so a process holds an arena more or one fewer as it starts (2
+  or 3, by the hash seed and the environment's size) and at clustering's
+  check, from a few KiB of difference: on CI's ubuntu 3.11 leg the run
+  read 61.41 MiB of room for 62.43, 1.02 MiB more taken than its reading
+  said, with the clustering whole. glibc's heap moves the same way by a
+  few pages, 0.20 MiB at most here. The reading and the run each write
+  what the two hold, with their mappings and threads, just after their
+  `VmSize` at the start and at the check, and the room is asserted past
+  them, within 0.25 MiB (it was 1 MiB, the arenas in it). Past both, 520
+  runs here took -0.01 to +0.02 MiB more than their reading on Python
+  3.10, 3.11 and 3.13, 340 of them under CPU load, where they had taken
+  -1.07 to +1.11 MiB more. More than two arenas either way fails, and so
+  does the heap moved by more than 0.375 MiB, each with its own message,
+  and so does a dump of the allocators the test cannot read, saying
+  which. A failure names the threads and the mappings that moved: a thread
+  started before the check reads "at the check 6, the reading's 1 and
+  5" and "anonymous rw-p +8,208 KiB". 0.5 MiB mapped before the check
+  still fails, and so do 3 MiB of Python objects there, 1 MiB more of
+  heap, a plan 4 MiB larger, the check skipped and a figure not plotted.
+
+- Docs: the counts, flags and settings say what the code has: 31 analyses
+  (28 of the system and 3 readers of a biased run), 364 of the 381 analysis
+  options shown in the GUI and its 131 settings, each count held by a test,
+  `--sweep`, `--analyze-options`, `--report-region-highlights`,
+  `--report-comparison` and the YAML block flags, `--config` the same on
+  every command, `include_phase`, the builder's systems, sweeps and button
+  names, `fastmdx gui`'s logo and memory flags, `setup.temperature_K` unset
+  as the run's temperature, and the API's signatures and `__all__`.
+- Docs: behaviour and science as the code has it: no direction claimed for
+  a barrier (the curve sits high), `run_corpus(DEFECTS, CLEAN)`, the steered
+  `from` computed from the structure and again at production when left out
+  (no rate in `steered_work.json` then), but given for a pull beside
+  `umbrella` (found with `pair_distance` on the prepared system) or the pull
+  run as its own study and named with `seed_from`, the interaction
+  thresholds as the rule functions' parameters, histidine's charge from
+  setup, the contact error from the statistical inefficiency, a study of
+  several runs shared whole, a POST with no `Origin` answered and one
+  marked same-site refused, `Q_line` for a drift off a line, Python 3.10 to
+  3.13 for a cluster's wheels with `markdown` and `threadpoolctl`, and the
+  cost estimate's arithmetic.
+- Docs: no em or en dashes on any page (a console line quoted as it is
+  printed, the work report described by its fields), and "saved",
+  "computed" and "decided" where they are meant.
+- The record's `summary.barrier_zero` claims no direction for a barrier,
+  `Shortfall` says a length under 1 ns in ps and none in powers of ten, the
+  share refusal's summary no longer says a study of several runs is refused
+  and names a prepared system changed since and another study's share
+  record, `gui --help` gives the logo's limit in KiB, the Ctrl-C line says
+  a broken pool's killed run has ended already, and the Agent's stop card
+  says what it wrote is saved.
+- Tests: a resume starting as the GUI tries the study's lock is checked
+  with the probe holding it until the resume has found it taken once, and
+  saying so before it lets go. The resume tries again once the probe has
+  let go, and is checked to hold the lock. The probe let go before saying
+  so, and a resume that took the lock in between failed the test (macOS
+  3.11 on CI).
+- The Viewer shows the frame asked for while the frames arrive in pieces.
+  A piece appended while a frame was on its way showed its frame again
+  over it, at the frame shown before: a seek then was undone, and the
+  load's own first frame was refused, so the load said the frames could
+  not be played (CI's browser leg waited 120 s for frames that had
+  arrived). Each piece now waits for the frame asked for and shows that
+  one, and the pieces of a load that failed or was loaded again are no
+  longer appended.
+- Tests: each page's place is read once a poll has applied the app state
+  and the status, which it is made from. Read 1.2 s after the page's
+  scripts alone, a loaded runner found it empty (6 of 10 under load here,
+  none of 20 now).
+- Tests: in the test that a broken pool's other workers are ended, the
+  idle one has begun before the death. Spawned slowly on a loaded
+  macOS runner, it ran no run and took the pool's own SIGTERM before its
+  stop listener was on, so it ended before the study looked and nothing
+  was said of it.
 - With no bootstrap the console says so once, on the `No interval:` line;
   the tail's warning said it again.
 - A study's GPU sampler ends with its run on macOS. macOS says EPERM to
@@ -864,6 +1684,34 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   thread at the interpreter's start passes, and a plan 3 MiB larger
   still fails. The record is removed before the run, and a missing
   reading or record fails with the run's exit status and output.
+- Clustering plots each figure once what the figures before it held is
+  freed, and so do the projections. A figure saved and closed held its
+  canvas until Python's garbage collector next ran: on Python 3.10, four
+  were held as the dendrogram was plotted, and under `ulimit -v` 600000
+  tri-alanine's 500 frames, planned at 61.0 MiB in 62.4 of room, ran out
+  plotting it (`std::bad_alloc`) at 56.3 MiB past the check, on CI's 3.10
+  leg and here, from a fresh bytecode cache. The dendrogram's figure was
+  also held by a local of the run until the clustering ended. That run
+  now peaks 26.5 MiB past the check on 3.10, 15.0 on 3.11 and 32.5 on
+  3.13, where it peaked at 56.3, 55.7 and 43.6; the plan is unchanged.
+- A figure not plotted for memory is said to need what plotting it maps,
+  from its own size: 2.15 canvases of its pixels at 300 dpi and 5 MiB,
+  and a mesh at 116 bytes a cell, said as the room to leave for plotting
+  it. 40 MB was said for every figure; and as `save_figure` closes the
+  figure it runs out saving, its size is now carried on the error, where
+  the house figure's room was told otherwise (a timeline of 13 x 8.4
+  inches told 21.8 MB needed 86.5). Counted on a run's first figure, the
+  k-means timeline, in a new process, with one malloc arena and glibc's
+  other malloc settings unset, and again with this machine's thresholds
+  fixed, on Python 3.10, 3.11 and 3.13: it needed at most 23.5 MiB at the
+  house's size, 46.95 at 10 x 6 inches, 82.48 at 13 x 8.4 and 176.79 at
+  20 x 12, said as 25.15, 49.29, 85.61 and 182.15. Two canvases and 6
+  MiB, counted on a figure that had run out once in the same process,
+  told 80.98 at 13 x 8.4 and 170.79 at 20 x 12. The map of 2,000 frames,
+  1,000 cells across, needed 130.0 MiB and is said as 135.5 (at 112 bytes
+  a cell, 127.3). The landscape of the projections counts its mesh. The
+  map's data past 1,000 frames, not saved, is no longer told "Its canvas
+  is the same at any stride" with no number.
 - Clustering plans its map of 1,000 cells at 169.2 MiB, up from 162.5:
   CI's Python 3.10 leg measured a whole DBSCAN run with a wide `eps` at
   169.1 MiB at 2,000 frames. On another machine, 18 runs on 3.10, 3.11 and
@@ -2413,15 +3261,6 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   said in ps under 1 ns; the frames' pieces linked out of the study are said
   in the notice as the frames are played whole.
 
-- The phone-to-desktop browser check waits for the side panel to return
-  after its dialog closes, avoiding a timing-sensitive assertion.
-
-- Problems confines actual record reads and helper reads to the open run's
-  public files. It checks evidence candidates without recursively listing
-  artifacts, so unrelated trajectory links and scratch trees do not block
-  the list. Unused axis and remedy-price work is skipped; unexpected reader
-  failures retain a public note and a private debug traceback.
-
 - A running study is named in the tab's title and its end notice from its
   first status, even where its results are not read with it; the name is
   read from the study's own manifest, and one linked out of it is not read:
@@ -2614,6 +3453,180 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   NaN or not a number gives no interval and says why; it gave [nan, nan] or
   raised. The GUI no longer calls a missing error "a standard error", nor
   gives an error of rounding to 16 decimal places, on older records.
+
+- A long value in an Agent Config version's change list (a "Prepared
+  from" path) wraps inside the card instead of running past its edge.
+
+- The phone-to-desktop browser check waits for the side panel to return
+  after its dialog closes, avoiding a timing-sensitive assertion.
+
+- Problems confines actual record reads and helper reads to the open run's
+  public files. It checks evidence candidates without recursively listing
+  artifacts, so unrelated trajectory links and scratch trees do not block
+  the list. Unused axis and remedy-price work is skipped; unexpected reader
+  failures retain a public note and a private debug traceback. A record
+  linked out of the study is named by its place in it.
+
+- Problems reads the run's own process record, so a running study is read
+  (and is not a problem), and a run the Overview calls Interrupted is listed.
+  A stop or interruption is listed only while the Overview says so: a study
+  being carried on, or carried on to the end, lists neither the stop nor the
+  stop's own warnings. Each warning in `simulation/live_events.log`, a
+  piece's own narration or `fastmdxplora.log` is listed once, with the
+  record it came from, and without the runner's "warning:" before it. A
+  warning the log keeps from a phase a later run did again, as a run with
+  `--force-overwrite` or Analyze again does, is not listed. A run that
+  stopped or was interrupted in the piece carrying it on opens that piece's
+  record as its evidence. A phase is titled as the Overview says it ("Setup
+  failed").
+
+- Problems names the records it read, and names each record missing or
+  unreadable, `manifest.json`, the analysis manifest, the narration and the
+  log included; the headline then never says there are no problems. A
+  running study's `manifest.json`, written when the run ends, is said as
+  that, and a folder with no records yet says so rather than asking for a
+  study to be opened.
+
+- Under What would fix it, Problems gives a withheld mean's recorded
+  shortfall in its record's own words (where the count is a floor, at
+  least so much more and then a new estimate) and a retryable refusal's
+  registry remedy; where none is recorded, it says so, and what the
+  telemetry says of a warning is given as its reason, not as a fix. A quantity the same in every frame is named as the Overview
+  names it.
+
+- `/api/problems` answers with no study open, or with the study's folder
+  gone, instead of failing; a folder above the study need only be
+  searchable.
+
+- A study given on the command line with `--dashboard` and no `--output`
+  (`fastmdx explore -s 1L2Y --dashboard`) is written to
+  `fastmdxplora_1L2Y_study_<time>`, named by its system, not
+  `fastmdxplora_s1_study_<time>`. `s1` is the id a system is given when it
+  names none, so it does not name the folder even when written in a config;
+  any other `id` does. Runs and records still carry `s1`.
+
+- `FastMDXplora(system=...)` with no `output_dir` runs again, in a folder
+  named by its system. From 2.5.7 it stopped with an AttributeError on
+  `config`.
+
+- `fastmdx explore` given no `--output`, and `FastMDXplora(config=...)` or
+  `FastMDXplora(config_data=...)` given a config with no `output`, run
+  again, in a folder named by the first system. From 2.5.7 each stopped
+  before it started with an AttributeError on `config`, whether the study
+  had one run or several.
+
+- A water map and the water sites asked for at once no longer fail. Both
+  read the same frames, kept for one study at a time, and one request could
+  empty them while the other read them, which then failed with a KeyError
+  on `xyz`.
+
+- A movie made with ffmpeg 8 is tagged with its colour primaries and
+  transfer (BT.709) again. ffmpeg 8 reads them from the frames, which did
+  not carry them, so the movie was written with its colour space and range
+  only, and a player could show its colours wrong.
+
+- A structure fetched from RCSB over a connection that goes quiet once made
+  is given up on after 60 s of silence and asked for again, as a dropped
+  connection is. The fetch took no timeout, so a connection that stalled
+  rather than dropped held setup for as long as it stayed open. A file
+  shorter than the length RCSB gave is still refused as cut short.
+
+- A path longer than its column in the Config Builder (a structure, a
+  setting for one system, a config file not found) breaks where it must in
+  the system's row and its chips, the plan, what setup will build and the
+  config's verdict, and the plan's one line saying why there is none yet
+  wraps in its card; each ran past its card, and in a narrow window
+  scrolled the page sideways.
+- An AI app's `check_study`, the Agent's `check_config` and a study sent to
+  another machine fill your defaults (`fastmdx-defaults.yml`) as a run does,
+  from the study's folder up. `check_study` read them from the workspace's
+  top and a send from beside its config, so a nearer file applied to the run
+  and not to the plan checked; the Agent's check filled none. A study that
+  has run is said not to be filled.
+- Two or more ligand files given without `ligand_name` are named from their
+  files. The default `LIG` was counted as one name given for all of them, and
+  the study was refused. A study run again from its own `resolved_config.yml`
+  is named the same way.
+
+- A setting's description reworded in the config schema no longer fails the
+  suite. The suite replays the Agent's recorded runs and fails on a verdict
+  turned, on a replay that diverges from the run, or on a change to what it
+  holds of what is sent: the Agent's own words (its instructions, its tools,
+  how a message is put together) and the schema's structure (names, types,
+  choices, bounds, defaults), not the schema's prose. The replay's table
+  counts the exchanges asked differently since a run. See
+  `docs/validation.md`, The run kept in the suite.
+- The Agent's look at a study's record gives the analysis asked about first,
+  and no longer loses it at the look's 4,000 characters. `read_study` takes
+  the analysis (named by its folder or its heading); the look at what the
+  page shows passes the Report's section or the analysis whose file is open;
+  an analysis named with @ says to pass it. A reason a mean is not
+  determined gives its first sentence on its own line and the rest once
+  under the list, so a short run's record, each analysis saying the same
+  rule, fits one look.
+- A structure fetched from RCSB is tried up to three times when the connection
+  is dropped, the transfer is cut short, or RCSB answers 429 or 5xx. A study
+  stopped by such a failure is told so, not that the machine may have no route
+  to the internet.
+- The Report and its Methods say what the records hold. Methods now states
+  that frames whose statistical inefficiency, before the correction for the
+  sample mean, is under 2 are given an error without spanning 25
+  statistical inefficiencies, as the estimator already did; a withheld error
+  says so too. A count of
+  independent samples under one is said as fewer than one, not 0. An
+  analysis's parameters and its findings are two lists, rendered as lists. A
+  run on the CPU platform is not said to have used the precision it asked
+  for, which only the GPU platforms take.
+- In the GUI, a config named outside the folders the window reaches, or by
+  a relative path that a plan would read elsewhere, is refused with the ways
+  to send it that work: open the GUI on the config's folder, or copy it, with
+  the files it names, into a new folder inside the folder opened. No way is
+  offered for a file that is no study's config, or one kept where keys or
+  settings are kept. See `docs/remote.md`, From the GUI.
+- The Config Builder's draft is saved as the page goes: a reload right after a
+  change, a value still being typed, or Reset then a reload no longer opens
+  the draft from before, and a study started discards a save still waiting.
+  A page closed does not write its older draft over one another tab saved
+  since. Ctrl+Enter from a field sends the value typed, and where the study
+  is not started the field keeps the focus and the refusal stays said.
+  "Saved" plays once for each save that changed the draft, not again when the
+  page is shown, and not for a save made while the page was hidden.
+- The slides and the reweighted averages, in their own text and in the
+  Report, say a count of independent samples as the rest of the Report
+  does: under one as fewer than one, and one as one sample. The start
+  banner gives a precision beside a GPU platform, and beside `auto` as the
+  one a GPU would use; beside the CPU it gives none.
+- `fastmdx resume` carries on a finished study's extension that was stopped
+  before it was joined, to the length the extension asked, past the plan
+  too. A piece stopped before its first checkpoint, or killed as it wrote it,
+  counts nothing and is run again from the checkpoint before it; production
+  off the frame grid is carried on rather than refused; and a piece that
+  stopped with an error is said, not run again, with how to run it again
+  anyway. A study is carried on by one process at a time: a resume or an
+  extension of a study another process is carrying on is refused. The
+  Overview's speed is read from the last piece run.
+- MDTraj's notes on reading a structure (a placeholder CRYST1 cell, two
+  residues under one number) no longer print in the terminal under
+  `fastmdx gui`; any other warning still shows, and two of the GUI's reads
+  at once no longer leave the terminal showing nothing after them.
+- A job sent to a workstation that ended as its status was read now says
+  the processes its run left working there. It was read failed with only
+  its exit code, and `fastmdx remote cancel` then stopped nothing; a run
+  counted as it ended was said as one more process left.
+- A run of a study of several run until what it asks is determined
+  (`simulation.stop_when`) is said waiting for the study's next round while
+  the study extends another run: its card no longer reads Completed, Report
+  at 100%, from the pieces it finished so far, but how far its production is
+  towards the length the round runs it to, and which run the study extends
+  first. The study's list of runs, its Overview and Files pages, its pages
+  of all runs and the Records answer read it the same way; a run going on in
+  a later piece reads running, and one killed or failed there reads so.
+- A text file opened in the side panel's reader as the page was still
+  loading is told to the Agent as the one open. Opened before the page knew
+  its study, it was kept as of no study and never said once the study was
+  known. It is now kept as of the study the server read it from; an answer
+  come late, after another file was opened, is not shown; and no file is
+  said while no study is open.
 
 ### Added
 
@@ -3154,182 +4167,6 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   the GPU room read the new count. A study or defaults file that sets its
   own padding keeps it, setup still grows a box too narrow for the cutoff,
   and studies already run are unchanged.
-
-### Fixed
-
-- A long value in an Agent Config version's change list (a "Prepared
-  from" path) wraps inside the card instead of running past its edge.
-
-- The phone-to-desktop browser check waits for the side panel to return
-  after its dialog closes, avoiding a timing-sensitive assertion.
-
-- Problems confines actual record reads and helper reads to the open run's
-  public files. It checks evidence candidates without recursively listing
-  artifacts, so unrelated trajectory links and scratch trees do not block
-  the list. Unused axis and remedy-price work is skipped; unexpected reader
-  failures retain a public note and a private debug traceback. A record
-  linked out of the study is named by its place in it.
-
-- Problems reads the run's own process record, so a running study is read
-  (and is not a problem), and a run the Overview calls Interrupted is listed.
-  A stop or interruption is listed only while the Overview says so: a study
-  being carried on, or carried on to the end, lists neither the stop nor the
-  stop's own warnings. Each warning in `simulation/live_events.log`, a
-  piece's own narration or `fastmdxplora.log` is listed once, with the
-  record it came from, and without the runner's "warning:" before it. A
-  warning the log keeps from a phase a later run did again, as a run with
-  `--force-overwrite` or Analyze again does, is not listed. A run that
-  stopped or was interrupted in the piece carrying it on opens that piece's
-  record as its evidence. A phase is titled as the Overview says it ("Setup
-  failed").
-
-- Problems names the records it read, and names each record missing or
-  unreadable, `manifest.json`, the analysis manifest, the narration and the
-  log included; the headline then never says there are no problems. A
-  running study's `manifest.json`, written when the run ends, is said as
-  that, and a folder with no records yet says so rather than asking for a
-  study to be opened.
-
-- Under What would fix it, Problems gives a withheld mean's recorded
-  shortfall in its record's own words (where the count is a floor, at
-  least so much more and then a new estimate) and a retryable refusal's
-  registry remedy; where none is recorded, it says so, and what the
-  telemetry says of a warning is given as its reason, not as a fix. A quantity the same in every frame is named as the Overview
-  names it.
-
-- `/api/problems` answers with no study open, or with the study's folder
-  gone, instead of failing; a folder above the study need only be
-  searchable.
-
-- A study given on the command line with `--dashboard` and no `--output`
-  (`fastmdx explore -s 1L2Y --dashboard`) is written to
-  `fastmdxplora_1L2Y_study_<time>`, named by its system, not
-  `fastmdxplora_s1_study_<time>`. `s1` is the id a system is given when it
-  names none, so it does not name the folder even when written in a config;
-  any other `id` does. Runs and records still carry `s1`.
-
-- `FastMDXplora(system=...)` with no `output_dir` runs again, in a folder
-  named by its system. From 2.5.7 it stopped with an AttributeError on
-  `config`.
-
-- `fastmdx explore` given no `--output`, and `FastMDXplora(config=...)` or
-  `FastMDXplora(config_data=...)` given a config with no `output`, run
-  again, in a folder named by the first system. From 2.5.7 each stopped
-  before it started with an AttributeError on `config`, whether the study
-  had one run or several.
-
-- A water map and the water sites asked for at once no longer fail. Both
-  read the same frames, kept for one study at a time, and one request could
-  empty them while the other read them, which then failed with a KeyError
-  on `xyz`.
-
-- A movie made with ffmpeg 8 is tagged with its colour primaries and
-  transfer (BT.709) again. ffmpeg 8 reads them from the frames, which did
-  not carry them, so the movie was written with its colour space and range
-  only, and a player could show its colours wrong.
-
-- A structure fetched from RCSB over a connection that goes quiet once made
-  is given up on after 60 s of silence and asked for again, as a dropped
-  connection is. The fetch took no timeout, so a connection that stalled
-  rather than dropped held setup for as long as it stayed open. A file
-  shorter than the length RCSB gave is still refused as cut short.
-
-- A path longer than its column in the Config Builder (a structure, a
-  setting for one system, a config file not found) breaks where it must in
-  the system's row and its chips, the plan, what setup will build and the
-  config's verdict, and the plan's one line saying why there is none yet
-  wraps in its card; each ran past its card, and in a narrow window
-  scrolled the page sideways.
-- An AI app's `check_study`, the Agent's `check_config` and a study sent to
-  another machine fill your defaults (`fastmdx-defaults.yml`) as a run does,
-  from the study's folder up. `check_study` read them from the workspace's
-  top and a send from beside its config, so a nearer file applied to the run
-  and not to the plan checked; the Agent's check filled none. A study that
-  has run is said not to be filled.
-- Two or more ligand files given without `ligand_name` are named from their
-  files. The default `LIG` was counted as one name given for all of them, and
-  the study was refused. A study run again from its own `resolved_config.yml`
-  is named the same way.
-
-- A setting's description reworded in the config schema no longer fails the
-  suite. The suite replays the Agent's recorded runs and fails on a verdict
-  turned, on a replay that diverges from the run, or on a change to what it
-  holds of what is sent: the Agent's own words (its instructions, its tools,
-  how a message is put together) and the schema's structure (names, types,
-  choices, bounds, defaults), not the schema's prose. The replay's table
-  counts the exchanges asked differently since a run. See
-  `docs/validation.md`, The run kept in the suite.
-- The Agent's look at a study's record gives the analysis asked about first,
-  and no longer loses it at the look's 4,000 characters. `read_study` takes
-  the analysis (named by its folder or its heading); the look at what the
-  page shows passes the Report's section or the analysis whose file is open;
-  an analysis named with @ says to pass it. A reason a mean is not
-  determined gives its first sentence on its own line and the rest once
-  under the list, so a short run's record, each analysis saying the same
-  rule, fits one look.
-- A structure fetched from RCSB is tried up to three times when the connection
-  is dropped, the transfer is cut short, or RCSB answers 429 or 5xx. A study
-  stopped by such a failure is told so, not that the machine may have no route
-  to the internet.
-- The Report and its Methods say what the records hold. Methods now states
-  that frames whose statistical inefficiency, before the correction for the
-  sample mean, is under 2 are given an error without spanning 25
-  statistical inefficiencies, as the estimator already did; a withheld error
-  says so too. A count of
-  independent samples under one is said as fewer than one, not 0. An
-  analysis's parameters and its findings are two lists, rendered as lists. A
-  run on the CPU platform is not said to have used the precision it asked
-  for, which only the GPU platforms take.
-- In the GUI, a config named outside the folders the window reaches, or by
-  a relative path that a plan would read elsewhere, is refused with the ways
-  to send it that work: open the GUI on the config's folder, or copy it, with
-  the files it names, into a new folder inside the folder opened. No way is
-  offered for a file that is no study's config, or one kept where keys or
-  settings are kept. See `docs/remote.md`, From the GUI.
-- The Config Builder's draft is saved as the page goes: a reload right after a
-  change, a value still being typed, or Reset then a reload no longer opens
-  the draft from before, and a study started discards a save still waiting.
-  A page closed does not write its older draft over one another tab saved
-  since. Ctrl+Enter from a field sends the value typed, and where the study
-  is not started the field keeps the focus and the refusal stays said.
-  "Saved" plays once for each save that changed the draft, not again when the
-  page is shown, and not for a save made while the page was hidden.
-- The slides and the reweighted averages, in their own text and in the
-  Report, say a count of independent samples as the rest of the Report
-  does: under one as fewer than one, and one as one sample. The start
-  banner gives a precision beside a GPU platform, and beside `auto` as the
-  one a GPU would use; beside the CPU it gives none.
-- `fastmdx resume` carries on a finished study's extension that was stopped
-  before it was joined, to the length the extension asked, past the plan
-  too. A piece stopped before its first checkpoint, or killed as it wrote it,
-  counts nothing and is run again from the checkpoint before it; production
-  off the frame grid is carried on rather than refused; and a piece that
-  stopped with an error is said, not run again, with how to run it again
-  anyway. A study is carried on by one process at a time: a resume or an
-  extension of a study another process is carrying on is refused. The
-  Overview's speed is read from the last piece run.
-- MDTraj's notes on reading a structure (a placeholder CRYST1 cell, two
-  residues under one number) no longer print in the terminal under
-  `fastmdx gui`; any other warning still shows, and two of the GUI's reads
-  at once no longer leave the terminal showing nothing after them.
-- A job sent to a workstation that ended as its status was read now says
-  the processes its run left working there. It was read failed with only
-  its exit code, and `fastmdx remote cancel` then stopped nothing; a run
-  counted as it ended was said as one more process left.
-- A run of a study of several run until what it asks is determined
-  (`simulation.stop_when`) is said waiting for the study's next round while
-  the study extends another run: its card no longer reads Completed, Report
-  at 100%, from the pieces it finished so far, but how far its production is
-  towards the length the round runs it to, and which run the study extends
-  first. The study's list of runs, its Overview and Files pages, its pages
-  of all runs and the Records answer read it the same way; a run going on in
-  a later piece reads running, and one killed or failed there reads so.
-- A text file opened in the side panel's reader as the page was still
-  loading is told to the Agent as the one open. Opened before the page knew
-  its study, it was kept as of no study and never said once the study was
-  known. It is now kept as of the study the server read it from; an answer
-  come late, after another file was opened, is not shown; and no file is
-  said while no study is open.
 
 ### Security
 
@@ -12443,7 +13280,6 @@ and wired automatically.
 - The ligand residue in the prepared/solvated topology is now named with the configured ligand name (default `LIG`) instead of OpenFF's default `UNK`. Previously the written `topology.pdb` labelled the ligand `UNK` while the manifest recorded `LIG`, so resname-based selection silently failed — ligand-aware analyses found no ligand atoms, and the `solute`/`ligand` analysis scopes silently excluded the ligand. The name is now set on both the ligand topology and the merged topology so it survives `Modeller.add()` across OpenMM versions
 - Clustering on a trajectory with fewer frames than the requested number of clusters now fails with a clear, actionable message ("Clustering needs at least n_clusters=N frames, but the trajectory has only M...") instead of an opaque scikit-learn internals error. k-means and hierarchical clustering are guarded; DBSCAN (which doesn't take a cluster count) is unaffected
 - Analyses that operate on all atoms by default (Rg, SASA, secondary structure, Q-value, hydrogen bonds) now slice the trajectory to the resolved scope/selection *before* computing, rather than processing the full solvated system. Previously several of these passed the whole trajectory straight to the underlying calculation regardless of the selection — so on a solvated complex the Q-value analysis enumerated residue pairs across ~10k water residues (tens of millions of pairs) and effectively hung, and Rg/SASA were computed over water. With the new `solute` default scope and per-analysis slicing they operate on protein (+ ligand) only — a correctness fix for any solvated run and a large speedup
-- **Named force-field selector**: pick a force field by a short, documented name via `setup.forcefield` (config) or `--setup-forcefield` (CLI) — `charmm36` (default), `amber14`, `amber-fb15`, or `amber-openff` (ligand-capable) — instead of listing raw OpenMM XML filenames. Each name resolves to the correct protein/water XML set and default water model through a single registry (`setup/forcefields.py`). The raw `force_field` XML list remains as a power-user escape hatch; specifying both a named selector and a raw list is rejected with a clear error, as is an unknown force-field name (the message lists valid choices). The resolved force field (actual XMLs + water model) is recorded under `resolved_forcefield` in `setup_parameters.json` for reproducibility, regardless of which form the user chose
 
 ## [0.1.0] — 2026-05-XX
 

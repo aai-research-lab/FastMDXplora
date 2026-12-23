@@ -79,11 +79,12 @@ jobs:
         with:
           environment-file: environment.yml
           cache-environment: true
-          # [validation] brings MDAnalysis and ProLIF, which no job has ever
-          # installed -- so `validation/cross_tool.py`, 853 lines of genuine
-          # independent comparison with pre-registered tolerances, has never
-          # been executed by CI either. From conda-forge here so pip does not
-          # resolve numpy or scipy over the build openmm was compiled for.
+          # [validation] brings MDAnalysis and ProLIF, which no job had
+          # installed before this one -- so `validation/cross_tool.py`, 853
+          # lines of genuine independent comparison with pre-registered
+          # tolerances, had never been executed by CI either. From
+          # conda-forge here so pip does not resolve numpy or scipy over the
+          # build openmm was compiled for.
           create-args: >-
             mdanalysis>=2.10
             prolif>=2.2
@@ -92,6 +93,7 @@ jobs:
             pytest-cov
 
       - name: Install FastMDXplora without re-resolving the stack
+        id: install
         run: python -m pip install -e . -e packages/fastmdxplora-membrane --no-deps
 
       # State the environment rather than leaving it to be inferred from
@@ -113,13 +115,29 @@ jobs:
       - name: Run the tests that need a real OpenMM
         run: pytest tests/test_seeding_end_to_end.py -v --timeout-method=signal --timeout=600
 
+      # The cross-tool reference against the run's own RMSD and Rg on small
+      # systems made in the test, and that both tools resolve. Those cases
+      # skip without MDAnalysis and ProLIF, which the `test` job does not
+      # install. The import comes first so that a missing tool fails the
+      # step; the tests alone would skip and pass.
+      #
+      # This step and the two after it each run whether or not the one
+      # before failed, so a red one does not cost the night its corpus.
+      - name: Run the cross-tool tests that need MDAnalysis and ProLIF
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          python -c "import MDAnalysis, prolif"
+          pytest tests/test_cross_tool_observables.py tests/test_cross_tool_helpers.py -v -rfEs --timeout-method=signal --timeout=600
+
       # The network-marked tests outside the corpus: a PDB ID fetched through
       # the command line, and PROPKA on a real complex. The step below runs
       # tests/validation only, so these ran in no job at all.
       - name: Run the other network-marked tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pytest -m network tests --ignore=tests/validation -v --timeout-method=signal --timeout=600
 
       - name: Run the network-marked corpus
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pytest -m network tests/validation -v --timeout-method=signal --timeout=2400
 
   test:

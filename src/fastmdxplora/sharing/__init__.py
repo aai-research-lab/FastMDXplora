@@ -11,10 +11,13 @@ a DOI is all anyone needs to open it.
 
 from __future__ import annotations
 
+import errno
+from pathlib import Path
+
 from fastmdxplora.refusals import CodedError
 
 __all__ = ["HOME", "HOST", "PLACEHOLDERS", "PROFILE", "PROFILE_VERSION", "STUDY",
-           "ShareRefused"]
+           "ShareRefused", "UNWRITABLE", "unwritable_folder"]
 
 #: The profile an archive keeps, and its version (MAJOR.MINOR): 1.1 adds a
 #: study of several runs and a prepared system carried from outside it.
@@ -27,6 +30,26 @@ STUDY = "__FASTMDX_STUDY__"
 HOME = "__FASTMDX_HOME__"
 HOST = "__FASTMDX_HOST__"
 PLACEHOLDERS = (STUDY, HOME, HOST)
+
+
+#: What a folder that may not be written says: no permission, or a disk
+#: mounted read-only.
+UNWRITABLE = frozenset({errno.EACCES, errno.EPERM, errno.EROFS})
+
+
+def unwritable_folder(error: OSError, given: Path) -> Path:
+    """The folder an unwritable write was refused in: the one the error
+    names (a file's own folder, a folder that could not be made's parent),
+    else ``given``."""
+    named = Path(error.filename) if error.filename else None
+    if named is None:
+        return given
+    if named.is_dir():
+        return named
+    parent = named.parent
+    while not parent.exists() and parent != parent.parent:
+        parent = parent.parent
+    return parent
 
 
 class ShareRefused(CodedError, RuntimeError):

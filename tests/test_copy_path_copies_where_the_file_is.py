@@ -18,6 +18,7 @@ from pathlib import Path
 
 from fastmdxplora.gui.exploration import DashboardRuntime
 from fastmdxplora.gui.server import make_handler
+from tests._launch import keyed
 
 
 @contextlib.contextmanager
@@ -26,6 +27,7 @@ def _serving(study: Path, *, allow_control: bool):
                                active_root=study)
     handler = make_handler(study, runtime=runtime, allow_control=allow_control)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{httpd.server_address[1]}"

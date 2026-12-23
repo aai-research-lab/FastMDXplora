@@ -16,6 +16,7 @@ picoseconds on every plot.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -596,10 +597,26 @@ def test_a_study_of_runs_overlay_zooms_and_saves(tmp_path):
             page.goto(session.url + "#analysis", wait_until="domcontentloaded")
             page.wait_for_selector('#runs-overlay-chart[data-drawn="2"] .plot-tools')
             head, every = (lambda h: (h[0], h[1]))(_csv_rows(page, "#runs-overlay-chart"))
-            page.locator("#runs-overlay-chart svg").focus()
-            page.keyboard.press("+")
-            page.wait_for_function("() => document.getElementById('runs-overlay-chart')"
-                                   ".dataset.view !== ''")
+            # The page loads the overlay twice as it opens, and the second
+            # draw replaces the plot: a + pressed on the plot it replaced
+            # zooms nothing. Pressed again on each plot drawn anew, until
+            # the chart says it is zoomed.
+            deadline = time.monotonic() + 60
+            while True:
+                page.wait_for_selector('#runs-overlay-chart[data-drawn="2"] svg.plot-zoomable')
+                page.evaluate("() => { document.querySelector('#runs-overlay-chart svg')"
+                              ".__pressed = true; }")
+                page.locator("#runs-overlay-chart svg").focus()
+                page.keyboard.press("+")
+                page.wait_for_function(
+                    """() => {
+                        const chart = document.getElementById('runs-overlay-chart');
+                        const svg = chart.querySelector('svg');
+                        return chart.dataset.view !== '' || !svg || !svg.__pressed;
+                    }""", timeout=max(1000, (deadline - time.monotonic()) * 1000))
+                if page.evaluate("() => document.getElementById('runs-overlay-chart')"
+                                 ".dataset.view !== ''") or time.monotonic() > deadline:
+                    break
             _, some = _csv_rows(page, "#runs-overlay-chart")
             browser.close()
     finally:

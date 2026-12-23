@@ -17,6 +17,7 @@ FastMDXplora/
 │       ├── provenance.py          # Which code a run was made from
 │       ├── user_dir.py            # Where per-user settings live, outside any study
 │       ├── own_programs.py        # Puts this environment's programs (AmberTools) on PATH
+│       ├── credentials.py         # A key or an address checked before it is saved, and never shown
 │       ├── explain.py             # The prose the CLI prints beside each step
 │       ├── scenes.py              # A view of a study as a MolViewSpec scene (.mvsx)
 │       ├── study_tags.py          # Tags and a note a person gives a study, kept in its folder
@@ -201,12 +202,14 @@ FastMDXplora/
 │       │   ├── citations.py       # What an Agent's answer drew on, as the study recorded it
 │       │   ├── stream.py          # Telling an open page when the study it shows has changed
 │       │   ├── hosting.py         # The GUI served to someone else, behind a signing-in proxy
+│       │   ├── launch_key.py      # A key for each launch of the GUI: its cookie, its private file
 │       │   ├── route_imports.py   # The package's modules the GUI's routes can reach
 │       │   ├── files_page.py      # The Files page: the study's files in the order it ran, for the GUI and the report
 │       │   ├── settings_page.py   # Settings' This folder: the workspace's defaults file, shown and changed
 │       │   ├── report_dashboard.py  # Static dashboard written into a report
 │       │   ├── static/            # theme.css (shared tokens), dashboard.css, dashboard.js,
-│       │   │                      #   frame.js (columns, side panel, theme), theme-first.js
+│       │   │                      #   frame.js (columns, side panel, theme), side-panel-head.js
+│       │   │                      #   (the side panel's tabs, More and close button), theme-first.js
 │       │   │                      #   (the scheme and the Display size before the first paint), problems.js and
 │       │   │                      #   problems.css (the read-only Problems tab), study-tabs.js
 │       │   │                      #   and study-tabs.css (open studies and their last pages),

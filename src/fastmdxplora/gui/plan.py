@@ -62,6 +62,7 @@ def plan_of(config: dict[str, Any]) -> list[dict[str, Any]]:
     systems: "310 K, 1 bar (plain); 320 K, 1 bar (warm)". The study's own
     block alone named 300 K of a study whose runs were at 310 and 320 K.
     """
+    config = _one_value_sweeps_given(config)
     systems = [s for s in (config.get("systems") or []) if isinstance(s, dict)]
     phases = ("setup", "simulation", "analysis")
     if len(systems) < 2 and not any(isinstance(s.get(p), dict) for s in systems
@@ -101,6 +102,60 @@ def plan_of(config: dict[str, Any]) -> list[dict[str, Any]]:
     return merged
 
 
+#: The plan's lines that say a swept setting themselves; any other line a
+#: sweep varies says "swept (see Varied)".
+_SAYS_ITS_SWEEP = frozenset({"Conditions", "Production", "Replicas", "Varied",
+                             "Force field", "Solvent", "Equilibration"})
+
+
+def _one_value_sweeps_given(config: dict[str, Any]) -> dict[str, Any]:
+    """``config`` with each sweep axis of one value given as its setting, as
+    every run is given it (a sweep's value wins over the study's and each
+    system's): "300 K (default)" was said of a study run at 310 K. Seeds and
+    models stay in the sweep, where they say the replicas."""
+    sweep = config.get("sweep")
+    if not isinstance(sweep, dict):
+        return config
+    single = {}
+    for axis, values in sweep.items():
+        # As `normalize_sweep` reads an axis: a list or tuple its values,
+        # anything else (a number, a mapping) its one value.
+        if isinstance(values, (list, tuple)):
+            if len(values) != 1:
+                continue
+            value = values[0]
+        else:
+            value = values
+        name = str(axis)
+        if value is None or "." not in name or name.endswith("random_seed") \
+                or name == "setup.model":
+            continue
+        single[name] = value
+    if not single:
+        return config
+    given = dict(config)
+    given["sweep"] = {axis: values for axis, values in sweep.items() if str(axis) not in single}
+    if not given["sweep"]:
+        del given["sweep"]
+    for name, value in single.items():
+        phase, key = name.split(".", 1)
+        # Built on what is folded already: two axes of one phase both kept.
+        given[phase] = {**(given.get(phase) if isinstance(given.get(phase), dict) else {}),
+                        key: value}
+    systems = config.get("systems")
+    if isinstance(systems, list):
+        given["systems"] = []
+        for entry in systems:
+            if isinstance(entry, dict):
+                entry = dict(entry)
+                for name, value in single.items():
+                    phase, key = name.split(".", 1)
+                    if isinstance(entry.get(phase), dict) and key in entry[phase]:
+                        entry[phase] = {**entry[phase], key: value}
+            given["systems"].append(entry)
+    return given
+
+
 def _plan_of_one(config: dict[str, Any]) -> list[dict[str, Any]]:
     """The plan's lines read from the study's own blocks."""
     lines: list[dict[str, Any]] = []
@@ -109,9 +164,30 @@ def _plan_of_one(config: dict[str, Any]) -> list[dict[str, Any]]:
     analysis = _block(config, "analysis")
     phases = _phases(config)
 
+    # The settings a sweep gives more than one value: a line saying one of
+    # them is never "(default)", as each run is given its own.
+    given_sweep = config.get("sweep") if isinstance(config.get("sweep"), dict) else {}
+    varied = {str(axis) for axis, values in given_sweep.items()
+              if isinstance(values, (list, tuple)) and len({repr(v) for v in values}) > 1}
+    # A timestep swept under lengths given in steps sweeps those lengths too.
+    if "simulation.timestep_fs" in varied:
+        given_steps = _block(config, "simulation")
+        for steps, length in (("production_steps", "simulation.duration_ns"),
+                              ("nvt_steps", "simulation.nvt_steps"),
+                              ("npt_steps", "simulation.npt_steps")):
+            if given_steps.get(steps) is not None:
+                varied.add(length if steps == "production_steps" else f"simulation.{steps}")
+
     def line(label: str, value: str, default: bool = False) -> None:
+        settings = list(_SAYS.get(label, ()))
+        if label not in ("Replicas", "Varied") and varied & set(settings):
+            default = False
+            if label not in _SAYS_ITS_SWEEP:
+                # One value said of runs given several: the Varied line
+                # says them.
+                value = "swept (see Varied)"
         lines.append({"label": label, "value": value, "default": default,
-                      "settings": list(_SAYS.get(label, ()))})
+                      "settings": settings})
 
     systems = [s for s in (config.get("systems") or []) if isinstance(s, dict)]
     names = [str(s.get("id") or s.get("system") or "?") for s in systems]
@@ -146,11 +222,21 @@ def _plan_of_one(config: dict[str, Any]) -> list[dict[str, Any]]:
     if "setup" in phases:
         forcefield, chosen = _value(setup, "setup", "forcefield")
         if setup.get("force_field"):
-            forcefield, chosen = setup["force_field"], True
+            files = setup["force_field"]
+            # Its files by name, as the run's banner says them, not a list's
+            # Python form.
+            forcefield = (", ".join(str(f) for f in files) if isinstance(files, (list, tuple))
+                          else files)
+            chosen = True
         water, water_given = _value(setup, "setup", "water_model")
         text = ("chosen for the structure" if str(forcefield) == "auto"
                 else str(forcefield))
-        if water:
+        # Only the part a sweep varies said swept; the rest as given.
+        if varied & {"setup.forcefield", "setup.force_field"}:
+            text = "force field swept"
+        if "setup.water_model" in varied:
+            text += ", water swept"
+        elif water:
             text += f", {water} water"
         line("Force field", text, default=not (chosen or water_given))
         shape, a = _value(setup, "setup", "box_shape")
@@ -162,8 +248,14 @@ def _plan_of_one(config: dict[str, Any]) -> list[dict[str, Any]]:
         # `box_shape` is not used for one, so it is not said.
         box = "rectangular box of whole bilayer patches" if setup.get("membrane") \
             else f"{shape} box"
-        line("Solvent", f"{box}, {_number(padding)} nm padding, "
-                        f"{_number(salt)} M {positive}/{negative}", default=not (a or b or c))
+        if "setup.box_shape" in varied:
+            box = "box swept"
+        padding_said = ("padding swept" if "setup.solvent_padding_nm" in varied
+                        else f"{_number(padding)} nm padding")
+        salt_said = ("salt swept" if varied & {"setup.ion_concentration_M", "setup.ion_positive",
+                                               "setup.ion_negative"}
+                     else f"{_number(salt)} M {positive}/{negative}")
+        line("Solvent", f"{box}, {padding_said}, {salt_said}", default=not (a or b or c))
         states = setup.get("residue_states")
         if isinstance(states, dict) and states:
             line("Residue states", ", ".join(f"{key} {value}" for key, value in states.items()))
@@ -190,22 +282,39 @@ def _plan_of_one(config: dict[str, Any]) -> list[dict[str, Any]]:
             pressure, p = f"{_number(simulation['pressure_atm'])} atm", True
         else:
             pressure = f"{_number(pressure)} bar"
-        line("Conditions", f"{_number(temperature)} K, {pressure}", default=not (t or p))
+        # A sweep varying them says so: "300 K" was said of a study run at
+        # 300 and 330 K.
+        temperature_said = ("temperature swept" if "simulation.temperature_K" in varied
+                            else f"{_number(temperature)} K")
+        if "simulation.pressure_bar" in varied or "simulation.pressure_atm" in varied:
+            pressure = "pressure swept"
+        line("Conditions", f"{temperature_said}, {pressure}", default=not (t or p))
         timestep, dt_given = _value(simulation, "simulation", "timestep_fs")
         stages = _stages(simulation, float(timestep))
         if stages is not None:
             nvt, npt, production = stages
             given = any(simulation.get(k) is not None for k in (
                 "nvt_steps", "npt_steps", "nvt_duration_ns", "npt_duration_ns"))
-            line("Equilibration", f"NVT {_time(nvt)}, then NPT {_time(npt)}", default=not given)
+            nvt_said = ("NVT swept" if varied & {"simulation.nvt_steps", "simulation.nvt_duration_ns"}
+                        else f"NVT {_time(nvt)}")
+            npt_said = ("NPT swept" if varied & {"simulation.npt_steps", "simulation.npt_duration_ns"}
+                        else f"NPT {_time(npt)}")
+            line("Equilibration", f"{nvt_said}, then {npt_said}", default=not given)
             given = any(simulation.get(k) is not None for k in ("duration_ns", "production_steps"))
             each = " per window" if isinstance(simulation.get("umbrella"), dict) else ""
             then = ""
             if isinstance(simulation.get("stop_when"), dict) and simulation["stop_when"]:
                 each, then = " first", "; then more, as the numbers ask"
+            # Chosen when its length or its timestep was given: "(default)"
+            # was said of a 4 fs step set on purpose.
+            length = ("length swept" if varied & {"simulation.duration_ns",
+                                                  "simulation.production_steps"}
+                      else _time(production))
+            steps = ("timestep swept" if "simulation.timestep_fs" in varied
+                     else f"{_number(timestep)} fs steps")
             line("Production",
-                 f"{_time(production)}{each}, {_number(timestep)} fs steps{then}" if production
-                 else "none: the study equilibrates and stops", default=not given)
+                 f"{length}{each}, {steps}{then}" if production
+                 else "none: the study equilibrates and stops", default=not (given or dt_given))
         sampling = _sampling(simulation)
         if sampling:
             line("Sampling", sampling)

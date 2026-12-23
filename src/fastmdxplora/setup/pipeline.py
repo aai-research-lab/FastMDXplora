@@ -807,6 +807,34 @@ def _repair_arguments(params: dict, input_pdb) -> dict[str, Any]:
     }
 
 
+def protonation_margin(params: dict[str, Any]) -> float:
+    """The pKa margin a ligand's state is refused within: the one asked for,
+    0 included, else :data:`POISED_MARGIN` (``or`` took an asked 0 for
+    unset, and ran it as 1)."""
+    from fastmdxplora.setup.protonation import POISED_MARGIN
+
+    margin = params.get("protonation_margin")
+    return POISED_MARGIN if margin is None else float(margin)
+
+
+def holds_hydrogens(path: str | Path) -> bool:
+    """Whether a PDB file's polymer atoms include any hydrogen: PDBFixer
+    keeps them (outside residues it mutates, replaces or is told the state
+    of), so a residue carrying a proton keeps it whatever the pH."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if not line.startswith("ATOM"):
+                    continue
+                element = line[76:78].strip().upper()
+                name = line[12:16].strip().upper()
+                if element == "H" or (not element and name.lstrip("0123456789").startswith("H")):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
 def _repaired_complex(params: dict, input_pdb, setup_dir):
     """The repaired structure with its ligands in place, for their pKa.
 
@@ -1102,9 +1130,7 @@ def _auto_ligands(params: dict, input_pdb, setup_dir, entry_id: str | None) -> l
     from fastmdxplora.setup.heterogens import (
         WATER_NAMES, Action, resolve, summarize,
     )
-    from fastmdxplora.setup.protonation import (
-        POISED_MARGIN, apply_settled_state, settle,
-    )
+    from fastmdxplora.setup.protonation import apply_settled_state, settle
 
     decisions = resolve(input_pdb, keep_water=bool(params.get("keep_water")))
     logger.info("Heterogen decisions:\n%s", summarize(decisions))
@@ -1177,6 +1203,7 @@ def _auto_ligands(params: dict, input_pdb, setup_dir, entry_id: str | None) -> l
     files: list[str] = []
     names: list[str] = []
     charges: list[int] = []
+    params["_ligand_protonation"] = []
     for decision, instance in copies:
         chemistry = fetch_chemistry(
             entry_id,
@@ -1203,11 +1230,24 @@ def _auto_ligands(params: dict, input_pdb, setup_dir, entry_id: str | None) -> l
             resseq=instance.resseq,
             ph=float(params["ph"]),
             expected_ionizable=bool(chemistry.titratable_groups),
-            margin=float(params.get("protonation_margin") or POISED_MARGIN),
+            margin=protonation_margin(params),
             known_groups=tuple(chemistry.titratable_groups),
         )
         logger.info("%s %s%s: %s", decision.resname, instance.chain,
                     instance.resseq, state.reason)
+        # How this copy's state was decided, for the Methods to say: a pKa
+        # PROPKA computed in the complex, or no ionizable group to decide.
+        params["_ligand_protonation"].append({
+            "resname": decision.resname,
+            "chain": instance.chain,
+            "resseq": instance.resseq,
+            "ph": float(params["ph"]),
+            "margin": protonation_margin(params),
+            "computed": bool(state.groups),
+            "groups": [{"group": group.group_type, "pka": round(float(group.pka), 2)}
+                       for group in state.groups],
+            "reason": state.reason,
+        })
 
         # The settled state has to be the one that reaches the force field.
         sdf_text, net_charge = apply_settled_state(
@@ -1648,6 +1688,7 @@ def _run(
         )
     prepared_pdb = setup_dir / "prepared.pdb"
     fixed_pdb = params.get("fixed_pdb")
+    params["_input_hydrogens"] = holds_hydrogens(input_pdb)
     if fixed_pdb:
         # User supplied an already-fixed PDB — skip PDBFixer entirely.
         fixed_src = Path(fixed_pdb)

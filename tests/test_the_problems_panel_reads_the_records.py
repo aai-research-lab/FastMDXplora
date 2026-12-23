@@ -414,10 +414,10 @@ def test_an_undetermined_mean_shows_the_sampling_its_record_asks_for(tmp_path):
 @pytest.mark.parametrize("lower_bound, said", [
     (True, "The run is too short to resolve its own correlation time, so its 0.5 "
            "independent samples are an upper bound. At least 1640 further frames, about "
-           "0.0656 ns more (as long again, or to 25 samples at one every 67 frames if "
+           "65.6 ps more (as long again, or to 25 samples at one every 67 frames if "
            "that is longer), then estimate again."),
     (False, "0.5 independent samples of the 25 needed. At one every 67 frames, that is "
-            "1640 further frames, about 0.0656 ns more."),
+            "1640 further frames, about 65.6 ps more."),
 ])
 def test_a_shortfall_is_said_in_its_records_own_words(tmp_path, lower_bound, said):
     # Radius of gyration in a real 4 ps run of tri-alanine: a floor asks for
@@ -433,6 +433,19 @@ def test_a_shortfall_is_said_in_its_records_own_words(tmp_path, lower_bound, sai
     items = problems_payload(tmp_path)["items"]
     assert [item["fix"] for item in items] == [said]
     assert "should give" not in items[0]["fix"]
+
+
+@pytest.mark.parametrize("more_ns, said", [
+    (0.72, "720 ps"), (2.5, "2.5 ns"), (999.6, "999.6 ns"),
+    (1500.0, "1500 ns"), (12345.6, "12350 ns"),
+])
+def test_a_shortfall_s_length_is_never_said_in_powers_of_ten(more_ns, said):
+    from fastmdxplora.statistics import Shortfall
+
+    text = str(Shortfall(target=25.0, have=0.5, inefficiency=67.0,
+                         more_frames=1640, more_ns=more_ns))
+    assert text.endswith(f"1640 further frames, about {said} more."), text
+    assert "e+0" not in text
 
 
 def test_a_retryable_refusal_keeps_its_registry_remedy(tmp_path):

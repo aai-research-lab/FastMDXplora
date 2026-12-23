@@ -19,15 +19,18 @@ blocks, under the same names.
 
 ```python
 FastMDXplora(
-    system=None,          # str | PathLike | None — a PDB/CIF path or a 4-char PDB ID
+    system=None,          # str | PathLike | None: a PDB/CIF path or a 4-char PDB ID
     *,
-    config=None,          # str | PathLike | None — a Config file
-    config_data=None,     # dict | None — the same, already parsed
+    config=None,          # str | PathLike | None: a Config file
+    config_data=None,     # dict | None: the same, already parsed
     output_dir=None,      # str | PathLike | None
-    options=None,         # dict[str, dict] | None — settings, by phase
+    options=None,         # dict[str, dict] | None: settings, by phase
+    study_options=None,   # dict | None: top-level settings, checked with options
     verbose=False,
     include_phase=None,   # list[str] | None
     exclude_phase=None,   # list[str] | None
+    include=None,         # the earlier spelling of include_phase
+    exclude=None,         # the earlier spelling of exclude_phase
 )
 ```
 
@@ -76,7 +79,7 @@ runs = fastmdx.FastMDXplora(config_data=study, output_dir="runs/study").explore(
 ```
 
 `config_data` takes the same shape as a Config on disk, so it **must carry a
-`systems` list** — a single system is a list of one. This is the route to take
+`systems` list**: a single system is a list of one. This is the route to take
 when a script is assembling studies, and it is what the CLI and the
 [Agent](agent.md) use internally.
 
@@ -108,10 +111,15 @@ sequence) and a selection that does not parse.
 study.explore(
     include_phase=None, # list[str] | None
     exclude_phase=None, # list[str] | None
-    options=None,       # dict[str, dict] | None — merged over the constructor's
+    options=None,       # dict[str, dict] | None: merged over the constructor's
     report=True,        # False drops the report phase
-    dry_run=False,      # plan only; writes nothing
+    dry_run=False,      # plan only; runs nothing
     force=False,        # run into an output directory that already holds results
+    include=None,       # the earlier spelling of include_phase
+    exclude=None,       # the earlier spelling of exclude_phase
+    rerun_windows=None, # list[int] | None: umbrella windows to run again, in place
+    check=False,        # raise StudyFailed if any run failed (below)
+    keep_previous=False,  # as force, saving what is replaced in previous/<phase>
 )  # -> list[RunResult]
 ```
 
@@ -126,7 +134,7 @@ the command line (`--include-phase`) and the GUI use, so one spelling
 serves all four. `include=` and `exclude=` are still accepted for
 existing scripts; giving both spellings with different values is refused
 rather than guessed at. `study.analyze(include=...)` is a different list
--- the analyses to run -- and keeps its name.
+(the analyses to run) and keeps its name.
 
 Or one phase at a time. Each takes the same settings as its Config block and
 returns a `PhaseResult`:
@@ -144,7 +152,7 @@ Note the names: the methods are `simulate` and `analyze`, the phases are
 And, for a study of more than one run:
 
 ```python
-study.compare(output_dir=None)   # -> Path | None — rebuilds comparison/
+study.compare(output_dir=None)   # -> Path | None: rebuilds comparison/
 ```
 
 `compare` returns `None` where there are fewer than two successful runs or no
@@ -154,7 +162,7 @@ comparable analysis output.
 
 ## What comes back
 
-`explore()` returns **a list of `RunResult`, always** — a single study is a
+`explore()` returns **a list of `RunResult`, always**: a single study is a
 list of one with `run_id="s1"`; a sweep or an umbrella study is a list of many.
 
 ```python
@@ -194,6 +202,7 @@ class PhaseResult:
     artifacts: list[str]         # relative to output_dir
     refusal: dict                # Refusal.as_dict(), on an errored phase
     produced_by: dict            # {version, host, environment}
+    taken_from: str              # where a phase that did not run here took its output from
     def to_dict(self) -> dict
 ```
 
@@ -228,7 +237,7 @@ except StudyError as exc:
     refusal.code        # 'setup.chemistry.protonation_undetermined'
     refusal.kind        # 'semantic'
     refusal.retryable   # False
-    refusal.permitted   # None — the software does not know the answer
+    refusal.permitted   # None: the software does not know the answer
 ```
 
 `refusal_of` is total: anything you hand it comes back as a `Refusal`, even an
@@ -295,7 +304,7 @@ The registry is open:
 ```python
 from fastmdxplora.analysis import available_analyses, get_analysis_class, register_analysis
 
-available_analyses()              # the 27 names, in execution order
+available_analyses()              # the 31 names, in execution order
 get_analysis_class("rmsd")
 register_analysis("my_analysis", MyAnalysis)
 ```
@@ -339,16 +348,16 @@ schema_as_json()                                  # the same, structured
 
 The same study is an afternoon on one GPU and a fortnight on another, and that
 difference is larger than any difference between two studies. So the machine is
-measured once, and estimates come from the measurement.
+timed once, and estimates are computed from that.
 
 ```python
 from fastmdxplora.cost import measure_this_machine, estimate_study, calibrate_from_runs
 
 measure_this_machine()
-# k = 5.0e-07 s per particle-step, from 2000 steps on 3000 particles in 3.0s
+# Calibration(seconds_per_particle_step=5e-07, particles=3000, steps=2000, seconds=3.0, ...)
 
-estimate_study(study, particles=62_000, platform_name="CUDA", precision="mixed")
-# about 5.0 days for 25,000,000 steps on 62,000 particles
+estimate_study(config, particles=62_000, platform_name="CUDA", precision="mixed")  # config: a Config, as a dict
+# about 9.0 days for 25,000,000 steps on 62,000 particles
 ```
 
 This is covered, with what it does and does not account for, in
@@ -374,7 +383,7 @@ else:
 ```python
 print(sampling_shortfall(rmsd_series, target_independent=10, frame_interval_ns=0.01))
 # 8.7 independent samples of the 10 needed. At one every 54 frames,
-# that is 72 further frames, about 0.72 ns more.
+# that is 72 further frames, about 720 ps more.
 ```
 
 Both numbers come from the same statistical inefficiency estimated from *this*
@@ -394,7 +403,7 @@ from another terminal while the Python process runs:
 fastmdx gui --output runs/study
 ```
 
-That gives telemetry, the molecule in 3D and the results as they appear — the
+That gives telemetry, the molecule in 3D and the results as they appear: the
 same as for a run started from the command line.
 
 ---
@@ -418,7 +427,7 @@ print("\n".join(describe_sending(sending)))   # what travels, sizes, job.sh
 job = api.send_planned(sending)
 
 api.status(job.name)               # asked of the machine at most every 30 s
-sizes = api.fetch_sizes(job.name, max_age_s=30)  # bytes, kept 30 s once ended
+sizes = api.fetch_sizes(job.name, max_age_s=30)  # bytes, cached 30 s once ended
 job, warnings = api.fetch(job.name, with_trajectory=False,
                           most_bytes=sizes.bringing(False))  # caps any one file
 job = api.cancel(job.name)         # "abandoned" once stopped; an ended job as it ended
@@ -483,7 +492,7 @@ the terminal and ends when the run does. The CLI calls it; nothing else should.
 | `fastmdxplora.config` | Schema, loader, template generation |
 | `fastmdxplora.setup` / `.simulation` / `.report` | Each phase's `run()` and its direct-use helpers |
 | `fastmdxplora.refusals`, `.statistics`, `.cost`, `.provenance`, `.explain`, `.advisories` | Public |
-| `fastmdxplora.validation` | Measurements of the software's own behaviour — see [How FastMDXplora is validated](validation.md) |
+| `fastmdxplora.validation` | Counts of the software's own behaviour: see [How FastMDXplora is validated](validation.md) |
 | `fastmdxplora.agent` | [The Agent](agent.md), plus campaign machinery |
 | `fastmdxplora.remote.api` | [Running on another machine](#running-on-another-machine); the rest of `fastmdxplora.remote` is what it is built from |
 | `fastmdxplora.batch` | The execution layer underneath `FastMDXplora`. Usable, but `FastMDXplora(config=…)` is the supported path |
@@ -497,7 +506,7 @@ The top-level `__all__`:
 ```python
 FastMDXplora, AnalysisOrchestrator, Refusal, StudyFailed, refusal_of,
 MIN_PYTHON, MAX_PYTHON, python_range_string,
-__version__, __author__, __license__, __expansion__, __citation__, __doi__
+__version__, __author__, __license__, __copyright__, __expansion__, __citation__, __doi__
 ```
 
 `AnalysisOrchestrator` resolves lazily, so `import fastmdxplora` does not pull
@@ -635,13 +644,13 @@ read before comparing a result against another tool.
    :no-index:
 ```
 
-The full per-analysis reference — every one of the 27 classes, its options and
-what each changes — is in [The FastMDXplora analyses](analyses.md).
+The full per-analysis reference (every one of the 31 classes, its options and
+what each changes) is in [The FastMDXplora analyses](analyses.md).
 
 ---
 
 ## See also
 
-- **[The FastMDXplora Config](config.md)** — every setting `options` accepts
-- **[The FastMDXplora Manifest](manifest.md)** — what a finished run records
-- **[Worked examples](examples.md)** — recipes, several with Python
+- **[The FastMDXplora Config](config.md)**: every setting `options` accepts
+- **[The FastMDXplora Manifest](manifest.md)**: what a finished run records
+- **[Worked examples](examples.md)**: recipes, several with Python

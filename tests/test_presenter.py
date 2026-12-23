@@ -372,6 +372,9 @@ def test_run_summary_lists_the_gui_only_when_one_was_requested(monkeypatch) -> N
     # precondition explicit instead of depending on test order.
     monkeypatch.delenv("FASTMDX_DASHBOARD_ACTIVE", raising=False)
     monkeypatch.delenv("FASTMDX_DASHBOARD_URL", raising=False)
+    # Nor a GUI another test left served in this process, whose address the
+    # banner would send to in place of the one asked for.
+    monkeypatch.setattr("fastmdxplora.gui.launch_key._live", {})
 
     def render(argv: list[str]) -> str:
         presenter_module._PRESENTER = None

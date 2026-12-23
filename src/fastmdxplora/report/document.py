@@ -211,6 +211,11 @@ def _study_in_one_paragraph(project_root: Path) -> str | None:
     # for manifests written before that nesting.
     temperature = sim.get("temperature_K")
     at = f" at {temperature:g} K" if isinstance(temperature, (int, float)) else ""
+    from fastmdxplora.simulation.ensembles import holds_no_temperature
+
+    if holds_no_temperature(sim.get("integrator"), sim.get("friction_per_ps")):
+        # It was asked for that temperature and held at none.
+        at = " with no thermostat"
     if outside:
         duration = None
         said.append(("and was simulated" if said else "The system was simulated")
@@ -260,7 +265,7 @@ def _what_the_run_supports(project_root: Path) -> str | None:
     if not records:
         return None
 
-    # The three states are exclusive, so the counts add up. A first version
+    # The four states are exclusive, so the counts add up. A first version
     # counted "equilibrated" and "could not be judged" from overlapping
     # conditions and reported three and six out of six.
     total = len(records)
@@ -270,7 +275,8 @@ def _what_the_run_supports(project_root: Path) -> str | None:
     drifting = sum(
         1 for r in records
         if r.get("equilibrated", r.get("settled")) is False)
-    unjudged = total - equilibrated - drifting
+    constant = sum(1 for r in records if r.get("constant"))
+    unjudged = total - equilibrated - drifting - constant
     # Equilibrated and adequately sampled are different questions. A real
     # study reported all five observables equilibrated while two held six
     # and ten
@@ -303,6 +309,9 @@ def _what_the_run_supports(project_root: Path) -> str | None:
                         "not determined)" if thin else ""))
     if drifting:
         parts.append(f"{drifting} had not")
+    if constant:
+        parts.append(f"{constant} {'was' if constant == 1 else 'were'} the same in "
+                     "every frame averaged and not judged")
     if unjudged:
         parts.append(f"{unjudged} could not be judged from a run this length")
     return (f"Of {total} {what} assessed, " + ", ".join(parts)
@@ -1134,8 +1143,9 @@ def _convergence_section(project_root: Path) -> str:
             f"{record['effective_samples']:.1f} | {mean} | "
             + (uncertainty or "not determined")
             + " | "
-            + {True: "yes", False: "no", None: "too short to say"}[
-                record.get("equilibrated", record.get("settled"))]
+            + ("not judged, the same in every frame averaged" if record.get("constant") else
+               {True: "yes", False: "no", None: "too short to say"}[
+                   record.get("equilibrated", record.get("settled"))])
             + " |"
         )
     lines.append("")

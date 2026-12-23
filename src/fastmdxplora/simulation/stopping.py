@@ -53,9 +53,10 @@ LEAST_PER_ROUND = 0.25
 #: Rounds before the loop stops whatever the numbers say.
 MOST_ROUNDS = 25
 
-#: Replicas agree when their means scatter no more than this many times
-#: what their own errors predict (Cochran's Q over its degrees of freedom),
-#: the threshold the pooled estimate uses for segments.
+#: Replicas agree when the variance of their means is no more than this many
+#: times what their own errors predict (Cochran's Q over its degrees of
+#: freedom; its root is the scatter said), the threshold the pooled estimate
+#: uses for segments.
 AGREE_WITHIN = 2.0
 
 #: A single run is judged on its own error only once that error rests on this
@@ -558,9 +559,9 @@ def _judge_replicas(target: StopTarget, runs: list[Path], means: list[float],
         return Verdict(
             target.analysis, False,
             f"{target.analysis}: the {len(runs)} replicas disagree, scattering "
-            f"{scatter:.1f} times what their own errors predict. Each may be sampling a "
-            "different part of the landscape, or their errors are too small; either way "
-            "no one of them is yet the answer",
+            f"{math.sqrt(scatter):.1f} times as far as their own errors predict. Each may be "
+            "sampling a different part of the landscape, or their errors are too small; "
+            "either way no one of them is yet the answer",
             value=pooled, error=error, allowed=allowed, unit=unit,
             more_ns=production_ns, agree=False, replicas=replicas)
     met = error <= allowed

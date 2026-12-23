@@ -27,6 +27,7 @@ from fastmdxplora.gui.remote_routes import RemoteDesk
 from fastmdxplora.gui.server import make_handler
 from tests import test_a_study_travels_and_comes_back as travels
 from tests.test_a_study_travels_and_comes_back import RELEASE
+from tests._launch import keyed
 
 machine = travels.machine
 machine_path = travels.machine_path
@@ -57,6 +58,7 @@ def _serving(runtime: DashboardRuntime, *, allow_control: bool = True):
     handler = make_handler(runtime.workspace_root, runtime=runtime,
                            allow_control=allow_control)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         yield f"127.0.0.1:{httpd.server_address[1]}"

@@ -366,6 +366,42 @@ def _lipid_parameters_clause(source: Any) -> str:
             else f", described by {source}")
 
 
+def _pore_sentence(bilayer: dict[str, Any]) -> str:
+    """What was done about lipids in the protein's pores, where anything was:
+    removed before packing and the pores filled with water, or left there
+    where the patch without them could not be used."""
+    def total(name: str) -> int:
+        value = bilayer.get(name) or []
+        if isinstance(value, (list, tuple)):
+            return sum(int(n) for n in value)
+        return int(value)
+
+    removed = total("pore_lipids_removed")
+    left = total("pore_lipids_left_in")
+    if removed:
+        balancing = total("pore_balancing_lipids_removed")
+        waters = total("pore_waters_added")
+        return (" Before packing, "
+                + ("the one lipid that would have started inside the protein's "
+                   "pores was removed" if removed == 1 else
+                   f"the {removed} lipids that would have started inside the "
+                   "protein's pores were removed")
+                + (f", with {balancing} more removed from the other leaflet far "
+                   "from the protein so that the leaflets stayed equal"
+                   if balancing else "")
+                + (", and the pores were then filled with "
+                   + ("one water" if waters == 1 else f"{waters} waters")
+                   if waters else "")
+                + ".")
+    if left == 1:
+        return (" One lipid that started inside the protein's pores was left "
+                "there, as OpenMM packed it.")
+    if left:
+        return (f" The {left} lipids that started inside the protein's pores were "
+                "left there, as OpenMM packed them.")
+    return ""
+
+
 def _bilayer_sentence(bilayer: dict[str, Any], padding: Any, positive: str,
                       negative: str, concentration: Any) -> str:
     """The protein embedded in its bilayer, as a sentence: how it was placed,
@@ -394,7 +430,7 @@ def _bilayer_sentence(bilayer: dict[str, Any], padding: Any, positive: str,
         text += f" with at least {_nm(padding)} of padding"
     if concentration is not None:
         text += f", and {positive}/{negative} ions at {concentration} M"
-    return text + "."
+    return text + "." + _pore_sentence(bilayer)
 
 
 def _flatten(manifest: dict[str, Any]) -> dict[str, Any]:
@@ -428,6 +464,268 @@ def _flatten(manifest: dict[str, Any]) -> dict[str, Any]:
         else:
             flat.setdefault(key, value)
     return flat
+
+
+#: Monatomic ions and water by name, for a reader who does not know the PDB's
+#: component codes ("CA" reads as C-alpha, "NA" as not applicable).
+_ION_NAMED = {
+    "NA": "sodium", "K": "potassium", "LI": "lithium", "RB": "rubidium",
+    "CS": "caesium", "MG": "magnesium", "CA": "calcium", "SR": "strontium",
+    "BA": "barium", "ZN": "zinc", "MN": "manganese", "FE": "iron",
+    "FE2": "iron(II)", "CO": "cobalt", "NI": "nickel", "CU": "copper",
+    "CU1": "copper(I)", "CD": "cadmium", "HG": "mercury", "CL": "chloride",
+    "BR": "bromide", "IOD": "iodide", "F": "fluoride",
+}
+
+
+def _series(items: list[str]) -> str:
+    """Items that may hold an "and" of their own, joined so a descriptor at
+    an item's end is not read across the others: semicolons for three or
+    more; for two, in their order, ", and" where either has its own "and"
+    (moved first, a group's trailing "coordinated by the protein" read on
+    into the ligand after it)."""
+    if len(items) > 2:
+        return "; ".join(items[:-1]) + "; and " + items[-1]
+    if len(items) == 2:
+        first, second = items
+        return first + (", and " if " and " in first or " and " in second else " and ") \
+            + second
+    return items[0] if items else ""
+
+
+def _count_said(count: int) -> str:
+    """A count as a methods section writes it: in words up to ten."""
+    words = ("zero", "one", "two", "three", "four", "five", "six", "seven",
+             "eight", "nine", "ten")
+    return words[count] if 0 <= count <= 10 else f"{count:,}"
+
+
+def _and(items: list[str]) -> str:
+    return (" and ".join([", ".join(items[:-1]), items[-1]])
+            if len(items) > 1 else items[0])
+
+
+def _component_said(decision: dict[str, Any]) -> str:
+    """A component as a reader names it: water and ions by name and count,
+    anything else by its PDB component code."""
+    from fastmdxplora.setup.heterogens import WATER_NAMES
+
+    code = str(decision["component"]).upper()
+    copies = decision.get("copies")
+    count = len(copies) if isinstance(copies, list) and copies else None
+    if code in WATER_NAMES:
+        return ("a crystallographic water molecule" if count == 1
+                else f"{_count_said(count)} crystallographic water molecules" if count
+                else "crystallographic water")
+    if code in _ION_NAMED:
+        ion = _ION_NAMED[code]
+        return (f"a {ion} ion ({code})" if count == 1
+                else f"{_count_said(count)} {ion} ions ({code})" if count
+                else f"{ion} ions ({code})")
+    return code
+
+
+def _coordinated_by(reason: str) -> str:
+    """Whom an ion is coordinated by, as setup's reason says: the protein
+    only where it says so (an Mg held by a nucleotide is named in a LINK
+    record to that ligand)."""
+    text = reason.lower()
+    if "by the protein" in text:
+        return "coordinated by the protein"
+    if "link record to " in text:
+        partner = reason[text.index("link record to ") + len("link record to "):]
+        partner = partner.split(")")[0].split(";")[0].strip()
+        named = [p.strip() for p in partner.split(",") if p.strip()]
+        if named and "?" not in named:
+            # Standard residues are the protein's: "by GNP, SER and THR"
+            # read as three components side by side.
+            residues = {"ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", "HIS",
+                        "ILE", "LEU", "LYS", "MET", "PHE", "PRO", "SER", "THR", "TRP",
+                        "TYR", "VAL", "HID", "HIE", "HIP", "CYX", "ASH", "GLH", "LYN"}
+            protein = [n for n in named if n.split()[0].upper() in residues]
+            others = [n for n in named if n not in protein]
+            parts = others + ([f"protein residue{'s' if len(protein) > 1 else ''} "
+                               f"{_and(protein)}"] if protein else [])
+            if not protein:
+                return f"coordinated by {_and(others)}"
+            return "coordinated by " + " and ".join(
+                ([", ".join(others)] if others else []) + parts[len(others):])
+    return "coordinated in the structure"
+
+
+def _heterogens_said(decisions: list[dict[str, Any]]) -> str:
+    """What was kept and removed of the structure's non-polymer components,
+    grouped by why, from ``heterogen_decisions``."""
+    from fastmdxplora.setup.heterogens import WATER_NAMES
+
+    def kind(decision: dict[str, Any]) -> str:
+        reason = str(decision.get("reason") or "")
+        lowered = reason.lower()
+        if str(decision["component"]).upper() in WATER_NAMES:
+            return "water"
+        if "not coordinated" in lowered:
+            return "uncoordinated"
+        if "coordinated" in lowered:
+            return _coordinated_by(reason)
+        if "additive" in lowered:
+            return "additive"
+        if "glycan" in lowered:
+            return "glycan"
+        if "ligand" in lowered:
+            return "ligand"
+        return "other"
+
+    order = ("ligand",)
+    kept: dict[str, list[str]] = {}
+    removed: dict[str, list[str]] = {}
+    codes = False
+    for decision in decisions:
+        action = str(decision.get("action", "")).lower()
+        target = kept if action == "simulate" else removed if action == "discard" else None
+        if target is None:
+            continue
+        group = kind(decision)
+        said = _component_said(decision)
+        code = str(decision["component"]).upper()
+        if said == code:
+            codes = True
+            copies = decision.get("copies")
+            if group == "ligand" and isinstance(copies, list) and len(copies) > 1:
+                said = f"{code} ({_count_said(len(copies))} copies)"
+        if group == "glycan":
+            # The site up to its own note: "ASN A314 (bonded by distance,
+            # 2.45 A; ...)" stopped at the decimal point.
+            where = str(decision.get("reason") or "").split("attached to", 1)
+            if len(where) > 1:
+                site = where[1].split(" (")[0].split(". ")[0].strip().rstrip(".")
+                sites = [x.strip() for x in site.split(",") if x.strip()]
+                said += f" (on {_and(sites)})" if sites else ""
+        if said not in target.setdefault(group, []):
+            target[group].append(said)
+
+    def group_said(group: str, names: list[str]) -> str:
+        several = len(names) > 1
+        listed = _and(names)
+        if group == "ligand":
+            # One ligand in several copies is "two copies of the ligand X"
+            # (a singular subject with a plural count read "the ligand X (2
+            # copies) were"); several are named with their copies after.
+            if not several and names[0].endswith(" copies)"):
+                code, count = names[0][:-len(" copies)")].split(" (")
+                return f"{count} copies of the ligand {code}"
+            return f"the ligand{'s' if several else ''} {listed}"
+        if group == "additive":
+            return f"the crystallization additive{'s' if several else ''} {listed}"
+        if group == "glycan":
+            return f"the glycan residue{'s' if several else ''} {listed}"
+        if group == "uncoordinated":
+            return f"{listed} not coordinated by the protein"
+        if group.startswith("coordinated"):
+            return f"{listed} {group}"
+        return listed
+
+    def sentence(groups: dict[str, list[str]], verb: str) -> str:
+        keys = sorted(groups, key=lambda g: (g not in order, list(groups).index(g)))
+        items = [group_said(g, groups[g]) for g in keys]
+        names = [n for g in keys for n in groups[g]]
+        plural = (" copies ", " copies) ", " ions ", " molecules")
+        single = len(names) == 1 and not any(word in f" {names[0]} " for word in plural)
+        # Groups apart by semicolons, the names within each by "and" ("by
+        # the protein and the ligand" read as one coordination).
+        joined = _series(items)
+        return f"{joined} {'was' if single else 'were'} {verb}"
+
+    parts = []
+    if kept:
+        parts.append(sentence(kept, "kept"))
+    if removed:
+        parts.append(sentence(removed, "removed"))
+    if not parts:
+        return ""
+    text = "Of the non-polymer components in the structure, " + parts[0] + "."
+    if len(parts) > 1:
+        # Never opening a sentence with a figure.
+        second = parts[1]
+        if not second[0].isdigit():
+            text += " " + second[0].upper() + second[1:] + "."
+        elif ";" not in parts[0] and ";" not in second:
+            text = text[:-1] + "; " + second + "."
+        elif second.endswith(" were removed"):
+            text += " Removed were " + second[:-len(" were removed")] + "."
+        else:
+            text += " The component " + second + "."
+    return (text + (" Components not named in words are given by their PDB "
+                    "Chemical Component Dictionary codes." if codes else "")
+            + " Each decision, with its reason, is recorded in `setup_parameters.json`.")
+
+
+def _ligand_protonation_said(records: list[Any]) -> list[str]:
+    """How each ligand component's protonation was decided, from setup's
+    record of each copy (:func:`fastmdxplora.setup.pipeline._auto_ligands`)."""
+    from fastmdxplora.setup.protonation import PROPKA_GROUP_TO_LABEL
+
+    def group_named(code: Any) -> str:
+        # PROPKA's class codes (OCO, N33) are its own; a reader is given the
+        # chemistry they stand for.
+        labels = PROPKA_GROUP_TO_LABEL.get(str(code).strip().upper())
+        if not labels:
+            return str(code)
+        if labels[0] == "carboxylic acid":
+            return "carboxyl"
+        # A class with several kinds (NAR: imidazole, tetrazole, any
+        # aromatic nitrogen) is said as its widest, not its first.
+        return labels[-1] if len(labels) > 1 else labels[0]
+
+    margins: set[float] = set()
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        if isinstance(record, dict) and record.get("resname"):
+            by_name.setdefault(str(record["resname"]), []).append(record)
+    said = []
+    for name, copies in by_name.items():
+        computed = [c for c in copies if c.get("computed")]
+        if not computed:
+            said.append(f"{name} has no ionizable group, so its protonation "
+                        "does not depend on pH.")
+            continue
+        several = len(computed) > 1
+
+        def copy_said(copy: dict[str, Any]) -> str:
+            values: dict[str, list[str]] = {}
+            for group in copy.get("groups") or []:
+                if isinstance(group, dict) and isinstance(group.get("pka"), (int, float)):
+                    values.setdefault(group_named(group.get("group")), []).append(
+                        f"{float(group['pka']):.1f}")
+            parts = [f"{label}, pKa " + (" and ".join([", ".join(found[:-1]), found[-1]])
+                                         if len(found) > 1 else found[0])
+                     for label, found in values.items()]
+            return " and ".join([", ".join(parts[:-1]), parts[-1]]) if len(parts) > 1 \
+                else (parts[0] if parts else "")
+
+        if several:
+            detail = "; ".join(
+                f"chain {c.get('chain')} residue {c.get('resseq')}: {copy_said(c)}"
+                for c in computed if copy_said(c))
+        else:
+            detail = copy_said(computed[0])
+        ph = computed[0].get("ph")
+        at = f" at pH {float(ph)}" if isinstance(ph, (int, float)) else ""
+        margin = computed[0].get("margin")
+        if isinstance(margin, (int, float)):
+            margins.add(float(margin))
+        said.append(
+            f"The protonation of {name}{at} was assigned from pKa values computed "
+            "with PROPKA for the protein-bound ligand"
+            + (f" ({detail})" if detail else "") + ".")
+    # Said once for every ligand whose pKa was computed.
+    if len(margins) == 1:
+        margin = margins.pop()
+        said.append(
+            f"Every pKa lay at least {margin:g} pH unit{'' if margin == 1 else 's'} "
+            "from the pH; a group closer to it would not have been assigned "
+            "automatically." if margin > 0 else
+            "No minimum separation between a pKa and the pH was required.")
+    return said
 
 
 def methods_paragraphs(
@@ -541,30 +839,114 @@ def methods_paragraphs(
                 f"independently of the path it was read from."
             )
         ph = _get(setup, "ph")
-        if ph is not None:
+        fixed = _get(setup, "fixed_pdb")
+        if fixed:
+            # PDBFixer is skipped for a prepared structure: its hydrogens,
+            # and so its protonation, are the file's.
             preparation.append(
-                f"Missing heavy atoms and hydrogens were added with PDBFixer at "
-                f"pH {ph}, which sets the protonation of ionizable side chains."
+                f"The prepared structure `{_file_named(fixed)}` was supplied and "
+                "used as given, with its own hydrogens and protonation states; "
+                "it was not repaired or reprotonated before solvation.")
+        elif ph is not None:
+            # How the states were chosen, not only that a pH was given:
+            # OpenMM's fixed per-residue thresholds (Modeller.addHydrogens,
+            # its hydrogens.xml), no computed pKa, which a reader should not
+            # take for a calculation on the protein.
+            states = _get(setup, "residue_states")
+            by_hand = ""
+            if isinstance(states, dict) and states:
+                # As setup reads them (chain, number, insertion code).
+                try:
+                    from fastmdxplora.setup.pdbfix import parse_residue_states
+
+                    read = [(f"{c}:{n}{i}", v) for (c, n, i), v
+                            in parse_residue_states(states).items()]
+                except Exception:  # noqa: BLE001 - said as written
+                    read = [(str(k).strip(), str(v).strip().upper())
+                            for k, v in states.items()]
+                listed = [f"{key} ({value})" for key, value in read]
+                named = (" and ".join([", ".join(listed[:-1]), listed[-1]])
+                         if len(listed) > 1 else listed[0])
+                by_hand = (f" The protonation state{'s' if len(listed) > 1 else ''} "
+                           f"of residue{'s' if len(listed) > 1 else ''} {named} "
+                           f"{'were' if len(listed) > 1 else 'was'} set by hand "
+                           "(chain:residue number in the input structure).")
+            kept = (" Hydrogens present in the input structure were retained "
+                    "except in residues that were mutated, replaced by a "
+                    "standard equivalent or set by hand, so any other residue "
+                    "already carrying a proton kept it regardless of the "
+                    "thresholds below; above pH 6.5, existing ring hydrogens "
+                    "set each histidine's form (HID, HIE, or HIP if both were "
+                    "present)."
+                    if _get(setup, "_input_hydrogens") else "")
+            preparation.append(
+                f"Missing heavy atoms were built and hydrogens added with "
+                f"PDBFixer at pH {ph}.{by_hand}{kept} "
+                + ("The other protein protonation states were" if by_hand or kept
+                   else "Protein protonation states were")
+                + " assigned from fixed per-residue thresholds rather than "
+                "computed pKa values: Asp and Glu deprotonated above pH 4.4, "
+                "Lys protonated at or below pH 10.0, Cys protonated at or below pH 8.5 "
+                "except where disulfide-bonded (CYX), Arg always protonated and "
+                "Tyr always neutral; histidines were doubly protonated (HIP) at "
+                "or below pH 6.5 and neutral above it, as "
+                "HIE where only an Nε2-H could donate a hydrogen bond and as HID "
+                "otherwise. Uncapped chain termini were charged (NH3+, COO-)."
             )
-        heterogens = _get(setup, "heterogens")
-        if heterogens:
-            # Say what the policy is, not only its name. "the `auto` policy"
-            # told a reader nothing they could repeat.
-            policy = {
-                "auto": "non-standard residues were decided per component: "
-                        "any ligand that could be parameterised was kept and "
-                        "prepared, crystallographic water and buffer were "
-                        "removed, and setup stopped rather than guess where "
-                        "the structure did not determine what to simulate",
-                "drop": "all non-standard residues were removed",
-                "keep": "all non-standard residues were retained",
-            }.get(str(heterogens), f"heterogens were handled under the `{heterogens}` policy")
-            # Said only where it is true: the record holds a decision per
-            # component under `auto`, and none under `drop` or `keep`.
-            recorded = (" The decision taken for each, with its reason, is "
-                        "recorded in `setup_parameters.json`."
-                        if _get(setup, "heterogen_decisions") else "")
-            preparation.append(f"Heterogens: {policy}.{recorded}")
+        # Unset in the record: nothing said, as before.
+        heterogens = str(_get(setup, "heterogens") or "").strip().lower()
+        if _get(setup, "keep_heterogens"):
+            # As setup reads it: `keep_heterogens` is the `keep` policy, the
+            # record writing `heterogens: auto` beside it.
+            heterogens = "keep"
+        decisions = [d for d in _get(setup, "heterogen_decisions") or []
+                     if isinstance(d, dict) and d.get("component")]
+        supplied = bool(_get(setup, "ligand")) and not any(
+            str(d.get("action", "")).lower() == "simulate"
+            and "ligand" in str(d.get("reason") or "").lower() for d in decisions)
+        water_kept = bool(_get(setup, "keep_water"))
+        if fixed:
+            # The prepared structure is used as given: whatever was decided
+            # of the input's components is not what was simulated from it.
+            pass
+        elif heterogens == "auto" and supplied:
+            # Beside a supplied ligand only ions are decided; PDBFixer removes
+            # every other component, water too unless asked to keep it.
+            ions = [d for d in decisions if str(d.get("action", "")).lower() == "simulate"]
+            preparation.append(
+                ("In addition to the supplied ligand, "
+                 + _series([f"{_component_said(d)} {_coordinated_by(str(d.get('reason') or ''))}"
+                            for d in ions])
+                 + (" was" if len(ions) == 1 and _component_said(ions[0]).startswith("a ")
+                    else " were") + " kept. All" if ions else "In addition to the supplied ligand, all")
+                + " other non-standard residues"
+                + (" were removed, crystallographic water retained on request."
+                   if water_kept else ", crystallographic water included, were removed."))
+        elif heterogens == "auto" and decisions:
+            # Said from what was decided of each component: a fixed text for
+            # the policy said water was removed where it was kept, never
+            # named a kept ion, and said ligands were kept beside a supplied
+            # one, where only ions are decided.
+            preparation.append(_heterogens_said(decisions))
+        elif heterogens == "auto" and "heterogen_decisions" in setup:
+            # Water and ions are always decided, so an empty record is a
+            # structure with nothing beside its polymer.
+            preparation.append("The structure held no non-polymer components.")
+        elif heterogens == "auto":
+            # A record from before decisions were kept: the policy, as a
+            # policy.
+            preparation.append(
+                "Non-standard residues were decided per component by what each "
+                "is: a molecule of interest kept and prepared, solvent and "
+                "crystallization additives removed, and an ion kept where the "
+                "protein coordinates it.")
+        elif heterogens in ("drop", "keep"):
+            preparation.append(
+                "All non-standard residues in the structure were "
+                + ("removed" + (" other than the supplied ligand" if _get(setup, "ligand")
+                                else "")
+                   + (", crystallographic water retained on request" if water_kept else "")
+                   if heterogens == "drop" else "retained") + ".")
 
         resolved = setup.get("resolved_forcefield")
         resolved = resolved if isinstance(resolved, dict) else {}
@@ -608,12 +990,52 @@ def methods_paragraphs(
                     "parameters.")
         if parameterised and ligand_name and ligand_ff:
             charge = _get(setup, "ligand_net_charge")
+            several = (isinstance(ligand_name, (list, tuple))
+                       and len(set(map(str, ligand_name))) > 1)
+            if isinstance(ligand_name, (list, tuple)):
+                # One name per component, not per copy.
+                names = list(dict.fromkeys(str(n) for n in ligand_name))
+                ligand_said = (" and ".join([", ".join(names[:-1]), names[-1]])
+                               if len(names) > 1 else names[0])
+            else:
+                ligand_said = str(ligand_name)
             parameterisation.append(
-                f"The ligand {ligand_name} was parameterized with {ligand_ff}"
-                + (f" at a net charge of {charge:+d}"
-                   if isinstance(charge, int) else "")
+                f"The ligand{'s' if several else ''} {ligand_said} "
+                f"{'were' if several else 'was'} parameterized with {ligand_ff}"
+                + (f" at a net charge of {charge:+d}" if isinstance(charge, int) and charge
+                   else " at a net charge of 0" if isinstance(charge, int) else "")
                 + "."
             )
+            protonation = _get(setup, "_ligand_protonation")
+            # Found in the structure by setup (decided "simulate"), so its
+            # pKa was computed in the complex, by a version that may not have
+            # recorded it; beside a supplied ligand only ions are decided.
+            # Only the ligands parameterised: kept ions (coordinated by the
+            # protein, decided "simulate" beside a supplied ligand too) and
+            # kept water are not ligands whose pKa was computed.
+            ligands = {str(n).upper() for n in (
+                ligand_name if isinstance(ligand_name, (list, tuple)) else [ligand_name])}
+            found = [str(d.get("component")) for d in
+                     _get(setup, "heterogen_decisions", "_heterogen_decisions") or []
+                     if isinstance(d, dict) and str(d.get("action", "")).lower() == "simulate"
+                     and str(d.get("component", "")).upper() in ligands]
+            if isinstance(protonation, list) and protonation:
+                # Said from what setup recorded of each component, not from
+                # the pH: a ligand file supplied as it is, or one with no
+                # ionizable group, had no pKa computed.
+                parameterisation.extend(_ligand_protonation_said(protonation))
+            elif found:
+                parameterisation.append(
+                    f"The protonation of {' and '.join(dict.fromkeys(found))} was "
+                    "assigned from pKa values computed with PROPKA for any "
+                    "ionizable group of the ligand bound in the protein (the "
+                    "values were not recorded).")
+            else:
+                parameterisation.append(
+                    ("Their protonation was taken as given in the supplied "
+                     "files; no pKa was computed for them." if several else
+                     "Its protonation was taken as given in the supplied file; "
+                     "no pKa was computed for it."))
 
         padding = _get(setup, "solvent_padding_nm")
         box = _get(setup, "box_shape")
@@ -647,6 +1069,9 @@ def methods_paragraphs(
                    if concentration is not None else "")
                 + "."
             )
+        if (bilayer or padding is not None) and _get(setup, "neutralize") is False:
+            solvation.append("No ions were added to neutralize the solute's "
+                             "net charge (`neutralize: false`).")
         if atoms:
             solvation.append(f"The solvated system contained {int(atoms):,} atoms.")
         # Read from what the phase used: `random_seed` here is the setting,
@@ -710,6 +1135,14 @@ def methods_paragraphs(
                 + (", and water was held rigid" if rigid else "")
                 + "."
             )
+        # What lets a run take 4 fs steps, and changes its kinetics: without
+        # it the protocol read as an unstable one and could not be repeated.
+        heavy = _get(setup, "hydrogen_mass_amu")
+        if heavy is not None:
+            interactions.append(
+                f"Hydrogen masses were repartitioned to {float(heavy):g} amu, the "
+                "mass added to each taken from the heavy atom it is bonded to"
+                + (", except in rigid water." if rigid else "."))
 
         block = " ".join(preparation + parameterisation + solvation + interactions)
         parts.append("**System preparation.** " + block)
@@ -721,7 +1154,16 @@ def methods_paragraphs(
         # A Verlet run has no thermostat, so it had neither a temperature it
         # was held at nor a friction; a record from before such runs were
         # refused is described as what it was.
-        unthermostatted = str(integrator).lower() in ("verlet", "variable_verlet")
+        # So is one at a friction of 0, which holds none either.
+        from fastmdxplora.simulation.ensembles import (
+            WITHOUT_A_THERMOSTAT,
+            holds_no_temperature,
+        )
+
+        unthermostatted = holds_no_temperature(
+            integrator, _get(sim, "friction_per_ps"))
+        undamped = (unthermostatted
+                    and str(integrator).lower() not in WITHOUT_A_THERMOSTAT)
         integrator = _INTEGRATOR_NAMES.get(str(integrator).lower(), integrator)
         temperature = _get(sim, "temperature_K")
         friction = None if unthermostatted else _get(sim, "friction_per_ps")
@@ -978,7 +1420,8 @@ def methods_paragraphs(
                 # section reading "a friction coefficient of None" is worse
                 # than one that omits it: the reader cannot tell whether the
                 # run had no friction or the software lost the number.
-                + (", with no thermostat" if unthermostatted
+                + (", at a friction coefficient of 0 ps⁻¹ and so with no thermostat"
+                   if undamped else ", with no thermostat" if unthermostatted
                    else f", at {temperature} K" if temperature is not None else "")
                 + (f" with a friction coefficient of {friction} ps⁻¹"
                    if friction is not None else "")
@@ -1011,6 +1454,13 @@ def methods_paragraphs(
             protocol.append(
                 f"Pressure was maintained at {pressure} bar during NPT "
                 f"equilibration{barostat}.")
+            if production and production_ensemble != NPT:
+                # Which volume constant-volume production held: the box as
+                # the NPT stage left it, not an average over that stage.
+                protocol.append(
+                    "Production at constant volume kept the box the NPT stage "
+                    "ended with (its final instantaneous dimensions, not an "
+                    "average over the stage).")
         if interval and timestep and production != 0:
             protocol.append(
                 f"Coordinates were written every "

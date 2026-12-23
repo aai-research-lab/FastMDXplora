@@ -199,7 +199,8 @@ def test_the_stronger_qualification_is_said_only_beyond_chance(scatter, count, p
                     side_effect=[(p, None) for p in pieces]):
         pooled, why = summarise_segments(np.zeros(400 * count), [400 * i for i in range(1, count)])
     assert why is None and pooled is not None
-    assert pooled.qualification.startswith(f"The segment means scatter {scatter:.1f} times")
+    assert pooled.qualification.startswith(
+        f"The segment means scatter {np.sqrt(scatter):.1f} times as far")
     assert ("This does not establish stationarity" in pooled.qualification) is not plain
 
 

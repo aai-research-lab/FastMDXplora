@@ -422,29 +422,93 @@ def address_margin_said(n: int, methods: Sequence[str], features: str,
 ADDRESS_SHARE = 1.0
 
 
-#: What a figure not plotted for memory is said to need more of, in
-#: bytes, where its canvas is the same at any stride (every figure but the
-#: map of at most :data:`MOST_MAP_CELLS` frames). Measured in
-#: ``fastmdx analyze`` under ``ulimit -v``, clustering run first with
-#: k-means, hierarchical and DBSCAN on every second of tri-alanine's 500
-#: frames: the dendrogram and DBSCAN's figure were not plotted at the least
-#: limit the check allowed, and every figure was 40 MB above it. Setting
-#: the stride said there left the same figures not plotted at any stride.
-FIGURE_MORE_BYTES = 40 * 10**6
+#: What plotting a figure maps past what the process held, in canvases of
+#: its pixels at the dpi it is saved at (4 bytes a pixel), and once, in
+#: bytes: what a figure not plotted for memory is said to need
+#: (:func:`figure_needed`), where its canvas is the same at any stride.
+#: Counted as the least room past a collected start in which the first
+#: figure of ``fastmdx analyze --analyses cluster`` (k-means, 500 frames),
+#: its timeline, plots in a new process, the limit set as
+#: :meth:`Cluster._plotted` begins (bisected at 0.25 MiB, one malloc arena,
+#: glibc's malloc settings otherwise unset, as the tests run it, and again
+#: with this machine's ``MALLOC_MMAP_THRESHOLD_`` of 64 MiB and
+#: ``MALLOC_TRIM_THRESHOLD_`` of 256 MiB): at the house's size (canvas 9.37
+#: MiB) 23.50 MiB on Python 3.10, 22.50 on 3.11 and 22.75 on 3.13; at
+#: 10 x 6 inches (20.60) 46.95, 45.70 and 45.95; at 13 x 8.4 (37.49)
+#: 82.48, 81.23 and 81.23; at 20 x 12 (82.40) 176.79, 175.54 and 175.54
+#: (the tests' own script, 176.54 on 3.13), the most of the two settings
+#: each (the thresholds fixed asked more on 3.10 only). Past two canvases
+#: that is 4.75 MiB at the house's size and 12.0 at 20 x 12: about a tenth
+#: of a canvas more, and 3.8 MiB. Planned
+#: on 2.15 canvases and 5 MiB: 1.65 MiB over the most counted at the
+#: house's size, 2.34 at 10 x 6, 3.13 at 13 x 8.4 and 5.36 at 20 x 12. On
+#: Python 3.10 a first figure maps 3.5 MiB more than a timeline plotted
+#: after it (20.0), and on 3.11 and 3.13 about 13 more (9.5); the counts
+#: and the dendrogram after it needed 15.0 and 18.0 MiB on 3.10, 7.0 and
+#: 8.5 on 3.11 and 3.13. Two canvases and 6 MiB, counted on a figure that
+#: had run out once in the same process, told 80.98 MiB at 13 x 8.4 and
+#: 170.79 at 20 x 12. 40 MB had been said for every figure, and then the
+#: house figure's 20.75 MiB, told from the figures still open where the
+#: one that ran out saving was closed already.
+FIGURE_CANVASES = 2.15
+FIGURE_ONCE_BYTES = 5 * 2**20
+
+#: What a mesh maps besides its canvases, a cell of it squared, in bytes
+#: (:func:`figure_needed`): the map's, and the projections' landscape's.
+#: Counted as the figures above, with glibc's malloc settings unset, the
+#: map of 2,000 frames, 1,000 cells across, needed 130.0 MiB on Python
+#: 3.10, 3.11 and 3.13 (two of its canvases and 6 MiB 24.46 MiB: 111 bytes
+#: a cell), and the map of 1,000 random distances alone, plotted first,
+#: 130.0 on 3.10 and 3.11 and 124.5 on 3.13. Planned on 116, with 2.15
+#: canvases and 5 MiB 135.5 MiB, 5.5 over; at 112 it was said as 127.3
+#: MiB, 2.7 under. The map of at
+#: most 1,000 frames is told the stride that makes it smaller instead.
+FIGURE_MESH_BYTES_PER_CELL = 116
 
 
-def figure_more_said(memory: dict[str, Any]) -> str:
+def figure_needed(numbers: Any, dpi: int = 300, cells: int = 0,
+                  error: BaseException | None = None) -> int:
+    """What plotting a figure maps, in bytes: :data:`FIGURE_CANVASES`
+    canvases of its pixels at ``dpi`` and :data:`FIGURE_ONCE_BYTES`, and a
+    mesh of ``cells`` across (:data:`FIGURE_MESH_BYTES_PER_CELL`). The
+    figure is the one ``error`` was raised saving (its size and dpi carried
+    on it by :func:`~fastmdxplora.analysis.plotting.save_figure`, which
+    closes it), and those of ``numbers`` (Matplotlib's figure numbers) still
+    open, where the memory ran out before saving. Told from the figures
+    still open alone, a figure that ran out saving was closed, and every one
+    was told the house figure's room: a timeline of 13 x 8.4 inches 21.8
+    MB, where it needed 86.5 MB (82.48 MiB). Neither (the memory ran out
+    making the figure), the house figure's canvas."""
+    from fastmdxplora.analysis.plotting import PAPER_FIGSIZE, scaled_figsize
+
+    said = getattr(error, "figure_inches", None)
+    saved_number = getattr(error, "figure_number", None)
+    sizes = [(plt.figure(number).get_size_inches(), dpi) for number in sorted(numbers)
+             if plt.fignum_exists(number) and number != saved_number]
+    if said is not None:
+        sizes.append((said, int(getattr(error, "figure_dpi", dpi))))
+    if not sizes:
+        sizes = [(scaled_figsize(PAPER_FIGSIZE), dpi)]
+    canvases = sum(4 * round(float(width) * at) * round(float(height) * at)
+                   for (width, height), at in sizes)
+    return int(FIGURE_CANVASES * canvases + FIGURE_ONCE_BYTES
+               + FIGURE_MESH_BYTES_PER_CELL * float(cells) * float(cells))
+
+
+def figure_more_said(memory: dict[str, Any], needed: int) -> str:
     """What helps a figure not plotted for memory whose canvas is the same
     at any stride, said by the room the check read (``memory``, the
-    record's ``findings.memory``): a ``ulimit -v`` or a container allowing
-    :data:`FIGURE_MORE_BYTES` more, or as much more memory free."""
-    more = _gigabytes(FIGURE_MORE_BYTES)
+    record's ``findings.memory``): a ``ulimit -v`` or a container leaving
+    ``needed`` (:func:`figure_needed`) for plotting it, or as much memory
+    free. Said as what the figure maps, not what it was short of: "allows
+    about 84.9 MB more" was said of a figure that plotted with 5.5 MB more."""
+    room = _gigabytes(needed)
     if memory.get("bytes_address_space") is not None:
-        where = f"where `ulimit -v` allows about {more} more"
+        where = f"where `ulimit -v` leaves about {room} for plotting it"
     elif str(memory.get("available_read_from", "")).startswith("the cgroup"):
-        where = f"where the container allows about {more} more"
+        where = f"where the container leaves about {room} for plotting it"
     else:
-        where = f"where about {more} more memory is free"
+        where = f"where about {room} is free for plotting it"
     return (f"Its canvas is the same at any stride, so a stride does not help: run it "
             f"{where}.")
 
@@ -548,21 +612,40 @@ def give_back_freed() -> None:
     neighbours are many small arrays from glibc's heap, about 58 MiB at
     2,000 frames, and a medoid's block of rows of one cluster of every
     frame 30 MiB: still resident when the map was plotted after them."""
-    import ctypes
-    import ctypes.util
     import gc
-    import sys
 
     gc.collect()
-    if not sys.platform.startswith("linux"):
-        return
-    try:
-        libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
-        trim = libc.malloc_trim
-    except (OSError, AttributeError):  # musl, or no C library found
-        return
-    trim.argtypes = [ctypes.c_size_t]
-    trim(0)
+    trim = _malloc_trim()
+    if trim is not None:
+        trim(0)
+
+
+#: glibc's ``malloc_trim``, found once (:func:`_malloc_trim`): ``None`` not
+#: looked for yet, ``False`` where there is none.
+_MALLOC_TRIM: Any = None
+
+
+def _malloc_trim() -> Any:
+    """glibc's ``malloc_trim``, or None (not Linux, musl, no C library
+    found). Found once: ``find_library`` runs ``ldconfig -p``, about 8 ms,
+    and :func:`give_back_freed` runs before each figure."""
+    global _MALLOC_TRIM
+    if _MALLOC_TRIM is None:
+        import ctypes
+        import ctypes.util
+        import sys
+
+        _MALLOC_TRIM = False
+        if sys.platform.startswith("linux"):
+            try:
+                libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
+                trim = libc.malloc_trim
+            except (OSError, AttributeError):  # musl, or no C library found
+                trim = None
+            if trim is not None:
+                trim.argtypes = [ctypes.c_size_t]
+                _MALLOC_TRIM = trim
+    return _MALLOC_TRIM or None
 
 
 def _machine_available() -> tuple[int | None, str]:
@@ -1512,18 +1595,26 @@ class Cluster(Analysis):
                     dendro_path = self.output_dir / "cluster_hierarchical_dendrogram.png"
                     skip_path = self.output_dir / "cluster_hierarchical_dendrogram_skipped.json"
                     before_the_dendrogram = figures_open()
-                    try:
-                        linkage_matrix = self._hierarchy
-                        linkage_path = self.output_dir / "hierarchical_linkage.npy"
-                        np.save(linkage_path, linkage_matrix)
-                        artifacts.append(linkage_path)
+
+                    def dendrogram(path: Path = dendro_path) -> None:
+                        # In a function of its own, so nothing holds the
+                        # figure once it is saved and closed: a local of
+                        # this method held it until the clustering ended.
                         fig_den, ax_den = new_figure(
                             title="Hierarchical clustering dendrogram",
                             figsize=(6.5, 3.8),
                         )
-                        _plot_hierarchical_dendrogram_from_linkage(ax_den, linkage_matrix)
+                        _plot_hierarchical_dendrogram_from_linkage(ax_den, self._hierarchy)
                         self._noted(fig_den)
-                        save_figure(fig_den, dendro_path)
+                        save_figure(fig_den, path)
+
+                    try:
+                        linkage_path = self.output_dir / "hierarchical_linkage.npy"
+                        np.save(linkage_path, self._hierarchy)
+                        artifacts.append(linkage_path)
+                        # What the figures before it held, freed (`_plotted`).
+                        give_back_freed()
+                        dendrogram()
                         artifacts.append(dendro_path)
                         dendro_svg_path = dendro_path.with_suffix(".svg")
                         if dendro_svg_path.is_file():
@@ -1531,8 +1622,10 @@ class Cluster(Analysis):
                         if skip_path.exists():
                             skip_path.unlink()
                     except Exception as dendro_exc:  # noqa: BLE001
+                        needed = figure_needed(figures_open() - before_the_dendrogram,
+                                               error=dendro_exc)
                         close_figures_opened_since(before_the_dendrogram)
-                        reason = (self._not_plotted(dendro_path, dendro_exc)
+                        reason = (self._not_plotted(dendro_path, dendro_exc, needed=needed)
                                   if ran_out(dendro_exc) else str(dendro_exc))
                         skip_path.write_text(
                             json.dumps(
@@ -1732,45 +1825,67 @@ class Cluster(Analysis):
         (``figures_not_plotted``, :meth:`_not_plotted`), and the other
         figures and files are still saved. Under ``ulimit -v`` a figure
         clustering planned for ended the analysis with ``std::bad_alloc``,
-        and the files after it were lost."""
+        and the files after it were lost.
+
+        Plotted once what the figures before it held is freed
+        (:func:`give_back_freed`): a figure saved and closed held its
+        canvas until Python's garbage collector next ran, and on Python
+        3.10 four were held as the dendrogram was plotted, 56.3 MiB past
+        the check under ``ulimit -v`` 600000, where it ran out in a run the
+        plan fitted."""
+        give_back_freed()
         opened = figures_open()
         try:
             plot()
         except (MemoryError, OSError) as error:
             if not ran_out(error):
                 raise
+            needed = figure_needed(figures_open() - opened, error=error, cells=(
+                int(self.findings.get("matrix", {}).get("cells") or 0)
+                if path.name.startswith("cluster_rmsd_matrix") else 0))
             close_figures_opened_since(opened)
             for leftover in (path, path.with_suffix(".svg")):
                 leftover.unlink(missing_ok=True)
-            self._not_plotted(path, error)
+            self._not_plotted(path, error, needed=needed)
             return []
         return [path] + ([path.with_suffix(".svg")]
                          if path.with_suffix(".svg").is_file() else [])
 
-    def _not_plotted(self, path: Path, error: BaseException, saving: bool = False) -> str:
+    def _not_plotted(self, path: Path, error: BaseException, saving: bool = False,
+                     needed: int | None = None) -> str:
         """What a figure the memory ran out plotting says, or the map's data
         it ran out saving (``saving``), recorded and logged: the rest saved,
         and what helps. A stride, only for the map of at most
         :data:`MOST_MAP_CELLS` frames, whose cells halving the frames makes
         fewer (past it, the map's blocks keep it as many cells across); for
         any other figure, whose canvas is the same at any stride,
-        the room to add (:func:`figure_more_said`): "Set `stride: 4`" was
-        said for the dendrogram, and followed, it was not plotted again."""
+        the room to add (:func:`figure_more_said`), what plotting it maps
+        (``needed``, :func:`figure_needed`): "Set `stride: 4`" was said for
+        the dendrogram, and followed, it was not plotted again."""
         n = int(self.findings.get("matrix", {}).get("frames") or 0)
         halved = path.name.startswith("cluster_rmsd_matrix") and n > 1 and (
             map_needed(-(-n // 2)) < map_needed(n))
-        helps = (f"Set `stride: {2 * self._stride}` under the analysis's "
-                 "`options: {cluster: ...}` to "
-                 + ("save" if saving else "plot") + " the map of half as many frames."
-                 if halved else figure_more_said(self.findings.get("memory", {})))
+        if halved:
+            helps = (f" Set `stride: {2 * self._stride}` under the analysis's "
+                     "`options: {cluster: ...}` to "
+                     + ("save" if saving else "plot") + " the map of half as many frames.")
+        elif saving:
+            # The map's data past MOST_MAP_CELLS frames: no room was counted
+            # for its zip's buffer, so none is said ("Its canvas ... allows
+            # more" was said of a file, with no number).
+            helps = ""
+        else:
+            helps = " " + figure_more_said(
+                self.findings.get("memory", {}),
+                needed if needed is not None else figure_needed(set()))
         if saving:
             said = (f"{path.name} was not saved: the memory ran out saving it "
-                    f"({error}). The labels and the other figures are saved. {helps}")
+                    f"({error}). The labels and the other figures are saved.{helps}")
             self.findings.setdefault("not_saved", {})[path.name] = said
             logger.warning(said)
             return said
         said = (f"{path.name} was not plotted: the memory ran out plotting it "
-                f"({error}). Its data is saved. {helps}")
+                f"({error}). Its data is saved.{helps}")
         self.findings.setdefault("figures_not_plotted", {})[path.name] = said
         logger.warning(said)
         return said
