@@ -362,6 +362,34 @@ def _charges_and_bias() -> dict[str, str | None]:
     return said
 
 
+#: The distribution a package is installed as, where that is not the name it
+#: is imported by.
+_DISTRIBUTIONS = {
+    "openff.toolkit": "openff-toolkit",
+    "sklearn": "scikit-learn",
+}
+
+
+def version_of(name: str, module: Any) -> str | None:
+    """The version of ``module``, imported as ``name``, or None."""
+    from importlib.metadata import PackageNotFoundError
+    from importlib.metadata import version as _distribution_version
+
+    version = getattr(module, "__version__", None)
+    if version is None:
+        # OpenMM keeps it on a submodule.
+        version = getattr(getattr(module, "version", None), "version", None)
+    if version is None:
+        # And PDBFixer carries no attribute at all, while deciding every
+        # protonation state in the run. The installed distribution knows
+        # even where the module does not.
+        try:
+            version = _distribution_version(_DISTRIBUTIONS.get(name, name))
+        except (PackageNotFoundError, ValueError):
+            return None
+    return str(version)
+
+
 def environment_record() -> dict[str, str | None]:
     """The versions of the packages that decide what a run reports.
 
@@ -381,7 +409,10 @@ def environment_record() -> dict[str, str | None]:
 
     A package absent from the run is reported as ``None`` rather than
     omitted, because "this run did not use RDKit" and "this manifest
-    forgot to say" are different statements.
+    forgot to say" are different statements. An installed package the run
+    did not load is ``None`` too: PROPKA is loaded only where setup works
+    out a ligand's protonation, so a study given its ligand as a file
+    records none.
     """
     import sys
 
@@ -391,27 +422,9 @@ def environment_record() -> dict[str, str | None]:
         if module is None:
             versions[name] = None
             continue
-        version = getattr(module, "__version__", None)
-        if version is None:
-            # OpenMM keeps it on a submodule.
-            version = getattr(getattr(module, "version", None),
-                              "version", None)
-        if version is None:
-            # And PDBFixer carries no attribute at all, while deciding
-            # every protonation state in the run. The installed
-            # distribution knows even where the module does not.
-            try:
-                from importlib.metadata import (
-                    PackageNotFoundError,
-                    version as _distribution_version,
-                )
-
-                version = _distribution_version(name.split(".")[0])
-            except (PackageNotFoundError, ImportError, ValueError):
-                version = None
         # "loaded, version unknown" stays distinguishable from "not
         # loaded", because the two say different things about a run.
-        versions[name] = str(version) if version is not None else "loaded"
+        versions[name] = version_of(name, module) or "loaded"
 
     # Beside the modules, the two programs they call. `am1bcc` names what
     # computed the charges (AmberTools or OpenEye), since the toolkit's

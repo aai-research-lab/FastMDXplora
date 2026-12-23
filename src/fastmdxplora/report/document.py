@@ -1794,6 +1794,8 @@ def _software_versions() -> dict[str, str]:
     target: the defaults change, and a reader repeating the run gets different
     numbers with no way to know why.
     """
+    from fastmdxplora.provenance import version_of
+
     versions: dict[str, str] = {}
     try:
         from fastmdxplora import __version__
@@ -1818,9 +1820,9 @@ def _software_versions() -> dict[str, str]:
             import importlib
 
             found = importlib.import_module(module)
-            version = getattr(found, "__version__", None)
+            version = version_of(module, found)
             if version:
-                versions[label] = str(version)
+                versions[label] = version
         except Exception:  # noqa: BLE001 - a tool not installed did no work
             continue
     return versions

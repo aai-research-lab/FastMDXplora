@@ -794,6 +794,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   folder it recorded, a path outside the run is compared whole, and
   `read_within_the_run` names each setting read this way, with the folder and
   the path in each environment.
+- A manifest names the version of scikit-learn and of the OpenFF toolkit
+  where the module gives none: they were looked up by the name they are
+  imported by, not the one they are installed as, and recorded as `loaded`.
+  A report on a run that recorded no software names PDBFixer, which has no
+  `__version__`, among it. PROPKA is `null` where a run did not use it,
+  installed or not, as when the study gave its ligand as a file; a run whose
+  setup worked out a ligand's protonation records its version.
 
 ## [2.6.1] - 2026-11-16
 
