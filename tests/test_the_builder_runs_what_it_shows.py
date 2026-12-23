@@ -870,6 +870,74 @@ class TestInTheBuilder:
             holder.wait()
         assert _post(url + "/api/start-waits", {"form": form})["waits"] is None
 
+    @pytest.mark.parametrize("width", [1440, 390])
+    def test_every_run_of_a_config_file_runs_that_file(self, browser, home_gui, width) -> None:
+        """The summary's Run, and the phone's, sent the empty form behind the
+        file checked: "This Config names no system" of a file that has one."""
+        _, studies, url = home_gui
+        path = studies / "good.yml"
+        path.write_text("systems: [{system: small.pdb}]\n", encoding="utf-8")
+        (studies / "small.pdb").write_text(_peptide(), encoding="utf-8")
+        page = _builder(browser, url, width=width)
+        asked: list = []
+
+        def answer(route):
+            asked.append((route.request.url.split("/api/")[1], route.request.post_data_json))
+            route.fulfill(json={"ok": False, "error": "Not now."})
+
+        page.route("**/api/run*", answer)
+        page.evaluate("() => window.FastMDXRun.setStart('config')")
+        page.fill("#run-config-path", str(path))
+        page.click("#run-check-config")
+        page.wait_for_function("() => !document.getElementById('run-start-button').disabled")
+        page.click("#run-start-button" if width == 1440 else "#run-phone-start")
+        page.wait_for_function("() => /Not now/.test(document.getElementById('run-note').textContent)")
+        page.focus("#run-config-path")
+        page.keyboard.press("Control+Enter")
+        page.wait_for_timeout(1500)
+        assert asked == [("run-config", {"path": str(path)})] * 2, asked
+        assert page.evaluate("() => document.activeElement.id") == "run-config-path"
+        # Another path typed over it is checked before it is run.
+        for name, posts in (("bad.yml", 2), ("other.yml", 3)):
+            (studies / name).write_text(
+                "systems: [{system: small.pdb}]\n" + ("simulaton: {}\n" if posts == 2 else ""),
+                encoding="utf-8")
+            page.fill("#run-config-path", str(studies / name))
+            page.keyboard.press("Control+Enter")
+            page.wait_for_timeout(2000)
+            assert len(asked) == posts, asked
+            assert page.is_disabled("#run-as-is") is (posts == 2)
+            assert page.is_disabled("#run-start-button") is (posts == 2)
+        assert asked[-1][1] == {"path": str(studies / "other.yml")}
+        # Pressed again and again while a slow check is waited for, it is run
+        # once; changed meanwhile, neither file is.
+        page.route("**/api/check-config", lambda route: page.evaluate(
+            "() => new Promise((done) => setTimeout(done, 700))") and None or route.continue_())
+        page.fill("#run-config-path", str(path))
+        for _ in range(3):
+            page.keyboard.press("Control+Enter")
+        page.wait_for_timeout(4000)
+        assert len(asked) == 4, asked
+        page.focus("#run-config-path")
+        page.fill("#run-config-path", str(studies / "other.yml"))
+        page.keyboard.press("Control+Enter")
+        page.fill("#run-config-path", str(path))
+        page.wait_for_timeout(4000)
+        assert len(asked) == 4, asked
+        page.unroute("**/api/check-config")
+        # What is the form's own is not offered of the file.
+        for one in ("run-download", "run-copy-command", "run-download-script",
+                    "run-changed-card", "run-code-card"):
+            assert not page.is_visible("#" + one), one
+        page.fill("#run-config-path", "")
+        page.dispatch_event("#run-config-path", "change")
+        page.wait_for_function("() => document.getElementById('run-start-button').disabled"
+                               " && document.getElementById('run-as-is').disabled")
+        page.evaluate("() => window.FastMDXRun.setStart('structure')")
+        page.wait_for_function("() => document.getElementById('run-download').offsetParent !== null")
+        assert not page.errors
+        page.context.close()
+
     def test_a_refused_start_put_right_does_not_come_back(self, browser, home_gui) -> None:
         """A structure not there refused by Run, then put in its place: chosen
         again after another, the refusal came back under "Checks pass"."""

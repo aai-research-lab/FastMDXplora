@@ -374,6 +374,10 @@
     el("run-trajectory-field").hidden = state.start !== "trajectory";
     el("run-config-field").hidden = !fromConfig;
     el("run-output-field").hidden = fromConfig;
+    // The form's own: its file, its command, its changes. Of a config file
+    // they gave the empty form's.
+    ["run-download", "run-copy-command", "run-download-script", "run-changed-card", "run-code-card"]
+      .forEach((id) => { if (el(id)) el(id).hidden = fromConfig; });
     // Every step is shown from the start, as a study from a structure
     // has them, to be read before anything is chosen; a config is run as
     // it stands, so its steps are its own.
@@ -2748,8 +2752,9 @@
     const usual = field.default;
     const own = field.default_own === undefined ? usual : field.default_own;
     const asked = field.choices.find((choice) => choice !== own);
-    const byYours = (state.schema.execution_options || []).some((each) =>
-      ["workers", "devices"].includes(each.name) && each.default_from && !isEmpty(each.default));
+    const options = Object.fromEntries((state.schema.execution_options || []).map((each) => [each.name, each]));
+    const byYours = [options.workers, options.devices].some((each) =>
+      each && each.default_from && !isEmpty(each.default));
     const given = state.values[EXECUTION_KEY] || {};
     // (A mode your defaults give is the run's, whatever the workers.)
     const implied = !given[field.name] && !field.default_from && Boolean(byYours || given.workers || (Array.isArray(given.devices)
@@ -4129,18 +4134,44 @@
   }
 
   let launchesPending = 0;
+  let runAwaitsCheck = false;
   async function runAsItStands() {
     const path = el("run-config-path").value.trim();
-    if (!path || state.defaultsRefused) return;
-    const button = el("run-as-is");
-    button.disabled = true;
+    if (!path || state.defaultsRefused || launchesPending || runAwaitsCheck) return;
+    // Every Run there is, given back where the start is refused, and the
+    // keyboard with it.
+    const from = document.activeElement;
+    const runs = ["run-as-is", "run-start-button", "run-phone-start"].map(el).filter(Boolean);
+    runs.forEach((one) => { one.disabled = true; });
+    const giveBack = () => {
+      updateSummary();
+      sayFileButtons();
+      if (from && from.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+        from.focus({ preventScroll: true });
+      }
+    };
+    if (path !== pathChecked) {
+      // Another path typed over the one checked: checked first, and run
+      // only if it is still the one shown.
+      runAwaitsCheck = true;
+      setStatus("checking", "Checking the file…");
+      try { await checkConfigFile(); } finally { runAwaitsCheck = false; }
+      if (state.start !== "config" || path !== el("run-config-path").value.trim() || !ready()) {
+        giveBack();
+        if (state.start === "config" && document.activeElement === document.body) {
+          el("run-config-path").focus({ preventScroll: true });
+        }
+        return;
+      }
+      runs.forEach((one) => { one.disabled = true; });
+    }
     aStartIsMade();
     sayNote("Starting…");
     const file = startAsked();
     launchesPending += 1;
     // The study the run opens is this window's own change, as Start's is.
     window.FastMDXDashboard?.studyChangeAsked?.();
-    let started;
+    let started = null;
     try {
       const response = await fetch("/api/run-config", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -4153,18 +4184,16 @@
       // No answer read, as Start says it: the button is offered again.
       window.FastMDXDashboard?.studyChangeAnswered?.(null);
       sayStartRefused("file", "Could not reach the server.", "server", file);
-      updateSummary();
-      button.disabled = false;
-      return;
     } finally { launchesPending -= 1; }
+    // (After the count above, which holds the file's own button.)
+    if (!started) { giveBack(); return; }
     window.FastMDXDashboard?.studyChangeAnswered?.(started && started.ok ? started.study_key || "" : "");
     if (!started.ok) {
       sayStartRefused("file", started.error || "Could not start.", aboutOf(started), file, file);
       if (started.refused_for === "folder" && file === startAsked() && state.configVerdict) {
         state.configVerdict.folder_refused = started.error;
       }
-      updateSummary();
-      button.disabled = false;
+      giveBack();
       return;
     }
     sayRunning(`Running ${started.config_path} as it stands.`
@@ -4175,11 +4204,27 @@
     }
   }
 
+  /* The file's own buttons, offered of a file checked and sound. */
+  function sayFileButtons() {
+    const sound = Boolean(state.configVerdict && state.configVerdict.ok);
+    ["run-open-config", "run-as-is", "run-as-is-elsewhere"].forEach((id) => {
+      const button = el(id);
+      if (button) button.disabled = !sound || (id === "run-as-is"
+        && Boolean(state.defaultsRefused || launchesPending));
+    });
+  }
+
+  // The path the last verdict is of.
+  let pathChecked = "";
   async function checkConfigFile() {
     const path = el("run-config-path").value.trim();
     const note = el("run-config-verdict");
     if (!path) {
       text(note, "");
+      state.configVerdict = null;
+      pathChecked = "";
+      sayFileButtons();
+      updateSummary();
       return null;
     }
     let verdict;
@@ -4209,14 +4254,12 @@
     if (verdict.ok && knowing.length) withCodeIn(note);
     note.dataset.ok = verdict.ok && advised ? "advice" : String(Boolean(verdict.ok));
     state.configVerdict = verdict;
+    pathChecked = path;
     // Read again: what was said of it before is over, where this reads it.
     // (A backend not installed is not: only a start asks.)
     if (["config", "folder"].includes(startsRefused.file?.about)) startsRefused.file = null;
     // Opening and running are only offered once the file is known to be sound.
-    ["run-open-config", "run-as-is", "run-as-is-elsewhere"].forEach((id) => {
-      const button = el(id);
-      if (button) button.disabled = !verdict.ok || (id === "run-as-is" && Boolean(state.defaultsRefused));
-    });
+    sayFileButtons();
     updateSummary();
     saveDraft();
     if (state.start === "config") askWhetherItWaits();
@@ -4277,6 +4320,16 @@
   }
 
   async function start() {
+    // A config file is run as it is: the form behind it, empty, was sent.
+    if (state.start === "config") {
+      const typed = commitTyping();
+      // (One not checked yet, or refused before it was changed, is checked.)
+      if (ready() || el("run-config-path").value.trim() !== pathChecked) await runAsItStands();
+      if (typed && typed.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+        typed.focus({ preventScroll: true });
+      }
+      return;
+    }
     const button = el("run-start-button");
     // Ctrl+Enter from a field: the value typed is the study's, and the
     // field has the focus again where the study is not started.
@@ -4353,6 +4406,10 @@
   }
 
   async function runElsewhere() {
+    if (state.start === "config") {
+      runAsItStandsElsewhere();
+      return;
+    }
     const button = el("run-elsewhere");
     button.disabled = true;
     aStartIsMade();
@@ -4385,7 +4442,9 @@
   function runAsItStandsElsewhere() {
     const path = el("run-config-path").value.trim();
     if (!path) return;
-    openRunsPage(el("run-as-is-elsewhere").dataset.runsUrl, path, el("run-output").value.trim());
+    // To the config's own `output:`, as Run here: the Results folder is
+    // hidden in this mode.
+    openRunsPage(el("run-as-is-elsewhere").dataset.runsUrl, path, "");
   }
 
   function resetEverything() {
@@ -4696,7 +4755,8 @@
       if (document.documentElement.getAttribute("data-page") !== "run") return;
       if (event.target && event.target.closest && event.target.closest(".builder-decision-edit")) return;
       const button = el("run-start-button");
-      if (button && !button.disabled) { event.preventDefault(); start(); }
+      // (Another path typed over a file refused is checked first: `start`.)
+      if (button && (!button.disabled || state.start === "config")) { event.preventDefault(); start(); }
     });
     // The Agent beside the builder, not in its place: what it drafts opens
     // here, and the form stays as it was.
@@ -4830,12 +4890,13 @@
       if (folderAsked() && state.start && state.start !== "config") {
         folderFollowed = null;
         scheduleCheck();
+      } else if (state.start === "config" && state.configVerdict && !launchesPending) {
+        checkConfigFile();
       }
       if (now === state.defaultsRefused) return;
       state.defaultsRefused = now;
       updateSummary();
-      const asIs = el("run-as-is");
-      if (asIs && state.configVerdict) asIs.disabled = !state.configVerdict.ok || Boolean(now);
+      sayFileButtons();
     },
     /* The settings the form is drawn with; `again`, read again and the form
      * drawn from them (new-study.js, when the folder's defaults changed). */
