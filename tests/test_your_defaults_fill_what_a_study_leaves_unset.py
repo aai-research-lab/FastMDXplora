@@ -1092,6 +1092,84 @@ def test_a_study_stopped_before_its_shared_system_is_replaced_does_not_keep_it(
     assert not list(windows.study.glob(".fastmdxplora-[cs][lh]*"))
 
 
+@pytest.mark.parametrize("begun", [True, False])
+@pytest.mark.parametrize("setup", ["", "setup: {ph: 5.0, ligand_resname: BEN}\n",
+                                   "setup: {keep_heterogens: true, temperature_K: 305}\n"])
+def test_a_stopped_umbrella_study_is_carried_on(windows, monkeypatch, setup, begun):
+    """Refused, as its shared system records only what its Config stated and
+    its record every setting; and its window begun was refused as a window
+    set with no centres, its own record holding the one it is held at."""
+    from fastmdxplora import orchestrator
+    from fastmdxplora.simulation.resume import resume_batch
+
+    run_phase = orchestrator.FastMDXplora._run_phase
+    prepared = windows.study / "shared_setup" / "setup" / "setup_parameters.json"
+    with monkeypatch.context() as patched:
+        def stops(run, phase, given):
+            if phase == "simulation":
+                if not begun:
+                    (run.output_dir / "resolved_config.yml").unlink()
+                raise KeyboardInterrupt
+            return run_phase(run, phase, given)
+
+        patched.setattr(orchestrator.FastMDXplora, "_run_phase", stops)
+        with pytest.raises((KeyboardInterrupt, SystemExit, AssertionError)):
+            windows.run("--force-overwrite", config=WINDOWS + setup)
+    before = prepared.read_bytes()
+    ran = []
+    monkeypatch.setattr(orchestrator.FastMDXplora, "_run_phase",
+                        lambda run, phase, given: ran.append((run.output_dir.name, phase))
+                        or run_phase(run, phase, given))
+    answer = resume_batch(windows.study)
+    assert answer["ok"], answer
+    assert prepared.read_bytes() == before and "setup" not in [phase for _, phase in ran]
+    assert [name for name, phase in ran if phase == "simulation"] == [
+        "window-00", "window-01", "window-02"]
+    import json
+
+    held = [json.loads(file.read_text("utf-8"))["parameters"]["umbrella"]["centre"] for file in
+            sorted((windows.study / "runs").glob("*/simulation/simulation_parameters.json"))]
+    assert held == pytest.approx([0.3, 0.4, 0.5])
+
+
+def test_a_shared_system_is_still_held_to_what_the_study_asks():
+    from fastmdxplora.batch.explorer import _what_differs
+    from fastmdxplora.config.schema import SETUP
+
+    def differs(found, wanted, **more):
+        return _what_differs({"system": "a", "setup": found, **more},
+                             {"system": "a", "setup": wanted})
+
+    record = SETUP.defaults()
+    assert differs({}, record) == differs(record, {}) == []
+    assert differs({"ph": 5.0}, record) == ["ph"] == differs(record, {"ph": 5.0})
+    assert differs({"ligand_resname": "BEN"}, {**record, "ligand_name": "BEN",
+                                                "ligand_resname": "BEN"}) == []
+    assert differs({"ligand_name": "BEN"}, record) == ["ligand_name"]
+    # Its setup record, where it holds nothing else: every setting as used.
+    used = {**record, "temperature_K": 310, "ph": 5.0}
+    assert differs(used, {"ph": 5}, read_from="setup record") == []
+    assert differs(used, {**record, "ph": 5.0}, read_from="setup record") == []
+    assert differs(used, record, read_from="setup record") == ["ph"]
+    # A record resumed says a ligand under both its names, a setup record one.
+    both = {**record, "ph": 5.0, "ligand_name": "LIG", "ligand_resname": "LIG"}
+    assert differs(used, both, read_from="setup record") == []
+    ben = {**both, "ligand_name": "BEN", "ligand_resname": "BEN"}
+    assert differs({**used, "ligand_resname": "BEN"}, ben, read_from="setup record") == []
+    assert differs(used, ben, read_from="setup record") == ["ligand_name"]
+
+
+def test_a_centre_beside_a_window_set_is_not_one_window():
+    from fastmdxplora.refusals import StudyError
+    from fastmdxplora.simulation.umbrella import expand_umbrella
+
+    block = {"collective_variable": "distance", "centre": 0.3, "force_constant": 1000}
+    one = {"simulation": {"umbrella": {**block, "index": 2}}}
+    assert expand_umbrella(one) is one
+    with pytest.raises((StudyError, ValueError)):
+        expand_umbrella({"simulation": {"umbrella": block}})
+
+
 @pytest.mark.parametrize("again", ["--force-overwrite", "--rerun"])
 @pytest.mark.parametrize("cleared", [0, 1])
 def test_a_study_of_one_run_stopped_as_it_is_cleared_asks_for_what_it_now_does(
@@ -1209,6 +1287,47 @@ def test_a_stop_in_the_pull_is_no_refusal(windows, monkeypatch, stopped):
     monkeypatch.setattr(orchestrator.FastMDXplora, "_run_phase", pulls)
     _refused(windows, "explore", "--force-overwrite", config=PULLED + "setup: {ph: 5.0}\n")
     assert windows.record()["setup"]["ph"] == windows.ran_shared() == (5.0 if stopped else 7.0)
+
+
+@pytest.mark.parametrize("ends", ["refused", "killed", "runs"])
+@pytest.mark.parametrize("ph", [5.0, 7.0])
+def test_a_pull_goes_with_the_system_it_was_made_in(windows, monkeypatch, ends, ph):
+    """Prepared again at another pH, the study took its windows' starts from
+    the pull in the system before."""
+    from fastmdxplora.batch.explorer import BatchExplorer
+    from fastmdxplora.simulation.resume import resume_batch
+
+    for name in ("seed_pull", "seeds"):
+        (windows.study / name).mkdir()
+        (windows.study / name / "made").write_text("before", encoding="utf-8")
+    config = WINDOWS + f"setup: {{ph: {ph}}}\n"
+
+    def there():
+        return [(windows.study / name / "made").is_file() for name in ("seed_pull", "seeds")]
+
+    seen = []
+
+    def starts(self, prepared):
+        seen.append(there())
+        if ends == "refused":
+            raise ValueError("no start")
+        if ends == "killed":
+            raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr(BatchExplorer, "_maybe_seed_the_windows", starts)
+        if ends == "runs":
+            patched.setattr(BatchExplorer, "_maybe_seed_the_windows",
+                            lambda self, prepared: starts(self, prepared) or {})
+            windows.run("--force-overwrite", config=config)
+        else:
+            with pytest.raises((KeyboardInterrupt, SystemExit, AssertionError, ValueError)):
+                windows.run("--force-overwrite", config=config)
+    assert seen == [[ph == 7.0] * 2]
+    assert there() == [ph == 7.0 or ends == "refused"] * 2
+    if ends == "killed":
+        assert resume_batch(windows.study)["ok"]
+        assert there() == [ph == 7.0] * 2 and windows.ran_shared() == ph
 
 
 def test_a_dry_run_of_windows_named_is_not_refused_for_what_they_hold(windows):

@@ -776,6 +776,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   checks and their limits are the same. The surface takes a third of the
   time on two variables, and its memory no longer grows with the run's
   length. A surface already recorded is read as it is.
+- `fastmdx resume` carries on a stopped umbrella study. It was refused as
+  prepared with other settings, since the record of the system its windows
+  share names only the settings the Config stated; and a window that had begun
+  was refused as a set of windows with no centres.
 
 ## [2.6.1] - 2026-11-16
 

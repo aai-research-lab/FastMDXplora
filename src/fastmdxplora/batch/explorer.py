@@ -1991,16 +1991,31 @@ def _what_differs(found: dict[str, Any], wanted: dict[str, Any]) -> list[str]:
     """The settings, and the system, a shared preparation differs from a
     study in. A setup record holds every setting the phase used, defaults
     included, so it is checked on what the study states; a setting it does
-    not hold cannot be confirmed and counts as different."""
+    not hold cannot be confirmed and counts as different. One a side does not
+    state is its default: a study resumed is read from its record, which
+    states every setting, and was refused as another's."""
+    from fastmdxplora.config.loader import _ONE_THING_TWO_WORDS
+    from fastmdxplora.config.schema import SETUP
+
     if found.get("structure_sha256") and wanted.get("structure_sha256"):
         same_system = found["structure_sha256"] == wanted["structure_sha256"]
     else:
         same_system = str(found.get("system")) == str(wanted["system"])
-    stated = wanted.get("setup") or {}
-    held = found.get("setup") or {}
+    def named_once(block: dict[str, Any] | None) -> dict[str, Any]:
+        """A setting under two names, compared as one."""
+        out = dict(block or {})
+        for one, other in _ONE_THING_TWO_WORDS["setup"]:
+            named = out.pop(other, None)
+            if named is not None:
+                out[one] = named
+        return out
+
+    stated, held = named_once(wanted.get("setup")), named_once(found.get("setup"))
     if found.get("read_from") == "setup record":
-        keys = set(stated)
+        # What setup worked out is held where the study leaves it to setup.
+        keys = {key for key, value in stated.items() if value is not None}
     else:
+        stated, held = {**SETUP.defaults(), **stated}, {**SETUP.defaults(), **held}
         keys = set(stated) | set(held)
     changed = sorted(key for key in keys
                      if key not in held or key not in stated

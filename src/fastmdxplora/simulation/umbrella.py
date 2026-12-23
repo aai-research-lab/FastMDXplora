@@ -823,11 +823,14 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
     parallelism and per-GPU pinning come from the code that already does
     those things.
 
-    Returns the config unchanged where there is no umbrella block.
+    Returns the config unchanged where there is no umbrella block, and where
+    it is one window's own, as that window's record holds it: read as a
+    window set with no centres, a window begun could not be carried on.
     """
     simulation = config.get("simulation") or {}
     spec = simulation.get("umbrella")
-    if not spec:
+    if not spec or (isinstance(spec, dict) and spec.get("centre") is not None
+                    and spec.get("index") is not None):
         return config
 
     if config.get("systems") and len(config["systems"]) > 1:
