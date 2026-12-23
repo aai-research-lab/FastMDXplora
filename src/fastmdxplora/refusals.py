@@ -586,6 +586,17 @@ CODES: tuple[Code, ...] = (
          "The pose policy asked for a source that does not hold one.",
          Kind.SEMANTIC, Disclosure.FIELD_ONLY,
          detail_keys=("policy", "reason")),
+    Code("setup.ligand.place_unsaid",
+         "A supplied ligand is named for no residue of the structure, which "
+         "holds a ligand none is named for: whether they are one, or the "
+         "file's own coordinates are meant, is not said.",
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.2",
+         detail_keys=("resname", "structure_ligands", "option")),
+    Code("setup.ligand.chemistry_needed",
+         "A local structure holds ligands, and their chemistry can be looked "
+         "up only for a structure given by PDB identifier.",
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.2",
+         detail_keys=("components", "option")),
     Code("setup.ligand.atoms_unmatched",
          "The structure's residue is not the ligand file's molecule: its "
          "heavy atoms do not match the file's by element and bond.",

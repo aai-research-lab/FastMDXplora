@@ -1437,8 +1437,8 @@ def _resolve_ligand_names(ligands, ligand_name) -> list[str]:
         # indistinguishable in the topology and in every later selection.
         raise StudyError(
             f"a single ligand name ({ligand_name!r}) was given for "
-            f"{len(ligands)} ligands. Give one name per ligand, or none to "
-            "take them from the file names."
+            f"{len(ligands)} ligands. Leave it out: several ligands take the first "
+            "three letters of their files' names (BEN_ideal.sdf is BEN)."
         , code="config.option.conflicting")
     else:
         # A single name across several ligands would make them

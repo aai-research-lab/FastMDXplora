@@ -81,6 +81,9 @@ _SETUP_OPTIONS: list[tuple[str, str, dict[str, Any]]] = [
         "help": "OpenFF small-molecule force field (e.g. openff-2.2.1)."}),
     ("ligand-name", "ligand_name", {"type": str, "metavar": "NAME",
         "help": "Residue/molecule name for the ligand."}),
+    ("ligand-pose", "ligand_pose", {"choices": ["auto", "structure", "file"],
+        "help": "Where the ligand starts: the structure's residue of its name "
+                "(auto, structure) or its file's own coordinates (file)."}),
     ("ligand-net-charge", "ligand_net_charge", {"type": int, "metavar": "INT",
         "help": "Ligand formal net charge (default: inferred from SDF)."}),
     ("no-ligand-clash-check", "check_ligand_clashes", {"action": "store_false",

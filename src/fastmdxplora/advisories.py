@@ -279,8 +279,10 @@ def _a_ligand_with_no_chemistry(structure: dict[str, Any],
             "are not in it, and the entry that would settle them is "
             "reachable only for a structure given by identifier."),
         remedy=(
-            "Supply the chemistry as an SDF or MOL2. Its coordinates do not "
-            "matter: the ligand is placed where this structure has it."),
+            "Supply the chemistry as an SDF or MOL2 (`setup.ligand`), with the "
+            "residue name the structure gives it (`setup.ligand_name`). The "
+            "file's coordinates do not matter then: the ligand is placed "
+            "where this structure has it. Its protonation does."),
     )
 
 

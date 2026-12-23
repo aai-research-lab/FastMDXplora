@@ -204,7 +204,8 @@ Prepare a system and stop. Flag names here drop the `--setup-` prefix.
 
 ```bash
 --ligand ligand.sdf [more.sdf ...]
---ligand-name BNZ
+--ligand-name BNZ                 # its residue name in the structure (several: from their file names)
+--ligand-pose file                # start where the file has it, not the structure
 --ligand-net-charge 0
 --ligand-forcefield openff-2.2.1
 --no-ligand-clash-check

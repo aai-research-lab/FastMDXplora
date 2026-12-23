@@ -209,7 +209,9 @@ elsewhere in the message:
 curl -O https://files.rcsb.org/ligands/download/BNZ_ideal.sdf
 ```
 
-Pass it as `setup.ligand`. The file supplies the bonds and aromaticity a PDB
+Pass it as `setup.ligand`, with `setup.ligand_name: BNZ` so it is placed where
+the structure has it, and check that its protonation is the one you mean: an
+ideal file is usually the neutral form. The file supplies the bonds and aromaticity a PDB
 cannot express; where the pose comes from is `setup.ligand_pose`'s decision,
 and [the worked example](examples.md#a-protein-with-a-ligand) covers both
 directions.

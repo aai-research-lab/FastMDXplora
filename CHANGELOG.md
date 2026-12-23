@@ -832,6 +832,74 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   defaults gave them.
 - A `fastmdx-defaults.yml` whose selection does not parse is refused by name; the
   study was blamed.
+- A ligand supplied as a file and named for no residue of the structure is
+  refused where the structure holds a ligand none is named for. Setup removed
+  that one and started the file's at its own coordinates, with exit 0:
+  trypsin given `BEN_ideal.sdf` with no `ligand_name` was prepared with
+  benzamidine 2.2 nm from its site. The refusal gives the name to use, and
+  how to say that the file's coordinates are meant (`ligand_pose: file`, a
+  docked pose or an unbound start). A study that relied on the file's
+  coordinates beside another ligand now has to say so. Studies already
+  prepared are not touched.
+  Fewer files than the structure has copies of the ligand is now said.
+- The refusal that asks for a local structure's ligands as files gives the
+  whole command, with the residue name, and says to check the
+  file's protonation: an ideal file is usually the neutral form. Its code is
+  `setup.ligand.chemistry_needed` (was `setup.structure.undetermined`).
+- `--ligand-pose` (`--setup-ligand-pose` with `explore`) gives
+  `setup.ligand_pose` on the command line, which had no flag.
+- `--ligand-pose` (`--setup-ligand-pose` with `explore`) takes only `auto`,
+  `structure` and `file`, and its help lists them.
+- A stopping rule (`simulation.stop_when`) is checked against each run the
+  study makes, before its first piece. Each run's settings are the study's
+  with its system's and its sweep values laid over them. A study whose
+  analysis phase is left out (`exclude_phase: [analysis, report]`) is refused;
+  the rule was dropped without a word. So is one whose rule is given only by a
+  system or a sweep. A system that leaves out what the rule judges is named;
+  before, it ran its first piece and recorded no mean to judge. A study whose
+  systems all run it is accepted; before, it was refused if its own `include`
+  left it out. A system's own length and bias are judged too. A study begun
+  before can still be resumed. `fastmdx simulate` of a study with a stopping
+  rule is refused too: use `fastmdx explore`. With `budget_hours`, it is
+  refused before setup is run. A rule that your defaults give is refused by
+  the file's name.
+- A system's `analysis.include` replaces the study's `analysis.exclude`, and
+  the other way round. Both reached the run, which refused them once it had
+  simulated.
+- The report of a run no longer lists `stop_when: None`, and a bad
+  `analysis.selection` is refused under that name too, not only as
+  `analysis.select_atoms`.
+- A provisional metadynamics surface says why it is provisional. Its files,
+  the reweighted averages and their figure said that the bias had not
+  converged, also where the surface was refused for another reason, such as a
+  barrier crossed once. The report's section of the surface says it too; only
+  the figure's title did.
+- The fix offered for a friction of 0 gives the range, and the one for a
+  checkpoint of another ensemble or timestep, or carried into equilibration,
+  names the settings to change.
+- `report/dashboard.html`, and its copy in `project_bundle.zip`, says how the
+  run ended. It was written during the report phase and never again, so the
+  page of every finished study said "Running" (2.6.1 too). A run stopped when
+  asked says "Stopped", not "Failed".
+  So does one whose extension was stopped, which said "Completed".
+- The bundle holds the study's manifest and live record as the run left them; a
+  report written again could carry the ones before.
+- OpenMM's CUDA plugins that cannot load where there is no NVIDIA driver are
+  one line of information saying so, not four warnings on a healthy run. It is
+  a warning where CUDA was asked for, or where the computer has an NVIDIA GPU
+  (a container started without `--nv`).
+- A platform asked for that OpenMM does not offer (`--platform CUDA` with no
+  driver) is refused as that, with the platforms there are. It ended in
+  "OpenMM not installed" and "list index out of range".
+- `fastmdx simulate`, `analyze`, `report` and `setup` given no study or
+  structure say what they read and how to name it, not that "explore requires
+  a system". A flag spelled as `explore` spells it (`fastmdx setup
+  --setup-forcefield`), or as the phase's own command does, is still refused,
+  with its name there. The examples of `fastmdx --help` are one study run a
+  phase at a time in one folder, and follow from one another.
+- Where RCSB cannot be reached, the fix says to download the file elsewhere
+  and give it as the system, not only to wait, for one system or several. So
+  does a refusal (403), which a site's proxy gives in RCSB's place.
 
 ## [2.6.1] - 2026-11-16
 

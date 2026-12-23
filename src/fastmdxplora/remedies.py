@@ -66,6 +66,8 @@ SETTINGS: dict[str, tuple[str, ...]] = {
     "setup.structure.residue_state_not_permitted": ("setup.residue_states",),
     "setup.ligand.multiple_molecules": ("setup.ligand",),
     "setup.ligand.pose_unavailable": ("setup.ligand_pose",),
+    "setup.ligand.place_unsaid": ("setup.ligand_name", "setup.ligand_pose"),
+    "setup.ligand.chemistry_needed": ("setup.ligand", "setup.ligand_name"),
     "setup.ligand.clash": ("setup.ligand", "setup.ligand_clash_threshold_nm",
                            "setup.check_ligand_clashes"),
     "setup.forcefield.unknown": ("setup.forcefield",),

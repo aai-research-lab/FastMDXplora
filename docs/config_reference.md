@@ -78,7 +78,7 @@ with one end free.
 | Setting | Type | Default | What it does |
 |---|---|---|---|
 | `ligand` | str or list | none | SDF or MOL2 file(s); a file holding several molecules is several ligands. Needs a ligand-capable force field: `auto`, the default, is `amber-openff` |
-| `ligand_name` | str | `LIG` | Residue name assigned to the ligand |
+| `ligand_name` | str | `LIG` | Residue name of the ligand: the structure's own, where it holds the ligand. Several ligands take the first three letters of their files' names |
 | `ligand_resname` | str | none | The same setting under the spelling the biasing blocks use. `ligand_name` wins if both |
 | `ligand_forcefield` | str | per force field | OpenFF small-molecule force field, e.g. `openff-2.2.1` |
 | `ligand_net_charge` | int | from the file | Formal net charge. **Checked against the file, never overriding it** |
@@ -88,8 +88,9 @@ with one end free.
 
 `ligand_pose: auto` takes the pose from the structure where it holds a residue
 of that name, and from the supplied file where it does not. Where the structure
-holds the residue and its atoms cannot be matched to the file's, it refuses
-rather than start the ligand away from the site. That is usually right, and [Worked examples](examples.md#a-protein-with-a-ligand) covers the
+holds the residue and its atoms cannot be matched to the file's, or holds a
+ligand that no supplied one is named for, it refuses rather than start the
+ligand away from the site. That is usually right, and [Worked examples](examples.md#a-protein-with-a-ligand) covers the
 two cases and how to pin either.
 
 `ligand_pose` accepts any string: the three values above are the ones it acts

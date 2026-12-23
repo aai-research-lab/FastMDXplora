@@ -4053,7 +4053,9 @@ def load_ligand(
                 "or a structure given as a local file -- fetch the entry and "
                 "pass the path:\n\n"
                 f"    curl -O https://files.rcsb.org/ligands/download/"
-                f"{given.upper()}_ideal.sdf"
+                f"{given.upper()}_ideal.sdf\n\n"
+                f"Give its residue name too (`setup.ligand_name: {given.upper()}`), "
+                "so it is placed where the structure has it."
             , code="setup.ligand.pose_unavailable")
         raise LigandError(f"Ligand file not found: {path}", code="setup.ligand.unreadable", path=str(path))
     detect_ligand_format(path)

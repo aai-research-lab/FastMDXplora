@@ -51,6 +51,7 @@ supply the chemistry as a file:
 fastmdx explore --system complex.pdb \
   --setup-forcefield amber-openff \
   --setup-ligand ligand.sdf \
+  --setup-ligand-name BEN \
   --output runs/complex
 ```
 
@@ -67,7 +68,9 @@ here.
 **The structure wins.** The ligand is placed where the complex has it, and the
 run says so. `setup.ligand_name` has to match the residue name in the
 structure, because that is what identifies which component to take the
-coordinates from.
+coordinates from. Where it matches none (its default is `LIG`) and the
+structure holds a ligand, setup refuses rather than remove that one and start
+yours wherever its file has it.
 
 Getting this backwards is not a small error. An ideal benzene sat seventeen
 ångströms from the cavity it belonged in: setup succeeded, the clash check
@@ -83,13 +86,20 @@ wrong will simulate perfectly well.
 
 ### Choosing between them
 
-Nothing has to be declared. If the structure holds a residue of that name
+Usually only the residue name has to be given. If the structure holds a residue of that name
 whose heavy atoms match the file's, element for element and bond for bond, its
 coordinates are used, each atom on its own crystal position whatever order the
-two files list them in. If it holds no residue of that name, the file's are.
-If it holds one that cannot be matched (another atom count, other bonds, too
-few copies), setup refuses rather than guess, and says so. The files already
-say which situation it is.
+two files list them in. If it holds no residue of that name, and no other
+ligand, the file's are. If it holds one that cannot be matched (another atom
+count, other bonds, too few copies), or a ligand that no supplied one is named
+for, setup refuses rather than guess, and says so. To dock a new molecule where
+a deposited one sits, say `setup.ligand_pose: file`. That applies to every
+ligand of the study: to dock one beside another the structure holds, take the
+one it replaces out of the structure file.
+
+Several ligands take their residue names from the first three letters of their
+file names (`BEN_ideal.sdf` is `BEN`), and a component with several copies needs
+its file once for each.
 
 The choice can also be pinned, as `setup.ligand_pose`:
 

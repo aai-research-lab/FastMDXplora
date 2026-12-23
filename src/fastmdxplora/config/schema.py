@@ -435,7 +435,9 @@ SETUP = PhaseSchema(
               "force field.",
               example="openff-2.2.1"),
         Field("ligand_name", str, "LIG",
-              "Residue/molecule name assigned to the ligand. Also accepted "
+              "Residue name of the ligand: the structure's own, where it "
+              "holds the ligand, so it is placed there. For one ligand; "
+              "several take the first three letters of their files' names. Also accepted "
               "as `ligand_resname`, which is what the collective-variable "
               "blocks call it -- one ligand should not need two words."),
         Field("ligand_resname", str, None,
@@ -456,9 +458,10 @@ SETUP = PhaseSchema(
         Field("ligand_pose", str, "auto",
               "Where the ligand's starting coordinates come from. `auto` "
               "takes the pose from the structure where it holds the residue "
-              "and from the supplied file where it does not, and refuses "
-              "where the structure holds the residue but its atoms cannot "
-              "be matched to the file's. `structure` also refuses a "
+              "and from the supplied file where it holds no ligand, and "
+              "refuses where the structure holds the residue but its atoms "
+              "cannot be matched to the file's, or holds a ligand no "
+              "supplied one is named for. `structure` also refuses a "
               "structure without the residue. `file` keeps "
               "the supplied file's coordinates even on a complex -- a "
               "deliberately unbound start, e.g. as a known-negative control "
