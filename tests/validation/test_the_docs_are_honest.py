@@ -24,8 +24,10 @@ from fastmdxplora.simulation.metadynamics import COLLECTIVE_VARIABLES
 DOCS = Path(__file__).resolve().parents[2] / "docs"
 ROOT = Path(__file__).resolve().parents[2]
 
-#: The three that read a biased run's own result rather than the trajectory.
-METHOD_GATED = ("pmf", "metad_surface", "steered_work")
+#: The five that read a biased, replica exchange or alchemical run's own
+#: result rather than the trajectory.
+METHOD_GATED = ("pmf", "metad_surface", "steered_work", "replica_mixing",
+                "alchemical_free_energy")
 
 
 def _analysis_section() -> str:
@@ -57,7 +59,8 @@ class TestEveryAnalysisIsDocumented:
                  19: "Nineteen", 20: "Twenty", 21: "Twenty-one",
                  22: "Twenty-two", 23: "Twenty-three", 24: "Twenty-four",
                  25: "Twenty-five", 26: "Twenty-six", 27: "Twenty-seven",
-                 28: "Twenty-eight"}
+                 28: "Twenty-eight", 29: "Twenty-nine",
+                 38: "Thirty-eight"}
         assert f"{words[trajectory]} analyses" in section, (
             f"there are {trajectory} analyses of the trajectory; "
             "the sentence introducing them says otherwise")
@@ -89,13 +92,13 @@ class TestTheAnalysisCountIsTheRealOneOnEveryPage:
                 in self._page("config_reference.md"))
 
     def test_how_it_works_counts_the_system_s_and_the_biased_run_s(self) -> None:
-        words = {3: "three", 24: "Twenty-four", 25: "Twenty-five",
+        words = {3: "three", 5: "five", 24: "Twenty-four", 25: "Twenty-five",
                  26: "Twenty-six", 27: "Twenty-seven", 28: "Twenty-eight",
-                 29: "Twenty-nine", 30: "Thirty"}
+                 29: "Twenty-nine", 30: "Thirty", 38: "Thirty-eight"}
         system = len(_REGISTRY) - len(METHOD_GATED)
         assert (f"{words[system]} analyses of the system, plus "
-                f"{words[len(METHOD_GATED)]} that read what a biased run "
-                "itself produced") in self._page("how_it_works.md")
+                f"{words[len(METHOD_GATED)]} that read what a biased, "
+                "replica exchange or alchemical run itself produced") in self._page("how_it_works.md")
 
 
 class TestTheEnhancedSamplingThreeAreNotLigandAnalyses:
@@ -109,7 +112,8 @@ class TestTheEnhancedSamplingThreeAreNotLigandAnalyses:
 
     def test_each_runs_only_after_its_own_method(self) -> None:
         gates = ("requires_umbrella", "requires_metadynamics",
-                 "requires_steered")
+                 "requires_steered", "requires_replica_exchange",
+                 "requires_alchemical")
         for name in METHOD_GATED:
             assert any(getattr(_REGISTRY[name], g, False) for g in gates), name
 

@@ -371,6 +371,12 @@ def total_steps(simulation: dict[str, Any] | None) -> int:
         exchange = plan_from_block(block["replica_exchange"])
         return equilibration + exchange.replicas * (
             production + exchange.equilibration_iterations * exchange.exchange_interval_steps)
+    if block.get("alchemical") is not None and production:
+        from fastmdxplora.simulation.alchemical import plan_from_block as alchemical_plan
+
+        states = alchemical_plan(block["alchemical"])
+        return equilibration + len(states.sterics) * (
+            production + states.equilibration_iterations * states.exchange_interval_steps)
     return production + equilibration
 
 

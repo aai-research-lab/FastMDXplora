@@ -412,7 +412,7 @@ def test_the_check_finds_z_extremes_that_moved():
 # stood in for: which patch is packed, when the pores are filled, what the
 # record and the log say.
 
-def _prepare_with(monkeypatch, tmp_path, clearing):
+def _prepare_with(monkeypatch, tmp_path, clearing, **settings):
     pytest.importorskip("openmm")
     from openmm.app import Modeller as OpenMMModeller
 
@@ -456,7 +456,7 @@ def _prepare_with(monkeypatch, tmp_path, clearing):
         result = prepare.prepare_system(
             prepared_pdb=str(structure), output_dir=str(tmp_path / "setup"),
             membrane="POPC", force_field=["amber14-all.xml", "amber14/tip3p.xml"],
-            nonbonded_method="NoCutoff")
+            nonbonded_method="NoCutoff", **settings)
     finally:
         log.removeHandler(heard)
         log.setLevel(level)
@@ -495,6 +495,34 @@ def test_prepare_with_no_lipid_in_a_pore_packs_from_the_name(monkeypatch, tmp_pa
     assert record["pore_lipids_removed"] == [0, 0]
     assert record["pore_waters_added"] == 0
     assert not any("pore" in m for _, m in said)
+
+
+def test_a_mixture_is_packed_as_built_and_said_not_to_be_checked(monkeypatch, tmp_path):
+    """The clearing returns a patch of one lipid: packed in the mixture's
+    place, it built a bilayer other than the one asked for."""
+    import logging
+    import types
+
+    pytest.importorskip("openmm")
+    from openmm.app import Topology
+
+    from fastmdxplora.setup import membrane_mixture
+
+    mixed = types.SimpleNamespace(topology=Topology())
+    monkeypatch.setattr(membrane_mixture, "build_patch",
+                        lambda *a, **k: (mixed, {"upper": {"POPC": 7, "CHL1": 3}}))
+    of_one_lipid = membrane.PoreClearing(pores=membrane.PoreMap(), patch=object(),
+                                         pore_lipids=[2, 5])
+    record, asked, filled, said = _prepare_with(
+        monkeypatch, tmp_path, of_one_lipid, membrane_composition={"POPC": 7, "CHL1": 3})
+
+    assert asked == [mixed]
+    assert filled == []
+    assert record["mixture"] == {"upper": {"POPC": 7, "CHL1": 3}}
+    assert record["pore_lipids_checked"] is False
+    assert "pore_lipids_removed" not in record
+    assert any("not checked for lipids in the protein's pores" in m
+               for level, m in said if level == logging.WARNING)
 
 
 def test_prepare_falls_back_with_a_warning_and_says_what_was_left(monkeypatch, tmp_path):

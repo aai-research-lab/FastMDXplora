@@ -1181,6 +1181,8 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
         check_umbrella_keys(simulation["umbrella"])
     if isinstance(simulation, dict) and simulation.get("replica_exchange") is not None:
         _check_replica_exchange(simulation)
+    if isinstance(simulation, dict) and simulation.get("alchemical") is not None:
+        _check_alchemical(simulation)
 
     # analysis include/exclude mutual exclusion (nested)
     if as_record:
@@ -1291,12 +1293,57 @@ def _check_phase_values(phase: str, block: dict[str, Any], *, context: str) -> N
         check_umbrella_keys(block["umbrella"])
     if phase == "simulation" and block.get("replica_exchange") is not None:
         _check_replica_exchange(block)
+    if phase == "simulation" and block.get("alchemical") is not None:
+        _check_alchemical(block)
+
+
+def _asked(simulation: dict[str, Any], name: str) -> bool:
+    """Whether a method's block asks for it: given at all (an empty block is
+    its defaults), or for PLUMED, enabled."""
+    block = simulation.get(name)
+    if name == "plumed":
+        return isinstance(block, dict) and bool(block.get("enabled"))
+    return block is not None
+
+
+def _check_exchanged_alone(simulation: dict[str, Any], what: str, *others: str) -> None:
+    """That a run whose states are exchanged is asked for nothing its sampler
+    cannot carry. The exchanges compare each state's energy at its own
+    conditions and nothing else, so a bias in one would make every swap
+    wrong; the rest are settings of the ordinary runner's production."""
+    clashing = [name for name in ("umbrella", "steered", "metadynamics", "plumed", *others)
+                if _asked(simulation, name)]
+    if clashing:
+        raise ConfigError(
+            f"{what} cannot be run with {', '.join(clashing)}: its states are exchanged "
+            "by comparing their energies at their own conditions, which a bias or a "
+            "second ladder would make wrong.", code="config.option.conflicting")
+    if simulation.get("integrator", "langevin_middle") != "langevin_middle":
+        raise ConfigError(f"{what} currently requires integrator: langevin_middle.",
+                          code="config.option.conflicting")
+    unsupported = [name for name in ("resume_from", "stop_when", "restrain_production")
+                   if simulation.get(name)]
+    if unsupported:
+        raise ConfigError(
+            f"{what} cannot carry {', '.join(unsupported)} through its sampler.",
+            code="config.option.conflicting")
+
+
+def _check_alchemical(simulation: dict[str, Any]) -> None:
+    """An alchemical block's settings, and that it is asked alone."""
+    from fastmdxplora.simulation.alchemical import plan_from_block
+
+    block = simulation.get("alchemical")
+    if not isinstance(block, dict):
+        raise ConfigError(
+            "`simulation.alchemical` is a block of settings (`group`, "
+            "`lambda_sterics`, ...), not a single value.", code="config.option.wrong_type")
+    plan_from_block(block)
+    _check_exchanged_alone(simulation, "An alchemical run", "replica_exchange")
 
 
 def _check_replica_exchange(simulation: dict[str, Any]) -> None:
-    """A replica exchange block's settings, and that it is not asked beside a
-    bias: the replicas' exchanges assume each is at its own conditions and
-    nothing else, and a bias in one would make every swap wrong."""
+    """A replica exchange block's settings, and that it is asked alone."""
     from fastmdxplora.simulation.replica_exchange import plan_from_block
 
     block = simulation.get("replica_exchange")
@@ -1308,23 +1355,7 @@ def _check_replica_exchange(simulation: dict[str, Any]) -> None:
     if plan.max_temperature_K <= float(simulation.get("temperature_K", 300.0)):
         raise ConfigError("Replica exchange's top temperature must exceed temperature_K.",
                           code="config.option.out_of_range")
-    biased = [name for name in ("umbrella", "steered", "metadynamics", "plumed")
-              if simulation.get(name) is not None]
-    if biased:
-        raise ConfigError(
-            f"Replica exchange cannot be run with {', '.join(biased)}: each replica "
-            "would carry the bias, and the swaps between them, which compare their "
-            "energies at their own conditions, would be wrong.",
-            code="config.option.conflicting")
-    if simulation.get("integrator", "langevin_middle") != "langevin_middle":
-        raise ConfigError("Replica exchange currently requires integrator: langevin_middle.",
-                          code="config.option.conflicting")
-    unsupported = [name for name in ("resume_from", "stop_when", "restrain_production")
-                   if simulation.get(name)]
-    if unsupported:
-        raise ConfigError(
-            f"Replica exchange cannot carry {', '.join(unsupported)} through its sampler.",
-            code="config.option.conflicting")
+    _check_exchanged_alone(simulation, "Replica exchange", "alchemical")
 
 
 def _check_system_entries(entries: list[Any]) -> None:

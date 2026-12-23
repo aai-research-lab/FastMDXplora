@@ -129,8 +129,8 @@ the study root for umbrella sampling. Those three are what the
 
 ## analysis
 
-**Analyses the trajectory.** Twenty-eight analyses of the system, plus three
-that read what a biased run itself produced.
+**Analyses the trajectory.** Thirty-eight analyses of the system, plus five
+that read what a biased, replica exchange or alchemical run itself produced.
 
 Each writes its data, its figure, and the settings it actually used. The full
 catalogue (what each one computes, what changes the number, and when each runs

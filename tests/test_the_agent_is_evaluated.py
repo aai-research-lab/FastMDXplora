@@ -1081,7 +1081,7 @@ RECORDED = Path(__file__).resolve().parent / "data" / "agent_eval" / "run_2026-1
 #: accept); no verdict changed. Set again by `mmgbsa`, which gives a
 #: value every frame, and for `replica_exchange` in the simulation schema and
 #: `replica_mixing` in the analysis choices; no recorded verdict changed.
-ASKED_NOW = "9adbd5e405900abc8a20776fc3abc04020d5e4f29834fcfded78409049455856"
+ASKED_NOW = "1bbe1537892718f62e6f432d42d58a018182f23593545bcc8e57afc66c47fa67"
 
 
 def _asked_in_own_words(monkeypatch) -> list[str]:
@@ -1442,8 +1442,8 @@ def test_a_version_1_recording_replays_and_another_version_does_not():
 #: cases resolve what is named from the folders here, where the study the
 #: run was asked against is not.
 CONTEXT_ASKED_NOW = {
-    True: "4c25477818c170d84fc13e779ce3dc09684361cebfd2e7815a097bfb36464fc7",
-    False: "f92023ba917d18e09be542744d14055310052f645d39ec452af0b95eda35962a"}
+    True: "df8b683c160e624ab218c8ac41ebd56f41094d4ea2828c543ffcb29be717fcbc",
+    False: "9d30504b08b0d7a4626ca5be386c008958373ad8151f2cdf82c4c7e854058a8b"}
 
 
 def _replayed_context_run(monkeypatch, context: bool) -> tuple[dict, dict, list[str]]:

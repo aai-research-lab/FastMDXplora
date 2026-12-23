@@ -1,7 +1,7 @@
 # The FastMDXplora analyses
 
-Twenty-eight analyses of the trajectory, and three more that read what a biased
-run itself produced.
+Thirty-eight analyses of the trajectory, and five more that read what a biased, replica
+exchange or alchemical run itself produced.
 
 Each writes its data, its figure, and the settings it actually used:
 
@@ -631,15 +631,17 @@ computes and why some of it is refused.
 
 ### Enhanced sampling
 
-These read what an enhanced-sampling run itself
-produced, and each runs only where such a run produced it, so none appears
-after an ordinary simulation, and none needs a ligand.
+These five do not analyse the trajectory. They read what a biased,
+replica exchange or alchemical run itself produced, and each runs only where such a run
+produced it, so none appears after an ordinary simulation, and none needs a
+ligand.
 
 | | |
 |---|---|
 | `pmf` | The free energy along an umbrella study's coordinate, from the windows it stitched. Reads the study's result rather than recomputing it |
 | `metad_surface` | The free energy surface a metadynamics run filled, from its hills. Plots a provisional surface as readily as a converged one, saying which it is |
 | `steered_work` | The work done by a steered pull, against the coordinate |
+| `alchemical_free_energy` | The free energy of decoupling an alchemical run's group, MBAR's uncertainty, the restraint's correction, and the overlap between neighbouring states |
 | `replica_mixing` | Neighbour swap acceptance and round trips, from the replica-exchange sampler record |
 
 `steered_work` gives the curve rather than the total, because a pull that
@@ -943,8 +945,9 @@ width of the reweighted distribution, not an error.
 **What is corrected:** the analyses reporting one value per frame (RMSD,
 radius of gyration, hydrogen bonds, SASA, the fraction of native contacts,
 ligand RMSD, the coordination number, the end-to-end distance, the distance
-between two selections, the area per lipid and the bilayer thickness) along
-with cluster populations, which are weighted counts. Where clustering took
+between two selections, the area per lipid, the bilayer thickness and the
+narrowest pore radius) along with cluster populations, which are weighted
+counts. Where clustering took
 every k-th frame (past `max_frames`, or a `stride` or `start` of its own),
 each frame clustered carries its own weight, read from the frames its record
 says it clustered, and the table says how many frames that was. Labels whose
@@ -1083,6 +1086,12 @@ read before comparing a result against another tool.
    :members:
 
 .. automodule:: fastmdxplora.analysis.gist
+   :members:
+
+.. automodule:: fastmdxplora.analysis.replica_mixing
+   :members:
+
+.. automodule:: fastmdxplora.analysis.alchemical_free_energy
    :members:
 
 .. automodule:: fastmdxplora.analysis.cluster
