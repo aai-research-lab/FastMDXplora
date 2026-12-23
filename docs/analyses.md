@@ -1,7 +1,7 @@
 # The FastMDXplora analyses
 
-Twenty-nine analyses of the trajectory, and three more that read what a biased
-run itself produced.
+Thirty-eight analyses of the trajectory, and five more that read what a biased, replica
+exchange or alchemical run itself produced.
 
 Each writes its data, its figure, and the settings it actually used:
 

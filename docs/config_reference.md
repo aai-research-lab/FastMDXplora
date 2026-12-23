@@ -39,7 +39,7 @@ For the flag spelling of any setting below, see
 
 ---
 
-## `setup`: 48 settings
+## `setup`: 50 settings
 
 ### How this phase was written
 
@@ -163,7 +163,7 @@ them, and what you set stands, even where it equals the force field's own. See
 
 ---
 
-## `simulation`: 45 settings
+## `simulation`: 47 settings
 
 ### How this phase was written
 
