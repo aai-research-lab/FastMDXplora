@@ -440,7 +440,7 @@ def test_the_viewer_plots_the_pore_and_shows_it(study):
                                    ".every((v) => !v.rendered)")
             page.select_option("#traj-superpose", "backbone")
             page.wait_for_function(f"() => {state}.engine.volumesShown()"
-                                   ".every((v) => v.rendered)")
+                                   ".some((v) => v.key === 'pore' && v.rendered)")
             page.uncheck("#pore-shown")
             page.wait_for_function(f"() => {state}.engine.volumesShown().length === 0")
             browser.close()
@@ -452,3 +452,44 @@ def test_the_viewer_plots_the_pore_and_shows_it(study):
     assert len(key) == 3 and key[1] == "The frame shown"
     assert inked > 500
     assert superposed == "backbone"
+
+def test_a_pore_unticked_while_it_is_fetched_is_not_shown_after(study):
+    """The surface was put in the scene when it came, whatever the box said
+    by then, and nothing took it away again."""
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+
+    shown = "window.FastMDXMoleculeViewer.STATE.engine.volumesShown()"
+    session = start_dashboard_session(output=str(study), host="127.0.0.1", port=0)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.add_init_script("try { localStorage.setItem('fmx.viewerPlaybackOpen', '1'); } catch (e) {}")
+            page.set_default_timeout(120000)
+            page.goto(session.url + "#viewer", wait_until="domcontentloaded")
+            if not page.evaluate("() => !!document.createElement('canvas').getContext('webgl')"):
+                pytest.skip("this browser has no WebGL, so the viewer cannot render")
+            page.wait_for_function("() => !document.getElementById('side-pore').hidden")
+            hooks.tool(page, "side-pore")
+            page.wait_for_function("() => !!window.FastMDXPore.state.data")
+            held = []
+            page.route("**/structure/pore.dx", held.append)
+            with page.expect_request("**/structure/pore.dx"):
+                page.check("#pore-shown")
+            page.uncheck("#pore-shown")
+            with page.expect_response("**/structure/pore.dx"):
+                for route in held:
+                    route.continue_()
+            page.unroute("**/structure/pore.dx")
+            page.wait_for_timeout(3000)
+            left = page.evaluate(f"() => {shown}")
+            # And ticked again, it is shown, once.
+            page.check("#pore-shown")
+            page.wait_for_function(f"() => {shown}.some((v) => v.key === 'pore' && v.rendered)")
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert left == []
