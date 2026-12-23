@@ -141,7 +141,118 @@ def pytest_configure(config):
     root = tempfile.mkdtemp(prefix="fastmdx-suite-")
     os.environ["FASTMDXPLORA_CONFIG_DIR"] = os.path.join(root, "settings")
     os.environ["FASTMDXPLORA_CACHE_DIR"] = os.path.join(root, "cache")
+    _OUTSIDE.lay_out(os.path.join(root, "asks-outside"))
     _pathlib_calls_what_a_test_patches()
+
+
+class _Outside:
+    """Stand-ins for the programs whose only work is asking another host.
+
+    A test that ran the real script `fastmdx remote` sends a machine asked
+    conda.anaconda.org each time, through the `curl` of whatever computer
+    ran the suite, and what the machine was found to have then depended on
+    that computer's network. Each stand-in answers as its program does
+    without a network, and writes down that it was asked.
+    """
+
+    #: Each program and what it exits with when it cannot reach a host.
+    EXITS = {"curl": 6, "wget": 4, "ssh": 255, "scp": 255, "sftp": 255}
+
+    def lay_out(self, root):
+        import os
+        import shutil
+
+        self.asked = os.path.join(root, "asked")
+        #: The PATH the suite was started with, and with the stand-ins first.
+        #: A worker of a parallel run starts from its parent's environment,
+        #: so the first process to change PATH says what it was.
+        self.open = os.environ.setdefault("FASTMDX_SUITE_PATH",
+                                          os.environ.get("PATH", os.defpath))
+        #: Every copy of each program this computer has where one is looked
+        #: for: an environment's own comes first on PATH, and a test's PATH
+        #: laid out from /usr/bin holds the other.
+        places = [*self.open.split(os.pathsep), "/usr/local/bin", "/usr/bin", "/bin"]
+        self.real = {name: {os.path.realpath(found) for place in places if place
+                            if (found := shutil.which(name, path=place))}
+                     for name in self.EXITS}
+        #: A folder for each, so one can stand in without the others.
+        self.folders = {}
+        for name, code in self.EXITS.items():
+            folder = os.path.join(root, name)
+            os.makedirs(folder)
+            stand_in = os.path.join(folder, name)
+            with open(stand_in, "w", encoding="utf-8") as handle:
+                handle.write(f"#!/bin/sh\nprintf '%s\\n' \"{name} $*\" >> '{self.asked}'\n"
+                             f"exit {code}\n")
+            os.chmod(stand_in, 0o755)
+            self.folders[name] = folder
+        self.closed = os.pathsep.join([*self.folders.values(), self.open])
+        os.environ["PATH"] = self.closed
+
+    def guarded(self, path):
+        """``path`` with a stand-in before each program of this computer it
+        would find, or None where it finds none. A stand-in of the test's
+        own is found first and left alone."""
+        import os
+        import shutil
+
+        needed = []
+        for name, copies in self.real.items():
+            found = shutil.which(name, path=path)
+            if found and os.path.realpath(found) in copies:
+                needed.append(self.folders[name])
+        return os.pathsep.join([*needed, path]) if needed else None
+
+    def calls(self):
+        """What was asked since the last look."""
+        import os
+
+        try:
+            with open(self.asked, encoding="utf-8", errors="replace") as handle:
+                said = handle.read().splitlines()
+            os.unlink(self.asked)
+        except FileNotFoundError:
+            return []
+        return said
+
+
+_OUTSIDE = _Outside()
+
+
+@pytest.fixture(autouse=True)
+def _no_test_starts_a_program_that_asks_outside(request, monkeypatch):
+    """A test whose program asks another host fails, saying what was asked.
+
+    `_Outside` puts its stand-ins first on PATH for every test but those
+    marked ``network``. A test that gives a program a PATH of its own
+    holding this computer's `curl` is given the stand-in before it too: the
+    machine the remote tests lay out from /usr/bin held it, which is how
+    the suite came to ask. A test that needs an answer lays out a `curl` of
+    its own (`test_a_machine_is_inspected_before_it_is_used`)."""
+    if request.node.get_closest_marker("network"):
+        yield
+        return
+    import functools
+    import os
+    import subprocess
+
+    started = subprocess.Popen.__init__
+
+    @functools.wraps(started)
+    def start(self, *args, **kwargs):
+        given = kwargs.get("env")
+        path = _OUTSIDE.guarded((os.environ if given is None else given).get("PATH", ""))
+        if path is not None:
+            kwargs["env"] = {**(os.environ if given is None else given), "PATH": path}
+        return started(self, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", start)
+    yield
+    calls = _OUTSIDE.calls()
+    if calls:
+        pytest.fail(f"{request.node.nodeid} asked outside: " + "; ".join(calls)
+                    + ". Give it a stand-in of its own, or mark it `network`.",
+                    pytrace=False)
 
 
 def _pathlib_calls_what_a_test_patches():
@@ -315,7 +426,12 @@ _KEYLESS = {"now": False}
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item):
+    import os
+
     _KEYLESS["now"] = item.get_closest_marker("no_launch_key") is not None
+    # Before any fixture, so one of a class or module is held to it too.
+    os.environ["PATH"] = (_OUTSIDE.open if item.get_closest_marker("network")
+                          else _OUTSIDE.closed)
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -780,6 +780,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   prepared with other settings, since the record of the system its windows
   share names only the settings the Config stated; and a window that had begun
   was refused as a set of windows with no centres.
+- No test asks another host through `curl`, `wget` or `ssh`. The remote tests
+  laid out a machine from this computer's `/usr/bin`, and the script
+  `fastmdx remote` runs there asked conda.anaconda.org with the `curl` it
+  found. The suite puts stand-ins for `curl`, `wget`, `ssh`, `scp` and `sftp`
+  first on PATH, also on a PATH a test lays out from this computer's
+  programs, and a test not marked `network` that asks fails by name.
 
 ## [2.6.1] - 2026-11-16
 
