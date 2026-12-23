@@ -621,7 +621,8 @@ system.
 
 Where the bias is known it can be undone. Each frame is weighted by
 `exp((V − c(t))/RT)`, with `V` the bias **that frame was actually sampled
-under** (the hills laid down before it, not the fully deposited surface) and
+under** (the hills laid down before it, not the fully deposited surface, each
+with the kernel PLUMED names in `HILLS`) and
 `c(t)` the Tiwary-Parrinello offset. Both details matter. Weighting by the
 final surface inflates early frames, which were sampled under almost no bias at
 all. And without `c(t)` the weights rank frames by *when they were written*

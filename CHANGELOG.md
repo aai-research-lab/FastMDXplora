@@ -761,6 +761,21 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   and averages reweighted from the run were said to rest on a converged bias.
   An older record that is refused and says it is not provisional is read as
   provisional: run the study's analyses again for them to say so.
+- A metadynamics surface is summed with the hills PLUMED laid. PLUMED ends
+  each hill where the exponent of its Gaussian reaches 6.25 (3.54 `sigma` in
+  one variable) and, from 2.8, stretches it to reach zero there; whole
+  Gaussians were summed. On a run of 100,000 hills the surface differed from
+  `plumed sum_hills` by 0.117 kJ/mol RMS, and by at most 0.278, within 20
+  kJ/mol of the minimum; with PLUMED's kernel it is the same. The kernel is
+  read from HILLS (`kerneltype`), and the surface, its drift and convergence,
+  and the reweighting (the bias each frame felt, and `c(t)`) all use it. The
+  basins that crossings are counted between are found as before, on whole
+  Gaussians: the edges of cut hills can pass for minima in a flat well. A
+  file that names none, or one not known here, is summed as before. The
+  record says which was named and which was summed (`hill_kernel`). The
+  checks and their limits are the same. The surface takes a third of the
+  time on two variables, and its memory no longer grows with the run's
+  length. A surface already recorded is read as it is.
 
 ## [2.6.1] - 2026-11-16
 

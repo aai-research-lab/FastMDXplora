@@ -95,6 +95,8 @@ def bias_at_each_frame(
     hills_heights: np.ndarray,
     frame_times_ps: np.ndarray,
     frame_values: np.ndarray,
+    *,
+    kernel: "str | None" = None,
 ) -> np.ndarray:
     """The bias each frame actually felt, from the hills laid down before it.
 
@@ -102,6 +104,11 @@ def bias_at_each_frame(
     picosecond was sampled under almost no bias, and weighting it as though
     it had felt the whole of a run's deposition inflates it by orders of
     magnitude -- which shows up as an effective sample size of one or two.
+
+    For one variable that is not a circle. ``kernel`` is the shape HILLS
+    names for its hills; `simulation.metad_surface.sum_of_hills` does the
+    sum, here as in `reweighted_averages.felt_bias`, which a run's weights
+    are computed from.
     """
     hills_times_ps = np.asarray(hills_times_ps, dtype=float)
     hills_centres = np.asarray(hills_centres, dtype=float)
@@ -113,20 +120,14 @@ def bias_at_each_frame(
     if not len(hills_times_ps) or not len(frame_times_ps):
         return np.zeros(len(frame_values), dtype=float)
 
-    bias = np.empty(len(frame_values), dtype=float)
-    for index, (when, where) in enumerate(zip(frame_times_ps, frame_values)):
-        # Hills laid down at or before this frame. `searchsorted` on a
-        # monotonic deposition time is exact and costs nothing.
-        laid = int(np.searchsorted(hills_times_ps, when, side="right"))
-        if laid == 0:
-            bias[index] = 0.0
-            continue
-        offsets = where - hills_centres[:laid]
-        widths = hills_sigmas[:laid]
-        bias[index] = float(np.sum(
-            hills_heights[:laid]
-            * np.exp(-0.5 * (offsets / widths) ** 2)))
-    return bias
+    from fastmdxplora.simulation.metad_surface import sum_of_hills
+
+    # Hills laid down at or before each frame. `searchsorted` on a monotonic
+    # deposition time is exact and costs nothing.
+    return sum_of_hills(
+        frame_values[:, None], hills_centres[:, None], hills_sigmas[:, None],
+        hills_heights, kernel=kernel,
+        laid=np.searchsorted(hills_times_ps, frame_times_ps, side="right"))
 
 
 def weights_from_bias(

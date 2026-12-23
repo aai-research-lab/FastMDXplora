@@ -35,7 +35,6 @@ from fastmdxplora.analysis.plotting import new_figure, save_figure, colour
 from fastmdxplora.analysis.reweight import (
     KB_KJ_PER_MOL_K,
     Weights,
-    bias_at_each_frame,
     reweighted_estimate,
     weighted_mean,
     weighted_standard_deviation,
@@ -263,18 +262,19 @@ def felt_bias(hills: Any, heights: np.ndarray, *, times: Any, values: Any,
     hundred and forty-five, and summed straight it feels none of that hill --
     so its weight ignores the bias that was actually there.
 
-    Done by summing the plain calculation over the coordinate's periodic
-    images rather than by teaching the weighting maths about circles. A
-    periodic Gaussian is the sum over images, so this is not an approximation
-    of the right answer, it is the right answer; and with a hill width of a
-    fifth of a radian the next image sits eighteen widths away and contributes
-    1e-70, so one image either side is the whole of it. `reweight.py` holds
-    generic weighting arithmetic and PLUMED's conventions belong here.
+    Each hill is counted once, at its nearest image, with the kernel HILLS
+    names for it: that is the bias PLUMED applied. A hill PLUMED cuts reaches
+    3.54 widths, so with a width of a fifth of a radian no other image could
+    reach the frame.
     """
-    frames = np.asarray(values, dtype=float)
-    if getattr(hills, "n_dims", 1) > 1:
-        from fastmdxplora.simulation.metad_surface import bias_from_hills_nd
+    from fastmdxplora.simulation.metad_surface import (
+        bias_from_hills_nd, sum_of_hills)
 
+    frames = np.asarray(values, dtype=float)
+    # The hills laid at or before each frame.
+    laid = np.searchsorted(
+        hills.time_ps, np.asarray(times, dtype=float), side="right")
+    if getattr(hills, "n_dims", 1) > 1:
         if frames.ndim != 2 or frames.shape[1] != hills.n_dims:
             raise StudyError(
                 f"The hills hold {hills.n_dims} biased variables but frame "
@@ -282,22 +282,14 @@ def felt_bias(hills: Any, heights: np.ndarray, *, times: Any, values: Any,
             , code="simulation.bias.dimension_mismatch")
         wrap = tuple(periodic) if not isinstance(periodic, bool) else (
             (periodic,) * hills.n_dims)
-        frame_times = np.asarray(times, dtype=float)
-        total = np.zeros(frames.shape[0], dtype=float)
-        for index, (when, where) in enumerate(zip(frame_times, frames)):
-            laid = int(np.searchsorted(hills.time_ps, when, side="right"))
-            total[index] = bias_from_hills_nd(
-                hills, where[None, :], heights=heights, upto=laid,
-                periodic=wrap)[0]
-        return total
+        return bias_from_hills_nd(
+            hills, frames, heights=heights, periodic=wrap, laid=laid)
 
-    shifts = (-2.0 * np.pi, 0.0, 2.0 * np.pi) if periodic else (0.0,)
-    total = np.zeros(frames.size, dtype=float)
-    for shift in shifts:
-        total += bias_at_each_frame(
-            hills.time_ps, hills.centre, hills.sigma, heights,
-            frame_times_ps=times, frame_values=frames + shift)
-    return total
+    return sum_of_hills(
+        frames[:, None], np.asarray(hills.centre, dtype=float)[:, None],
+        np.asarray(hills.sigma, dtype=float)[:, None], heights,
+        periodic=(bool(periodic),), kernel=getattr(hills, "kernel", None),
+        laid=laid)
 
 
 def c_of_t(hills: Any, times_ps: np.ndarray, temperature_K: float,
@@ -327,6 +319,8 @@ def c_of_t(hills: Any, times_ps: np.ndarray, temperature_K: float,
         wrap = tuple(periodic) if not isinstance(periodic, bool) else (
             (periodic,) * hills.n_dims)
         return _c_of_t_nd(hills, times_ps, temperature_K, periodic=wrap)
+
+    from fastmdxplora.simulation.metad_surface import sum_of_hills
 
     kT = KB_KJ_PER_MOL_K * float(temperature_K)
     order = np.argsort(hills.time_ps)
@@ -375,14 +369,10 @@ def c_of_t(hills: Any, times_ps: np.ndarray, temperature_K: float,
     for index, stop in enumerate(upto):
         if stop > cursor:
             block = slice(cursor, stop)
-            separation = grid[None, :] - centres[block, None]
-            if periodic:
-                separation = np.remainder(
-                    separation + np.pi, 2.0 * np.pi) - np.pi
-            bias += np.sum(
-                heights[block, None] * np.exp(
-                    -(separation ** 2) / (2.0 * sigmas[block, None] ** 2)),
-                axis=0)
+            bias += sum_of_hills(
+                grid[:, None], centres[block, None], sigmas[block, None],
+                heights[block], periodic=(bool(periodic),),
+                kernel=getattr(hills, "kernel", None))
             cursor = int(stop)
         offsets[index] = kT * (
             log_integral(scale_numerator * bias / kT)
@@ -415,6 +405,7 @@ def _c_of_t_nd(
         sigma=np.asarray(hills.sigma, dtype=float)[order],
         height=np.asarray(hills.height, dtype=float)[order],
         bias_factor=float(hills.bias_factor),
+        kernel=getattr(hills, "kernel", None),
     )
     heights = deposited_heights(hills)[order]
 
@@ -489,7 +480,8 @@ def weights_for_run(
     is a sum of narrow Gaussians that interpolation would badly misstate
     between rows.
     """
-    from fastmdxplora.simulation.metad_surface import read_hills
+    from fastmdxplora.simulation.metad_surface import (
+        hill_kernel_record, read_hills)
 
     provenance: dict[str, Any] = {"applies": False, "reason": None}
 
@@ -619,6 +611,7 @@ def weights_for_run(
         "applies": True,
         "reason": None,
         "hills": len(hills),
+        "hill_kernel": hill_kernel_record(hills.kernel),
         "bias_factor": hills.bias_factor,
         # PLUMED's column label is whatever the script called it -- "cv" --
         # which tells a reader nothing about what was biased. The configured

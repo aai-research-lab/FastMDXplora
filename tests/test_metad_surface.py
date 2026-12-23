@@ -287,6 +287,8 @@ class TestARunThatDoesNotSupportASurface:
         result = compute_surface(_written(tmp_path, hills), np.tile([0., 1.], 20))
 
         assert set(result["evidence"]) == {
+            # Which shape PLUMED gave its hills, and which was summed.
+            "hill_kernel",
             "hills", "bias_factor", "first_hill_height_kjmol",
             "last_hill_height_kjmol", "drift_kjmol", "recrossings",
             # Where the two states are, because the count is of travel
