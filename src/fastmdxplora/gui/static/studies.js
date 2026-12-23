@@ -16,6 +16,7 @@
   var chosen = [];
   var lookedIn = "";
   var loading = null;
+  var loadingWhere;
   // Tags: the one the cards are narrowed to, the card being tagged, and
   // the tags the studies here carry (offered as one is typed).
   var tagged = null;
@@ -2310,7 +2311,14 @@
   }
 
   function load(where) {
-    if (loading) return loading;
+    if (loading) {
+      if (loadingWhere === where) return loading;
+      // Another folder asked for while one is read: read once that one
+      // is. It was answered with that one's list.
+      var next = function () { return load(where); };
+      return loading.then(next, next);
+    }
+    loadingWhere = where;
     var query = where ? "?" + new URLSearchParams({ path: where }) : "";
     var began = edited;
     loading = fetch("/api/studies" + query)
