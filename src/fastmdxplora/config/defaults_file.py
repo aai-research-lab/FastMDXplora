@@ -199,6 +199,13 @@ def _answers(name: str, given: set[str]) -> bool:
     """Whether settings ``given`` (dotted names) already set ``name``."""
     if name in given:
         return True
+    from fastmdxplora.config.loader import every_word_for
+
+    # `select_atoms`, typed as Atoms analysed, is `selection`: a default
+    # filled in beside it was the one read.
+    phase, _, key = name.partition(".")
+    if any(f"{phase}.{word}" in given for word in every_word_for(phase, key)):
+        return True
     return any(name in group and group & given for group in _one_of())
 
 

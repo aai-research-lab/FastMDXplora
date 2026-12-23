@@ -1751,3 +1751,15 @@ def test_a_selection_your_defaults_give_that_does_not_parse_names_the_file(
     monkeypatch.chdir(tmp_path / "lab")
     assert main(["explore", "-s", "1L2Y", "--output", "run", "--dry-run"]) == 2
     assert str(written) in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("typed, yours", [("select_atoms", "selection"), ("selection", "select_atoms")])
+def test_the_atoms_analysed_are_the_study_s_under_either_name(tmp_path, typed, yours):
+    """`name CB` typed as Atoms analysed ran as your `selection: name CA`."""
+    from fastmdxplora.config.loader import normalise_config
+
+    given = read_defaults(_write(tmp_path, {"analysis": {yours: "name CA"}}))
+    config, _ = with_defaults({"systems": [{"system": "1L2Y"}],
+                               "analysis": {typed: "name CB"}}, given)
+    normalise_config(config)
+    assert set(config["analysis"].values()) == {"name CB"}

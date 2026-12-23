@@ -823,6 +823,15 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A value out of its range taken back by its own button no longer holds Run.
 - The side panel's "Not loaded here" names the scripts and styles a page asks
   for before its `<base>`.
+- Every Run in "A config I have", the phone's and Ctrl+Enter too, runs the file;
+  two sent the empty form behind it. Another path typed is checked first.
+- "Atoms analysed" typed in New study is kept where your defaults give
+  `selection`; yours was analysed.
+- The run's banner says the force field files or name, pH and temperature the
+  run takes, whether a system, a flag, `FastMDXplora(options=...)` or your
+  defaults gave them.
+- A `fastmdx-defaults.yml` whose selection does not parse is refused by name; the
+  study was blamed.
 
 ## [2.6.1] - 2026-11-16
 
