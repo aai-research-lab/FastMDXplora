@@ -518,6 +518,8 @@ def prepare_system(
     constraints: str = "HBonds",
     rigid_water: bool = True,
     hydrogen_mass_amu: float | None = None,
+    ml_potential: dict[str, Any] | None = None,
+    membrane_composition: dict[str, Any] | None = None,
     temperature_K: float = 300.0,
 ) -> dict[str, Path]:
     """Solvate, ionize, parameterize, and serialize an OpenMM system.
@@ -682,6 +684,17 @@ def prepare_system(
     modeller = omm["Modeller"](pdb.topology, pdb.positions)
     system_generator = None
     lipid_parameters: str | None = None
+    if membrane_composition is not None:
+        # A mixture is built as a bilayer is, with its patch in place of a
+        # lipid's name when it is packed. The protein is placed for the
+        # thickness the upper leaflet's commonest lipid stands for, where
+        # OpenMM knows it, and POPC's otherwise.
+        from fastmdxplora.setup.membrane import LIPIDS as _BUILT
+        from fastmdxplora.setup.membrane_mixture import leaflets
+
+        upper, _ = leaflets(membrane_composition)
+        commonest = max(upper, key=upper.get)
+        membrane = commonest if commonest in _BUILT else "POPC"
     if membrane:
         # Lipid parameters, or the run fails at system creation with a
         # message about a residue template for POPC -- which names the
@@ -800,12 +813,15 @@ def prepare_system(
         # first, by the rule the study's settings choose.
         from fastmdxplora.setup.membrane import (
             LIPIDS,
+            PoreClearing,
+            PoreMap,
             check_chains_point_the_same_way,
             clear_the_pores,
             fill_the_pores,
             place_for_membrane,
         )
 
+        patch = None
         lipid = str(membrane).upper()
         if lipid not in LIPIDS:
             raise StudyError(
@@ -848,9 +864,19 @@ def prepare_system(
         # grows back; 2POR's packings ran away on exactly those lipids. They
         # are removed from the patch before it is packed, and the pores
         # filled with water after. A protein with no lipid in a pore is
-        # packed from the lipid's name, as before.
-        pores = clear_the_pores(modeller.topology, modeller.positions, lipid,
-                                padding_nm=solvent_padding_nm, center_z_nm=0.0)
+        # packed from the lipid's name, as before. The clearing works on
+        # OpenMM's own patch of one lipid, so a mixture's patch, which it
+        # would replace, is packed as built, and is said not to be checked.
+        if membrane_composition is None:
+            pores = clear_the_pores(modeller.topology, modeller.positions, lipid,
+                                    padding_nm=solvent_padding_nm, center_z_nm=0.0)
+        else:
+            pores = PoreClearing(pores=PoreMap())
+            logger.warning(
+                "A mixed bilayer is not checked for lipids in the protein's "
+                "pores: they are removed only from a bilayer of one lipid. For "
+                "a porin or a channel, look at the packed system before it is run.")
+
         def lipids(n: int) -> str:
             return f"{n} {lipid} lipid" + ("" if n == 1 else "s")
 
@@ -880,11 +906,18 @@ def prepare_system(
             "with a short simulation, reporting nothing until it is done.%s",
             lipid, (" With CHARMM36 on a CPU this can take tens of minutes."
                     if slow else ""))
+        if membrane_composition is not None:
+            from fastmdxplora.setup.membrane_mixture import build_patch
+
+            logger.info("Building the mixed bilayer's patch with PACKMOL-Memgen "
+                        "(minutes, the first time for this composition).")
+            patch, mixture = build_patch(membrane_composition, ff, work_dir=out_dir)
+            membrane_record["mixture"] = mixture
         try:
             packed = _pack_the_bilayer(
                 modeller,
                 ff,
-                lipid,
+                patch if patch is not None else lipid,
                 lipid_type=pores.patch,
                 membraneCenterZ=0.0 * unit.nanometer,
                 minimumPadding=solvent_padding_nm * unit.nanometer,
@@ -920,11 +953,15 @@ def prepare_system(
         n_atoms_solvated = modeller.topology.getNumAtoms()
         membrane_record.update(_bilayer_built(modeller, unit))
         membrane_record.update(packed)
-        membrane_record["pore_lipids_removed"] = (
-            list(pores.pore_lipids) if cleared else [0, 0])
-        membrane_record["pore_balancing_lipids_removed"] = (
-            list(pores.balancing_lipids) if cleared else [0, 0])
-        membrane_record["pore_waters_added"] = waters
+        if membrane_composition is not None:
+            # Not looked for, which is not none found.
+            membrane_record["pore_lipids_checked"] = False
+        else:
+            membrane_record["pore_lipids_removed"] = (
+                list(pores.pore_lipids) if cleared else [0, 0])
+            membrane_record["pore_balancing_lipids_removed"] = (
+                list(pores.balancing_lipids) if cleared else [0, 0])
+            membrane_record["pore_waters_added"] = waters
         if cleared:
             membrane_record["pore_regions_left_dry"] = pores.left_dry
         if pores.fallback:
@@ -1091,6 +1128,17 @@ def prepare_system(
     except ValueError as exc:
         raise _explain_unparameterized(exc, ff, modeller.topology) from exc
     _refuse_masses_not_positive(system, modeller.topology, hydrogen_mass_amu, unit)
+    ml_record = None
+    if ml_potential is not None:
+        import json
+
+        from fastmdxplora.setup.ml_potential import with_ml_potential
+
+        names = ([ligand_name] if isinstance(ligand_name, str) else list(ligand_name or []))
+        names = [n for n in names if any(r.name == n for r in modeller.topology.residues())]
+        system, ml_record = with_ml_potential(system, modeller.topology, ml_potential, names)
+        (out_dir / "ml_potential.json").write_text(json.dumps(ml_record, indent=2),
+                                                   encoding="utf-8")
     # Only under periodic boundaries: OpenMM applies the tail correction
     # there alone, whatever the flag says for a non-periodic cutoff.
     dispersion_used = _dispersion_correction_of(omm["openmm"], system) \
@@ -1254,7 +1302,7 @@ def _seeded_packing(seed: int):
     return seeded()
 
 
-def _pack_the_bilayer(modeller: Any, ff: Any, lipid: str, *,
+def _pack_the_bilayer(modeller: Any, ff: Any, lipid: Any, *,
                       lipid_type: Any = None, **packing: Any) -> dict[str, Any]:
     """Pack the bilayer, seeded from setup's stream, trying again on a NaN.
 
@@ -1278,6 +1326,14 @@ def _pack_the_bilayer(modeller: Any, ff: Any, lipid: str, *,
     """
     import random
 
+    if not isinstance(lipid, str):
+        # A patch built for a mixture: CHARMM36 has two templates matching
+        # cholesterol (CHL1 and CLOL), and the patch's is CHL1.
+        templates = {r: "CHL1" for r in lipid.topology.residues()
+                     if r.name == "CHL1" and "CHL1" in getattr(ff, "_templates", {})}
+        if templates:
+            packing.setdefault("residueTemplates", templates)
+    name = lipid if isinstance(lipid, str) else "mixed"
     tried: list[int] = []
     for _ in range(PACKING_ATTEMPTS):
         seed = random.randint(1, 2**31 - 1)
@@ -1298,7 +1354,7 @@ def _pack_the_bilayer(modeller: Any, ff: Any, lipid: str, *,
             if not _RAN_AWAY.search(str(exc)):
                 raise
             logger.warning(
-                "Packing the %s bilayer with seed %d failed (%s); %s", lipid, seed,
+                "Packing the %s bilayer with seed %d failed (%s); %s", name, seed,
                 str(exc).strip(),
                 "trying again with the next seed." if len(tried) < PACKING_ATTEMPTS
                 else "that was the last packing tried.")
@@ -1311,7 +1367,7 @@ def _pack_the_bilayer(modeller: Any, ff: Any, lipid: str, *,
         return {"packing_seed": made[0] if made else None,
                 "packing_attempts": len(tried)}
     raise StudyError(
-        f"The {lipid} bilayer could not be packed round this structure: "
+        f"The {name} bilayer could not be packed round this structure: "
         f"OpenMM's relaxation, which grows the protein back through the "
         f"lipids from half its width, ran away to a NaN in each of "
         f"{len(tried)} packings (seeds {', '.join(str(s) for s in tried)}). "
