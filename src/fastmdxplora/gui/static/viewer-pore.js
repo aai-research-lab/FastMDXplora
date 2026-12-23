@@ -217,7 +217,16 @@
     return v.placedFitAsPlayed();
   }
 
-  async function show(on) {
+  /* Shown or taken away, one at a time and as last asked: unticked while the
+   * surface is fetched, it was put in the scene when it came and stayed. */
+  function show(on) {
+    state.on = !!on;
+    state.showing = (state.showing || Promise.resolve()).catch(function () {})
+      .then(function () { return showNow(state.on); });
+    return state.showing;
+  }
+
+  async function showNow(on) {
     var shown = engine();
     var note = byId("pore-note");
     if (!shown) return;
@@ -287,6 +296,7 @@
     });
     window.addEventListener("resize", function () { if (state.data && section.open) draw(); });
     window.addEventListener("dashboard:run-changed", function () {
+      if (byId("pore-shown").checked) show(false);
       state.data = null;
       state.asking = null;
       byId("pore-shown").checked = false;
