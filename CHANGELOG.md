@@ -9,6 +9,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Packaging
 
+- A development build takes its version from the release tags (`v*`) alone.
+  The tag `prereg-jcc-1` was read as version 2, so a checkout after 2.6.1
+  called itself 2.dev130, older than the release it follows.
 - The bilayer analyses (`area_per_lipid`, `bilayer_thickness`, `lipid_order`
   and the `bilayer` module they share) are a package of their own,
   `fastmdxplora-membrane`, in `packages/`. `fastmdxplora` requires it, so

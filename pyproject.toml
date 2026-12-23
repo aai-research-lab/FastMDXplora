@@ -269,6 +269,9 @@ fastmdxplora = [
 
 [tool.setuptools_scm]
 write_to = "src/fastmdxplora/_version.py"
+# Releases are the `v*` tags. The repository has others (`prereg-jcc-1`), and
+# the nearest of any name was read as the version: 2.dev130 after 2.6.1.
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*"]
 # Not a plausible version number, on purpose. This is only reached where
 # there is no tag and no written `_version.py` -- a build that cannot know
 # what it is -- and a fallback that looks like a real release makes that

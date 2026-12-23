@@ -80,4 +80,7 @@ where = ["src"]
 [tool.setuptools_scm]
 # The tag lives in the repository two directories above this one.
 root = "../.."
+# Releases are the `v*` tags. The repository has others (`prereg-jcc-1`), and
+# the nearest of any name was read as the version: 2.dev130 after 2.6.1.
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*"]
 fallback_version = "0.0.0+unknown-version"
