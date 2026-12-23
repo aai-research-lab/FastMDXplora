@@ -117,8 +117,6 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   of the dimer were simulated without it, said only as an unresolved
   terminus not built. A chain's records up to the TER that closes it are
   now its polymer.
-- A phosphorylated residue made standard is warned of: 1QMZ's TPO160, the
-  phosphate that activates CDK2, became a threonine said only at INFO.
 - DNA and RNA are the polymer, not ligands: 1BNA's dodecamer was offered as
   24 ligands, and the Viewer drew its bases as ball and stick with a binding
   pocket around them.
