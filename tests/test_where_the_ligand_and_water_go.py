@@ -313,6 +313,46 @@ def test_the_viewer_shows_them_on_the_first_frame(trypsin):
     assert left == 0
 
 
+def test_sites_unticked_while_the_frames_are_superposed_are_not_shown_after(trypsin):
+    """The box was read before the frames were superposed and not after, so
+    the sites were placed with it unticked, and stayed."""
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+
+    state = "window.FastMDXMoleculeViewer.STATE"
+    session = start_dashboard_session(output=str(trypsin), host="127.0.0.1", port=0)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.add_init_script("try { localStorage.setItem('fmx.viewerPlaybackOpen', '1'); } catch (e) {}")
+            page.set_default_timeout(120000)
+            page.goto(session.url + "#viewer", wait_until="domcontentloaded")
+            if not page.evaluate("() => !!document.createElement('canvas').getContext('webgl')"):
+                pytest.skip("this browser has no WebGL, so the viewer cannot render")
+            page.wait_for_function("() => !document.getElementById('side-occupancy').hidden"
+                                   " && !document.getElementById('occ-sites-row').hidden")
+            hooks.tool(page, "side-occupancy")
+            page.evaluate(
+                "() => { const v = window.FastMDXMoleculeViewer; const superpose = v.superpose;"
+                " v.superpose = async (...asked) => {"
+                " await new Promise((go) => { window.superposeNow = go; });"
+                " const done = await superpose(...asked); window.superposedNow = true;"
+                " return done; }; }")
+            page.check("#occ-sites")
+            page.wait_for_function("() => !!window.superposeNow")
+            page.uncheck("#occ-sites")
+            page.evaluate("() => window.superposeNow()")
+            page.wait_for_function("() => window.superposedNow")
+            page.wait_for_timeout(3000)
+            placed = page.evaluate(f"() => !!{state}.engine.sitesRef")
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert not placed
+
 def test_sites_that_are_none_or_elsewhere(trypsin, tmp_path):
     import shutil
 
