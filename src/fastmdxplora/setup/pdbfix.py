@@ -464,8 +464,8 @@ def _split_unbridgeable_gaps(fixer) -> None:
             part_of[residue] = (chain.index, part)
             for atom in residue.atoms():
                 atoms[atom] = new.addAtom(atom.name, atom.element, copy, atom.id)
-        for part in range(part + 1):
-            index_of[(chain.index, part)] = len(index_of)
+        for piece in range(part + 1):
+            index_of[(chain.index, piece)] = len(index_of)
     for bond in old.bonds():
         first, second = bond[0], bond[1]
         if part_of[first.residue] != part_of[second.residue] \

@@ -318,9 +318,10 @@ def _run_in_stages(
         ran = runner(config=setup_only, output_dir=str(out), **given)
         # A phase that fails is recorded in its run, not raised: GroEL's
         # ADP, refused in setup, was then priced as a setup that "finished
-        # without recording how many particles", and kept for reuse.
+        # without recording how many particles", and kept for reuse. A run
+        # stopped when asked is not one that failed: it is said below.
         failure = (StudyFailed.from_results(ran)
-                   if isinstance(ran, list) else None)
+                   if isinstance(ran, list) and not _stopped_when_asked(ran) else None)
         if failure is not None:
             raise failure
     except Exception as exc:  # noqa: BLE001 - recorded, not swallowed
