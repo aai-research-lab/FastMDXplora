@@ -43,6 +43,7 @@ def session(tmp_path):
 
 @pytest.fixture
 def opened(session):
+    pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:

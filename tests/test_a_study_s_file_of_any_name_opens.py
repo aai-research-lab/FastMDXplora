@@ -45,6 +45,7 @@ def test_each_file_listed_is_served_at_its_address(session) -> None:
 
 
 def test_a_page_in_such_a_folder_is_shown_in_the_panel(session) -> None:
+    pytest.importorskip("playwright.sync_api")
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
