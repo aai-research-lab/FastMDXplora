@@ -2187,6 +2187,27 @@ def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0
         restore()
 
 
+def _nothing_to_resume_from(config: dict[str, Any], *, dry_run: bool = False) -> str | None:
+    """What `simulation.resume_from` names, for the study or one of its
+    systems, where it is not there and the run would simulate from it; else
+    None. Beside a `systems:` list it was found only once each system had
+    been prepared. A record's analysis run again reads no checkpoint. A dry
+    run may name a checkpoint file that a run before it has yet to write."""
+    from fastmdxplora.config.before_run import phases_planned
+
+    if "simulation" not in phases_planned(config):
+        return None
+    entries = config.get("systems")
+    for holder in (config, *(entries if isinstance(entries, list) else ())):
+        block = holder.get("simulation") if isinstance(holder, dict) else None
+        named = block.get("resume_from") if isinstance(block, dict) else None
+        if not named or Path(str(named)).expanduser().exists():
+            continue
+        if not (dry_run and Path(str(named)).suffix):
+            return str(named)
+    return None
+
+
 def _cmd_explore(args: argparse.Namespace) -> int:
     from fastmdxplora import FastMDXplora
 
@@ -2236,12 +2257,12 @@ def _cmd_explore(args: argparse.Namespace) -> int:
             _say_analyses_that_failed(resume_from)
         return 0
 
+    named = _nothing_to_resume_from(config, dry_run=getattr(args, "dry_run", False))
+    if named is not None:
+        print(f"fastmdx: `simulation.resume_from` names {named}, which is not there.",
+              file=sys.stderr)
+        return 2
     if not config.get("systems"):
-        named = (config.get("simulation") or {}).get("resume_from")
-        if named and not Path(str(named)).expanduser().exists():
-            print(f"fastmdx: `simulation.resume_from` names {named}, which is not there.",
-                  file=sys.stderr)
-            return 2
         if "system" in config or getattr(args, "config", None):
             print(_no_systems_in(config, getattr(args, "config", None)),
                   file=sys.stderr)

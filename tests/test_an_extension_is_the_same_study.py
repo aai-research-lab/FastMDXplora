@@ -250,6 +250,53 @@ def test_a_dry_run_from_the_command_line_says_the_extension(asked, tmp_path, cap
     assert asked == []
 
 
+@pytest.mark.parametrize("dry", [True, False])
+@pytest.mark.parametrize("own", [True, False])
+def test_a_whole_config_that_resumes_from_nothing_is_refused_at_once(
+        tmp_path, capsys, monkeypatch, dry, own) -> None:
+    """With `systems:` beside it, it was found once the system was prepared."""
+    from fastmdxplora.cli.main import main
+
+    monkeypatch.chdir(tmp_path)
+    block = {"simulation": {"resume_from": "gone", "extra_ns": 0.1}}
+    entry = {"id": "a", "system": "1L2Y"}
+    config = {"systems": [{**entry, **block}]} if own else {"systems": [entry], **block}
+    (tmp_path / "s.yml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    assert main(["explore", "-c", "s.yml", "--output", "study",
+                 *(["--dry-run"] if dry else [])]) == 2
+    assert "names gone, which is not there" in capsys.readouterr().err
+    assert not (tmp_path / "study").exists()
+
+
+@pytest.mark.parametrize("asked", [
+    ["analyze", "-c", "s.yml"], ["report", "-c", "s.yml"], ["analyze"],
+    ["explore", "-c", "s.yml", "--include-phase", "analysis", "report"]])
+def test_a_recorded_study_begun_from_what_is_gone_is_analysed_again(
+        tmp_path, capsys, monkeypatch, asked) -> None:
+    from fastmdxplora import orchestrator
+    from fastmdxplora.cli.main import main
+
+    monkeypatch.chdir(tmp_path)
+    ran = []
+
+    def phase(run, name, given):
+        ran.append(name)
+        where = run.output_dir / name
+        where.mkdir(parents=True, exist_ok=True)
+        return orchestrator.PhaseResult(
+            name=name, status="ok", output_dir=where, started_at="2026-01-01T00:00:00+00:00",
+            finished_at="2026-01-01T00:00:01+00:00")
+
+    monkeypatch.setattr(orchestrator.FastMDXplora, "_run_phase", phase)
+    study = _with(_study(), resume_from="/gone/simulation/checkpoint.chk")
+    (tmp_path / "s.yml").write_text((study / "resolved_config.yml").read_text(encoding="utf-8"),
+                                    encoding="utf-8")
+    code = main([*asked, "--output", str(study)])
+    said = capsys.readouterr()
+    assert code == 0 and "which is not there" not in said.err, said.err
+    assert ran and "simulation" not in ran
+
+
 class TestAStudySplit:
 
     CONFIG = {"systems": [{"id": "a", "system": "1UBQ"}]}

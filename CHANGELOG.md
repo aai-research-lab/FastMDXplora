@@ -748,6 +748,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   or the rest of the plan too, which failed once it had been simulated. A
   word given in another letter case (`constraints: hbonds`) is taken as the
   study's own.
+- `fastmdx explore` with a `systems:` list refuses a `simulation.resume_from`
+  that names nothing there before anything runs, as it did with none. Each
+  system was prepared first, and the simulation then failed. The analyses and
+  report of a study whose record names one are run again as before.
 
 ## [2.6.1] - 2026-11-16
 
