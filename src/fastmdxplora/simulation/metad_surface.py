@@ -1155,6 +1155,109 @@ def compute_surface(
     }
 
 
+@dataclass(frozen=True)
+class WhyProvisional:
+    """Why a surface is provisional, and what that means for what is read
+    from the run: ``short`` for a caption, ``reasons`` in full, ``averages``
+    for the reweighted averages, ``quoting`` for the surface itself."""
+
+    short: str
+    reasons: str
+    averages: str
+    quoting: str = ("Do not quote a barrier height, or a free energy difference between "
+                    "basins, from it.")
+
+
+NOT_CONVERGED = WhyProvisional(
+    "the bias had not converged", "",
+    "The bias had not converged when the run ended, so these averages "
+    "are approximate. The c(t) offset is applied and corrects the "
+    "growth of the bias with time, but it is computed from a surface "
+    "that is still filling, and a shape that is still moving cannot "
+    "give an exact offset. They are worth reading and not worth "
+    "quoting to three figures.")
+
+NOT_JUDGED = WhyProvisional(
+    "convergence was not judged", "",
+    "Whether the bias had converged was not judged, so treat these averages "
+    "as approximate.")
+
+_TOO_FEW_CROSSINGS = WhyProvisional(
+    "the barrier was crossed too few times", "",
+    "The barrier was crossed too few times, so the relative weight of the "
+    "states on either side of it is poorly known, and so is any average "
+    "that differs between them. Do not quote these averages as results.")
+
+#: Each kind of reason, most telling first: what its text holds, as
+#: `compute_surface` and `compute_surface_2d` write it, and what is said of
+#: it. Every reason they give is one of these.
+_KINDS: tuple[tuple[tuple[str, ...], WhyProvisional], ...] = (
+    (("hills are still arriving", "the surface moved",
+      "hills have not flattened", "the surface is still moving"), NOT_CONVERGED),
+    # The count, which "whether the system crossed" (no trajectory) has not.
+    (("time(s), against",), _TOO_FEW_CROSSINGS),
+    (("trajectory of the collective variable was not available",
+      "no trajectory of the variable was given"),
+     WhyProvisional(
+         "the variable's trajectory was not available", "",
+         "Whether the system crossed between its states more than once is not "
+         "known, so treat these averages as approximate.")),
+    (("hill widths",),
+     WhyProvisional(
+         "a variable was barely explored", "",
+         "A biased variable was barely explored, so states along it may have "
+         "been missed. These averages describe only the region that was "
+         "sampled.")),
+    (("Every hill was deposited at the same value",),
+     WhyProvisional(
+         "a variable did not move", "",
+         "A biased variable did not move, so these averages describe only the "
+         "place where it stayed.")),
+    # Of two variables, one can have its states sampled where the other has one.
+    (("the surface has a single minimum, so there is no second state to cross to and no "
+      "barrier along it",),
+     WhyProvisional(
+         "a variable shows a single minimum", "",
+         "Along at least one of the two variables the surface has a single "
+         "minimum, so nothing shows whether another state along it was missed.",
+         "Read no barrier along such a variable from it.")),
+    (("the surface has a single minimum",),
+     WhyProvisional(
+         "the surface has a single minimum", "",
+         "The surface has a single minimum, so nothing shows whether another "
+         "state was missed. These averages describe the one that was sampled.",
+         "It shows one state: read no barrier and no second state from it.")),
+)
+
+
+def why_provisional(record: Any) -> WhyProvisional | None:
+    """Why the surface of a record (`metadynamics_surface.json`) is
+    provisional; None where it is not.
+
+    Each page and file said "the bias had not converged" whatever the reason,
+    beside a refusal that named another: a barrier crossed once, or a surface
+    with one minimum. A record with neither reason nor refusal is an earlier
+    version's, which said that of every one.
+    """
+    record = record if isinstance(record, dict) else {}
+    refused = str(record.get("refused") or "")
+    if not refused and not record.get("provisional"):
+        return None
+    if not refused:
+        return replace(NOT_CONVERGED, reasons=NOT_CONVERGED.short)
+    reasons = refused.split("\n\n")[0]
+    for opening in ("This run does not support a free energy surface:",
+                    "This surface is not converged:"):
+        reasons = reasons.removeprefix(opening)
+    reasons = " ".join(reasons.split()).rstrip(".")
+    kinds = [said for held, said in _KINDS if any(phrase in reasons for phrase in held)]
+    kind = kinds[0] if kinds else NOT_JUDGED
+    if kind is NOT_CONVERGED and _TOO_FEW_CROSSINGS in kinds:
+        # Both: the first alone read as the milder of the two.
+        kind = replace(kind, averages=f"{kind.averages} {_TOO_FEW_CROSSINGS.averages}")
+    return replace(kind, reasons=reasons or kind.short)
+
+
 def compute_surface_2d(
     hills_path: str | Path,
     colvar_values: "np.ndarray | None" = None,

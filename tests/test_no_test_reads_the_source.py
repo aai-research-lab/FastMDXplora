@@ -25,7 +25,10 @@ READS = {"getsource", "getsourcelines", "getfile", "getsourcefile"}
 
 #: test -> why it reads source. "not yet converted" marks the ones still to
 #: be rewritten to run the code; anything else is kept on purpose.
-READS_THE_SOURCE: dict[str, str] = {'test_a_figure_says_what_it_shows.py::TestEveryRowCanBeToldFromEveryOther.test_the_compute_path_records_the_atom_names': 'not '
+READS_THE_SOURCE: dict[str, str] = {
+ 'test_a_provisional_surface_says_why.py::test_every_reason_the_simulation_gives_is_of_a_kind':
+     'kept: each refusal the simulation can write, found where it is written, so that a new one is given its words',
+ 'test_a_figure_says_what_it_shows.py::TestEveryRowCanBeToldFromEveryOther.test_the_compute_path_records_the_atom_names': 'not '
                                                                                                                           'yet '
                                                                                                                           'converted',
  'test_a_setting_that_validates_is_a_setting_that_runs.py::TestEverySettingReachesSomething.test_no_setup_setting_is_silently_ignored': 'not '

@@ -787,7 +787,8 @@ CODES: tuple[Code, ...] = (
          "again, which throws away its velocities and makes the continuation "
          "a new run from a snapshot rather than the same trajectory.",
          Kind.SEMANTIC, Disclosure.ACTION,
-         detail_keys=("path", "stage", "step", "minimize", "nvt_steps", "npt_steps")),
+         detail_keys=("path", "stage", "step", "minimize", "nvt_steps", "npt_steps",
+                      "written")),
     Code("simulation.resume.interval_differs",
          "Segments written at different frame spacings, so a joined "
          "trajectory would change the time a frame represents partway.",

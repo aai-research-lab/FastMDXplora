@@ -335,6 +335,29 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
         fix = (f"Change {_either(settings)}. The value is yours to choose; "
                "the refusal says what it has to satisfy."
                if settings else "Change what the refusal names.")
+        if settings == ("simulation.friction_per_ps",) and found.details.get("given") == 0:
+            # The schema's range and default, not a value chosen for them.
+            fix = "Set `simulation.friction_per_ps` above 0; the default is 1."
+    elif found.code == "simulation.resume.ensemble_differs" and found.details.get("written"):
+        # Its `path` is the checkpoint, which has nothing to correct.
+        settings = ("simulation.ensemble",)
+        written, resolved = (str(found.details.get(key)) for key in ("written", "resolved"))
+        fix = (f"Set `simulation.ensemble: {written}` to carry the run on as it was, or "
+               f"`{resolved}` if {resolved.upper()} is what is meant.")
+    elif found.code == "simulation.resume.would_reequilibrate":
+        settings = ("simulation.minimize", "simulation.nvt_steps", "simulation.npt_steps",
+                    "simulation.ensemble", "simulation.resume_from")
+        written = found.details.get("written")
+        fix = ("Set `simulation.minimize: false`, `simulation.nvt_steps: 0`, "
+               "`simulation.npt_steps: 0` and `simulation.ensemble"
+               + (f": {written}`" if written else "` to the ensemble the run had")
+               + ", or name the study's folder in "
+               "`simulation.resume_from`, which does this and joins the pieces.")
+    elif found.code == "simulation.resume.timestep_differs" \
+            and found.details.get("written_fs"):
+        settings = ("simulation.timestep_fs",)
+        fix = (f"Set `simulation.timestep_fs: {found.details['written_fs']}`, the timestep "
+               "the checkpoint was written with.")
     elif spec.disclosure == Disclosure.ACTION:
         command = str(found.details.get("install_command") or "")
         path = found.details.get("path")

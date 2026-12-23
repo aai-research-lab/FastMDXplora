@@ -135,6 +135,7 @@ def weights_from_bias(
     *,
     temperature_K: float = 300.0,
     converged: bool = True,
+    why: str = "",
 ) -> Weights:
     """Turn a per-frame bias into weights that undo it.
 
@@ -142,6 +143,9 @@ def weights_from_bias(
     hundred kilojoules over RT overflows a float and returns infinity for
     every frame -- from which the weighted mean is a nan and the effective
     sample size a nan, and nothing says why.
+
+    ``why`` says what is wrong where ``converged`` is False and it is not
+    the bias itself.
     """
     bias = np.asarray(bias_kjmol, dtype=float)
     if not len(bias):
@@ -162,7 +166,7 @@ def weights_from_bias(
     effective = float(np.sum(values) ** 2 / np.sum(values ** 2))
     note = ""
     if not converged:
-        note = (
+        note = f"{why}, so these weights are approximate" if why else (
             "the bias had not converged when the run ended, so these weights "
             "are approximate: the simple estimator assumes a converged bias")
     return Weights(values, effective, converged, note)

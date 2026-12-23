@@ -819,6 +819,19 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
             lines.append("")
             continue
 
+        if analysis == "metad_surface":
+            from fastmdxplora.simulation.metad_surface import why_provisional
+
+            # Where the analysis itself looks for it.
+            why = why_provisional(
+                _load_json_safely(project_root / "simulation" / "metadynamics_surface.json")
+                or _load_json_safely(project_root / "metadynamics_surface.json"))
+            if why:
+                # Only the figure's title said so.
+                lines.append(f"**This surface is provisional:** "
+                             f"{_md_text(why.reasons, limit=3000)}. {why.quoting}")
+                lines.append("")
+
         # Where this analysis reports a per-frame quantity on a biased run,
         # its corrected value goes first: the section heading is where a
         # reader looking for that number actually goes.

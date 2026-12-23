@@ -87,7 +87,7 @@ class TestItDrawsWhatTheRunComputed:
         assert MetadynamicsSurface(output_dir=run / "analysis").run(None).status == "ok"
         said = "".join(data.read_text(encoding="utf-8")
                        for data in (run / "analysis").rglob("*.dat"))
-        assert "# provisional: the bias had not converged" in said
+        assert "# provisional: cv2 never came back" in said
 
     def test_it_does_not_recompute_the_hills(self, tmp_path) -> None:
         """Summing them twice would invite two answers, and the trajectory

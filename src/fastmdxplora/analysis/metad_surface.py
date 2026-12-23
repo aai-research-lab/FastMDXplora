@@ -77,6 +77,11 @@ class MetadynamicsSurface(Analysis):
         self._refused = record.get("refused")
         # Refused is provisional, whatever an earlier version's record says.
         self._provisional = bool(record.get("provisional") or self._refused)
+        from fastmdxplora.simulation.metad_surface import why_provisional
+
+        # Provisional with no reason recorded: an earlier version's.
+        why = why_provisional({**record, "provisional": self._provisional})
+        self._why = why.reasons if why else ""
         self._evidence = record.get("evidence") or {}
         dimensions = int(record.get("dimensions") or 1)
         self._dimensions = dimensions
@@ -210,8 +215,7 @@ class MetadynamicsSurface(Analysis):
             first_name, second_name = result["axis_names"]
             header = f"# {first_name} {second_name} free_energy_kjmol"
             if self._provisional:
-                header += ("\n# provisional: the bias had not converged "
-                           "when this was cut")
+                header += f"\n# provisional: {self._why}"
             lines = [header]
             energy = result["free_energy_kjmol"]
             for i, x in enumerate(first):
@@ -232,7 +236,7 @@ class MetadynamicsSurface(Analysis):
         if band is not None:
             header += " convergence_band_kjmol"
         if self._provisional:
-            header += "\n# provisional: the bias had not converged when this was cut"
+            header += f"\n# provisional: {self._why}"
         if band is not None:
             # Spelled out in the file, because a third column beside a free
             # energy is read as its error bar and this one is not that. The

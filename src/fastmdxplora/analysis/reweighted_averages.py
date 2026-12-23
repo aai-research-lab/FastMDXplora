@@ -570,7 +570,11 @@ def weights_for_run(
     # Whether the surface converged is already judged by the simulation phase,
     # and judging it a second time here by a different rule would let a run
     # be converged in the report and provisional in the analyses.
+    from fastmdxplora.simulation.metad_surface import (
+        NOT_CONVERGED, NOT_JUDGED, why_provisional)
+
     converged = False
+    why = NOT_JUDGED
     surface = _find(output_dir, "metadynamics_surface.json")
     if surface is not None:
         try:
@@ -578,11 +582,13 @@ def weights_for_run(
             # A record written before a refusal of more than one variable was
             # labelled provisional says it was not, beside the refusal.
             converged = not (record.get("refused") or record.get("provisional", True))
+            why = why_provisional(record) or NOT_JUDGED
         except (OSError, json.JSONDecodeError):
             converged = False
 
     weights = weights_from_bias(
-        corrected, temperature_K=temperature, converged=converged)
+        corrected, temperature_K=temperature, converged=converged,
+        why="" if why.short == NOT_CONVERGED.short else why.short)
 
     # The weights are a function of the collective variable, so they are
     # correlated in time as it is, and Kish's count treats every frame as
@@ -624,6 +630,8 @@ def weights_for_run(
         # A bias converges; `settled` is what runs already on disk carry.
         "converged": converged,
         "settled": converged,
+        "why_provisional": None if converged else {
+            "short": why.short, "averages": why.averages},
         "estimator": "Tiwary-Parrinello c(t)",
         "c_of_t_range_kjmol": [float(np.min(offset)), float(np.max(offset))],
         "effective_sample_size": weights.effective_sample_size,
@@ -1020,14 +1028,10 @@ def reweight_results(
             f"so they hold {independent_samples_said(independent, about=True)}. No "
             "error is given on these reweighted averages; a longer run is "
             "what fixes it.")
-    if not weights.converged:
-        warnings.append(
-            "The bias had not converged when the run ended, so these averages "
-            "are approximate. The c(t) offset is applied and corrects the "
-            "growth of the bias with time, but it is computed from a surface "
-            "that is still filling, and a shape that is still moving cannot "
-            "give an exact offset. They are worth reading and not worth "
-            "quoting to three figures.")
+    why = None if weights.converged else (
+        provenance.get("why_provisional") or why_averages_are_provisional({}))
+    if why:
+        warnings.append(why["averages"])
     if not provenance.get("temperature_from_record"):
         warnings.append(
             f"No production temperature was recorded, so the weights assume "
@@ -1054,6 +1058,7 @@ def reweight_results(
         "usable_fraction": weights.usable_fraction,
         "converged": weights.converged,
         "settled": weights.converged,
+        "why_provisional": why,
         "provenance": provenance,
         "quantities": quantities,
         "populations": occupancies,
@@ -1095,6 +1100,18 @@ def reweight_results(
     return record
 
 
+def why_averages_are_provisional(record: dict[str, Any]) -> dict[str, str]:
+    """Why, in a few words (`short`) and as said of the averages. A record
+    of an earlier version gives no reason, and said of every one that the
+    bias had not converged."""
+    from fastmdxplora.simulation.metad_surface import NOT_CONVERGED
+
+    recorded = record.get("why_provisional")
+    if isinstance(recorded, dict) and recorded.get("short") and recorded.get("averages"):
+        return recorded
+    return {"short": NOT_CONVERGED.short, "averages": NOT_CONVERGED.averages}
+
+
 def _write_table(record: dict[str, Any], path: Path) -> None:
     lines = [
         "# Averages over a metadynamics trajectory, before and after "
@@ -1104,7 +1121,7 @@ def _write_table(record: dict[str, Any], path: Path) -> None:
         f"independent samples {record.get('independent_samples', float('nan')):.1f}",
     ]
     if not record.get("converged", record.get("settled")):
-        lines.append("# provisional: the bias had not converged")
+        lines.append(f"# provisional: {why_averages_are_provisional(record)['short']}")
     lines.append("# analysis raw_mean raw_std reweighted_mean "
                  "reweighted_std shift_percent reweighted_standard_error")
     for item in record["quantities"]:
@@ -1157,7 +1174,7 @@ def _plot(record: dict[str, Any], path: Path) -> None:
                + independent_samples_said(record.get("independent_samples", ess),
                                           about=True))
     if not record.get("converged", record.get("settled")):
-        caption += "; provisional, the bias had not converged"
+        caption += f"\nprovisional: {why_averages_are_provisional(record)['short']}"
     ax.set_xlabel(f"Change from the biased average (%)\n{caption}")
 
     margin = max([abs(s) for s in shifts] + [1.0]) * 0.45

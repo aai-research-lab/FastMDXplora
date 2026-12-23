@@ -2686,8 +2686,9 @@ def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
             + ". Or name the study's folder in `resume_from`, which does this "
               "and joins the pieces.",
             code="simulation.resume.would_reequilibrate",
-            details={"path": str(path), "stage": stage, "step": side.get("step"),
-                     "minimize": minimize, "nvt_steps": nvt_steps, "npt_steps": npt_steps})
+            path=str(path), stage=stage, step=side.get("step"),
+            written=written if written in ENSEMBLES else None,
+            minimize=minimize, nvt_steps=nvt_steps, npt_steps=npt_steps)
     of_system = side.get("system_digest")
     if of_system and system_digest and of_system != system_digest:
         from fastmdxplora.refusals import StudyError
@@ -2706,7 +2707,7 @@ def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
             f"this run asks for {timestep_fs} fs. The integrator state it "
             "carries is for the other. Keep the timestep the run had.",
             code="simulation.resume.timestep_differs",
-            details={"path": str(path), "written_fs": written_fs, "requested_fs": timestep_fs})
+            path=str(path), written_fs=written_fs, requested_fs=timestep_fs)
     if stage == "production" and written in ENSEMBLES:
         now = resolve_ensemble({"ensemble": ensemble, "npt_steps": npt_steps})
         if now != written and str(ensemble or "").lower() not in ENSEMBLES:
@@ -2719,7 +2720,7 @@ def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
                 f"the run on as it was, or `ensemble: {now}` if {now.upper()} is "
                 "what is meant.",
                 code="simulation.resume.ensemble_differs",
-                details={"path": str(path), "written": written, "resolved": now})
+                path=str(path), written=written, resolved=now)
         if now != written:
             logger.warning(
                 "%s was written during %s production and this run continues it in "
