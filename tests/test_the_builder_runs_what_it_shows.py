@@ -233,6 +233,24 @@ class TestTwoSystemsWithYourDefaults:
         line = next(x for x in built["plan"] if x["label"] == "Conditions")
         assert "2 atm" in line["value"], line
 
+    @pytest.mark.parametrize("full", [False, True])
+    def test_the_usual_pressure_typed_beside_another_in_atm_is_refused(self, full) -> None:
+        """The full file was refused; the short one left the 1 bar out, being
+        the default, and ran at 3 atm."""
+        from fastmdxplora.gui.config_builder import config_yaml
+
+        def asked(**pressure):
+            return config_yaml({"system": "1L2Y", "simulation": pressure}, full=full)
+
+        built = asked(pressure_bar="1", pressure_atm="3")
+        assert built["ok"] is False
+        assert built["refusal"]["code"] == "config.option.conflicting", built
+        # Its first sentence is what the badge says after "Will not run:".
+        assert built["error"].startswith("two pressures given. "), built["error"]
+        for alone in ({"pressure_atm": "3"}, {"pressure_bar": "1", "pressure_atm": ""},
+                      {"pressure_bar": "1"}):
+            assert asked(**alone)["ok"], alone
+
     def test_phase_lists_given_twice_and_differing_are_a_refusal_not_a_failure(
             self, home_gui) -> None:
         _, _, url = home_gui

@@ -1776,9 +1776,10 @@ def _check_pressures_agree(simulation: dict[str, Any], *, where: str) -> None:
     if bar is None or atm is None or abs(bar - atm * ATM_TO_BAR) <= 5e-3 * abs(bar):
         return
     raise ConfigError(
-        f"simulation gives 'pressure_bar' ({bar:g} bar) and 'pressure_atm' ({atm:g} atm, "
-        f"{atm * ATM_TO_BAR:g} bar){where}: two pressures for one run, of which it would "
-        "take the first. Give one of them.",
+        # The first sentence is all the Config Builder's badge shows.
+        f"two pressures given{where}. simulation gives 'pressure_bar' ({bar:g} bar) and "
+        f"'pressure_atm' ({atm:g} atm, {atm * ATM_TO_BAR:g} bar), and one run would take "
+        "only the first. Give one of them.",
         code="config.option.conflicting",
         options=["simulation.pressure_bar", "simulation.pressure_atm"])
 

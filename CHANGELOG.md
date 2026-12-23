@@ -752,6 +752,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   that names nothing there before anything runs, as it did with none. Each
   system was prepared first, and the simulation then failed. The analyses and
   report of a study whose record names one are run again as before.
+- The Config Builder refuses 1 bar typed beside a pressure in atm, with or
+  without "Write every setting". The short file left the 1 bar out as the
+  default and ran at the other without a word.
 
 ## [2.6.1] - 2026-11-16
 

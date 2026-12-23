@@ -204,7 +204,7 @@ def build_config(state: dict[str, Any], *, full: bool = False,
     # reads it: the top-level keys are copied out before the phase list is
     # consulted, and canonicalising later left the earlier spelling
     # uncopied and every phase reading as running.
-    from fastmdxplora.config.loader import canonical_phase_keys, same_setting
+    from fastmdxplora.config.loader import ONE_SPELLING_READ, canonical_phase_keys, same_setting
 
     state = canonical_phase_keys(dict(state))
     config: dict[str, Any] = {}
@@ -363,7 +363,13 @@ def build_config(state: dict[str, Any], *, full: bool = False,
                     # beside your `pressure_atm: 2` ran at 2 atm. (A system's
                     # own pressure, in either, is still that system's.)
                     (same_setting(f"{phase}.{name}") - {f"{phase}.{name}"})
-                    & {f"{phase}.{key}" for key in left_at.get(phase, {})}):
+                    & {f"{phase}.{key}" for key in left_at.get(phase, {})}) and not any(
+                    # Nor where the form gives its other spelling too: 1 bar
+                    # beside 3 atm ran at 3 atm unsaid. The check judges both.
+                    f"{phase}.{name}" in pair and f"{phase}.{other}" in pair
+                    for pair in ONE_SPELLING_READ for other, given in block.items()
+                    if other != name and other in fields
+                    and _coerce(given, fields[other]) is not None):
                 continue
             kept[name] = value
             chosen.add(name)
