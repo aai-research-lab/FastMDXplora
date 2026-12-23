@@ -185,6 +185,72 @@ class TestWhatIsLeftDecidesWhatRuns:
         assert "off the frame grid" in answer["error"]
 
 
+@pytest.mark.parametrize("settings, named", [
+    ({"friction_per_ps": 0}, "a friction of 0"),
+    ({"integrator": "verlet"}, "the verlet integrator")])
+class TestAnOlderRunWithNoThermostat:
+    """Such a study is refused where it is started now. Read as nothing
+    done, an older one gave its plan's length as what it ran, was run again
+    from its start over its frames, and its analyses could not be run."""
+
+    def _study(self, tmp_path, settings, *, step=None, planned=1000):
+        from fastmdxplora.simulation.runner import write_checkpoint_sidecar
+
+        study = _study(tmp_path / "s", duration_ns=planned * 2e-6)
+        config = yaml.safe_load((study / "resolved_config.yml").read_text())
+        config["simulation"].update(settings)
+        (study / "resolved_config.yml").write_text(yaml.safe_dump(config))
+        (study / "simulation").mkdir()
+        (study / "setup").mkdir()
+        (study / "setup" / "system.xml").write_text("")
+        if step is not None:
+            (study / "simulation" / "production.dcd").write_bytes(b"x")
+            checkpoint = study / "simulation" / "checkpoint.chk"
+            checkpoint.write_bytes(b"x")
+            write_checkpoint_sidecar(checkpoint, stage="production", step=step,
+                                     ensemble="npt", temperature_K=300.0,
+                                     timestep_fs=2.0, study=str(study))
+        return study
+
+    def test_its_length_is_what_it_ran(self, tmp_path, settings, named) -> None:
+        from fastmdxplora.simulation.resume import continuation_of, production_done_ns
+
+        study = self._study(tmp_path, settings, step=400)
+        assert production_done_ns(study) == pytest.approx(400 * 2e-6)
+        plan = continuation_of(study)
+        assert plan.production_planned_ns == pytest.approx(1000 * 2e-6)
+        assert named in plan.refusal
+
+    @pytest.mark.parametrize("step", [400, None])
+    def test_stopped_it_is_refused_and_not_run_again(self, tmp_path, ran, settings,
+                                                     named, step) -> None:
+        """In production, and before its first checkpoint."""
+        study = self._study(tmp_path, settings, step=step)
+        answer = resume_study(study)
+        assert answer["ok"] is False and answer["did"] == "nothing"
+        assert named in answer["error"] and "no thermostat" in answer["error"]
+        assert f"`setup_from: {study.resolve()}`" in answer["error"]
+        assert ran == []
+        assert not list(study.glob("segment-*"))
+
+    def test_with_its_production_whole_its_analyses_are_run(self, tmp_path, ran,
+                                                            settings, named) -> None:
+        study = self._study(tmp_path, settings, step=1000)
+        answer = resume_study(study)
+        assert (answer["ok"], answer["did"]) == (True, "analysed"), answer
+        (kind, call), = ran
+        assert kind == "explore"
+        assert call["config"]["include_phase"] == ["analysis", "report"]
+
+    def test_the_prepared_system_named_is_one_there(self, tmp_path, settings, named) -> None:
+        """A study made with `setup_from` has none of its own to name."""
+        from fastmdxplora.simulation.resume import continuation_of
+
+        study = self._study(tmp_path, {**settings, "setup_from": "/w/prepared"}, step=400)
+        (study / "setup" / "system.xml").unlink()
+        assert "`setup_from: /w/prepared`" in continuation_of(study).refusal
+
+
 class TestWhatIsNotRunAgain:
 
     def test_a_folder_that_is_not_a_study(self, tmp_path, ran) -> None:

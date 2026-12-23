@@ -66,6 +66,9 @@
     open: new Set(),       // groups shown whole, analyses' settings shown
     found: null,
     configVerdict: null,
+    // The folder's defaults file as last read refused ("" where it is
+    // not): a study started here is refused with it (new-study.js says it).
+    defaultsRefused: "",
     loadedFrom: null,
     sweep: [],             // [{ axis, values }] -- values as typed
     refused: null,         // a refusal said on its fields: { targets, why, fix, ... }
@@ -98,7 +101,11 @@
     if (state.schema) return Promise.resolve(state.schema);
     if (!schemaAsked) {
       schemaAsked = fetch("/api/schema").then((response) => response.json())
-        .then((schema) => { state.schema = schema; return schema; })
+        .then((schema) => {
+          state.schema = schema;
+          state.defaultsRefused = (schema && schema.defaults_refused) || "";
+          return schema;
+        })
         .catch((error) => { schemaAsked = null; throw error; });
     }
     return schemaAsked;
@@ -2666,6 +2673,15 @@
       if (button) button.disabled = !can;
     });
     if (!can) setStatus("waiting", why);
+    // Downloaded or copied, the Config can run elsewhere; started here it
+    // cannot while the folder's defaults are refused.
+    else if (state.defaultsRefused) {
+      ["run-start-button", "run-phone-start"].forEach((id) => {
+        const button = el(id);
+        if (button) button.disabled = true;
+      });
+      setStatus(...checksPass());
+    }
     renderChanged();
     scheduleCheck();
     schedulePreview();
@@ -2674,7 +2690,15 @@
   /* "Checks pass", and how many things are worth knowing where there are:
    * a 10 fs timestep read "Checks pass" above the advice that it is too
    * long for its constraints. */
+  /* With the folder's defaults file refused, the Config's checks may
+   * pass and a study started here is still refused: the start reads the
+   * file (`cli/main.py` `_with_your_defaults`). "Checks pass" beside Run
+   * enabled read as ready, and the start then failed. */
+  const REFUSED_HERE = "Will not start here: your defaults file is refused, and a study started"
+    + " in this folder is refused until it is put right (This folder in Settings)";
+
   function checksPass() {
+    if (state.defaultsRefused) return ["refused", REFUSED_HERE];
     const advice = (state.estimate && state.estimate.ok && state.estimate.advisories) || [];
     const said = advice.length
       ? `Checks pass; ${advice.length === 1 ? "one thing" : advice.length + " things"} worth knowing`
@@ -3618,10 +3642,13 @@
       text(el("run-config-verdict"), loaded.error);
       return;
     }
-    applyLoadedState(loaded.state, {
+    await applyLoadedState(loaded.state, {
       from: path,
       note: `Opened ${path}. Changes here are saved as a new file; that one is left as it is.`,
     });
+    // The form as opened is that file: nothing in it is unsaved.
+    draftKept = draftNow();
+    sayDraftState();
   }
 
   /* Fill the form in from a config the server has already mapped to form
@@ -3635,6 +3662,7 @@
     }
     const { from: origin, note } = options;
     openedAConfig = true;
+    lastField = null;
     // The form as it was, so the config loaded (the Agent's, a file
     // opened) is one step of its own for Cmd+Z, not the next edit's.
     beforeActing();
@@ -3742,7 +3770,7 @@
   let launchesPending = 0;
   async function runAsItStands() {
     const path = el("run-config-path").value.trim();
-    if (!path) return;
+    if (!path || state.defaultsRefused) return;
     const button = el("run-as-is");
     button.disabled = true;
     text(el("run-note"), "Starting…");
@@ -3806,7 +3834,7 @@
     // Opening and running are only offered once the file is known to be sound.
     ["run-open-config", "run-as-is", "run-as-is-elsewhere"].forEach((id) => {
       const button = el(id);
-      if (button) button.disabled = !verdict.ok;
+      if (button) button.disabled = !verdict.ok || (id === "run-as-is" && Boolean(state.defaultsRefused));
     });
     updateSummary();
     saveDraft();
@@ -3847,7 +3875,7 @@
       if (typed && typed.isConnected && (!document.activeElement
           || document.activeElement === document.body)) typed.focus({ preventScroll: true });
     };
-    if (!ready()) {
+    if (!ready() || state.defaultsRefused) {
       backToTyping();
       return;
     }
@@ -3940,6 +3968,7 @@
   }
 
   function resetEverything() {
+    lastField = null;
     state.phases = state.start ? new Set(STARTING_POINTS[state.start].phases) : new Set();
     state.values = {};
     stoppingDraft = null;
@@ -4279,6 +4308,84 @@
     attach();
   }
 
+  /* For the Agent: the step of the Config Builder in view, the setting last
+   * worked on (focus leaves it for the Agent's box), the settings changed
+   * from their defaults as the form holds them, and whether the form holds
+   * changes no Config was downloaded or launched with. Where to look, never
+   * what is so (`current_view`, `agent/tools.py`). */
+  /* The field last focused, by its phase and name: sent only while the form
+   * still shows it, and forgotten as a Config is opened or the form reset. */
+  let lastField = null;
+  /* The field left as its edit is saved (Tab, a click away) is the one
+   * worked on, not the one the focus lands on in the same moment; a field
+   * clicked on purpose later is named. */
+  let editedAt = -Infinity;
+  function fieldOfEvent(event) {
+    const wrap = event.target && event.target.closest
+      ? event.target.closest('.page[data-page="run"] .builder-field[data-setting]') : null;
+    return wrap ? { phase: wrap.dataset.phase || "", setting: wrap.dataset.setting } : null;
+  }
+  document.addEventListener("focusin", (event) => {
+    const field = fieldOfEvent(event);
+    if (!field) return;
+    if (performance.now() - editedAt < 100) return;
+    lastField = field;
+  });
+  ["input", "change"].forEach((kind) => document.addEventListener(kind, (event) => {
+    const field = fieldOfEvent(event);
+    if (!field) return;
+    lastField = field;
+    if (kind === "change") editedAt = performance.now();
+  }));
+  function fieldShown() {
+    if (!lastField) return null;
+    const shown = Array.from(document.querySelectorAll(
+      `.page[data-page="run"] .builder-field[data-setting="${CSS.escape(lastField.setting)}"]`))
+      .find((wrap) => (wrap.dataset.phase || "") === lastField.phase);
+    return shown && shown.offsetParent !== null ? lastField : null;
+  }
+  window.FastMDXPageHints = window.FastMDXPageHints || {};
+  window.FastMDXPageHints.run = function () {
+    const page = document.querySelector('.page[data-page="run"]');
+    if (!page || page.hidden) return null;
+    const hints = {};
+    const step = document.querySelector("#run-steps .builder-step-link.is-current span");
+    const words = step ? step.textContent.replace(/\s+/g, " ").trim() : "";
+    if (words) hints.section = words.slice(0, 200);
+    const field = fieldShown();
+    // An analysis's row is named as the analysis; a row of the form's own
+    // (how long it runs, its replicas) by its name, which the server says
+    // is no one setting.
+    if (field && field.setting.indexOf("analysis:") === 0) {
+      hints.analysis = field.setting.slice("analysis:".length, 200);
+    } else if (field) hints.field = dotted(field.phase, field.setting).slice(0, 200);
+    const changed = [];
+    let count = 0;
+    Object.keys(state.values).forEach((phase) => {
+      Object.keys(state.values[phase] || {}).forEach((name) => {
+        if (!isChanged(phase, name)) return;
+        count += 1;
+        if (changed.length >= 20) return;
+        const value = state.values[phase][name];
+        const said = typeof value === "string" ? value : JSON.stringify(value);
+        changed.push((dotted(phase, name) + " = " + said).slice(0, 200));
+      });
+    });
+    if (changed.length) {
+      hints.changed = changed;
+      hints.changed_count = count;
+    }
+    // Unsaved only where the form holds something chosen: a start picked
+    // alone is nothing to lose.
+    const typed = ["run-output", "run-trajectory", "run-topology"]
+      .some((id) => el(id) && el(id).value.trim());
+    const chosen = count || state.analyses.size || state.sweep.length || typed
+      || Object.keys(state.decisions).length || state.systems.some((row) => row.system);
+    const now = draftNow();
+    if (chosen && now !== null && draftKept !== now) hints.unsaved = true;
+    return Object.keys(hints).length ? hints : null;
+  };
+
   window.FastMDXRun = {
     // Whether the form takes steps yet (its draft read first).
     get ready() { return draftReady; },
@@ -4291,11 +4398,22 @@
     renderPreview, describeCost, previewCost, boxVectors, periodicCell, pickResidue,
     sayRefusal, renderSettings, showSetting, forLoaded, bodyOf, snapshotOfLoaded,
     beforeStudySwitch: () => draftHeld(),
+    /* The folder's defaults as last read (new-study.js, each time New
+     * study is shown): refused, Run here is quiet and says why. */
+    defaultsRefused: (said) => {
+      const now = String(said || "");
+      if (now === state.defaultsRefused) return;
+      state.defaultsRefused = now;
+      updateSummary();
+      const asIs = el("run-as-is");
+      if (asIs && state.configVerdict) asIs.disabled = !state.configVerdict.ok || Boolean(now);
+    },
     /* The settings the form is drawn with; `again`, read again and the form
      * drawn from them (new-study.js, when the folder's defaults changed). */
     schema: (again) => (again ? fetch("/api/schema").then((response) => response.json())
       .then((schema) => {
         state.schema = schema;
+        state.defaultsRefused = (schema && schema.defaults_refused) || "";
         schemaAsked = Promise.resolve(schema);
         describeOutput();
         renderAll();

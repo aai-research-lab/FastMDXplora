@@ -43,6 +43,9 @@ except ImportError:  # pragma: no cover - the backends are optional
 pytestmark = pytest.mark.skipif(not HAS_BACKENDS, reason="needs OpenMM, MDTraj and PDBFixer")
 
 from tests.test_a_real_study_runs_end_to_end import TRI_ALANINE  # noqa: E402
+from tests.test_a_refused_zero_signal_is_read_by_its_state import (  # noqa: E402
+    _group_gone_within,
+)
 
 #: 300 production steps a piece; the rule cannot be met (±1e-06 nm), so the
 #: study extends its runs after the first piece. Minimization capped at 100
@@ -143,6 +146,15 @@ def failed(tmp_path_factory):
             code = main(["explore", "-c", str(root / "study.yml")])
     return {"study": root / "study", "code": code, "printed": out.getvalue(), "seen": seen,
             "root": root}
+
+
+def test_a_ctrl_c_under_way_says_a_killed_worker_s_run_has_ended():
+    """After a broken pool the killed worker's run has ended already; the
+    line said every run would save at its next frame."""
+    from fastmdxplora.simulation.runner import CTRL_C_UNDER_WAY
+
+    assert "a run still in production ends at its next frame" in CTRL_C_UNDER_WAY
+    assert "the run whose worker was killed has ended already" in CTRL_C_UNDER_WAY
 
 
 def test_the_round_failed_as_recorded(failed):
@@ -1518,6 +1530,28 @@ def _a_broken_pool(tmp_path: Path, method: str, *, grace: str = "1"):
     return ran, [int(pid) for pid in first[1:]]
 
 
+def _said_on(ran, text: str, seconds: float) -> str:
+    """What ``ran`` wrote to its standard error up to the line holding
+    ``text``, read as it is written; fails where it ends, or ``seconds``
+    go, first. The rest is left for :func:`_ended`."""
+    import os
+    import select
+    import time
+
+    said, deadline = b"", time.monotonic() + seconds
+    while text.encode() not in said:
+        left = deadline - time.monotonic()
+        if left <= 0 or ran.poll() is not None:
+            raise AssertionError(f"{text!r} not said within {seconds:.0f} s: "
+                                 + said.decode(errors="replace")[-2000:])
+        if select.select([ran.stderr], [], [], min(left, 0.5))[0]:
+            chunk = os.read(ran.stderr.fileno(), 65536)
+            if not chunk:
+                ran.wait(10)
+            said += chunk
+    return said.decode(errors="replace")
+
+
 def _ended(ran, seconds: float, what: str) -> tuple[str, str]:
     """``ran``'s output once it has ended within ``seconds``; fails where it
     has not. Whether any process of its group outlived it is noted as
@@ -1525,22 +1559,13 @@ def _ended(ran, seconds: float, what: str) -> tuple[str, str]:
     is then killed whatever happened, so none is left for the next test."""
     import os
     import signal
-    import time
 
     try:
         return ran.communicate(timeout=seconds)
     except subprocess.TimeoutExpired:
         raise AssertionError(f"{what} did not end within {seconds:.0f} s") from None
     finally:
-        ran.left_behind = True
-        until = time.monotonic() + 5
-        while ran.poll() is not None and time.monotonic() < until:
-            try:
-                os.killpg(ran.pid, 0)
-            except ProcessLookupError:
-                ran.left_behind = False
-                break
-            time.sleep(0.1)
+        ran.left_behind = ran.poll() is None or not _group_gone_within(ran.pid, 5)
         try:
             os.killpg(ran.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
@@ -1634,7 +1659,7 @@ def run(spec, run_out, *_args, **_kwargs):
     out = Path(run_out)
     out.mkdir(parents=True, exist_ok=True)
     _say(here / f"started-{seed}", str(os.getpid()))
-    if role not in ("save", "hold", "listen", "going", "absorb"):
+    if role not in ("save", "hold", "listen", "going", "absorb", "idle"):
         _say(here / f"ready-{seed}", "")
     status, message, error_type = "ok", "", None
     if role == "absorb":
@@ -1660,6 +1685,16 @@ def run(spec, run_out, *_args, **_kwargs):
         _until(lambda: all((here / f"ready-{other}").exists() or other == seed
                            for other in json.loads(os.environ["ROLES"])))
         os.kill(os.getpid(), signal.SIGKILL)
+    elif role == "idle":
+        # Returns once the run that dies has begun, in the other worker
+        # (this one is busy until then): that worker had begun, its stop
+        # listener on, before the death. One still starting (spawned slowly
+        # on a loaded runner) was ended by the pool's own SIGTERM before the
+        # study looked, and there was no other worker left to end or say.
+        dying = next(other for other, what in json.loads(os.environ["ROLES"]).items()
+                     if what == "die")
+        _until(lambda: (here / f"started-{dying}").exists())
+        _say(here / f"ready-{seed}", "")
     elif role == "after":
         # Returns once the worker that dies has ended: the death is then
         # in the window before this result reaches the study.
@@ -1987,7 +2022,7 @@ def test_no_run_is_handed_to_a_broken_pool_in_30_studies(tmp_path):
 
 
 @pytest.mark.parametrize("roles,said", [
-    ({"1": "ok", "2": "die"}, "1 carried no run"),
+    ({"1": "idle", "2": "die"}, "1 carried no run"),
     ({"1": "save", "2": "die"}, "1 had ended the run it carried"),
     ({"1": "hold", "2": "die"}, "1 still held a run 11 s after being asked to stop, and "
                                 "`fastmdx resume` carries that run on from its last checkpoint"),
@@ -2139,7 +2174,7 @@ def test_a_ctrl_c_while_a_broken_study_waits_lets_its_worker_save(presses, tmp_p
         for _ in range(presses):
             try:
                 os.killpg(ran.pid, signal.SIGINT)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):  # macOS: a group of zombies
                 break
             time.sleep(0.5)
     finally:
@@ -2489,17 +2524,25 @@ def test_a_parallel_study_stopped_now_records_where_it_stopped(tmp_path):
     from fastmdxplora.gui.exploration import runs_of_a_study
     from fastmdxplora.gui.workspace import study_state
     from fastmdxplora.remedies import remedies_of
+    from fastmdxplora.simulation.runner import STOP_REPEAT_SECONDS
 
     ran = _a_study_of_stand_ins(tmp_path, {"1": "going", "2": "going"}, seeds=4, WHOLE="1")
+    heard = ""
     try:
         _until(lambda: all((tmp_path / f"ready-{seed}").exists() for seed in "12")
                or ran.poll() is not None, 120)
         os.kill(ran.pid, signal.SIGTERM)
-        # Later than the same request delivered twice.
-        time.sleep(2.5)
+        # Later than the same request delivered twice, counted from when the
+        # study says it heard the first, not from when it was sent: a study
+        # that hears it late (a slow runner; on macOS a signal waits for the
+        # study's wait on its runs to return) heard a second sent 2.5 s
+        # after it within 2 s, as the same stop, and waited for its runs.
+        heard = _said_on(ran, "SIGTERM received", 120)
+        time.sleep(STOP_REPEAT_SECONDS + 0.5)
         os.kill(ran.pid, signal.SIGTERM)
     finally:
         printed, logged = _ended(ran, 120, "the study")
+    logged = heard + logged
     study = tmp_path / "study-0"
     assert re.search(r"^Batch stopped: 0 ok, 2 error\(s\), 2 skipped, 4 total$", printed,
                      re.M), printed[-2000:] + logged[-2000:]
@@ -2533,7 +2576,10 @@ def test_a_third_stop_as_a_parallel_study_ends_its_workers_leaves_its_runs_as_th
     import os
     import time
 
+    from fastmdxplora.simulation.runner import STOP_REPEAT_SECONDS
+
     ran = _a_study_of_stand_ins(tmp_path, {"1": "going", "2": "going"}, seeds=4, WHOLE="1")
+    heard = ""
     try:
         _until(lambda: all((tmp_path / f"ready-{seed}").exists() for seed in "12")
                or ran.poll() is not None, 120)
@@ -2547,12 +2593,16 @@ def test_a_third_stop_as_a_parallel_study_ends_its_workers_leaves_its_runs_as_th
             os.killpg(ran.pid, signal.SIGINT)
         else:
             os.kill(ran.pid, signal.SIGTERM)
-            time.sleep(2.5)
+            # Later than the same request delivered twice, counted from when
+            # the study says it heard the first (see the test above).
+            heard = _said_on(ran, "SIGTERM received", 120)
+            time.sleep(STOP_REPEAT_SECONDS + 0.5)
             os.kill(ran.pid, signal.SIGTERM)
             time.sleep(0.01)
             os.kill(ran.pid, signal.SIGTERM)
     finally:
         printed, logged = _ended(ran, 120, "the study")
+    logged = heard + logged
     study = tmp_path / "study-0"
     runs = {run["run_id"]: run for run in json.loads(
         (study / "batch_manifest.json").read_text())["runs"]}
@@ -3078,6 +3128,8 @@ def test_a_stopped_explore_s_dashboard_still_ends_on_ctrl_c(monkeypatch, capsys)
 
     cli = importlib.import_module("fastmdxplora.cli.main")
     monkeypatch.setattr(runner, "_say_stop", lambda _text: None)
+    # A job's end, or a stop with no terminal, ends the GUI with the study.
+    monkeypatch.setattr(cli, "_is_a_terminal", lambda _stream: True)
     before = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
     ended = []
 
@@ -3099,7 +3151,7 @@ def test_a_stopped_explore_s_dashboard_still_ends_on_ctrl_c(monkeypatch, capsys)
         with getattr(cli, "_then_quiet_once_stopped", contextlib.nullcontext)():
             with runner._StopInTheStudy(folder=None) as study:
                 study.stage = "finishing"
-                study._note(signal.SIGTERM, None)
+                study._note(signal.SIGINT, None)
         runner._listen_afresh()
         cli._finish_dashboard_for_command(
             Session(), SimpleNamespace(dashboard_stop_on_complete=False), 130)
@@ -5295,14 +5347,8 @@ def test_a_study_with_runs_queued_ends_when_a_worker_is_killed(tmp_path):
         except subprocess.TimeoutExpired:
             raise AssertionError(f"the study did not end {_A_STUDY_S_WAIT} s after its "
                                  "worker was killed") from None
-        try:
-            # Nothing of its group left: its workers ended with it.
-            for _ in range(50):
-                os.killpg(process.pid, 0)
-                time.sleep(0.1)
-            raise AssertionError("a worker of the study outlived it")
-        except ProcessLookupError:
-            pass
+        # Nothing of its group left: its workers ended with it.
+        assert _group_gone_within(process.pid, 5), "a worker of the study outlived it"
     finally:
         if process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)

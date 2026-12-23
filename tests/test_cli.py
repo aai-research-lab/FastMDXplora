@@ -300,6 +300,9 @@ class _FakeDashboardSession:
         port: int = 8765,
     ) -> None:
         self.url = url
+        # A launch's keyed address, as a real session has (no key here).
+        self.keyed_url = url
+        self.key = None
         self.requested_port = requested_port
         self.port = port
         self.port_was_changed = requested_port != port
@@ -345,7 +348,7 @@ def test_cli_dashboard_starts_server_and_prints_url(tmp_path: Path, capsys) -> N
     text = capsys.readouterr().out
     assert "FastMDXplora GUI running at: http://127.0.0.1:8765" in text
     assert f"Watching output folder: {out}" in text
-    assert "Open this URL in your browser to monitor the run." in text
+    assert "Open the address with the key in your browser to monitor the run." in text
 
 
 def test_cli_explore_dashboard_does_not_read_missing_output_dir(

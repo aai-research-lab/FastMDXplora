@@ -21,6 +21,7 @@ from tests.test_a_hosted_gui_answers_only_its_proxy import NAME, SECRET, _ask, _
 
 from fastmdxplora.gui.hosting import ACCOUNT_HEADER, Hosting, HostingError, initials
 from fastmdxplora.gui.server import make_handler
+from tests._launch import keyed
 
 PLACEHOLDER = re.compile(r"__FASTMDX_[A-Z_]+__")
 
@@ -52,7 +53,7 @@ def _foot(page: str) -> str:
 
 
 def _on_ones_own_machine(tmp_path: Path) -> str:
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(tmp_path))
+    httpd = keyed(ThreadingHTTPServer(("127.0.0.1", 0), make_handler(tmp_path)))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         url = f"http://127.0.0.1:{httpd.server_address[1]}/"
@@ -258,7 +259,7 @@ def test_on_ones_own_machine_nothing_changes(tmp_path: Path) -> None:
 
 
 def test_on_ones_own_machine_the_header_is_not_read(tmp_path: Path) -> None:
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(tmp_path))
+    httpd = keyed(ThreadingHTTPServer(("127.0.0.1", 0), make_handler(tmp_path)))
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         request = urllib.request.Request(f"http://127.0.0.1:{httpd.server_address[1]}/",

@@ -459,9 +459,13 @@
     return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
   }
 
+  /* A notice's time, in Settings' 12 or 24 hours as every time on the page. */
   function timeOf(at) {
     var d = new Date(at);
-    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+    var choice = document.getElementById("setting-time-format");
+    var twelve = !!choice && choice.value === "12h";
+    return d.toLocaleTimeString([], { hour: twelve ? "numeric" : "2-digit", minute: "2-digit",
+                                      hour12: twelve });
   }
 
   function drawList() {
@@ -579,6 +583,12 @@
       }
     });
   }
+
+  // An open list says its times again as soon as Settings' Time choice changes.
+  document.addEventListener("change", function (event) {
+    var box = el("notices");
+    if (event.target && event.target.id === "setting-time-format" && box && !box.hidden) drawList();
+  });
 
   function open() {
     var box = panel();

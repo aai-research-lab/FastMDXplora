@@ -1498,14 +1498,6 @@ def analysis_sections_for(project_root: Path) -> list[DashboardSection]:
     )
 
 
-def quick_actions_for(project_root: Path, sections: list[DashboardSection]) -> list[DashboardLink]:
-    """The report's quick-action links, relative to the run directory."""
-    links = _artifact_links(
-        project_root, project_root, sections=sections, include_bundle_link=True
-    )
-    return _quick_action_links(links)
-
-
 def _theme_tokens() -> str:
     """Return the shared design tokens for inlining into a static report.
 
@@ -2406,21 +2398,6 @@ def _render_metric_row(row: MetricRow) -> str:
     )
 
 
-def _quick_action_links(links: list[DashboardLink]) -> list[DashboardLink]:
-    by_label = {link.label: link for link in links}
-    actions: list[DashboardLink] = []
-    for label, display in (
-        ("Markdown report", "Open Markdown Report"),
-        ("Slide deck", "Open Slides"),
-        ("Project bundle", "Open Bundle"),
-        ("Analysis manifest", "Open Analysis Manifest"),
-    ):
-        link = by_label.get(label)
-        if link:
-            actions.append(DashboardLink(display, link.href, link.detail))
-    return actions
-
-
 def _anchor(value: str) -> str:
     chars = []
     for char in value.lower():
@@ -2646,6 +2623,34 @@ _PAGE_JS = """
     } else {
       var source = document.getElementById(button.getAttribute("data-copy-from"));
       copy(source ? source.textContent : "", "Copied.");
+    }
+  });
+
+  /* Shown by the GUI, this page is in a sandbox (server.py's
+   * ARTIFACT_SANDBOX): it opens no tab and saves no file, so a link meant
+   * for a tab of its own, or a download, did nothing on a click. In the
+   * GUI's side panel the GUI is asked to follow it (frame.js); in a tab of
+   * its own a link opens in that tab, and a download is said. */
+  var sandboxed = /^https?:$/.test(location.protocol) && window.origin === "null";
+  if (sandboxed) document.addEventListener("click", function (event) {
+    var link = event.target.closest && event.target.closest("a[href]");
+    if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey
+        || event.shiftKey || event.altKey) return;
+    var href = link.getAttribute("href");
+    if (href.charAt(0) === "#") return;
+    // What a browser saves rather than shows (a .dat) is a download too.
+    var saved = link.hasAttribute("download") || (link.origin === location.origin
+      && !/\\.(html?|txt|md|json|png|jpe?g|gif|svg|webp|pdf)$/i.test(link.pathname));
+    if (window.parent !== window) {
+      event.preventDefault();
+      window.parent.postMessage({ fastmdx: "follow", href: href, download: saved }, "*");
+    } else if (saved) {
+      event.preventDefault();
+      toast("A page in a tab of its own cannot save files. Download it from the GUI's "
+        + "Files page.", "warning");
+    } else if (link.target === "_blank") {
+      event.preventDefault();
+      location.assign(link.href);
     }
   });
 })();

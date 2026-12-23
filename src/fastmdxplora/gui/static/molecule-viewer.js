@@ -126,6 +126,10 @@
     // written only once its frame is drawn (`setPlaybackFrame`).
     seeking: 0,
     playbackFrameAsked: 0,
+    // The frames asked for and not yet shown (`setPlaybackFrame`): a piece
+    // of the frames arriving waits for them before it shows its frame again.
+    playbackFramesOnTheirWay: new Set(),
+    playbackFrameAskedFor: null,
     playbackLoaded: false,
     // The frames are in the engine (playbackLoaded: and shown, ready).
     framesRendered: false,
@@ -228,6 +232,9 @@
     STATE.spinning = false;
     STATE.picks = [];
     STATE.selection = null;
+    // Nothing chosen to ask about in the study switched to.
+    const ask = document.getElementById("viewer-ask");
+    if (ask) ask.hidden = true;
     STATE.focusResidue = null;
     STATE.focusIndices = null;
     STATE.residueValues = null;
@@ -616,6 +623,8 @@
   async function pollLiveFrame() {
     const generation = STATE.viewerGeneration;
     if (!STATE.liveUpdates || document.body.classList.contains("state-loading")) return;
+    // The GUI started again: nothing is answered until the notice is gone.
+    if (document.getElementById("gui-restarted")?.hidden === false) return;
     try {
       const response = await fetch("/api/live-frame-index", {cache: "no-store"});
       if (!isViewerGenerationCurrent(generation)) return;
@@ -1383,6 +1392,53 @@
     }
     return Object.fromEntries(Object.entries(hints).filter(([, value]) => value != null));
   }
+
+  /* Ask about...: the residues chosen named in the Agent's box, the Agent
+   * beside the Viewer. The message carries the selection as the Viewer's
+   * hints, and the server reads each residue in the topology the analyses
+   * read (`current_view`). The person's own words stay after the name. */
+  function chosenSaid() {
+    const selection = STATE.selection;
+    if (!selection) return "";
+    if (selection.expression) return `the selection ${selection.expression}`;
+    const residues = Array.isArray(selection.residues) ? selection.residues : [];
+    if (!residues.length) return "";
+    // The Viewer's hints name twenty residues at most.
+    if (residues.length > 20) return `the first 20 of the ${residues.length} residues chosen`;
+    if (residues.length > 5) return `the ${residues.length} residues chosen`;
+    return residues.map((residue) => `${residue.resn} ${residue.resi}${residue.icode || ""}`
+      + (residue.chain ? ` (chain ${residue.chain})` : "")).join(", ");
+  }
+  function offerToAsk() {
+    const ask = document.getElementById("viewer-ask");
+    if (!ask) return;
+    const said = chosenSaid();
+    ask.hidden = !said;
+    // Its spoken name says what will be asked about.
+    if (said) ask.setAttribute("aria-label", `Ask the Agent about ${said}`);
+    else ask.removeAttribute("aria-label");
+  }
+  let askedAs = "";
+  function askAboutTheChosen() {
+    const said = chosenSaid();
+    const beside = window.FastMDXAgentBeside;
+    const box = document.getElementById("agent-request");
+    if (!said || !box) return;
+    if (beside && !beside.isOpen()) beside.open();
+    // Asked again, the name said once: the one put there before goes.
+    let typed = box.value.trim();
+    if (askedAs && typed.indexOf(askedAs.trim()) === 0) typed = typed.slice(askedAs.trim().length).trim();
+    askedAs = `About ${said}: `;
+    box.value = askedAs + typed;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    box.focus();
+    box.setSelectionRange(box.value.length, box.value.length);
+  }
+  window.addEventListener("dashboard:selection-changed", offerToAsk);
+  document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("viewer-ask")?.addEventListener("click", askAboutTheChosen);
+    offerToAsk();
+  });
 
   async function showView(view) {
     if (!view || !view.camera) return false;
@@ -2315,9 +2371,15 @@
         return true;
       } catch (error) {
         console.warn("trajectory playback load failed", error);
-        announce("Trajectory playback could not be loaded. Live molecular updates still work.");
-        STATE.playbackLoaded = false;
-        STATE.framesRendered = false;
+        // A load of a study no longer shown says nothing of the frames now
+        // loading, and leaves them as they are.
+        if (isViewerGenerationCurrent(generation)) {
+          announce("Trajectory playback could not be loaded. Live molecular updates still work.");
+          STATE.playbackLoaded = false;
+          STATE.framesRendered = false;
+          // The rest of its frames are not appended to a load that failed.
+          STATE.framesArriving = null;
+        }
         return false;
       } finally {
         if (STATE.playbackLoadPromise === loadPromise) STATE.playbackLoadPromise = null;
@@ -2338,6 +2400,7 @@
       pieces = null;
     }
     STATE.framesPieces = null;
+    STATE.framesArriving = null;
     if (!pieces || !pieces.ok || !Array.isArray(pieces.pieces) || !pieces.pieces.length) {
       // Pieces linked out of the study are not read: the frames are played whole.
       if (pieces?.not_read) refuse(`The frames are played whole: ${pieces.not_read}`);
@@ -2366,12 +2429,17 @@
       const arriving = (async () => {
         for (const piece of pieces.pieces.slice(1)) {
           const bytes = await fetched(piece);
-          if (!isViewerGenerationCurrent(generation) || STATE.engine !== engine) return;
+          // The frames loaded again (or their load failed): their own
+          // pieces arrive, and these are not given to them.
+          const ours = () => isViewerGenerationCurrent(generation) && STATE.engine === engine
+            && STATE.framesArriving === arriving;
+          if (!ours()) return;
           parts.push(bytes);
           STATE.framesPieces.baseParts = parts;
+          const askedBefore = STATE.playbackFrameAsked;
           const count = await engine.appendFrames(joinedBytes(parts));
           // Given whole meanwhile (the frames superposed), or loaded again.
-          if (!count || !STATE.framesPieces) return;
+          if (!count || !STATE.framesPieces || !ours()) return;
           STATE.framesPieces.loaded = count;
           STATE.framesPieces.baseLoaded = Math.min(sourceIndices.length,
             (pieces.pieces.slice(0, parts.length).reduce((sum, one) => sum + one.frames, 0)));
@@ -2399,9 +2467,23 @@
             STATE.playbackEngineIndices = STATE.playbackFrameIndices.map((_, index) => index);
             STATE.playbackPlayedIndices = STATE.playbackFrameIndices.map((_, index) => index);
           }
-          const wanted = wasExactShown && STATE.exactFrame
-            ? STATE.playbackFrameIndices.indexOf(STATE.exactFrame.frame)
-            : Number(slider?.value || 0);
+          // A frame asked for meanwhile (the first frame of the load, or a
+          // seek) is shown first, and the piece then shows that frame again
+          // where asking over it showed the frame before it.
+          await untilNoFrameIsOnItsWay();
+          if (!STATE.framesPieces || !ours()) return;
+          // The frames given whole meanwhile (superposed), or an exact frame
+          // read: that set the frames and their count, and showed its frame.
+          if (engine.framesWhole || engine.frameCount() !== count
+              || STATE.playbackFrames !== count) {
+            continue;
+          }
+          const askedFor = STATE.playbackFrameAsked !== askedBefore
+            ? STATE.playbackFrameIndices.indexOf(STATE.playbackFrameAskedFor) : -1;
+          const wanted = askedFor >= 0 ? askedFor
+            : wasExactShown && STATE.exactFrame
+              ? STATE.playbackFrameIndices.indexOf(STATE.exactFrame.frame)
+              : Number(slider?.value || 0);
           await setPlaybackFrame(wanted);
           if (STATE.model && STATE.model.of === "frames") STATE.model.frames = count;
           sayFramesLoaded();
@@ -3170,7 +3252,26 @@
     }
   }
 
+  /** A frame of the playback shown (`showPlaybackFrame`), noted while it
+   * is on its way. A later ask outranks it; the frames arriving in pieces
+   * wait for it (`untilNoFrameIsOnItsWay`) instead of asking over it. */
   async function setPlaybackFrame(frame) {
+    const showing = showPlaybackFrame(frame);
+    STATE.playbackFramesOnTheirWay.add(showing);
+    try {
+      return await showing;
+    } finally {
+      STATE.playbackFramesOnTheirWay.delete(showing);
+    }
+  }
+
+  async function untilNoFrameIsOnItsWay() {
+    while (STATE.playbackFramesOnTheirWay.size) {
+      await Promise.allSettled([...STATE.playbackFramesOnTheirWay]);
+    }
+  }
+
+  async function showPlaybackFrame(frame) {
     const generation = STATE.viewerGeneration;
     const engine = STATE.engine;
     if (!engine || !STATE.framesRendered || STATE.playbackFrames < 1) return false;
@@ -3181,6 +3282,9 @@
       && STATE.framesRendered && asked === STATE.playbackFrameAsked;
     const trajectoryFrame = Number.isInteger(STATE.playbackFrameIndices[index])
       ? STATE.playbackFrameIndices[index] : index;
+    // The frame the newest ask is for, by its frame of the trajectory: a
+    // piece appended meanwhile shows it again at its place among them.
+    STATE.playbackFrameAskedFor = trajectoryFrame;
     const slider = document.getElementById("traj-slider");
     const engineIndex = Number.isInteger(STATE.playbackEngineIndices[index])
       ? STATE.playbackEngineIndices[index] : index;

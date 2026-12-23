@@ -1,0 +1,19 @@
+# C3, prediction 1 failed: the wild type was not refused at setup, so its
+# three seeds run as registered, with the settings of C3-runs.yml.
+output: runs/c3-wildtype-runs
+systems:
+  - system: structures/181L.pdb
+    id: t4-wildtype
+    simulation:
+      setup_from: runs/c3-prepared/runs/t4-wildtype
+simulation:
+  platform: CUDA
+  timestep_fs: 2.0
+  temperature_K: 300
+  nvt_duration_ns: 0.5
+  npt_duration_ns: 1
+  duration_ns: 30
+sweep:
+  simulation.random_seed: [31, 32, 33]
+analysis:
+  include: [ligand_rmsd, pl_interactions, pl_contacts]

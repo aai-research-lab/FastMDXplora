@@ -219,7 +219,45 @@
       - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
   }
 
+  /* The focus in the side panel, or on the button that opens it, as the
+   * columns are fitted: kept with the panel's own controls, never left to
+   * the page. Trial folds while fitting hide and show the button, so the
+   * focus is placed once the columns are decided. */
+  function focusInThePanel() {
+    var side = el("side-panel");
+    var active = document.activeElement;
+    if (side && side.contains(active)) return "panel";
+    if (active && active === el("side-expand")) return "button";
+    return null;
+  }
+  function keepTheFocus(had) {
+    if (!had) return;
+    var closed = document.body.classList.contains("panel-collapsed")
+      && !document.body.classList.contains("panel-peek");
+    var expand = el("side-expand");
+    if (closed && expand && !expand.hidden && focusInThePanel() !== "button") {
+      expand.focus({ preventScroll: true });
+    } else if (!closed && had === "button" && focusInThePanel() !== "panel"
+               && !document.body.classList.contains("panel-peek")) {
+      // Opened, not shown by the pointer: the button keeps a peek's focus.
+      focusTheOpenTab();
+    }
+  }
+  function focusTheOpenTab() {
+    var open = document.querySelector("#side-panel .side-tab[aria-selected='true']");
+    if (open && !open.hidden && open.offsetParent !== null) open.focus({ preventScroll: true });
+  }
+
   function fitThePage() {
+    var had = focusInThePanel();
+    try {
+      fitTheColumns();
+    } finally {
+      keepTheFocus(had);
+    }
+  }
+
+  function fitTheColumns() {
     var page = shownPage();
     fitFold = { sidebar: false, panel: false };
     agentFold = false;
@@ -274,6 +312,7 @@
     if (expand) expand.hidden = !sidebar;
     expand = el("side-expand");
     if (expand) expand.hidden = !panel;
+    panelSaidShown();
     if (fitting) return;
     if (!sidebar && document.body.classList.contains("sidebar-peek")) peek("sidebar", false);
     if (!panel && document.body.classList.contains("panel-peek")) peek("panel", false);
@@ -300,12 +339,31 @@
    * button keeps it. Leaving it is given a moment, so the pointer can
    * cross from the button to the column. */
   var peekTimers = {};
+  /* The panel's buttons say whether it is shown, a peek counted as shown. */
+  function panelSaidShown() {
+    var shown = !document.body.classList.contains("panel-collapsed")
+      || document.body.classList.contains("panel-peek");
+    ["side-collapse", "side-expand"].forEach(function (id) {
+      var button = el(id);
+      if (button) button.setAttribute("aria-expanded", shown ? "true" : "false");
+    });
+  }
   function peek(which, on) {
     clearTimeout(peekTimers[which]);
     document.body.classList.toggle(which + "-peek", on);
+    if (which === "panel") panelSaidShown();
     var button = el(which === "sidebar" ? "sidebar-expand" : "side-expand");
     var name = which === "sidebar" ? "sidebar" : "panel";
+    // A peek ended with the focus in the panel: to the button, not the page.
+    if (!on && which === "panel" && button && !button.hidden
+        && document.body.classList.contains("panel-collapsed") && focusInThePanel() === "panel") {
+      button.focus({ preventScroll: true });
+    }
     if (button) button.title = on ? "Keep the " + name + " open" : "Show " + name;
+    // Said shown while it peeks, so named for what pressing it then does.
+    if (button && which === "panel") {
+      button.setAttribute("aria-label", on ? "Keep the side panel open" : "Show side panel");
+    }
   }
   function peekWhilePointedAt(which, button, column, keep) {
     if (!button || !column) return;
@@ -433,12 +491,16 @@
     return { kind: "line", level: level };
   }
 
+  /* A log line's time, in Settings' 12 or 24 hours as every time on the
+   * page: it was always 24 ("19:04:07" beside a clock saying 7:04 PM). */
   function stamp(iso) {
     if (!iso) return "";
     var d = new Date(iso);
     if (isNaN(d)) return "";
-    var pad = function (n) { return String(n).padStart(2, "0"); };
-    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+    var choice = el("setting-time-format");
+    var twelve = !!choice && choice.value === "12h";
+    return d.toLocaleTimeString([], { hour: twelve ? "numeric" : "2-digit", minute: "2-digit",
+                                      second: "2-digit", hour12: twelve });
   }
 
   /* An explanation is folded behind the line it explains, as "why", and
@@ -544,6 +606,10 @@
   }
 
   var cachedEvents = [];
+  // The log's times said again as soon as Settings' Time choice changes.
+  document.addEventListener("change", function (event) {
+    if (event.target && event.target.id === "setting-time-format") renderLog(cachedEvents);
+  });
   function loadLog() {
     return fetch("/api/events").then(function (r) { return r.json(); }).then(function (d) {
       cachedEvents = Array.isArray(d.events) ? d.events : [];
@@ -808,8 +874,191 @@
 
   /* ---- A table that sorts on a click of its header ---------------------- */
 
-  function renderTable(host, text, sep) {
-    var rows = text.trim().split("\n").slice(0, 5000).map(function (r) { return r.split(sep); });
+  /* A file too long to send whole comes as its start, a line saying how
+   * much of its middle is not shown, and its end (agent_panel's preview),
+   * each cut where its bytes ran out. Read as a table, the line between was
+   * a row of one cell and the rows either side of it were cut mid-row. The
+   * start's last line and the end's first are whole where the server says
+   * so (`start_ends_mid_line`, `end_begins_mid_line`): a line cut just
+   * before its newline cannot be told from a whole one by its text. Each side shows at most 2,500 rows, and the
+   * row between says the rest. */
+  var MIDDLE_NOT_SHOWN = /\n\n\[\u2026 ([\d,]+) bytes from the middle of the file not shown \u2026\]\n\n/;
+  var ROWS_EACH_SIDE = 2500;
+
+  function notBlank(line) { return line.trim() !== ""; }
+
+  /* A table of words (.dat, as MD programs write them) keeps its notes on
+   * lines starting with "#" or "@", and GROMACS a "&" between its sets.
+   * Read as rows, its first note was the header and the others rows of
+   * words. Its columns are named, where it names them, as the program that
+   * wrote it does: PLUMED on "#! FIELDS"; GROMACS by its x axis label and
+   * each set's legend ("@ s0 legend"), or its two axis labels; any other by
+   * a "#" line just before its numbers, or a first line of words. Not a
+   * "#" line that has as many words by chance: GROMACS's "# Command line:"
+   * and PLUMED's "#! SET" lines were taken for names. Else numbered. */
+  function isNote(line) { return /^\s*([#@]|&\s*$)/.test(line); }
+
+  function quoted(line) {
+    var found = line.match(/"([^"]*)"/);
+    return found ? found[1] : null;
+  }
+
+  function namesFrom(notes, justBefore, count, wordsFirst) {
+    // The first FIELDS, the one over the first rows (a restart writes more).
+    var fields = notes.filter(function (n) { return /^\s*#!\s*FIELDS\s/.test(n); })[0];
+    if (fields !== undefined) {
+      var named = fields.trim().replace(/^#!\s*FIELDS\s+/, "").split(/\s+/);
+      return named.length === count ? named : null;
+    }
+    var marks = notes.filter(function (n) { return /^\s*@/.test(n); });
+    if (marks.length) {
+      var label = function (axis) {
+        var line = marks.filter(function (n) {
+          return new RegExp("^\\s*@\\s*" + axis + "axis\\s+label\\s").test(n);
+        }).pop();
+        return line === undefined ? null : quoted(line);
+      };
+      var legends = marks.filter(function (n) { return /^\s*@\s*s\d+\s+legend\s/.test(n); })
+        .map(quoted);
+      var x = label("x");
+      if (x !== null && legends.length && legends.length + 1 === count) return [x].concat(legends);
+      var y = label("y");
+      if (x !== null && y !== null && count === 2) return [x, y];
+      return null;
+    }
+    var namesIn = function (note) {
+      var words = note.trim().replace(/^#+\s*/, "").split(/,?\s+/);
+      return words.length === count && words.every(function (w) { return NAME.test(w); })
+        ? words : null;
+    };
+    // The "#" lines just before the numbers, the nearest of names: numpy
+    // writes its names last, under notes. Not units ("# ps nm") under names.
+    for (var j = justBefore.length - 1; j >= 0; j--) {
+      var near = namesIn(justBefore[j]);
+      if (near && !near.every(function (w) { return UNIT.test(w); })) return near;
+    }
+    // A first line of words names its columns before a "#" line further up.
+    if (wordsFirst) return null;
+    // Else the first "#" line of names alone, as FastMDXplora's own files
+    // name their columns before notes in words ("# coordinate work_kjmol").
+    var hashes = notes.filter(function (n) { return /^\s*#/.test(n); });
+    for (var i = 0; i < hashes.length; i++) {
+      if (namesIn(hashes[i])) return namesIn(hashes[i]);
+    }
+    return null;
+  }
+
+  // A column's name: any word ("phi:2", "3-10", "ASP_1@OD1-ARG_3@NH1",
+  // "energy_kJ/mol"), not a sentence's ("rmsd:", "header.", "nm;") nor a
+  // whole number.
+  var NAME = /^(?!\d+$)\S*[^\s:;,.!?]$/;
+  // A unit, alone or in brackets, as a line of units under names writes one.
+  var UNIT = /^[\[(]?(fs|ps|ns|us|ms|s|nm|A|\u00c5|K|bar|atm|deg|degrees?|rad|kJ\/mol|kcal\/mol|nm\^?[23]|\u00c5\^?[23]|e|a\.u\.?)[\])]?$/i;
+  // A number as a table of words writes one, nan and inf among them.
+  var NUMBER = /^[-+]?((\d+\.?\d*|\.\d+)([eEdD][-+]?\d+)?|nan|inf(inity)?)$/i;
+
+  function numbered(count) {
+    var names = [];
+    for (var k = 1; k <= count; k++) names.push("column " + k);
+    return names;
+  }
+
+  function renderTable(host, text, sep, cut) {
+    cut = cut || {};
+    // A .dat written as CSV (FastMDXplora's tables of frames: "frame,cluster"):
+    // its first line not a note holds commas and no spaces.
+    var csvDat = false;
+    if (sep instanceof RegExp) {
+      var plain = text.replace(MIDDLE_NOT_SHOWN, "\n").split("\n").filter(function (line) {
+        return line.trim() !== "" && !isNote(line);
+      })[0];
+      if (plain !== undefined && /,/.test(plain) && !/\s/.test(plain.trim())) {
+        sep = ",";
+        csvDat = true;
+      } else if (plain !== undefined && /^\s*[^,\s]+(,\s+[^,\s]+)+\s*$/.test(plain)) {
+        sep = /\s*,\s*/;  // numpy's delimiter=", "
+      }
+    }
+    var words = sep instanceof RegExp;
+    var split = function (line) { return (words ? line.trim() : line).split(sep); };
+    var middle = text.match(MIDDLE_NOT_SHOWN);
+    var gap = null;
+    var start, end = [];
+    if (middle) {
+      start = text.slice(0, middle.index).split("\n");
+      end = text.slice(middle.index + middle[0].length).split("\n");
+      if (cut.start_ends_mid_line !== false) start.pop();  // a line cut short
+      if (cut.end_begins_mid_line !== false) end.shift();  // the rest of one
+      end = end.filter(notBlank);
+    } else {
+      start = text.trim().split("\n");
+    }
+    start = start.filter(notBlank);
+    var header;
+    // The notes in words a reader would read ("# provisional: ..."), shown
+    // above the table: not the names line, FIELDS, xmgrace's "@" or "&".
+    var said = [];
+    var sayNotes = function (noted) {
+      var named = header ? header.map(function (c) { return String(c).trim(); }).join(" ") : null;
+      said = noted.filter(function (line) {
+        if (!/^\s*#/.test(line) || /^\s*#!\s*FIELDS\s/.test(line)) return false;
+        var bare = line.trim().replace(/^#+!?\s*/, "");
+        if (bare === "") return false;
+        return bare.split(/,?\s+|,/).join(" ") !== named;
+      }).map(function (line) { return line.trim(); })
+        // A restart writes its notes again: said once.
+        .filter(function (line, k, all) { return all.indexOf(line) === k; });
+    };
+    if (words) {
+      var notes = start.filter(isNote);
+      var noted = start.concat(end).filter(isNote);
+      var firstRow = start.findIndex(function (line) { return !isNote(line); });
+      var justBefore = [];
+      for (var b = firstRow - 1; b >= 0 && /^\s*#/.test(start[b]); b--) justBefore.unshift(start[b]);
+      start = start.filter(function (line) { return !isNote(line); });
+      end = end.filter(function (line) { return !isNote(line); });
+      var first = start[0] !== undefined ? start[0] : end[0];
+      if (first !== undefined) {
+        var count = split(first).length;
+        var wordsFirst = start.length > 0 && !NUMBER.test(split(first)[0]);
+        header = namesFrom(notes, justBefore, count, wordsFirst);
+        // A first line of words, not numbers, names the columns itself.
+        if (header === null && wordsFirst) {
+          header = split(start.shift());
+        }
+        if (header === null) header = numbered(count);
+      }
+      sayNotes(noted);
+    } else if (csvDat) {
+      // Notes kept out of its rows too; numpy's "# time,rmsd" names them.
+      var notedCsv = start.concat(end).filter(isNote);
+      var at = start.findIndex(function (line) { return !isNote(line); });
+      var above = at > 0 ? start[at - 1] : undefined;
+      start = start.filter(function (line) { return !isNote(line); });
+      end = end.filter(function (line) { return !isNote(line); });
+      var lead = start[0] !== undefined ? start[0] : end[0];
+      if (lead !== undefined) {
+        var width = split(lead).length;
+        var hashed = above !== undefined && /^\s*#/.test(above)
+          ? split(above.trim().replace(/^#+\s*/, "")) : null;
+        if (start.length && !NUMBER.test(split(lead)[0].trim())) header = split(start.shift());
+        else if (hashed && hashed.length === width) header = hashed;
+        else header = numbered(width);
+      }
+      sayNotes(notedCsv);
+    } else {
+      header = start.length ? split(start.shift()) : undefined;
+    }
+    if (middle) {
+      var more = Math.max(start.length - ROWS_EACH_SIDE, 0) + Math.max(end.length - ROWS_EACH_SIDE, 0);
+      start = start.slice(0, ROWS_EACH_SIDE);
+      end = end.slice(Math.max(end.length - ROWS_EACH_SIDE, 0));
+      gap = { after: start.length, bytes: middle[1], rows: more };
+    } else {
+      // At most 5,000 rows of a file sent whole.
+      start = start.slice(0, 5000);
+    }
+    var rows = header === undefined ? [] : [header].concat(start.concat(end).map(split));
     if (!rows.length) return false;
     var table = document.createElement("table");
     table.className = "file-table";
@@ -817,29 +1066,58 @@
     var head = document.createElement("tr");
     var body = document.createElement("tbody");
     var data = rows.slice(1);
+    var sorted = false;
+    function gapRow() {
+      var said = document.createElement("tr");
+      said.className = "file-table-gap";
+      var td = document.createElement("td");
+      td.colSpan = rows[0].length;
+      td.textContent = gap.bytes + " bytes from the middle of the file not shown"
+        + (gap.rows ? ", nor " + gap.rows.toLocaleString() + " rows beside them" : "");
+      said.appendChild(td);
+      return said;
+    }
     function fill() {
       body.innerHTML = "";
-      data.forEach(function (r) {
+      if (gap && !sorted && gap.after === 0) body.appendChild(gapRow());
+      data.forEach(function (r, k) {
         var tr = document.createElement("tr");
         r.forEach(function (c) { var td = document.createElement("td"); td.textContent = String(c).trim(); tr.appendChild(td); });
         body.appendChild(tr);
+        // The middle not shown, between the rows either side of it, as long
+        // as the rows are in the file's order.
+        if (gap && !sorted && gap.after > 0 && k === gap.after - 1) body.appendChild(gapRow());
       });
     }
     rows[0].forEach(function (c, i) {
       var th = document.createElement("th");
-      th.textContent = String(c).trim();
-      th.title = "Sort by " + th.textContent;
+      th.scope = "col";
+      // A button, so a column is sorted from the keyboard too.
+      var sort = document.createElement("button");
+      sort.type = "button";
+      sort.className = "file-table-sort";
+      sort.textContent = String(c).trim();
+      sort.title = "Sort by " + sort.textContent;
+      th.appendChild(sort);
+      // The whole heading sorts on a click, as it did, not only its words.
+      th.addEventListener("click", function (event) { if (event.target === th) sort.click(); });
       var asc = true;
-      th.addEventListener("click", function () {
+      sort.addEventListener("click", function () {
         data.sort(function (a, b) {
           var x = a[i], y = b[i];
           var nx = parseFloat(x), ny = parseFloat(y);
           var cmp = (!isNaN(nx) && !isNaN(ny)) ? nx - ny : String(x).localeCompare(String(y));
           return asc ? cmp : -cmp;
         });
-        asc = !asc;
-        Array.prototype.forEach.call(head.children, function (h) { h.classList.remove("sorted"); });
+        Array.prototype.forEach.call(head.children, function (h) {
+          h.classList.remove("sorted");
+          // Only the sorted column says how it is sorted.
+          h.removeAttribute("aria-sort");
+        });
         th.classList.add("sorted");
+        th.setAttribute("aria-sort", asc ? "ascending" : "descending");
+        asc = !asc;
+        sorted = true;
         fill();
       });
       head.appendChild(th);
@@ -848,6 +1126,19 @@
     table.appendChild(thead);
     table.appendChild(body);
     fill();
+    if (said.length) {
+      // A few open, a banner's many folded.
+      var notesBox = document.createElement("details");
+      notesBox.className = "file-table-notes";
+      notesBox.open = said.length <= 4;
+      var summary = document.createElement("summary");
+      summary.textContent = said.length === 1 ? "1 note in the file" : said.length + " notes in the file";
+      var pre = document.createElement("pre");
+      pre.textContent = said.join("\n");
+      notesBox.appendChild(summary);
+      notesBox.appendChild(pre);
+      host.appendChild(notesBox);
+    }
     host.appendChild(table);
     return true;
   }
@@ -867,7 +1158,8 @@
     var kind = VIEWABLE[data.suffix] || "log";
     var text = data.text || "";
     if (kind === "table") {
-      if (!renderTable(host, text, data.suffix === "tsv" ? "\t" : data.suffix === "dat" ? /\s+/ : ",")) {
+      if (!renderTable(host, text, data.suffix === "tsv" ? "\t" : data.suffix === "dat" ? /\s+/ : ",",
+                       data)) {
         renderFileLog(host, text);
       }
     } else if (kind === "tree") {
@@ -888,6 +1180,7 @@
   /* The file last opened in the reader, and the study it is of: what the
    * Agent is told the person has open (`agent-panel.js` `pageHints`). */
   var previewed = null;
+  var previewAsked = 0;
   function studyOpen() {
     var dash = window.FastMDXDashboard && window.FastMDXDashboard.state;
     return (dash && dash.appState && dash.appState.active_run) || null;
@@ -909,10 +1202,103 @@
     return open && previewed.study === open ? previewed.path : null;
   }
 
+  /* Where the links a report writes lead outside the study. */
+  var REPORT_LINKS = /^https:\/\/(doi\.org|molstar\.org|fastmdxplora\.readthedocs\.io|github\.com\/aai-research-lab)\//;
+  var followed = { at: 0, asked: "" };
+
+  /* The study the server has open, asked of it now; null where none is. */
+  function studyAsked() {
+    return fetch("/api/app-state", { cache: "no-store" }).then(function (r) { return r.json(); })
+      .then(function (app) { return (app && app.active_run) || null; });
+  }
+
+  /* A file's address made from its listed path, a segment at a time: a
+   * folder named "%2e%2e" is that folder, never the way out of it. */
+  function artifactAddress(path) {
+    return "/artifacts/" + path.split("/").map(encodeURIComponent).join("/");
+  }
+
+  /* A link pressed in a study's page shown here, which its sandbox keeps
+   * from opening a tab or saving a file: the GUI follows it. Any page of a
+   * study can ask, so nothing of its asking is trusted: only while a
+   * person's own press in it is under way (the browser says so: for about
+   * 5 s), a link at a time, only of the study the server has open, and only
+   * to one of its files as the server lists them, at an address made here,
+   * or to a site a report links to. What opens is as sandboxed as it was, and the page is told
+   * nothing. */
+  function followFromThePage(event) {
+    var said = event.data;
+    var frame = document.querySelector("#side-preview-body iframe[sandbox]");
+    if (!frame || event.source !== frame.contentWindow || !previewed
+        || !said || said.fastmdx !== "follow" || typeof said.href !== "string") return;
+    if (!navigator.userActivation || !navigator.userActivation.isActive
+        || document.activeElement !== frame) return;
+    // A double click follows a link once; two links pressed in turn, both.
+    var since = Date.now() - followed.at;
+    var asked = (said.download ? "save " : "open ") + said.href;
+    if (since < 400 || (since < 1000 && followed.asked === asked)) return;
+    followed = { at: Date.now(), asked: asked };
+    var tell = function (words) { window.FastMDXDashboard.toast(words, "warning"); };
+    var at, path;
+    try {
+      // As the browser reads it, "..", "%2e" and all, before it is judged.
+      at = new URL(said.href, location.origin + artifactAddress(previewed.path));
+    } catch (error) { return; }
+    if (at.origin !== location.origin) {
+      if (REPORT_LINKS.test(at.href) && !/%2f|%5c/i.test(at.pathname)) {
+        window.open(at.href, "_blank", "noopener,noreferrer");
+      } else if (/^https?:$/.test(at.protocol)) {
+        tell("This link leads outside the study, to " + (at.host.length > 60
+          ? at.host.slice(0, 20) + "\u2026" + at.host.slice(-38) : at.host)
+          + ". Ctrl-click it (\u2318-click on a Mac) to open it.");
+      }
+      return;
+    }
+    try {
+      path = at.pathname.indexOf("/artifacts/") === 0
+        ? decodeURIComponent(at.pathname.slice("/artifacts/".length)) : "";
+    } catch (error) { path = ""; }
+    var kept = previewed;
+    var listed = function () { return lastArtifacts.some(function (it) { return it.path === path; }); };
+    // A file written since the list was read, perhaps: the list read again.
+    // Then the study open asked of the server itself: this page hears of a
+    // switch made elsewhere up to a second late, and saved the other
+    // study's file of the same name.
+    var ofStudy = null;
+    Promise.resolve(kept.ofStudy).then(function (study) {
+      ofStudy = study;
+      return listed() || loadFiles();
+    }).then(studyAsked).then(function (open) {
+      if (previewed !== kept) return;
+      if (!ofStudy) {
+        tell("Which study this page is of could not be told as it was shown. Show it again "
+          + "to follow its links.");
+      } else if (ofStudy !== open) {
+        tell("This page is of a study no longer open here. Open that study to follow its links.");
+      } else if (!path || !listed()) {
+        tell("That link leads to no file of this study.");
+      } else if (said.download) {
+        var save = document.createElement("a");
+        save.href = artifactAddress(path) + "?download=1";
+        save.download = "";
+        save.click();
+      } else {
+        // A press holds for about 5 s: after it a browser opens nothing.
+        if (navigator.userActivation.isActive) {
+          window.open(artifactAddress(path), "_blank", "noopener");
+        } else {
+          tell("The server was slow to answer. Press the link again.");
+        }
+      }
+    }).catch(function () { tell("The server did not answer, so the link was not followed."); });
+  }
+  window.addEventListener("message", followFromThePage);
+
   function preview(item) {
     var pane = el("side-preview");
     var body = el("side-preview-body");
     if (!pane || !body) return;
+    previewAsked += 1;   // a View still waiting for the list says nothing over this
     var kept = previewed = { path: item.path, study: studyOpen() };
     pane.hidden = false;
     var seam = el("side-seam");
@@ -920,6 +1306,7 @@
     el("side-preview-name").textContent = item.path;
     el("side-preview-facts").textContent = "";
     el("side-preview-download").href = item.download_href || item.href;
+    el("side-preview-download").hidden = false;
     el("side-preview-open").href = item.href;
     body.innerHTML = "";
     var modes = el("side-preview-modes");
@@ -945,9 +1332,24 @@
        * the same sandbox, for Open. A PDF is left out because Chrome will
        * not show one in a sandboxed frame, and a PDF runs no page script. */
       if (ext === "html") frame.setAttribute("sandbox", "allow-scripts");
-      frame.src = item.href;
       frame.title = item.name;
       body.appendChild(frame);
+      if (ext !== "html") { frame.src = item.href; return; }
+      // Whose page it is, for the links pressed in it (followFromThePage):
+      // the study the server has open before it is asked for and once it is
+      // in, where the two agree. This page's own word of the study is up to
+      // a second late, and a report shown just after a switch was taken for
+      // the other study's.
+      var shown = new Promise(function (done) {
+        frame.addEventListener("load", function () { if (frame.src) done(); });
+      });
+      kept.ofStudy = studyAsked().catch(function () { return null; }).then(function (before) {
+        if (previewed !== kept) return null;
+        frame.src = item.href;
+        return shown.then(studyAsked).then(function (after) {
+          return before === after ? after : null;
+        });
+      }).catch(function () { return null; });
       return;
     }
     /* Everything the Agent's + accepts, read by the same reader over the
@@ -963,6 +1365,13 @@
         // page may not know its study yet (the file was kept as of none, and
         // never said), and the study may change as the list is read.
         if (data && data.ok && data.study) kept.study = data.study;
+        // Gone since the list was read: said as a file not held, and the
+        // list read again (it said "No such file: <absolute path>").
+        if (data && !data.ok && /^No such file/.test(String(data.error || "")) && studyOpen()) {
+          notAmongTheFiles(item.path);
+          loadFiles();
+          return;
+        }
         if (!data || !data.ok) {
           var note = document.createElement("div");
           note.className = "side-preview-note";
@@ -1073,12 +1482,16 @@
     });
   }
 
+  /* The study's files, listed; true once a list was read, false where it
+   * could not be (nothing listed is then said not held). */
   function loadFiles() {
     return fetch("/api/artifacts").then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || !Array.isArray(d.artifacts)) return false;
       filesLoaded = true;
-      lastArtifacts = Array.isArray(d.artifacts) ? d.artifacts : [];
+      lastArtifacts = d.artifacts;
       renderFiles(lastArtifacts);
-    }).catch(function () { /* not load-bearing */ });
+      return true;
+    }).catch(function () { return false; });
   }
 
   /* ---- Settings popup ----------------------------------------------- */
@@ -1137,6 +1550,8 @@
       setCollapsed(true);
     });
     function keepThePanel() {
+      // Opened from its button, the focus goes to the tab open in it
+      // (fitThePage, as the button had it).
       panelChosen = true;
       setCollapsed(false);
     }
@@ -1315,6 +1730,13 @@
       var dashboard = window.FastMDXDashboard;
       if (dashboard && dashboard.endStudySwitch) dashboard.endStudySwitch();
     }
+    var loadStudy = el("load-study");
+    var loadStudyLabel = loadStudy ? loadStudy.textContent : "";
+    function restoreLoadStudy() {
+      if (!loadStudy) return;
+      loadStudy.disabled = false;
+      loadStudy.textContent = loadStudyLabel;
+    }
     /* Asked of the server by folder; opened as a step of its own. */
     function switchToFolder(folder, page, refused) {
       if (switchHeld()) return false;
@@ -1322,11 +1744,13 @@
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ folder: folder })
       }).then(function (r) { return r.json(); }).then(function (d) {
+        restoreLoadStudy();
         if (d && d.ok) { window.FastMDXDashboard.studyOpened(d, page); return; }
         switchEnded();
         if (refused) refused((d && d.error) || "Could not open that study.");
         else window.FastMDXDashboard.toast((d && d.error) || "Could not open that study.", "warning");
       }).catch(function () {
+        restoreLoadStudy();
         switchEnded();
         if (refused) refused("Could not reach the server.");
         else window.FastMDXDashboard.toast("Could not reach the server.", "warning");
@@ -1334,7 +1758,6 @@
       return true;
     }
 
-    var loadStudy = el("load-study");
     var loadPath = el("load-study-path");
     if (loadStudy && loadPath && window.FastMDXPicker) {
       loadStudy.addEventListener("click", function () {
@@ -1349,8 +1772,6 @@
         // Work a switch would lose holds it, with the reason said. The new
         // study is read at once, on its overview, as a step of its own.
         var asked = switchToFolder(folder, undefined, function (why) {
-          loadStudy.disabled = false;
-          loadStudy.textContent = "Load study";
           window.alert(why === "Could not open that study." ? "Could not load that folder." : why);
         });
         if (!asked) return;
@@ -1431,7 +1852,12 @@
     if (window.FastMDXDashboard && window.FastMDXDashboard.on) {
       window.FastMDXDashboard.on("app-state", function () {
         loadLog();
-        if (filesLoaded && !el("side-pane-files-hidden")) loadFiles();
+        // Only while the Files tab is shown: no element bears the id this
+        // tested, so the list was fetched on every poll, shown or not.
+        var filesPane = document.querySelector('.side-pane[data-side-pane="files"]');
+        var folded = document.body.classList.contains("panel-collapsed")
+          && !document.body.classList.contains("panel-peek");
+        if (filesLoaded && filesPane && !filesPane.hidden && !folded) loadFiles();
       });
     } else {
       setInterval(loadLog, 5000);
@@ -1458,7 +1884,41 @@
       preview(item);
       return true;
     };
-    if (!open()) loadFiles().then(open);
+    if (open()) return;
+    var asked = ++previewAsked;
+    loadFiles().then(function (read) {
+      if (asked !== previewAsked || open()) return;
+      notAmongTheFiles(path, !read);
+    });
+  }
+
+  /* A path asked for that the study's files do not hold (moved or taken
+   * away since the page was made): said in the reader, where nothing was
+   * said before. */
+  function notAmongTheFiles(path, unlisted) {
+    var pane = el("side-preview");
+    var body = el("side-preview-body");
+    if (!pane || !body) return;
+    pane.hidden = false;
+    var seam = el("side-seam");
+    if (seam) seam.hidden = false;
+    el("side-preview-name").textContent = path;
+    el("side-preview-facts").textContent = "";
+    el("side-preview-open").hidden = true;
+    el("side-preview-download").hidden = true;
+    var modes = el("side-preview-modes");
+    if (modes) modes.hidden = true;
+    body.innerHTML = "";
+    var said = document.createElement("div");
+    said.className = "side-preview-note";
+    said.setAttribute("role", "status");
+    previewed = null;
+    said.textContent = unlisted
+      ? "The study's files could not be listed, so " + path + " could not be found. "
+        + "Try again in a moment."
+      : path + " is not among this study's files: it may have been moved or taken away "
+        + "since the page was made. The Files page lists what is there now.";
+    body.appendChild(said);
   }
 
   window.FastMDXFrame = { showTab: showTab, setCollapsed: setCollapsed, applyTheme: applyTheme,

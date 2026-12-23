@@ -280,6 +280,10 @@ def _a_density_never_equilibrated(structure: dict[str, Any],
     npt = settings.get("npt_steps")
     if npt is None or int(npt) > 0:
         return None
+    if settings.get("resume_from"):
+        # A continuation's box is its checkpoint's, which the run before it
+        # may have equilibrated, and an NPT stage on it is refused.
+        return None
     if resolve_ensemble(settings) == "npt":
         # A barostat acts during production, so the density is equilibrated
         # even though no stage is labelled NPT.

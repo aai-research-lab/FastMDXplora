@@ -248,6 +248,100 @@ def _judge_the_bulk(radius: np.ndarray, energy: np.ndarray,
     }
 
 
+#: The level of the binding free energy's interval.
+DELTA_G_CONFIDENCE = 0.95
+
+#: A standard error at or below this times the size of the number the
+#: bootstrap resampled (before the cone and standard-state corrections, or
+#: 1 kJ/mol where that is smaller) is rounding: the resamples were all the
+#: same number. The corrections are constants the resamples never saw.
+NO_SPREAD = 1e-12
+
+#: Said after an interval whose error is a floor
+#: (`delta_g_uncertainty_is_a_floor`), in the console and the GUI: such an
+#: interval is at least that wide.
+FLOOR_SAID = "or wider (a window is too short for its correlation time)"
+
+
+def _finite(value: Any) -> "float | None":
+    """`value` as a float, or None where it is missing, NaN or infinite."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if np.isfinite(number) else None
+
+
+def _the_interval(value: float, error: "float | None",
+                  given: "int | None", alike: bool) -> dict[str, Any]:
+    """The 95% interval on the binding free energy: ``value +/- t * error``.
+
+    t is Student's two-sided quantile at 95% on ``given - 1`` degrees of
+    freedom, ``given`` the resamples that gave a number, since the standard
+    error is read off those resamples and no others (`_two_sided`); the
+    normal quantile where the count is not known. The bootstrap's own
+    2.5th and 97.5th percentiles were the interval before, and on umbrella
+    studies of wells with an exact answer they held it about 91% of the
+    time at 40 resamples: the 97.5th percentile of 40 values is read
+    between the largest two, about 1.77 standard errors from the middle,
+    not 1.96. The standard error itself was right there (within a few per
+    cent of the number's spread from study to study), so the interval is
+    built on it, and held the exact answer about 95% of the time
+    (docs/studies.md gives the counts).
+
+    Those studies' frames were independent. On correlated frames (each one
+    AR(1) series of 30000 frames at rho 0.9 on a 12 kJ/mol well, a
+    correlation time of about 19 frames, estimated at about 15 to 16) the
+    same interval held the exact answer in 527 of 574 studies (91.8% +/-
+    1.1%) with blocks of 2g: the standard error ran about 10% low, the
+    block bootstrap's own shortfall on correlated series, which t does not
+    correct. With blocks of 3g and the spread widened for what blocks miss
+    (`uncertainty.spread_factor`) it held it in 550 of 574 (95.8% +/-
+    0.8%); on umbrella studies with correlated frames (16 windows of 3000
+    frames, each an AR(1) series at rho 0.9 on the broad well), 547 of 579
+    (94.5% +/- 0.9%), where blocks of 2g held it in 508 of 554 (91.7% +/-
+    1.2%).
+
+    No interval where there is no standard error, as with fewer than two
+    resamples that gave a number (`bootstrap_resamples: 1`): one resample
+    has no spread, and its percentiles made an interval of no width. None
+    either where the error is missing, not finite or negative, or where
+    the resamples have no spread (`alike`).
+    """
+    none = {"delta_g_confidence_kjmol": None,
+            "delta_g_confidence_multiplier": None,
+            "delta_g_confidence_degrees_of_freedom": None}
+    if given is not None and given < 2:
+        return {**none, "delta_g_no_interval": (
+            f"There is no interval: {'no' if given == 0 else given} resample"
+            + ("" if given == 1 else "s")
+            + " gave a binding free energy, and a standard error needs at "
+            "least two (`bootstrap_resamples` sets how many are taken).")}
+    if error is None or error < 0.0:
+        # Not from `block_bootstrap`, which gives a finite error with two or
+        # more numbers; an older or edited record, or infinite resamples.
+        return {**none, "delta_g_no_interval": (
+            "There is no interval: the standard error could not be computed "
+            "(it is missing, negative or not a finite number)"
+            + ("" if given is None else
+               f", though {given} resamples gave a binding free energy")
+            + ".")}
+    if alike:
+        # An interval of no width would claim there is no spread at all.
+        return {**none, "delta_g_no_interval": (
+            "There is no interval: every resample gave the same binding "
+            "free energy, so there is no spread.")}
+    multiplier = _two_sided(1.0 - DELTA_G_CONFIDENCE, given)
+    return {
+        "delta_g_confidence_kjmol": [value - multiplier * error,
+                                     value + multiplier * error],
+        "delta_g_confidence_multiplier": multiplier,
+        "delta_g_confidence_degrees_of_freedom": (
+            None if given is None else int(given) - 1),
+        "delta_g_no_interval": None,
+    }
+
+
 def _what_the_resamples_said(resampled: "dict[str, Any] | None",
                              correction: float) -> dict[str, Any]:
     """The bootstrap's interval on this number, shifted by the corrections.
@@ -257,31 +351,84 @@ def _what_the_resamples_said(resampled: "dict[str, Any] | None",
     term are constants, and adding a constant moves an interval without
     widening it. So the bounds shift and the standard error does not.
 
+    The interval is the number +/- Student's t times its standard error
+    (`_the_interval`), not the resamples' percentiles, which are saved
+    beside it as `delta_g_percentile_interval_kjmol` and held the exact
+    answer too seldom to be called 95%.
+
     `correlation_resolved` travels with it. An interval whose block length is
     a lower bound is optimistic by an unknown factor, and a number carrying
     one should say so where it is read rather than where it was computed.
     """
-    if not resampled or resampled.get("value") is None:
+    value = None if not resampled else _finite(resampled.get("value"))
+    if value is None:
         return {
             "delta_g_standard_error_kjmol": None,
             "delta_g_confidence_kjmol": None,
+            "delta_g_confidence_multiplier": None,
+            "delta_g_confidence_degrees_of_freedom": None,
+            "delta_g_no_interval": (
+                "There is no interval: no bootstrap was run (as with "
+                "`bootstrap_resamples: 0`), so there is no standard error."
+                if not resampled else
+                "There is no interval: the bootstrap gave no binding free "
+                "energy, so there is no standard error."
+                if resampled.get("value") is None else
+                "There is no interval: the bootstrap's binding free energy "
+                f"({resampled.get('value')!r:.40}) is not a finite number."),
+            "delta_g_confidence_level": DELTA_G_CONFIDENCE,
+            "delta_g_confidence_from": None,
+            "delta_g_percentile_interval_kjmol": None,
             "delta_g_uncertainty_is_a_floor": None,
+            "delta_g_spread_factor": None,
         }
-    error = resampled.get("standard_error")
-    low = resampled.get("confidence_low")
-    high = resampled.get("confidence_high")
+    error = _finite(resampled.get("standard_error"))
+    low = _finite(resampled.get("confidence_low"))
+    high = _finite(resampled.get("confidence_high"))
     resolved = resampled.get("correlation_resolved")
+    given = (resampled.get("resamples_with_a_number")
+             if resampled.get("resamples_with_a_number") is not None
+             else resampled.get("resamples"))
+    given = None if given is None else int(given)
+    # Resamples that are all the same number give an error of rounding
+    # (`np.nanstd` of equal values is about 1e-15, not 0). Equal percentiles
+    # alone are not that: most resamples alike and a few apart tie them
+    # with a real spread.
+    alike = error is not None and 0.0 <= error <= NO_SPREAD * max(
+        1.0, abs(value))
+    interval = _the_interval(value + correction, error, given, alike)
     return {
+        # Saved only beside an interval: None with no spread, too few
+        # resamples or an error that is not a finite number, never NaN.
         "delta_g_standard_error_kjmol": (
-            None if error is None else float(error)),
-        "delta_g_confidence_kjmol": (
+            None if interval["delta_g_confidence_kjmol"] is None
+            else error),
+        **interval,
+        "delta_g_confidence_level": DELTA_G_CONFIDENCE,
+        "delta_g_confidence_from": (
+            None if interval["delta_g_confidence_kjmol"] is None else
+            "the number +/- Student's t at 95% times its standard error, on "
+            "one fewer degrees of freedom than the resamples that gave a "
+            "number" if given is not None else
+            "the number +/- the normal quantile at 95% times its standard "
+            "error, the count of resamples not being known"),
+        # The resamples' own 2.5th and 97.5th percentiles, shifted as the
+        # interval is: the interval before, which held the exact answer
+        # about 91% of the time, saved for comparison and not to be quoted
+        # as 95%. None where there is no interval, since one resample's
+        # percentiles have no width.
+        "delta_g_percentile_interval_kjmol": (
             None if low is None or high is None
-            else [float(low) + correction, float(high) + correction]),
+            or interval["delta_g_confidence_kjmol"] is None
+            else [low + correction, high + correction]),
         # Said positively rather than left to be inferred from a flag called
         # `correlation_resolved` two files away.
         "delta_g_uncertainty_is_a_floor": (
             None if resolved is None else not bool(resolved)),
         "delta_g_uncertainty_note": resampled.get("note") or None,
+        # What the resamples' spread was widened by
+        # (`uncertainty.spread_factor`); None from a record before it.
+        "delta_g_spread_factor": _finite(resampled.get("spread_factor")),
         # Only the resamples that gave a number make the interval, so only
         # they are counted in it; the rest are said beside it.
         "delta_g_resamples": (
@@ -475,6 +622,64 @@ def _array_of_numbers(values: Any, what: str, ndim: int) -> np.ndarray:
                          code="config.option.wrong_type") from exc
 
 
+def the_depth_s_verdict(binding: Any) -> str | None:
+    """One sentence for the console and the GUI where a binding free energy
+    rests on a well within its error of kT: given, it could become no bound
+    state; refused, it could become a number. None otherwise."""
+    if not isinstance(binding, dict) or not binding.get("well_depth_marginal"):
+        return None
+    depth = binding.get("well_depth_kjmol")
+    error = binding.get("well_depth_error_kjmol")
+    kt = binding.get("well_depth_kt_kjmol")
+    if not all(isinstance(v, (int, float)) and not isinstance(v, bool)
+               for v in (depth, error, kt)):
+        return None
+    said = (f"The well's depth, {depth:.2f} +/- {error:.2f} kJ/mol, is within "
+            f"its error of kT ({kt:.2f} kJ/mol), so ")
+    if binding.get("delta_g_kjmol") is None:
+        return said + ("the refusal is marginal: longer sampling could give "
+                       "a number.")
+    return said + ("the number is marginal: longer sampling could find no "
+                   "bound state.")
+
+
+def the_kt_refusal(binding: Any) -> bool:
+    """Whether a binding record was refused by the kT rule, whose whole text
+    is said on the console and in the GUI, not its first sentence."""
+    return (isinstance(binding, dict) and binding.get("delta_g_kjmol") is None
+            and bool(binding.get("refused")) and "well_depth_kjmol" in binding)
+
+
+def _the_depth_s_error(radius: np.ndarray, curves: "np.ndarray | None",
+                       errors_kjmol: Any, order: np.ndarray, minimum_index: int,
+                       n_bulk: int, kt: float) -> "tuple[float | None, str | None]":
+    """The error of the well's depth, the bulk reference (the tail's mean of
+    W) less W at the minimum: its spread over the bootstrap's resampled
+    curves where `BULK_RESAMPLES_NEEDED` or more hold the tail and the
+    minimum's bin, which no zero moves; else the minimum's standard error and
+    the tail's mean standard error together; else None."""
+    shift = 2.0 * kt * np.log(radius)
+    if curves is not None:
+        rows = curves + shift[None, :]
+        tails = rows[:, -n_bulk:]
+        held = np.isfinite(tails).all(axis=1) & np.isfinite(rows[:, minimum_index])
+        if int(held.sum()) >= BULK_RESAMPLES_NEEDED:
+            depths = tails[held].mean(axis=1) - rows[held, minimum_index]
+            return (float(np.std(depths, ddof=1)),
+                    f"the depth's spread over {int(held.sum())} resamples")
+    if errors_kjmol is not None:
+        try:
+            errors = np.asarray([np.nan if v is None else float(v)
+                                 for v in errors_kjmol], dtype=float)[order]
+        except (TypeError, ValueError, IndexError):
+            return None, None
+        tail = errors[-n_bulk:]
+        if np.isfinite(errors[minimum_index]) and np.isfinite(tail).any():
+            return (float(np.hypot(errors[minimum_index], np.nanmean(tail))),
+                    "the bins' standard errors")
+    return None, None
+
+
 def binding_free_energy(
     coordinate: Any,
     free_energy_kjmol: Any,
@@ -489,6 +694,7 @@ def binding_free_energy(
     resample_curves_kjmol: Any = None,
     judge_the_bulk: bool = True,
     bulk_fixed_because: "str | None" = None,
+    covered_nm: Any = None,
 ) -> dict[str, Any]:
     """A standard-state binding free energy, or a refusal saying why not.
 
@@ -499,7 +705,9 @@ def binding_free_energy(
     ``bound_cutoff_nm`` is where the bound state is taken to end. Left out,
     it is placed at the first point beyond the minimum where the curve has
     come within kT of its bulk value, which is a defensible reading of
-    "no longer interacting" and is reported alongside the answer.
+    "no longer interacting" and is reported alongside the answer. The
+    minimum is W(r)'s, A(r) + 2kT ln r, searched between ``covered_nm``
+    (the outermost windows' centres) where given.
 
     ``cone`` is the angular wall the windows ran under, where they ran under
     one: either an `umbrella.Cone` or the record one writes. A cone confines
@@ -543,7 +751,9 @@ def binding_free_energy(
     judging its shape: for each of the bootstrap's resamples, whose curve
     the real curve's verdict stands for. A resample judged on its own would
     be refused by its own noise, and the interval would be made of the
-    resamples whose tails happened to be flattest.
+    resamples whose tails happened to be flattest. It skips the kT rule too
+    (a curve whose well is not kT deep has no bound state), for the same
+    reason: the real curve's verdict stands for each resample.
     """
     radius = np.asarray(coordinate, dtype=float)
     energy = np.asarray(free_energy_kjmol, dtype=float)
@@ -704,8 +914,82 @@ def binding_free_energy(
         shifted = energy[inside] - reference_at
         return float(np.trapezoid(np.exp(-shifted / kt), radius[inside]))
 
-    minimum_at = float(radius[int(np.nanargmin(energy))])
+    # The bound state's minimum is W(r)'s, A(r) + 2kT ln r: A's sits
+    # 2kT ln(r_outer / r_well) further out and can be in bulk. Read off A, a
+    # 6 kJ/mol well at 0.45 nm had its minimum at 1.98 nm, its bound range
+    # integrated out to 1.63 nm, and a binding free energy (-6.15) more
+    # negative than a 12 kJ/mol well's (-5.58). The integral stays on A.
+    with np.errstate(divide="ignore", invalid="ignore"):
+        mean_force = np.where(radius > 0.0,
+                              energy + 2.0 * kt * np.log(np.where(radius > 0.0, radius, 1.0)),
+                              np.nan)
+    #
+    # Searched between the outermost windows' centres (``covered_nm``), as
+    # the summary and the plot read W: the bin at the end of the grid, below
+    # the first window, holds the extreme sample and reads low, and W's
+    # 2kT ln r lowers it further. Searched over the whole grid, a 4 kJ/mol
+    # well at 1.0 nm lost its minimum to the end bin at 0.26 nm and was
+    # refused as holding no bound state.
+    searched = np.isfinite(mean_force)
+    if covered_nm is not None:
+        try:
+            low, high = (float(v) for v in covered_nm)
+        except (TypeError, ValueError):
+            low, high = -np.inf, np.inf
+        inside_span = searched & (radius >= low) & (radius <= high)
+        if inside_span.any():
+            searched = inside_span
+    minimum_index = (int(np.argmin(np.where(searched, mean_force, np.inf)))
+                     if searched.any() else int(np.nanargmin(energy)))
+    minimum_at = float(radius[minimum_index])
     bulk_level = reference_at - 2.0 * kt * np.log(radius)
+    # The bound range ends where W comes back within kT of bulk, so a curve
+    # whose lowest point between the windows' centres is not kT below bulk
+    # has no bound range at all. Without this a free particle's flat W,
+    # its minimum wherever the noise put it, was integrated from there and
+    # given a binding free energy of -7.4 to +0.8 kJ/mol.
+    #
+    # Judged on the real curve only, never on a resample: a resample refused
+    # by its own depth left the interval, and those are the weakest ones, so
+    # a 3 kJ/mol well's interval lost its weak side: [-2.07, -0.35] from all
+    # 40 resamples was cut to [-2.07, -0.81] from 24 (the round's test, seed
+    # 6). A resample follows the real curve's verdict, as it does for the
+    # bulk.
+    depth = (float(reference_at - mean_force[minimum_index])
+             if np.isfinite(mean_force[minimum_index]) else None)
+    depth_error, depth_error_from = _the_depth_s_error(
+        radius, curves, errors_kjmol, order, minimum_index, n_bulk, kt)
+    # Marginal where the depth is within its error of kT, either side: a
+    # refusal that longer sampling could turn into a number, or a number it
+    # could turn into a refusal.
+    marginal = depth_error is not None and depth is not None and abs(depth - kt) <= depth_error
+    depth_record = ({} if depth is None or bound_cutoff_nm is not None else {
+        "well_depth_kjmol": depth,
+        "well_depth_error_kjmol": depth_error,
+        "well_depth_error_from": depth_error_from,
+        "well_depth_kt_kjmol": kt,
+        "well_depth_marginal": marginal})
+    if (judge_the_bulk and bound_cutoff_nm is None and depth is not None
+            and depth < kt):
+        spread = (f" +/- {depth_error:.2f}" if depth_error is not None else "")
+        return {"delta_g_kjmol": None, **judged_record,
+                "bulk_from_nm": float(radius[-n_bulk]),
+                "minimum_at_nm": minimum_at, "bound_cutoff_nm": None,
+                **depth_record,
+                "refused": (
+            "The curve's lowest point"
+            + (" between the windows' centres" if covered_nm is not None else "")
+            + f", at {minimum_at:.3g} nm, is {depth:.2f}{spread} kJ/mol below "
+            f"the bulk reference, less than kT ({kt:.2f} kJ/mol), so there is "
+            "no bound state as this study defines one: its bound range is "
+            "where W(r) stands more than kT below bulk over the windows' "
+            "span, and nowhere here does. A well this shallow does not bind "
+            "measurably at 1 M; where the depth is near kT, longer sampling "
+            "could change the verdict."
+            + (f" Here it is within its error of kT ({kt - depth:.2f} short, "
+               f"against an error of {depth_error:.2f}), so the verdict is "
+               "marginal." if marginal else "")
+        )}
     if bound_cutoff_nm is None:
         beyond = known & (radius > minimum_at) & (energy >= bulk_level - kt)
         chosen = float(radius[np.argmax(beyond)]) if beyond.any() else float(
@@ -717,11 +1001,15 @@ def binding_free_energy(
     # minimum -- at the wall the ligand cannot enter -- holds no population
     # the integral would notice, and is taken as holding none. One in the
     # well is population nobody measured.
-    lowest = float(np.nanmin(energy))
+    # Judged on W against the minimum the search found, so a minimum of A
+    # far out in bulk does not make a hole's neighbours look higher than
+    # they stand above the bound state.
+    curve_w = mean_force if np.isfinite(mean_force[minimum_index]) else energy
+    lowest = float(curve_w[minimum_index])
     holes = []
     for index in np.flatnonzero((radius <= chosen) & ~known):
-        below = energy[:index][known[:index]]
-        above = energy[index + 1:][known[index + 1:]]
+        below = curve_w[:index][known[:index]]
+        above = curve_w[index + 1:][known[index + 1:]]
         sides = [part[-1] for part in (below,) if part.size] + \
             [part[0] for part in (above,) if part.size]
         if not sides or min(sides) - lowest < UNPOPULATED_ABOVE_KT * kt:
@@ -845,6 +1133,10 @@ def binding_free_energy(
     return {
         "delta_g_kjmol": delta_g,
         "delta_g_kcalmol": delta_g / 4.184,
+        # How deep the well the bound range starts from is, its error, and
+        # whether that depth is within its error of kT (`well_depth_marginal`,
+        # which the console and the GUI say as a line beside the number).
+        **depth_record,
         # The statistical uncertainty, where the caller measured one. It comes
         # from resampling the windows and recomputing this whole quantity, so
         # it is the spread of the measurement rather than a propagated

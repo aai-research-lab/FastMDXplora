@@ -81,18 +81,31 @@
     return (bytes / 1073741824).toFixed(2) + " GB";
   }
 
-  /* When each file was written, in the reader's own time and words. */
+  /* When each file was written, in the reader's own time and words, in
+   * 24 or 12 hours as Settings says (the other pages' clock did; Files'
+   * did not). Said again when the setting changes. */
+  function twelveHours() {
+    var field = document.getElementById("setting-time-format");
+    return Boolean(field && field.value === "12h");
+  }
   function sayWhen(root) {
     var year = new Date().getFullYear();
+    var hour12 = twelveHours();
     all(root, "time[data-when]").forEach(function (el) {
       var at = new Date(parseFloat(el.getAttribute("data-when")) * 1000);
       if (isNaN(at.getTime())) return;
-      var options = { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+      var options = { day: "numeric", month: "short", hour: hour12 ? "numeric" : "2-digit", minute: "2-digit", hour12: hour12 };
       if (at.getFullYear() !== year) options.year = "numeric";
       el.textContent = at.toLocaleString(undefined, options);
-      el.title = at.toLocaleString();
+      // In full on hover, the hour as the cell says it ("dateStyle" said
+      // "0:05:05" in ja-JP at 24 hours and "09:05:05 am" in en-GB at 12).
+      el.title = at.toLocaleString(undefined, { year: "numeric", month: "short", day: "numeric",
+        hour: hour12 ? "numeric" : "2-digit", minute: "2-digit", second: "2-digit", hour12: hour12 });
     });
   }
+  document.addEventListener("change", function (e) {
+    if (e.target && e.target.id === "setting-time-format") sayWhen(document);
+  });
 
   /* ---- Finding, filtering, choosing a run --------------------------- */
   function words(text) {
@@ -494,6 +507,42 @@
     return document.documentElement.getAttribute("data-page") === "files";
   }
 
+  /* What names a control across two drawings of the page: its row, tile or
+   * section, and what it does there. A link goes by its path alone: its
+   * query says when its file was last written, or lists a zip's files, and
+   * changes as a run writes. */
+  function controlSaid(el) {
+    var within = ["data-body", "data-phase", "data-run", "data-key", "data-path"].map(function (name) {
+      var at = el.closest("[" + name + "]");
+      return at ? at.getAttribute(name) : "";
+    });
+    return JSON.stringify([el.tagName, el.className.replace(/\s*\bis-ticked\b/, ""), within,
+      (el.getAttribute("href") || "").split("?")[0], el.getAttribute("aria-controls"),
+      el.getAttribute("data-filter"), el.getAttribute("data-preview-path"),
+      el.hasAttribute("data-preview"), el.hasAttribute("data-menu"), el.hasAttribute("download"),
+      el.hasAttribute("data-sort"), el.hasAttribute("data-run-pick")]);
+  }
+
+  /* The control the focus is on (or the open row menu's own), to be found
+   * again once the page is drawn anew: the focus fell to the top of the
+   * page at each change of a run. Where its row is gone, its section's
+   * button; where that is gone too, the filter pressed. */
+  function controlHeld(on) {
+    if (!on || !host.contains(on)) return null;
+    var section = on.closest(".files-section");
+    var fold = section && section.querySelector(".files-fold");
+    var wanted = [on, fold].filter(Boolean).map(controlSaid);
+    return function () {
+      var found = [];
+      all(host, "button, a[href], input, select, [tabindex]").forEach(function (el) {
+        var at = wanted.indexOf(controlSaid(el));
+        // Shown: the same control of a run or a view not chosen is not it.
+        if (at !== -1 && !found[at] && el.getClientRects().length) found[at] = el;
+      });
+      return found[0] || found[1] || host.querySelector('.files-filter[aria-pressed="true"]');
+    };
+  }
+
   function refresh(force) {
     if (!source) return;
     if (!force && !active()) { stale = true; return; }
@@ -535,15 +584,23 @@
           ? document.activeElement.getAttribute("data-find") !== null : false;
         var clearing = document.activeElement && host.contains(document.activeElement)
           && document.activeElement.hasAttribute("data-clear");
+        var held = !focused && !clearing ? controlHeld(document.activeElement) : null;
+        var opener = menu ? controlHeld(menu._opener) : null;
+        var find = focused ? document.activeElement : null;
+        var caret = find && [find.selectionStart, find.selectionEnd, find.selectionDirection];
         shown = said.html;
         host.innerHTML = said.html;
         restore();
         if (column) column.scrollTop = top;
         if (focused) {
-          var find = host.querySelector("[data-find]");
-          if (find) { find.focus(); find.setSelectionRange(find.value.length, find.value.length); }
+          find = host.querySelector("[data-find]");
+          if (find) { find.focus(); find.setSelectionRange(caret[0], caret[1], caret[2]); }
         }
         if (clearing && host.querySelector("[data-clear]")) host.querySelector("[data-clear]").focus();
+        var control = held && held();
+        if (control) control.focus({ preventScroll: true });
+        // An open row menu gives the focus back to its button as it is now.
+        if (opener && menu) menu._opener = opener();
         window.dispatchEvent(new CustomEvent("files:rendered", { detail: { can: can } }));
       })
       .catch(function () {

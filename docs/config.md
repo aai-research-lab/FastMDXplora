@@ -6,7 +6,7 @@ Capture that and the four phases run themselves.
 
 It is written as YAML, which is the format rather than the thing. The same Config
 drives the [GUI](gui.md), the [CLI](cli.md) and the [API](api.md), and each of
-them can write one — as can the [Agent](agent.md).
+them can write one, as can the [Agent](agent.md).
 
 ```bash
 fastmdx config -f study.yml      # a commented template with every setting
@@ -24,7 +24,7 @@ systems:                          # one or more; always a list
   - system: 1UBQ
     id: wild_type                 # optional; s1, s2… if omitted
 
-include: [setup, simulation, analysis, report]   # which phases
+include_phase: [setup, simulation, analysis, report]   # which phases
 
 setup:
   ph: 7.4
@@ -65,17 +65,17 @@ nearest match.
 |---|---|---|
 | `systems` | list | **Required.** One entry per system. See below |
 | `output` | str | Where everything goes. Defaults to `./fastmdxplora_<system>_study_<UTC timestamp>` |
-| `include` | list | Which phases to run: `setup`, `simulation`, `analysis`, `report`. Also accepted as `include_phase`, which is the spelling `resolved_config.yml` writes |
-| `exclude` | list | Which phases to skip. Mutually exclusive with `include`. Also accepted as `exclude_phase` |
+| `include_phase` | list | Which phases to run: `setup`, `simulation`, `analysis`, `report`. Written earlier as `include`, still read; `resolved_config.yml` writes `include_phase` |
+| `exclude_phase` | list | Which phases to skip. Mutually exclusive with `include_phase`. Written earlier as `exclude`, still read |
 
 ### The phases
 
 | Key | What it holds |
 |---|---|
-| `setup` | 48 settings — structure, ligand, membrane, solvent, force field, forces |
-| `simulation` | 45 settings — length, conditions, integrator, platform, enhanced sampling |
-| `analysis` | 14 settings — which analyses, over which atoms, over which frames |
-| `report` | 11 settings — title, formats, highlighted regions |
+| `setup` | 48 settings: structure, ligand, membrane, solvent, force field, forces |
+| `simulation` | 45 settings: length, conditions, integrator, platform, enhanced sampling |
+| `analysis` | 14 settings: which analyses, over which atoms, over which frames |
+| `report` | 11 settings: title, formats, highlighted regions |
 
 Every setting in each is in the [Config reference](config_reference.md).
 
@@ -92,9 +92,9 @@ Every setting in each is in the [Config reference](config_reference.md).
 |---|---|---|---|
 | `explain` | bool | `true` | Say why each step is happening, as it happens |
 | `verbose` | bool | `false` | Stream debug logging to the terminal |
-| `agent` | str | — | Records that the [Agent](agent.md) wrote this study: `assisted`, `autonomous` or `unvalidated` |
-| `agent_model` | str | — | Which AI model wrote it, as `provider/model` |
-| `budget_hours` | float | — | A ceiling on GPU hours for the whole study, every run of it. Checked after setup, where the solvated particle count and so the cost are first known, and the study refuses rather than overrunning it. Required by `--autonomous` |
+| `agent` | str | none | Records that the [Agent](agent.md) wrote this study: `assisted`, `autonomous` or `unvalidated` |
+| `agent_model` | str | none | Which AI model wrote it, as `provider/model` |
+| `budget_hours` | float | none | A ceiling on GPU hours for the whole study, every run of it. Checked after setup, where the solvated particle count and so the cost are first known, and the study refuses rather than overrunning it. Required by `--autonomous` |
 | `decisions` | mapping | none | Why a setting has its value, keyed by the setting's dotted name: `why`, and optionally `source` and `alternatives` |
 
 `agent` and `agent_model` are provenance, not behaviour. They are described in
@@ -127,7 +127,7 @@ with the same mapping as YAML or JSON.
 FastMDXplora's own defaults (300 K, a 2 fs timestep, pH 7.4) are written in
 the schema. A lab has its usual choices too: its assays run at 310 K, it
 prepares at pH 7.0, it always uses one force field. Written once in a file
-called `fastmdx-defaults.yml` in the folder your studies are kept in, they
+called `fastmdx-defaults.yml` in the folder your studies are saved in, they
 fill what a new study leaves unset:
 
 ```yaml
@@ -145,7 +145,7 @@ The starting velocities follow: `setup.temperature_K` left unset is each
 run's `simulation.temperature_K`, whether that comes from the study, these
 defaults, a system entry or a sweep value, and the run's
 `resolved_config.yml` says which. A `setup.temperature_K` the study sets
-is kept.
+stands.
 
 The file holds the blocks that say how a study is simulated (`setup`,
 `simulation`, `analysis`, `report`, `execution`), each setting checked as
@@ -245,7 +245,7 @@ systems:
 identifier fetched from RCSB. The form is detected, so there is no separate
 setting for an identifier.
 
-`id` names the run — it becomes the run's directory under `runs/` and its label
+`id` names the run: it becomes the run's directory under `runs/` and its label
 in the comparison report. Without one the systems are `s1`, `s2` and so on,
 which is harder to read six months later. Two systems cannot share an `id`.
 
@@ -274,7 +274,7 @@ sweep:
   setup.ion_concentration_M: [0.15, 0.30]
 ```
 
-That is six runs — systems outermost, sweep axes inner. Settings merge lowest
+That is six runs: systems outermost, sweep axes inner. Settings merge lowest
 to highest: the top-level block, then the per-system block, then the sweep
 value.
 
@@ -290,8 +290,9 @@ refused where a run would not read it:
 
 For repeated runs of one setting, sweep `simulation.random_seed`.
 
-**`sweep` is Config-only.** There is no command-line flag for it, which is one
-of the reasons a real campaign lives in a file.
+**From the command line**, `--sweep AXIS=VALUES` gives one axis (once per
+axis: `--sweep simulation.temperature_K=300,310,320`); a real campaign still
+reads best in a file.
 
 ---
 
@@ -309,7 +310,7 @@ Two defaults are inferred rather than written, and both are worth knowing:
 
 **Asking for `workers` or `devices` is asking for `parallel`.** Setting
 `workers: 3` and nothing else schedules three at a time. (`workers: 3` with an
-explicit `mode: sequential` still runs sequentially — the explicit setting
+explicit `mode: sequential` still runs sequentially: the explicit setting
 wins.)
 
 **`continue_on_error` defaults to `true` for a campaign and `false` for an
@@ -347,9 +348,11 @@ What each analysis accepts is in [The FastMDXplora analyses](analyses.md), and
 the GUI shows it beside each analysis. A misspelled option is refused rather
 than ignored.
 
-Clustering checks its frame-by-frame matrix against this machine's memory
-before it makes it, and where it is refused, `cluster: {stride: 4}` clusters
-every fourth frame (the refusal names the stride that fits). The whole
+Clustering clusters at most 5,000 frames, every k-th past them
+(`cluster: {max_frames: 5000}`, `null` for every frame), and checks its
+frame-by-frame matrix against this machine's memory before it makes it;
+where it is refused, `cluster: {stride: 4}` clusters every fourth frame (the
+refusal names the stride that fits). The whole
 matrix is written only with `cluster: {save_full_matrix: true}`. See
 [Conformations](analyses.md#conformations).
 
@@ -384,7 +387,7 @@ notes, and said by the Agent's plan.
 
 ## Validation
 
-Every Config is validated before anything reaches a GPU — whether it was
+Every Config is validated before anything reaches a GPU, whether it was
 written by hand, by the GUI, by the CLI, by the API or by the
 [Agent](agent.md). There is one validator and no way around it: there is no
 `--skip-validation`, no `--no-validate`, and no setting that turns it off.
@@ -395,8 +398,8 @@ Validation checks, in this order: that every top-level key is known; that
 setting is known, of the right type, one of its permitted values, and within
 its bounds.
 
-A refusal names the setting, what you gave, and — where the schema can say so
-without guessing at your chemistry — what it will accept:
+A refusal names the setting, what you gave, and (where the schema can say so
+without guessing at your chemistry) what it will accept:
 
 ```
 Unknown setup option 'pH' (did you mean 'ph'?). Valid options: agent, box_shape, …
@@ -423,7 +426,7 @@ timestep 10 fs    accepted  unstable, and not impossible
 
 The line is between a fact and a view. A pH of 25 is not a strict reading of
 pH, it is not a pH. A 10 fs timestep is unstable for almost every system and
-somebody's coarse-grained run may want it, so it has no ceiling here — and the
+somebody's coarse-grained run may want it, so it has no ceiling here, and the
 runner already refuses an integration that blows up, which is where a judgement
 about stability belongs.
 
@@ -457,10 +460,10 @@ A few settings have an older name that is still accepted:
 | `umbrella.centres` | `centers` | `centres` |
 | `umbrella.selection_a` / `_b` | `select_atoms_a` / `_b` | `selection_a` / `_b` |
 
-**They are settled when the Config is read, not where it is used.** After
+**They are resolved when the Config is read, not where it is used.** After
 loading, a block given either name carries both, with the same value, so no
 part of a run can disagree with another about what it says. Where both are
-given with different values, the winner is the one in the third column — the
+given with different values, the winner is the one in the third column: the
 longer-established spelling in each pair. Give one, not both.
 
 This is how compatibility is handled: there is no `version:` key in a Config,
@@ -505,7 +508,7 @@ you mean to.
 
 ## Reproducing a run
 
-Every run writes `resolved_config.yml` into its output directory — a valid
+Every run writes `resolved_config.yml` into its output directory: a valid
 Config that reproduces the study:
 
 ```bash
@@ -514,7 +517,7 @@ fastmdx explore --config runs/original/resolved_config.yml --output runs/repeat
 
 It is the Config file you gave, **plus any command-line flags or API arguments
 folded in**, with `systems` canonicalised to a list and the alias spellings
-settled. So a run started as
+resolved. So a run started as
 
 ```bash
 fastmdx explore --config study.yml --setup-ph 6.0
@@ -525,7 +528,7 @@ leaves a `resolved_config.yml` saying `ph: 6.0`, not the `7.0` the file said.
 **It carries every setting the run used, defaults included.** That is what the
 file is for: a study you can repeat from what the run left behind rather than
 from what somebody remembers typing. Every phase gets a block whether or not
-you touched it, and every option in that block is named — 118 settings for a
+you touched it, and every option in that block is named: 118 settings for a
 study that set two. The block is exactly the dictionary the phase was handed,
 not a reconstruction of it.
 
@@ -548,12 +551,12 @@ setup:
   nonbonded_cutoff_nm: 1.0  # the force field's own, as nothing was stated
   use_switching_function: false   # AMBER is not switched
 analysis:
-  include: [rmsd, rmsf, rg, cluster]   # the default set, named
+  include: [rmsd, rmsf, rg, cluster]   # the plan the run resolved, every name written (abridged here)
 ```
 
-Both halves are kept, and they agree. Where a derived value and its source sit
-together, the derived one wins on replay — `production_steps` over the
-`duration_ns` it came from — so you get the same run either way. **That is only
+Both halves are saved, and they agree. Where a derived value and its source sit
+together, the derived one wins on replay (`production_steps` over the
+`duration_ns` it came from) so you get the same run either way. **That is only
 safe because the number written is the run's own answer.** A step count that was
 merely the schema default, written beside a duration you chose, would override
 that duration and silently shorten the study. So only a recorded resolution is
@@ -566,7 +569,7 @@ is one you did not ask for: no membrane, no ligand, no mutation, no particular
 chain. `null` is the value, not a question the file failed to answer.
 
 The one setting the run derives without recording is `report.title`, which falls
-back to `FastMDXplora Study — <system>`. That is a heading on the report, not a
+back to `FastMDXplora Study: <system>`. That is a heading on the report, not a
 property of the study: replay it on any version and you get the same
 trajectory, the same analyses and the same numbers, under a title that may
 be worded differently. It is in the first group, not a gap in the second.
@@ -578,7 +581,7 @@ title decides what the first line says.
 ```
 
 The phases' own records go further than a config can, and are still worth
-reading for what a study actually *did* rather than what it set out to do —
+reading for what a study actually *did* rather than what it set out to do:
 the atom count after solvation, the platform, the frames written, the
 per-analysis findings: `setup/setup_parameters.json`,
 `simulation/simulation_parameters.json`, `analysis/analysis_manifest.json`,
@@ -620,8 +623,8 @@ simulation:
 
 ## See also
 
-- **[Config reference](config_reference.md)** — every setting, by phase
-- **[Selections in a Config](selections.md)** — the four places a Config names atoms
-- **[Studies beyond a box of water](studies.md)** — restraints, membranes, enhanced sampling
-- **[Worked examples](examples.md)** — complete Configs to copy
-- **[The FastMDXplora Manifest](manifest.md)** — what the run records back
+- **[Config reference](config_reference.md)**, every setting, by phase
+- **[Selections in a Config](selections.md)**: the four places a Config names atoms
+- **[Studies beyond a box of water](studies.md)**: restraints, membranes, enhanced sampling
+- **[Worked examples](examples.md)**: complete Configs to copy
+- **[The FastMDXplora Manifest](manifest.md)**: what the run records back

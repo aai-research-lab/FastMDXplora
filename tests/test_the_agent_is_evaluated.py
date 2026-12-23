@@ -1074,9 +1074,12 @@ RECORDED = Path(__file__).resolve().parent / "data" / "agent_eval" / "run_2026-1
 #: `setup-temp` (`setup.temperature_K` has no default of its own, as unset
 #: it is the run's `simulation.temperature_K`); no verdict changed. Set again
 #: by `setup-honest` (`verlet` and `variable_verlet` not among the integrator's
-#: choices); no verdict changed. Set again by `pore-profile` (`pore_profile`
-#: among the analyses `include` and `exclude` accept); no verdict changed.
-ASKED_NOW = "5a5d841ae17761e8b56bce42a897080ae05b0fecba6e419982ddd3a91f29e0a7"
+#: choices); no verdict changed. Set again by `agent-context-2` (what
+#: `current_view` says it reads: the Analysis page, the Config Builder, the
+#: residues chosen in their topology); no verdict changed. Set again by
+#: `pore-profile` (`pore_profile` among the analyses `include` and `exclude`
+#: accept); no verdict changed.
+ASKED_NOW = "2a8b51dcdeb0fd2f7ff6f630addef21a81bf5c1637f3f25a4d0b5941b5b4940f"
 
 
 def _asked_in_own_words(monkeypatch) -> list[str]:
@@ -1437,8 +1440,8 @@ def test_a_version_1_recording_replays_and_another_version_does_not():
 #: cases resolve what is named from the folders here, where the study the
 #: run was asked against is not.
 CONTEXT_ASKED_NOW = {
-    True: "2e06ee96fa6dea88a4e6c8848af38a89f3cf2f8d549bfbedc6ff77256bf73f19",
-    False: "7459ddba7039ed12f077e497bfb7a00c607ecde8c2bdf15f73718350ad57d1e7"}
+    True: "1605f06822b066fb20144d702e1f19751e7cd2c08354346f6ec5b6462a4b2cb4",
+    False: "f2f67a122e295d6fb095cd4e223cc34452c9b6e06061eab0c347b8b3a56315f2"}
 
 
 def _replayed_context_run(monkeypatch, context: bool) -> tuple[dict, dict, list[str]]:

@@ -28,7 +28,7 @@ fastmdx explore --config study.yml
 
 The Agent stands where a human stands. It is a fourth way of producing a
 Config, alongside the [GUI](gui.md), the [CLI](cli.md) and the
-[API](api.md) — and it is reachable **through all three of them**.
+[API](api.md), and it is reachable **through all three of them**.
 
 ---
 
@@ -53,7 +53,7 @@ except ConfigError as exc:
 
 Three consequences:
 
-- **A proposal that did not validate carries no Config at all** — not the last
+- **A proposal that did not validate carries no Config at all**, not the last
   thing that nearly worked with a caveat attached. There is no partially-valid
   result and no best-effort fallback.
 - **The Agent cannot name a setting that does not exist**, because the schema
@@ -65,7 +65,7 @@ Three consequences:
 
 The one thing an Agent-written study carries that a hand-written one does not
 is the `agent:` setting, which is **provenance, not permission**. Including
-`agent: unvalidated` — see below — the Config itself is still validated.
+`agent: unvalidated` (see below) the Config itself is still validated.
 
 ---
 
@@ -80,33 +80,44 @@ $ fastmdx agent model
   AI model:
     [1] Anthropic
     [2] OpenAI
-    [3] Other (any OpenAI-compatible URL)
+    [3] Other (any OpenAI-compatible server)
   > 1
-  AI model [claude-sonnet-5-5]:
   API key (leave blank to read ANTHROPIC_API_KEY from the environment instead):
   > sk-ant-...
+  AI model [claude-sonnet-4-6]:
+  Keep the instructions in Anthropic's cache for [auto]: auto (an hour on the
+  Agent page, five minutes here), 1h or 5m. ...
+  >
 
   ✓ Saved to ~/.config/fastmdxplora/model.json
-  ✓ Key stored there, readable only by you. It is never written into a study.
+  ✓ Key saved there, readable only by you. It is never written into a study.
 ```
 
 | Provider | AI model offered first | Environment variable |
 |---|---|---|
-| `anthropic` | the newest `claude-sonnet` it offers (`claude-sonnet-4-6` where it cannot be asked) | `ANTHROPIC_API_KEY` |
-| `openai` | the newest `gpt-N` it offers (`gpt-5` where it cannot be asked) | `OPENAI_API_KEY` |
+| `anthropic` | the newest `claude-sonnet` it offers (none where it cannot be asked: type one) | `ANTHROPIC_API_KEY` |
+| `openai` | the newest `gpt-N`, `gpt-N.M` or `gpt-N.M-sol` it offers (none where it cannot be asked: type one) | `OPENAI_API_KEY` |
 | `compatible` | whatever you name | `FASTMDX_MODEL_API_KEY` |
 
-The AI model offered first is read from the provider's own list, asked with
-the key in the environment or the one stored, and kept to one family: a
+The key is asked for before the AI model, so the AI model offered first is
+read from the provider's own list, asked with the key just given, the one in
+the environment or the one saved, and held to one family: a
 provider's newest may be its largest and dearest, or its smallest. Any other
-it lists can be chosen, and any name typed. A stored key is sent only to the
-provider and address it was stored for, never to another being looked at.
+it lists can be chosen on the Agent page, and any name typed in either place;
+on the page, the name left empty with a key takes the newest it lists. A
+saved key is sent only to the provider and address it was saved for, never
+to another being looked at, and stays saved when the choice is made again with
+the key left empty. One choice and its key are saved at a time: choosing
+another provider or address removes the key saved for the one before, and
+says so.
 
 Option 3 covers DeepSeek, vLLM, Ollama, OpenRouter and most local servers,
 because they speak the OpenAI chat shape. One entry rather than one per vendor:
-a list of vendors goes stale and a protocol does not. It takes a base URL —
+a list of vendors goes stale and a protocol does not. It takes a base URL:
 `https://api.deepseek.com`, `http://localhost:11434/v1`,
-`http://localhost:8000/v1`.
+`http://localhost:8000/v1`. An address starts with `http://` or `https://` and
+holds no name or password. A local server that asks for no key still needs
+something given as one: any word, such as `ollama`.
 
 **Nothing extra has to be installed.** `fastmdxplora.agent` ships with the
 package; `pip install "fastmdxplora[agent]"` installs no additional
@@ -115,9 +126,13 @@ vendor client library anywhere in it.
 
 ### Where the key lives
 
-In one file outside any study, readable only by its owner — or in the
+In one file outside any study, readable only by its owner, or in the
 environment, **which is checked first**. That is how a cluster job or a CI run
-supplies one without anybody storing it.
+supplies one without anybody storing it. A space or a line's end around a key
+is taken off, as when it is read from a file; more than a key (quotes around
+it, `Bearer` before it, a line break inside) is refused without being shown,
+and nothing is saved. A key is sent only to the address it was given for, not
+to one that address redirects to.
 
 | | |
 |---|---|
@@ -126,6 +141,10 @@ supplies one without anybody storing it.
 | `%APPDATA%\fastmdxplora\model.json` | on Windows |
 
 Written with mode `0600`.
+
+To remove a saved key, run `fastmdx agent model`, choose the same provider (for
+a compatible server, the same address too) and type `-` for the key. Deleting
+`model.json` removes the choice with it.
 
 **The key never enters a Config, a Manifest, a log line or an error message.**
 Those files get shared, pasted into issues and committed; a key in one is a key
@@ -189,7 +208,7 @@ inventing the water.
 So the run goes in two parts:
 
 ```
-setup                 cheap, minutes, and it settles the count
+setup                 cheap, minutes, and it fixes the count
 estimate              from that count, on this machine
 simulation onwards    the expensive part, if it fits
 ```
@@ -204,7 +223,7 @@ study prepares the one system its windows share and is priced on every window,
 each with its own equilibration, and on the pull that seeds them where it asks
 for one.
 
-**When it refuses, setup's output is kept.** It cost minutes and it is worth
+**When it refuses, setup's output is saved.** It cost minutes and it is worth
 having: a shorter study reuses it through `simulation.setup_from`, and the
 particle count is what made the refusal possible. The message names the
 estimate and the budget, because "too expensive" is usually answered by a
@@ -250,7 +269,7 @@ analysis:
 
 Two levels rather than one, because a single value cannot say what is true of a
 real study. A simulation written by hand because the protocol matters, an
-analysis explored outside the schema, a setup an AI model drafted — that is one
+analysis explored outside the schema, a setup an AI model drafted: that is one
 study, and flattening it to a word loses the only thing a reader needs: which
 part to be suspicious of.
 
@@ -407,7 +426,8 @@ refusal that merely mentions tools is a fault and is said as one, and a
 server that took tools and refuses them later in the same reply has failed.
 What is noted is noted for that provider, AI model and address, and
 `fastmdx agent model` says which a server takes. A rate limit or an
-overloaded service is asked again after the wait the provider gives. A
+overloaded service is asked again after the wait the provider gives; an
+account with no credit left is not, since asking again does not help. A
 provider's error that quotes the key back has it replaced before it is
 said.
 
@@ -446,11 +466,10 @@ use.
 **Conversations belong to studies.** A conversation belongs to the study
 it is about, and sees that study's context. It lives inside the study
 folder, at `<study>/agent/conversations/`, so copying a
-study carries the conversations that made it — the record stays with the
+study carries the conversations that made it: the record stays with the
 data. A conversation about no study lives at the workspace level. Under the
-composer, at the right: the mode by its name and its two words (**Seeker:
-built-in, assisted** or **Ranger: built-in, autonomous**), which
-opens the Agent's settings; *Conversations*, a list grouped by study with
+composer, at the right: the mode by its name (**Seeker** or **Ranger**),
+what it is and does said on hover, which opens the Agent's settings; *Conversations*, a list grouped by study with
 the loaded one first, where opening a conversation from another study loads
 that study; and *New conversation*, which starts a fresh thread and keeps
 the last. Every exchange is saved as it happens; a reload shows the thread
@@ -518,12 +537,12 @@ would fix it" for one that stopped.
 
 **Useful or Wrong** under each reply marks it: a thumb up and a thumb down,
 each named on hover and to a screen reader, filled while pressed (a second
-press takes it back). The mark is kept with the conversation (in the study's
+press takes it back). The mark is saved with the conversation (in the study's
 `agent/conversations/`, or the workspace's
 `.fastmdxplora_agent_conversations/` for a chat of no study) for evaluating
-the Agent; it is sent nowhere, and nothing reads the marks yet. Beside them,
-what the reply took in tokens ("17,899 tokens in (17,806 from the cache) ·
-498 out").
+the Agent; it is sent nowhere, and nothing reads the marks yet. Beside them, a
+button (*Tokens this reply took*): pressed, it shows what the reply took in tokens ("17,899 tokens in
+(17,806 from the cache) · 498 out"), hidden again by a second press.
 
 **On a phone** the bar across the top carries FastMDXplora's mark, the study
 and the pages; the conversations are behind its chat icon.
@@ -572,7 +591,7 @@ does that, as it does for a Config written by hand.
 **The key is typed in the GUI, sent once, and stored server-side.** It is
 never sent back: the endpoint reports which provider and AI model are set and
 never the secret, so a page that never receives a key cannot leak one to a
-screenshot, an extension or a bug report. A browser cannot hold a secret —
+screenshot, an extension or a bug report. A browser cannot hold a secret:
 anything the page keeps is readable by anything else the page runs.
 
 Both Agent endpoints are refused off loopback, because one stores an API key
@@ -592,7 +611,7 @@ proposal = propose_config(
 )
 
 proposal.accepted   # True
-proposal.cycles     # 2 — it took one repair
+proposal.cycles     # 2: it took one repair
 proposal.config     # the validated study, as a dict
 proposal.refusal    # None here; the reason it stopped, otherwise
 proposal.usage      # what the calls cost, where the completion reports it
@@ -609,7 +628,7 @@ def my_model(prompt: str) -> str:
 proposal = propose_config("…", complete=my_model)
 ```
 
-No client object, no message array, no streaming — which is why swapping in a
+No client object, no message array, no streaming, which is why swapping in a
 local server, a mock, or an AI model this package has never heard of takes no
 integration work. `proposal.config` is `None` unless validation accepted it.
 
@@ -628,7 +647,7 @@ Each request goes to the AI model with three things beside the schema:
 
 - **The conversation so far**, the last twelve turns whole, and up to 48
   before them kept as what was decided and what is still open (below), so a
-  request that refers to one can be read and what was settled early in a
+  request that refers to one can be read and what was decided early in a
   long thread is not lost.
 - **The current Config**, the last one the Agent wrote. A request is a change
   to it unless it plainly describes a different study: the whole Config comes
@@ -675,10 +694,30 @@ look and never as what is so: the page's name and the study open on every
 page; the file open in the side panel's reader; on the Report, the section
 you are reading (the heading last scrolled to the top); in the Viewer, its
 view as before (the frame, the representation, the colouring, the residues
-chosen). "What mean does the file I have open record?" and "What value does
-this section give?" are read through `current_view`, which reads the facts
-from the study's records. The Analysis page, the Config Builder and Ask
-about... on residues chosen in the Viewer are still to come.
+chosen). On the Analysis page, the section you are reading (the last
+scrolled to the top, else the first in the window) and the analysis it is
+of. In the Config Builder, the step in view, the setting you last worked on,
+the study-wide settings you changed from their defaults (the first twenty
+and how many in all, as typed, not checked) and whether the form holds
+changes not in a Config downloaded, launched or opened in this window; the
+setting is then read from the config schema (its default, choices, bounds
+and help), not from the page; an analysis's row names that analysis, and a
+row of the form's own (how long it runs, replicas) is said as what it
+writes. The setting worked on is the one last edited, or a field focused
+after it once that field is used. "What value does this section
+give?", "What does this setting do?" and "What mean does the file I have
+open record?" are read through `current_view`, which reads the facts from
+the study's records, its topology or the schema.
+
+**Ask about...** With residues chosen in the Viewer (in the sequence or the
+structure), **Ask about...** on the molecule's canvas opens the Agent beside
+the Viewer with them named in its box (`About LYS 48 (chain A): `), your
+words already there kept after them. The message carries the residues as the
+Viewer's view, and `current_view` finds each in the topology the study's
+analyses read, as the Viewer's own panel finds a residue clicked: the
+selection that picks it alone and its atoms, or why it was not found. A
+selection typed or named is checked there too: the atoms and residues it
+matches.
 
 **Names with @.** Type `@` and a name, and it is shown as a chip under the
 box as you type: `@study` (the study open), an analysis of it (`@rmsd`,
@@ -709,7 +748,7 @@ write the study, run it, analyse it), the Agent may keep a plan: shown
 under its reply as a checklist, the steps done ticked. The newest goes back
 with each message, so the Agent keeps to it and ticks a step once the
 conversation shows it done. The checklist does nothing: each step is still
-done only when you say so, as everything is. Kept with the conversation and
+done only when you say so, as everything is. Saved with the conversation and
 shown again when it is opened. An AI model asked in the text protocol keeps
 no plan.
 
@@ -743,7 +782,7 @@ four times per reply:
 | `list_machines` | The machines inspected from this computer for [running elsewhere](remote.md), as last recorded, each with its GPUs and whether it is ready, and the jobs sent from here; nothing is asked of the machines |
 | `remote_status` | How a job sent to another machine is doing, and the last lines of its log, asked of the machine at most every 30 s |
 | `read_docs` | What these docs say, from the copy installed with the software (nothing is fetched): the passages that answer a question, each with its page and section; a page's sections and its opening; or one section whole, a long one in parts. With nothing asked, the pages |
-| `current_view` | In the GUI, what the page shows (the page, the study, the file open in the reader, the report's section being read; in the Viewer the frame, the view and the residues chosen) as where to look, then the facts from that study's record, file or structure, read by `read_study`, `read_study_file`, `inspect_structure` or `check_selection`. It reads the page's own view, never one the AI model writes |
+| `current_view` | In the GUI, what the page shows (the page, the study, the file open in the reader, the section of the Report or the Analysis page being read, the Config Builder's step, setting and changes; in the Viewer the frame, the view and the residues chosen) as where to look, then the facts from that study's record, file, topology or structure, read by `read_study`, `read_study_file`, `inspect_structure` or `check_selection`, and a Config Builder setting from the config schema. It reads the page's own view, never one the AI model writes |
 
 Each of these but `current_view` is also a tool of [`fastmdx mcp`](mcp.md)
 (`check_config` is its `check_study`), defined once for both and run by the
@@ -782,11 +821,11 @@ AlphaFold DB is said as a prediction, with its confidence, and its file is
 yours to download into the workspace. Where the PDB cannot be reached, or
 answers with an error, nothing is guessed in its place: the Agent asks for
 the identifier or a structure file. A search takes at most a minute in all,
-and an answer is kept for a week, so a conversation does not ask twice.
+and an answer is saved for a week, so a conversation does not ask twice.
 
 What it looked at is folded under its reply, each look in words ("Looked up
 "trp-cage" in the PDB, checked the config"), with what it found in a line and
-what the software said in full under that, and kept with the thread. From the
+what the software said in full under that, and saved with the thread. From the
 command line, `fastmdx agent` prints a line for each, in the same words.
 
 Under it, **What I read for this reply**: each step the Agent took for
@@ -794,7 +833,7 @@ this reply (each time its AI model was asked), what it was given, as it
 went. Replying by tool calls, its instructions (the same each step, shown
 once), the tools it could use and the messages it had not been given
 before, a look's result among them; in text, each prompt. The page and the
-terminal speak as the Agent: its AI model is named only in its settings. It is kept beside the conversation, as
+terminal speak as the Agent: its AI model is named only in its settings. It is saved beside the conversation, as
 `agent/conversations/receipts/<sha256>.json` (the newest 100, the system
 prompt once in `receipts/systems/`), each text bounded to 64,000 characters
 with the cut marked, read only when the fold is opened and checked against
@@ -844,7 +883,7 @@ the Agent.
 The reply is shown as the AI model writes it, and each look as it is taken; a
 config appears line by line. While it is written the send button is a stop:
 pressing it ends the reply, the request to the AI model is closed with it, and
-nothing it had written is kept. The next message goes on from yours. Both
+nothing it had written is saved. The next message goes on from yours. Both
 stream shapes the providers use are read, content-block events and the OpenAI
 chat shape, so a local or compatible server streams too.
 
@@ -855,7 +894,7 @@ residues that move or hold the ligand, a colouring by one of its results) may
 end with a proposed scene. It is shown under the answer in words ("A scene to
 show this: frame 40, coloured by rmsf, resSeq 20 to 25 highlighted"), with a
 name you can change and a **Write this scene** button. Nothing is written until
-you press it: the scene is then kept with the study (`scenes/<name>.mvsx`,
+you press it: the scene is then saved with the study (`scenes/<name>.mvsx`,
 MolViewSpec) and shown in the Viewer, and a thread opened again says it was
 written. The Agent writes the proposal as one line, `SHOW: frame 40; colour
 result:rmsf; highlight resSeq 20 to 25`, read by a strict pattern: a part it
@@ -902,7 +941,7 @@ naming where the run is:
 
 ```
 Stop the run at production step 16,000?
-What it has written so far is kept.
+What it has written so far is saved.
 ```
 
 with **Stop it** and **Keep running**. Anything that is not *yes* is *Not
@@ -921,8 +960,8 @@ production the study should end with (or `extra_ns` for an amount more), the
 same meanings the command line gives them. What is done is read from the
 record: the parent's resolved config has the equilibration lengths, the
 checkpoint's sidecar has the step. Stopped at whole-run step 321,000 with
-100,000 of equilibration, 0.442 ns of production is done; 0.5 ns in all
-leaves 0.058. The study is extended in place from its last checkpoint, with
+100,000 of equilibration, 442 ps of production is done; 500 ps in all
+leaves 58 ps. The study is extended in place from its last checkpoint, with
 the same prepared system and no minimisation or equilibration, which is what
 makes it the same trajectory rather than a new run from a snapshot; every
 segment is then joined and the analyses rerun, and the GUI watches the study
@@ -955,7 +994,7 @@ replies `rerun windows 3 at 6000`. The software reads the windows and the
 numbers from that line, checks them against the study, builds the command
 from the study's own record (`--rerun-window` with `--rerun-force-constant`
 or a length) and asks you, with the spring in its unit and the price at the
-study's speed. Every other window is kept. The Agent uses the values you gave;
+study's speed. Every other window is left as it is. The Agent uses the values you gave;
 asked for a stiffer spring or a longer run without a number, it asks for one.
 
 Ask it to analyse the study open again, or to add an analysis to it (*add
@@ -964,7 +1003,7 @@ with the analyses by their names in the software (`analyze again rmsd rg
 sasa hbonds`), or alone for those the study ran last; ask for its report
 again and it replies `write the report again`. The software checks the
 names against its own, says what will be written again and that what it
-replaces is kept in the study's `previous/` folder, and runs the phase
+replaces is saved in the study's `previous/` folder, and runs the phase
 command with `--rerun` on the study when you say yes (`fastmdx analyze
 --output <study> --rerun`, or `fastmdx report` for the report). Nothing is simulated. Setup and simulation
 are not run again on a study that has them; the Agent writes a new study
@@ -1013,7 +1052,7 @@ short one without saying so each time.
   stays open; after that the line is changed or forgotten in Settings. One message
   changes at most five lines of each kind. A message of a few words
   (*yes*, *run it*) is not read. It costs one short call to your AI model
-  per message read, not counted in the reply's *Used*; turn it off and the
+  per message read, not counted in the tokens said for the reply; turn it off and the
   memory changes only when you change it.
 - **It shapes answers; it sets no value.** A setting you want in every
   study (310 K, TIP3P water) belongs in your
@@ -1027,11 +1066,12 @@ short one without saying so each time.
   wording varies, so a line may get through; the Agent is told that no line
   loosens its rules, and every Config is still checked and every run and
   stop still asked, whatever the memory says. A line about how you work
-  ("You never run without checking the equilibration.") is kept, and so is
+  ("You never run without checking the equilibration.") is saved, and so is
   a wish for more care ("You want to be asked before a trajectory is
   deleted."), which the Agent keeps to.
 - **It is a file you can open.** `agent_memory.md` in your settings folder
-  (`~/.config/fastmdxplora/`, or `FASTMDXPLORA_CONFIG_DIR`), readable by
+  (`FASTMDXPLORA_CONFIG_DIR`, or `%APPDATA%\fastmdxplora\` on Windows, or
+  `$XDG_CONFIG_HOME/fastmdxplora/`, by default `~/.config/fastmdxplora/`), readable by
   you alone: the two switches, then one line to a bullet under
   *Remembered*, each with a note after it saying where it came from. The
   Agent is told the bullets under *Remembered* and nothing else. Change it
@@ -1047,7 +1087,7 @@ short one without saying so each time.
   one line added, reworded or removed, and its Undo), and every other byte
   stays as you left it: each line's own ending (`\n`, `\r\n`), a last line
   without one, the encoding (UTF-8 with or without its mark, UTF-16,
-  Windows' cp1252), and a link to the file kept elsewhere. A line the memory does not keep (a key, an instruction past the
+  Windows' cp1252), and a link to the file saved elsewhere. A line the memory does not keep (a key, an instruction past the
   checks, a value for every study, a line written twice, one past the 60 it holds, a switch written
   under *Remembered*) stays where it is, not told, and Settings and
   `fastmdx agent memory` say why. A switch is read by its first word, yes
@@ -1069,7 +1109,7 @@ short one without saying so each time.
   is, and nothing is changed until it can be.
 - **It stays with you.** Never in a Config, a shared study or a deposit.
   The AI model is told it with each message, as it is told your defaults,
-  so the receipt of what a reply was sent, kept with the study's
+  so the receipt of what a reply was sent, saved with the study's
   conversation in its `agent/` folder, holds it too; a shared study and the
   study's zip leave `agent/` out, a copy of the folder by hand does not.
 
@@ -1086,7 +1126,7 @@ what you typed as the GUI's Agent does, saying each change. From Python,
 serves it.
 
 **Served by a service** (`fastmdx gui --hosted`), the GUI serves one person,
-and their memory is kept where the service says, a folder or its own
+and their memory is saved where the service says, a folder or its own
 database ([Serving the GUI to other people](hosting.md#the-agents-memory-of-each-person)).
 There the Agent learns from your chats only once you turn that on. A
 service that keeps none gives the Agent none.
@@ -1111,15 +1151,15 @@ out:
 
 - **`unvalidated` is recorded and marked, not enforced.** The mode reaches the
   Config, the Manifest and every figure the marked phase plots. What it is
-  meant to unlock — the Agent writing code of its own, outside the schema — is
+  meant to unlock (the Agent writing code of its own, outside the schema) is
   not built, so there is currently nothing outside the schema for it to mark.
 
 ---
 
 ## See also
 
-- **[The FastMDXplora Config](config.md)** — what it is writing
-- **[FastMDXplora refusals](refusals.md)** — the vocabulary it is answering to
-- **[The FastMDXplora Manifest](manifest.md)** — where the provenance lands
-- **[Production runs and GPUs](production.md)** — budgets, calibration and campaigns
-- **[How FastMDXplora is validated](validation.md)** — how well an AI model actually does at this, evaluated rather than assumed
+- **[The FastMDXplora Config](config.md)**: what it is writing
+- **[FastMDXplora refusals](refusals.md)**: the vocabulary it is answering to
+- **[The FastMDXplora Manifest](manifest.md)**, where the provenance lands
+- **[Production runs and GPUs](production.md)**: budgets, calibration and campaigns
+- **[How FastMDXplora is validated](validation.md)**: how well an AI model actually does at this, evaluated rather than assumed
