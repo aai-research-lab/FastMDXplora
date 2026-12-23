@@ -628,3 +628,198 @@ decide it, holds here (69.3% and 94.7%).
 **The check.** A stationary series is withheld for any reason: the fast at
 50, 100 and 250 times its inefficiency in 77, 9 and 2 of 500 (77, 8 and 0
 said unresolved), the slow in 71, 8 and 3 (70, 5 and 0).
+
+## A fourth remedy: slow motions, and formations of a contact
+
+**Registered 2026-12-23, before either is in the package and before the full
+counts below.** What had been measured by then is in the next paragraph, under
+"Disclosed" and in the last lines.
+
+The inefficiency is summed until the first pair of lags that is not positive,
+so a slow motion holding a small share of the variance is lost in the noise of
+the correlation, and the error given is too small. Measured on 1500 synthetic
+runs of 2000 frames, with four fifths of the variance in noise of inefficiency
+10 frames and one fifth in a mode whose correlation time is a fifth of the
+run: 82% are given an error, and in 40% of all runs the truth lies outside its
+95% interval (Student's t). The size depends on the fast noise: with an
+inefficiency of 39 frames, 59% and 21% (1500 runs).
+
+### The rule
+
+For a series of `n` frames, 60 or more, whose mean would be given with
+standard error `SE` after leaving out `discard` frames:
+
+- Take the series from frame `min(discard, floor(0.2 n))` on: the first fifth
+  left out at most. Call its length `m` and its values less their mean `c_t`,
+  `t = 0 ... m - 1`.
+- Take its four slowest cosine waves, `L_j = (2/m) (sum_t c_t cos(pi j (t +
+  1/2) / m))^2` for `j = 1, 2, 3, 4`.
+- The mean is withheld where the mean of the four is over `3.32 SE^2 (n -
+  discard)`. `SE^2 (n - discard)` is the long-run variance the error implies,
+  and 3.32 the 1% point of chi-square on 4 degrees of freedom, over 4.
+
+It only withholds: no mean and no error that is still given changes. It comes
+after every check there is now. It is judged on each run's own series; in
+replicas, whose means are taken again from the start they share, `discard` and
+`SE` are those of that mean. `SE` is the standard error recorded, before
+Student's t widens it. The mean is withheld under the code
+`analysis.sampling.correlation_unresolved`, so the stopping rule asks for more
+production as it does for any mean withheld under that code. `MEAN_RULES`
+becomes 6.
+
+**Occupancies.** An interaction's occupancy is given an error only where the
+contact was seen to form 10 times or more (its `episodes`: unbroken stretches
+present, one already there in the first frame included). Two are enough now.
+
+### What is counted
+
+- **The nine cases and the check**, with the rule and without it on the same
+  seeds and otherwise the same code: study indices 0 to 999 (0 to 499 for the
+  cases of 500 studies, and for the check). This is the registered set.
+- **One new case**, `fast_and_slow_one_run`, appended as case number 9: a mean
+  of 1.0 and a spread of 0.05, the sum of AR(1) noise of phi 0.95 and spread
+  `0.05 sqrt(0.8)` and AR(1) noise of phi `exp(-1/400)` (a correlation time of
+  4 ns) and spread `0.05 sqrt(0.2)`, both started stationary. One run, a
+  target of 0.01, a first piece of 5 ns, a ceiling of 200 ns, 500 studies. The
+  study's one generator draws the fast start, then the slow, and in each piece
+  the fast noise, then the slow.
+- **Occupancies**: a contact over 2000 frames, present a share `p` of 0.2, 0.5
+  or 0.9 of the time, with `F` = 5, 10, 20 or 50 formations expected. The
+  first state is present with probability `p`; stays are geometric, with means
+  `2000 p / F` frames present and `2000 (1 - p) / F` absent. The generator of
+  run `i`, `SeedSequence([200, i, F, 100 p])`, draws the first state, then the
+  stays in order. `i` from 0 to 1999 is the registered set. Counted, from 2
+  formations and from 10: the share of runs given an error, and the share of
+  those with `p` within 1.96 of it.
+- **The held-out set**: study indices 4000 to 4999 (2000 to 2499 for the cases
+  of 500 of the first seven), 2000 to 2999 for the two slow transients, 500 to
+  999 for the new case, 1500 to 1999 for the withholding check, and `i` from
+  2000 to 3999 for the occupancies. None of these has been read. It is counted
+  for the rule on slow motions if claims 1 to 6 hold on the registered set,
+  and for the occupancies if claim 7 does, each apart from the other.
+
+### What counts as passing
+
+Each on the registered set, then each again on the held-out set:
+
+1. The stated precision holds for `fast_one_run`, `fast_three_replicas`,
+   `slow_one_run` and `slow_three_replicas`, by the floors above.
+2. The stopping rule is usable on `fast_three_replicas`, `slow_one_run` and
+   `transient_three_replicas`: 90% or more end determined.
+3. It does what it is for: `slow_transient_one_run` studies determined with
+   the truth outside two errors are at most half as many as without it.
+4. It costs little. At 50, 100 and 250 times the inefficiency, the withholding
+   check counts at most 10 more of 500 stationary series withheld than without
+   it, in each of the six rows. `slow_three_replicas` ends determined in at
+   most 25 fewer of its 500 studies.
+5. It does no harm where it is meant to help: in `fast_and_slow_one_run`, let
+   `q` be the share of determined studies with the truth within two errors
+   without the rule, and `k` the number determined with it. The same share
+   with the rule is at least `q - 2 sqrt(q (1 - q) / k)`. With `k` = 0 the
+   claim fails.
+6. The verdicts of the 51 corpus cases (`validation/corpus.py`) are all
+   unchanged. The corpus has no held-out set and is read once, with the code
+   as committed.
+7. Occupancies, from 10 formations: in each of the six kinds with 20 or 50
+   expected, an error is given in at least 90% of the 2000 runs, and at least
+   90% of those hold the truth.
+
+The precision of `transient_three_replicas` is reported and decides nothing,
+as for the third remedy: it missed its floor on the registered set then, and
+may again. The two-state cases and the three-replica slow transient are
+reported and have no threshold.
+
+### What would make us not adopt it
+
+- Any of claims 1 to 6 failing on either set: the rule on slow motions is not
+  adopted. Claim 7 failing: the 10 formations are not. The two are judged
+  apart.
+- **The ten finished runs of V5r** (trypsin with charged benzamidine, 20 ns
+  each; RMSD and Rg together), read before the counts by a script that only
+  reads and uses version 2.6.1's own `statistics.summarise`, each run's mean
+  from its own start. For each error now given, take the run's mean less the mean of the other nine (those
+  with no error included) over `SE sqrt(10/9)`, and the average of its square:
+  about 1 where errors are honest. The work on slow motions stops, and that is
+  reported, where
+  - three or more errors would be withheld and their average square is under
+    2: errors that were fair; or
+  - fewer than three would be withheld and the average square of those kept is
+    4 or more: the rule misses what is wrong there.
+
+  Anything else lets the counts go on and **is no evidence for the rule**.
+  V5r's errors were already known to be too small, so most rules that withhold
+  would pass: one that withholds 3 to 5 of them at random is stopped in 0.4%
+  to 15% of simulated trials, for errors 5.5 to 2.8 times too small.
+- The threshold, the number of waves, the fifth and the 10 are not changed
+  after any of these is read. Another rule would be another registration.
+
+Both results are reported, whichever way they go, what fails first.
+
+### Disclosed before registration
+
+- **The rule was tried first** on synthetic series outside both sets: fast
+  noise with a slow mode, two states, and relaxations, about 40 kinds at 2000
+  frames and 10 at 20,000.
+- **Two earlier versions were then counted on part of the registered set, and
+  this one was chosen knowing those counts.** Both had two checks more: the
+  slowest wave alone, and the largest lag summed, as `4 x lag / m`. With
+  limits of 4.48 (slowest wave), 2.33 (mean of four) and 0.13 (lag), 96, 24
+  and 24 of 500 fast series and 107, 14 and 16 slow were withheld at 50, 100
+  and 250 times the inefficiency; `slow_one_run` ended determined in 176 of
+  200 and `slow_transient_one_run` in 52 of 300. With 6.63, 3.32 and 0.15: 77,
+  14 and 5, and 92, 6 and 3; 178 of 200 and 80 of 300. The two checks were
+  dropped because they withheld more honest runs for little gain. No held-out
+  set was read for any version.
+- **Part of the registered set has been read** with this rule patched in, and
+  without it, on the same seeds:
+
+| Case | Studies read | Determined, without | With | Within 1 / 2 errors, without | With |
+|---|---|---|---|---|---|
+| `fast_one_run` | 500 | 500 | 500 | 65.6% / 93.2% | 65.6% / 93.2% |
+| `slow_one_run` | 200 | 181 | 179 | 65.2% / 92.3% | 65.9% / 92.2% |
+| `fast_three_replicas` | 200 | 198 | 198 | not kept | 75.3% / 93.9% |
+| `transient_three_replicas` | 200 | 197 | 197 | not kept | 62.9% / 92.4% |
+| `slow_transient_one_run` | 300 | 299 | 115 | 0.0% / 1.7% | 0.0% / 0.0% |
+| `two_states_one_start` | 150 | 12 | 9 | 0.0% / 0.0% | 0.0% / 0.0% |
+
+  `slow_one_run`'s 179 of 200 is 89.5%, under the 90% that claim 2 asks of all
+  500. Without the rule it was 459 of 500 on this set when the third remedy
+  was counted (above), nine to spare. The claim is kept as it was and may
+  fail. `transient_three_replicas`' 92.4% is under the 92.8% floor of 1000
+  studies.
+- `slow_three_replicas` and the new case have not been read with this rule.
+  Without it, `slow_three_replicas` ended determined in 273 of 500 (above).
+- **The withholding check has been read whole** on the registered set, 500
+  series a row, so that part of claim 4 is known to hold there and is tested
+  only on the held-out set: withheld at 50, 100 and 250 times the
+  inefficiency, the fast series in 73, 7 and 3 without the rule and 75, 8 and
+  4 with it, the slow in 80, 4 and 2 and 84, 4 and 2.
+- **The corpus has been read** with the rule: all 51 cases agree. Claim 6
+  guards the code that will be written.
+- **Occupancies were tried** on 2000 runs of each kind with other seeds. At 20
+  formations expected, 92%, 99% and 100% (present 50%, 20% and 90% of the
+  time) were given an error from 10 seen, and 93%, 92% and 91% of those held
+  the truth. That 91% is about 1.5 standard errors above what claim 7 asks, so
+  it may fail by chance. At 10 expected the 10 also takes errors that were
+  fair: for a contact present 90% of the time, 98% are given now, 66% then.
+  Where a contact flickers, each flicker counts as a formation and the 10
+  changes little.
+- **V5r's published numbers were known**: from its own start, an RMSD error
+  given by 5 of 10 runs and an Rg error by 8 (4 and 5 from the start the ten
+  share); the spread of the means that have an error, 5.5 and 2.8 times those
+  errors. Also known, with every run's mean taken from the start
+  the ten share: a spread of 0.0060 nm (RMSD) and 0.0022 nm (Rg) over all ten
+  runs, and 0.0061 and 0.0009 nm over those with an error; for Rg, about 4.4
+  and 1.8 times the mean error. Its series were not read. The test above was
+  tried on synthetic campaigns only, and an earlier form of it, by each run's
+  95% interval, was dropped because it could not tell a good rule from a bad
+  one there.
+
+### What it does not do
+
+A state never visited and a relaxation as long as the run look like a settled
+run, and no check on one run shows them. A run whose equilibration is longer
+than its first fifth keeps part of it in the check and may be withheld for it.
+Of the 1500 runs of the first paragraph that are given an error, 52% hold the
+truth in the 95% interval without the rule and 58% with it. The error of one
+run stays one within that run, and the package is to say so in those words.
