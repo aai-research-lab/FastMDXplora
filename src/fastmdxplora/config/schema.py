@@ -1313,7 +1313,8 @@ SETTING_GROUPS: dict[str, tuple[tuple[str, str, tuple[str, ...]], ...]] = {
           "ligand_clash_threshold_nm")),
         ("The membrane",
          "A bilayer to embed in, and whether the orientation is trusted.",
-         ("membrane", "membrane_orient", "membrane_orientation_checked",
+         ("membrane", "membrane_composition", "membrane_orient",
+          "membrane_orientation_checked",
           "membrane_center_z_nm")),
         ("Solvent, ions and the box",
          "How much water, of what kind, at what salt concentration.",
@@ -1324,7 +1325,7 @@ SETTING_GROUPS: dict[str, tuple[tuple[str, str, tuple[str, ...]], ...]] = {
          ("preparation_audit",)),
         ("The force field",
          "What the atoms are, and which motions are held rigid.",
-         ("forcefield", "force_field", "constraints", "rigid_water",
+         ("forcefield", "force_field", "ml_potential", "constraints", "rigid_water",
           "hydrogen_mass_amu", "temperature_K")),
         ("How forces are computed",
          "The long-range treatment. Defaults suit a solvated protein; "

@@ -835,7 +835,7 @@ once), the tools it could use and the messages it had not been given
 before, a look's result among them; in text, each prompt. The page and the
 terminal speak as the Agent: its AI model is named only in its settings. It is saved beside the conversation, as
 `agent/conversations/receipts/<sha256>.json` (the newest 100, the system
-prompt once in `receipts/systems/`), each text bounded to 64,000 characters
+prompt once in `receipts/systems/`), each text bounded to 96,000 characters
 with the cut marked, read only when the fold is opened and checked against
 its SHA-256 then. A message about a study that is no longer the one open, one
 sent with no study shown once a study is open, or a reply that comes back
