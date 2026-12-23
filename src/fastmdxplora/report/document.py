@@ -614,7 +614,9 @@ def _settings_listed(params: dict[str, Any], project_root: Path) -> list[str]:
     drawn = params.get("_random_seed")
     lines = []
     for key, value in params.items():
-        if str(key).startswith("_"):
+        if str(key).startswith("_") or (key == "stop_when" and value is None):
+            # A stopping rule is the study's and never a run's setting, so a
+            # run records none: "stop_when: None" stood beside "Stopped early".
             continue
         said = _code_text(_from_the_study(value, project_root))
         if key == "random_seed" and value is None and drawn is not None:

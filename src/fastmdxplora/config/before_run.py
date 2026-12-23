@@ -147,9 +147,15 @@ def selections_in(config: dict[str, Any]) -> list[tuple[str, str]]:
     def blocks(where: str, holder: dict[str, Any]) -> None:
         analysis = holder.get("analysis")
         if isinstance(analysis, dict):
-            for key in ("select_atoms", "selection"):
-                if isinstance(analysis.get(key), str):
-                    found.append((f"{where}analysis.{key}", analysis[key]))
+            given = {key: analysis[key] for key in ("select_atoms", "selection")
+                     if isinstance(analysis.get(key), str)}
+            if len(given) == 2 and len(set(given.values())) == 1:
+                # One setting with two names, and reading the config writes
+                # it under both (`loader._mirror`): judged once, by the name
+                # the schema and the form have.
+                del given["selection"]
+            for key, value in given.items():
+                found.append((f"{where}analysis.{key}", value))
             options = analysis.get("options")
             if isinstance(options, dict):
                 for name, given in options.items():
@@ -282,8 +288,11 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None)
         try:
             empty.select(selection)
         except Exception as exc:  # noqa: BLE001 - MDTraj's parser says why
+            # The file may have it under its other name.
+            other = (" (`selection` is the same setting)"
+                     if setting.endswith("analysis.select_atoms") else "")
             raise ConfigError(
-                f"{setting}: {selection!r} is not an MDTraj selection ({exc}). "
+                f"{setting}{other}: {selection!r} is not an MDTraj selection ({exc}). "
                 "Write it in MDTraj's selection language, for example "
                 "'protein and name CA'; `fastmdx select` shows what one matches.",
                 code="config.option.not_permitted", option=setting,

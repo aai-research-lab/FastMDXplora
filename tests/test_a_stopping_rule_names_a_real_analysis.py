@@ -48,7 +48,7 @@ def test_one_near_an_analysis_with_no_mean_is_not_sent_to_another(name, near) ->
 
 @pytest.mark.parametrize("analysis, said", [
     ({"exclude": ["rmsd"]}, "analysis.exclude leaves out"),
-    ({"include": ["rg"]}, "analysis.include does not run. Add it there")])
+    ({"include": ["rg"]}, "analysis.include does not run. Add it to `include` there")])
 def test_one_the_study_does_not_run_is_refused(analysis, said) -> None:
     assert said in _refused("rmsd", **analysis).message
 

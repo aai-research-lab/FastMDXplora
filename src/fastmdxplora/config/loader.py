@@ -1029,7 +1029,8 @@ def read_as_the_analyses_that_ran(data: dict[str, Any], study: str | Path | None
 
 
 def validate_config(data: dict[str, Any], *, require_systems: bool = False,
-                    as_record: bool = False, study: str | Path | None = None) -> None:
+                    as_record: bool = False, study: str | Path | None = None,
+                    carried_on: bool = False, phases: list[str] | None = None) -> None:
     """Strictly validate a parsed config dict against the schema.
 
     Parameters
@@ -1048,6 +1049,12 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
         The folder the study whose record this is is in now, where known:
         a line about its record is said in its log
         (:func:`read_as_the_analyses_that_ran`).
+    carried_on : bool, default False
+        The study was begun before and is resumed: its stopping rule is held
+        only to what a study was held to then.
+    phases : list of str, optional
+        The phases this call runs, where it names them in place of the
+        config's own. Only a stopping rule is judged by them.
 
     Raises
     ------
@@ -1211,13 +1218,16 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
     # A stopping rule the study cannot keep is refused with the rest of the
     # config, so `fastmdx check-config`, the GUI and the Agent's repair loop
     # see it; the batch layer checks it again with the phases a call asks for.
-    if isinstance(simulation, dict) and simulation.get("stop_when") is not None:
+    own_rule = isinstance(simulation, dict) and simulation.get("stop_when") is not None
+    from fastmdxplora.simulation.stopping import rule_in_part
+
+    if own_rule or (require_systems and rule_in_part(data)):
         from fastmdxplora.refusals import StudyError
         from fastmdxplora.simulation.stopping import check_study, targets_of
 
         try:
             if require_systems:
-                check_study(data)
+                check_study(data, carried_on=carried_on or as_record, phases=phases)
             elif isinstance(simulation["stop_when"], dict):
                 targets_of(simulation["stop_when"])
         except ConfigError:
@@ -1310,6 +1320,11 @@ def over(phase: str, block: dict[str, Any] | None,
             continue
         for other in same_setting(f"{phase}.{key}") - {f"{phase}.{key}"}:
             out.pop(other.partition(".")[2], None)
+        if phase == "analysis" and key in ("include", "exclude"):
+            # Which analyses run is one choice: a system's `include` beside
+            # the study's `exclude` reached the run as both, and was refused
+            # there once the simulation had run.
+            out.pop("exclude" if key == "include" else "include", None)
     out.update(given)
     return out
 

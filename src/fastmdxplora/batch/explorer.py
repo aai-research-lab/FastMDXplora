@@ -2090,6 +2090,8 @@ class BatchExplorer:
         resume: bool = False,
         rerun_windows: "list[int] | None" = None,
         keep_previous: bool = False,
+        include_phase: "list[str] | None" = None,
+        exclude_phase: "list[str] | None" = None,
     ) -> None:
         if config is None and config_data is None:
             raise StudyError("BatchExplorer requires `config` (path) or `config_data` (dict).", code="config.option.missing_companion")
@@ -2100,7 +2102,15 @@ class BatchExplorer:
         else:
             self.config_path = str(config)
             raw = load_config_file(self.config_path)
-        validate_config(raw, require_systems=True)
+        # A study carried on was accepted when it began, so its stopping rule
+        # is not held to what is refused of a new one.
+        from fastmdxplora.simulation.stopping import phases_of
+
+        validate_config(raw, require_systems=True,
+                        carried_on=bool(resume or rerun_windows),
+                        phases=None if include_phase is None and exclude_phase is None
+                        else phases_of({"include_phase": include_phase,
+                                        "exclude_phase": exclude_phase}))
         self._raw = raw
         # `--rerun` is `--force-overwrite` keeping what it replaces in each
         # run's previous/ (`fastmdxplora.replaced`).
@@ -2774,7 +2784,8 @@ class BatchExplorer:
 
         replicas, _ = replicas_of(self._raw)
         return check_stopping(self._raw, replicas=replicas and not self.is_single,
-                              runs=len(self.run_specs), phases=phases_of(self._raw))
+                              runs=len(self.run_specs), phases=phases_of(self._raw),
+                              carried_on=bool(self.resume or self.rerun_windows))
 
     def _write_planned_stopping(self, targets: list) -> None:
         """What the study runs until, written before its first piece. A

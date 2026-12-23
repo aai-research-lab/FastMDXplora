@@ -205,7 +205,9 @@ simulation:
     independent_starts: required                 # the default
 ```
 
-By default the runs must be replicas and must agree with each other. See
+By default the runs must be replicas and must agree with each other. The rule is
+the study's: it is written once, in the study's own `simulation` block, and every
+run must run the analysis phase and the analyses it judges. See
 [Running until it is determined](production.md#running-until-it-is-determined).
 
 ### Where it starts
@@ -363,7 +365,7 @@ Nothing leaves the machine: these are files in the run directory that the
 | Setting | Type | Default | What it does |
 |---|---|---|---|
 | `include` | list | the default plan | Only these analyses |
-| `exclude` | list | none | Everything but these. Mutually exclusive with `include` |
+| `exclude` | list | none | Everything but these. Mutually exclusive with `include`. A system's own `include` or `exclude` replaces the study's, whichever of the two the study gives |
 | `options` | mapping | none | Per-analysis settings, keyed by analysis name |
 
 The 31 names `include` and `exclude` accept:

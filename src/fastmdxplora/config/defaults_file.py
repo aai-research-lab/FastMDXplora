@@ -678,6 +678,8 @@ def refused_with(config: dict[str, Any], filled: dict[str, Any],
 
     if defaults is None or filled is config:
         return None
+    # A stopping rule is judged only of a study with its systems.
+    require_systems = require_systems or bool(config.get("systems"))
     try:
         validate_config(copy.deepcopy(config), require_systems=require_systems)
     except ConfigError:

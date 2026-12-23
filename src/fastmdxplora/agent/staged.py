@@ -41,6 +41,7 @@ allowance and a caller cannot make that choice without the figure.
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -299,6 +300,18 @@ def _run_in_stages(
     # called as it always was.
     given = {name: True for name, asked in (("force", force),
                                             ("keep_previous", keep_previous)) if asked}
+
+    # The stage that runs setup alone does not judge the stopping rule, and
+    # the next refused it once setup had been run and paid for.
+    from fastmdxplora.config import validate_config
+    from fastmdxplora.simulation.stopping import rule_in_part
+
+    if (config.get("simulation") or {}).get("stop_when") or rule_in_part(config):
+        try:
+            validate_config(copy.deepcopy(config), require_systems=True)
+        except Exception as exc:  # noqa: BLE001 - recorded, not swallowed
+            staged.refusal = refusal_of(exc)
+            return staged
 
     # The phases the study asks for, in whichever spelling it gave them. Each
     # stage replaces the study's phase keys with its own one list: setting

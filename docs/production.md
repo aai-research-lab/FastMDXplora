@@ -223,6 +223,9 @@ simulation:
     max_duration_ns: 50
 ```
 
+The rule needs the analysis phase, and every run must run the analyses it
+judges. A study that could not be judged is refused before its first piece.
+
 After each piece:
 
 - **A mean the analysis withheld** (too few independent samples, or not

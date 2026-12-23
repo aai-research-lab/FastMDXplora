@@ -838,6 +838,10 @@ class FastMDXplora:
             force=force,
             **({"rerun_windows": rerun_windows} if rerun_windows else {}),
             **({"keep_previous": True} if keep_previous else {}),
+            # The phases this call asks for, where it names them: a stopping
+            # rule is judged by these, not by the file's.
+            **({"include_phase": include, "exclude_phase": exclude}
+               if include is not None or exclude is not None else {}),
         )
         # explore()-level phase overrides win over the config file.
         if include is not None:

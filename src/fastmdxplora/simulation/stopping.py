@@ -166,17 +166,63 @@ def _refuse_an_unknown_analysis(name: str, judgeable: list[str]) -> None:
         given=name, permitted=judgeable, suggestion=meant)
 
 
-def _a_run_may_choose_its_analyses(config: dict[str, Any]) -> bool:
-    """Whether a system of the study, or its sweep, sets which analyses run,
-    in place of the study's own `analysis.include` or `exclude`."""
+def _system_said(entry: Any, number: int) -> str:
+    """A `systems` entry as a refusal names it: by its id, or, where the file
+    gives none, by its place and structure."""
+    if isinstance(entry, dict) and entry.get("id"):
+        return f"system '{entry['id']}'"
+    held = entry.get("system") if isinstance(entry, dict) else entry
+    return f"system {number} ('{held}')"
+
+
+def rule_in_part(config: dict[str, Any]) -> str:
+    """Who gives a stopping rule in place of the study, as a refusal says it:
+    a system, or the sweep; "" where none does."""
     systems = config.get("systems")
-    of_a_system = any(
-        isinstance(entry, dict) and isinstance(entry.get("analysis"), dict)
-        and {"include", "exclude"} & set(entry["analysis"])
-        for entry in (systems if isinstance(systems, (list, tuple)) else ()))
+    for number, entry in enumerate(
+            systems if isinstance(systems, (list, tuple)) else (), start=1):
+        block = entry.get("simulation") if isinstance(entry, dict) else None
+        if isinstance(block, dict) and block.get("stop_when") is not None:
+            return _system_said(entry, number)
     sweep = config.get("sweep")
-    return of_a_system or (isinstance(sweep, dict) and bool(
-        {"analysis.include", "analysis.exclude"} & set(sweep)))
+    if isinstance(sweep, dict) and any(
+            str(axis).partition("[")[0].startswith("simulation.stop_when") for axis in sweep):
+        return "the sweep"
+    return ""
+
+
+def _each_run(config: dict[str, Any]) -> list[tuple[str, dict[str, dict[str, Any]]]]:
+    """The settings of each run the study makes, and whose they are, as a
+    refusal says it: "" where its simulation and analyses are the study's
+    own, its system's, or, where a sweep sets one of them, the run's. Runs
+    that differ in their seed alone are given once."""
+    from fastmdxplora.batch.sweep import expand_runs, normalize_sweep, normalize_systems
+    from fastmdxplora.config import phase_options
+
+    base = phase_options(config)
+    sweep = normalize_sweep(config["sweep"]) if config.get("sweep") else None
+    swept = any(axis.startswith(("simulation.", "analysis."))
+                and axis != "simulation.random_seed" for axis in sweep or ())
+
+    def judged(options: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{key: value for key, value in (options.get(phase) or {}).items()
+                 if key != "random_seed"} for phase in ("simulation", "analysis")]
+
+    systems = normalize_systems(config["systems"]) if config.get("systems") else None
+    said = {entry["id"]: _system_said(raw, number) for number, (entry, raw) in enumerate(
+        zip(systems or (), config.get("systems") or ()), start=1)}
+    out: list[tuple[str, dict[str, dict[str, Any]]]] = []
+    last: Any = None
+    for run in expand_runs(
+            systems=systems,
+            sweep=sweep, base_options=base, base_system=""):
+        its = judged(run.options)
+        whose = ("" if its == judged(base) else f"run '{run.run_id}'" if swept
+                 else said.get(run.system_id, f"system '{run.system_id}'"))
+        if last != (whose, its):
+            out.append((whose, run.options))
+        last = (whose, its)
+    return out
 
 
 def replicas_of(config: dict[str, Any]) -> tuple[bool, int]:
@@ -208,28 +254,55 @@ def phases_of(config: dict[str, Any]) -> list[str]:
     return [p for p in PHASES if p not in exclude]
 
 
-def check_study(config: dict[str, Any]) -> list[StopTarget] | None:
+def check_study(config: dict[str, Any], *,
+                carried_on: bool = False,
+                phases: list[str] | None = None) -> list[StopTarget] | None:
     """`check_stopping` for a whole config, read as the batch layer will
     expand it. What validation runs, so `fastmdx check-config`, the GUI
     and the Agent's repair loop refuse what the run would."""
     replicas, runs = replicas_of(config)
-    return check_stopping(config, replicas=replicas, runs=runs, phases=phases_of(config))
+    return check_stopping(config, replicas=replicas, runs=runs,
+                          phases=phases_of(config) if phases is None else phases,
+                          carried_on=carried_on)
 
 
 def check_stopping(config: dict[str, Any], *, replicas: bool, runs: int,
-                   phases: list[str]) -> list[StopTarget] | None:
+                   phases: list[str], carried_on: bool = False) -> list[StopTarget] | None:
     """Refuse, before anything runs, a stopping rule this study cannot keep.
 
-    None where the study asks for none, or runs no simulation or analysis
-    this time (the pieces of an extension, and an analysis rerun, carry
-    the rule and do not apply it).
+    None where the study asks for none, or runs no simulation this time (an
+    analysis rerun carries the rule and does not apply it).
+
+    ``carried_on``: a study begun before, or read as its record. What is
+    refused of a new one (the analysis phase left out, a rule given by a
+    system, a run that could not be judged) is not refused then: it was begun
+    so, and its runs can still be finished.
     """
     simulation = config.get("simulation") or {}
     stop_when = simulation.get("stop_when") if isinstance(simulation, dict) else None
+    if "simulation" not in phases or (carried_on and "analysis" not in phases):
+        return None
     if not stop_when:
+        whose = "" if carried_on else rule_in_part(config)
+        if whose:
+            raise StudyError(
+                f"{whose[0].upper()}{whose[1:]} gives simulation.stop_when, and the study "
+                "gives none. The rule judges a study's runs together, so one given there "
+                "would not be applied. Move it to the study's own `simulation` block.",
+                code="config.option.inapplicable", option="simulation.stop_when",
+                context="a system or a sweep")
         return None
-    if "simulation" not in phases or "analysis" not in phases:
-        return None
+    if "analysis" not in phases:
+        # It was dropped without a word: the first piece ran, and nothing
+        # said that the study would not run until anything.
+        raise StudyError(
+            "simulation.stop_when judges what the analyses measure, and the analysis phase "
+            f"is left out here (this runs {', '.join(phases)}), so nothing would decide "
+            "when to stop. Run the analysis phase too: take it out of `exclude_phase`, or "
+            "add it to `include_phase`, and use `fastmdx explore`, not `fastmdx simulate`. "
+            "Or take stop_when out to run one fixed length.", code="config.option.conflicting",
+            options=["simulation.stop_when", "analysis"],
+            context="a study without the analysis phase")
     if not isinstance(stop_when, dict):
         raise StudyError("simulation.stop_when is a block of settings, not a value.",
                          code="config.option.wrong_type", option="simulation.stop_when",
@@ -256,31 +329,9 @@ def check_stopping(config: dict[str, Any], *, replicas: bool, runs: int,
             "point at which it stops trying.",
             code="config.option.missing_companion", option="simulation.stop_when",
             requires=["max_duration_ns"])
-    first = first_piece_ns(simulation)
-    if first <= 0:
-        raise StudyError(
-            "simulation.stop_when judges production, and this study runs none "
-            "(its duration is zero).", code="config.option.inapplicable",
-            option="simulation.stop_when", context="a study with no production")
-    if float(ceiling) < first:
-        raise StudyError(
-            f"simulation.stop_when.max_duration_ns is {ceiling:g} ns, below the "
-            f"{first:g} ns the first piece runs.",
-            code="config.option.out_of_range", option="simulation.stop_when.max_duration_ns",
-            given=ceiling, minimum=first)
-    from fastmdxplora.simulation.resume import segmentability
-
-    verdict = segmentability(config)
-    if not verdict.allowed:
-        raise StudyError(
-            f"simulation.stop_when runs a study in pieces, and this one cannot be split: "
-            f"{verdict.reason}", code=verdict.code or "simulation.resume.not_segmentable")
-    if simulation.get("umbrella"):
-        raise StudyError(
-            "simulation.stop_when judges the means of plain runs; an umbrella study's "
-            "free energy has its own convergence criteria and is not extended by it.",
-            code="config.option.inapplicable", option="simulation.stop_when",
-            context="an umbrella study")
+    each = ([("", {"simulation": simulation})] if carried_on else _each_run(config))
+    for whose, options in each:
+        _check_a_run(config, options, stop_when, whose)
     independent = str(stop_when.get("independent_starts") or "required")
     if independent not in ("required", "not_required"):
         raise StudyError(
@@ -288,6 +339,17 @@ def check_stopping(config: dict[str, Any], *, replicas: bool, runs: int,
             "`required` or `not_required`.", code="config.option.not_permitted",
             option="simulation.stop_when.independent_starts", given=independent,
             permitted=["required", "not_required"])
+    systems = config.get("systems")
+    if (independent == "required" and not replicas and isinstance(systems, (list, tuple))
+            and len(systems) > 1):
+        raise StudyError(
+            "simulation.stop_when stops when replicas agree, and judges the replicas of one "
+            f"system; this study has {len(systems)}. Run each as a study of its own, with "
+            "simulation.random_seed swept over three or more values, or say "
+            "`independent_starts: not_required` to accept precision within each run, which "
+            "the record will say was not checked against independent starts.",
+            code="simulation.stopping.no_replicas",
+            option="simulation.stop_when.independent_starts", runs=runs)
     if independent == "required" and (not replicas or runs < 2):
         raise StudyError(
             "simulation.stop_when stops when replicas agree, and this study has none. "
@@ -299,30 +361,115 @@ def check_stopping(config: dict[str, Any], *, replicas: bool, runs: int,
             "which the record will say was not checked against independent starts.",
             code="simulation.stopping.no_replicas",
             option="simulation.stop_when.independent_starts", runs=runs)
-    analysis = config.get("analysis") or {}
-    chosen = analysis.get("include") if isinstance(analysis, dict) else None
-    if isinstance(chosen, str):
-        chosen = [part.strip() for part in chosen.split(",") if part.strip()]
-    if chosen:
-        missing = [t.analysis for t in targets if t.analysis not in chosen]
-        if missing:
-            raise StudyError(
-                f"simulation.stop_when judges {', '.join(missing)}, which analysis.include "
-                "does not run. Add it there, or judge one it runs.",
-                code="config.option.missing_companion",
-                option="analysis.include", requires=missing)
-    left_out = analysis.get("exclude") if isinstance(analysis, dict) else None
-    if isinstance(left_out, str):
-        left_out = [part.strip() for part in left_out.split(",")]
-    missing = [t.analysis for t in targets if t.analysis in (left_out or ())]
-    if missing and not _a_run_may_choose_its_analyses(config):
-        # Its first piece ran, and then there was nothing to judge.
-        raise StudyError(
-            f"simulation.stop_when judges {', '.join(missing)}, which analysis.exclude "
-            "leaves out. Take it out of there, or judge one the study runs.",
-            code="config.option.conflicting",
-            options=["simulation.stop_when", "analysis.exclude"])
+    if not carried_on:
+        _check_their_analyses(each, targets, config.get("analysis") or {})
     return targets
+
+
+def _check_a_run(config: dict[str, Any], options: dict[str, Any],
+                 stop_when: dict[str, Any], whose: str) -> None:
+    """Refuse a run the rule could not run in pieces. ``whose`` says whose its
+    settings are where they are not the study's own (:func:`_each_run`)."""
+    simulation = options.get("simulation") or {}
+    ceiling = stop_when["max_duration_ns"]
+    subject = whose or "this study"
+    if simulation.get("stop_when") != stop_when:
+        given = simulation.get("stop_when")
+        said = "turns it off" if given is None else "gives its own"
+        # A run is named for its sweep, which may vary something else.
+        who = subject
+        if whose.startswith("run "):
+            who = next((_system_said(entry, number) for number, entry in enumerate(
+                config.get("systems") or (), start=1) if isinstance(entry, dict)
+                and "stop_when" in (entry.get("simulation") or {})), "the sweep")
+        raise StudyError(
+            f"simulation.stop_when is the study's, and {who} {said}. One rule judges every "
+            "run together. Write it once, in the study's own `simulation` block, or run "
+            "what needs another rule as a study of its own.",
+            code="config.option.inapplicable", option="simulation.stop_when",
+            context="a system or a sweep")
+    first = first_piece_ns(simulation)
+    if first == first_piece_ns(config.get("simulation") or {}):
+        # Every run has the study's length, whatever else is swept.
+        subject, longer = "this study", ""
+    else:
+        longer = f" of {whose}"
+    if first <= 0:
+        raise StudyError(
+            f"simulation.stop_when judges production, and {subject} runs none "
+            "(its duration is zero).", code="config.option.inapplicable",
+            option="simulation.stop_when", context="a study with no production")
+    if float(ceiling) < first:
+        raise StudyError(
+            f"simulation.stop_when.max_duration_ns is {ceiling:g} ns, below the "
+            f"{first:g} ns the first piece{longer} runs. Raise it, "
+            "or shorten the first piece (`duration_ns` or `production_steps`, whichever "
+            "is set).",
+            code="config.option.out_of_range", option="simulation.stop_when.max_duration_ns",
+            given=ceiling, minimum=first)
+    from fastmdxplora.simulation.resume import segmentability
+
+    verdict = segmentability({**config, "simulation": simulation})
+    if not verdict.allowed:
+        raise StudyError(
+            f"simulation.stop_when runs a study in pieces, and {whose or 'this one'} "
+            f"cannot be split: {verdict.reason}",
+            code=verdict.code or "simulation.resume.not_segmentable")
+    if simulation.get("umbrella"):
+        raise StudyError(
+            "simulation.stop_when judges the means of plain runs; an umbrella study's "
+            "free energy has its own convergence criteria and is not extended by it.",
+            code="config.option.inapplicable", option="simulation.stop_when",
+            context="an umbrella study")
+
+
+def _check_their_analyses(each: list[tuple[str, dict[str, dict[str, Any]]]],
+                          targets: list[StopTarget], study: dict[str, Any]) -> None:
+    """Refuse a study with a run that would not measure what the rule judges:
+    its first piece ran, and then there was nothing to judge. Everything at
+    fault is named, the study's own block and each system or run, so all is
+    put right at once."""
+    def named(analysis: dict[str, Any], key: str) -> list[str]:
+        value = analysis.get(key) or []
+        return ([part.strip() for part in value.split(",") if part.strip()]
+                if isinstance(value, str) else list(value))
+
+    parts, every = [], []
+    for key in ("include", "exclude"):
+        owners: list[str] = []
+        names: list[str] = []
+        for whose, options in each:
+            listed = named(options.get("analysis") or {}, key)
+            missing = [target.analysis for target in targets
+                       if listed and (target.analysis in listed) == (key == "exclude")]
+            if not missing:
+                continue
+            names.extend(name for name in missing if name not in names)
+            whose = whose if listed != named(study, key) else ""
+            if whose not in owners:
+                owners.append(whose)
+        if not names:
+            continue
+        every.append((key, names))
+        # The study's own list first; said to be so only beside a system's.
+        owners.sort(key=bool)
+        whose = "" if owners == [""] else " for " + ", ".join(
+            owner or "the study" for owner in owners[:5]) + (
+                f" and {len(owners) - 5} more" if len(owners) > 5 else "")
+        parts.append(f"{', '.join(names)}, which analysis.{key} "
+                     + ("does not run" if key == "include" else "leaves out") + whose)
+    if not parts:
+        return
+    do = " and ".join({"include": "add it to `include`",
+                       "exclude": "take it out of `exclude`"}[key] for key, _ in every)
+    key, names = every[0]
+    raise StudyError(
+        f"simulation.stop_when judges {'; and '.join(parts)}. {do[0].upper()}{do[1:]} "
+        "there, or judge one that every run runs.",
+        code="config.option.missing_companion" if key == "include"
+        else "config.option.conflicting",
+        **({"option": "analysis.include", "requires": names} if key == "include"
+           else {"options": ["simulation.stop_when", "analysis.exclude"]}))
 
 
 def first_piece_ns(simulation: dict[str, Any]) -> float:
