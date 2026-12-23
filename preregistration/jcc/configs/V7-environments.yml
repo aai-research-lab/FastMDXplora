@@ -1,0 +1,19 @@
+# V7: one study, run as written in each environment.
+output: runs/v7-environments
+systems:
+  - system: structures/3PTB.pdb
+setup:
+  solvent_padding_nm: 2.0  # 2.6.1's default, stated; 1.0 nm before 2.6.1
+  random_seed: 7
+  ph: 7.4
+  ligand: rerun_trypsin/ligands/BEN_amidinium.sdf
+  ligand_name: BEN
+  ligand_pose: structure
+simulation:
+  platform: CUDA
+  random_seed: 7
+  nvt_duration_ns: 0.5
+  npt_duration_ns: 1
+  duration_ns: 2
+analysis:
+  include: [rmsd, rg]

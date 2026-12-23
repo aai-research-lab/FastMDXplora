@@ -1,0 +1,13 @@
+# Benchmark: 20 ns of the unbound control.
+output: runs/bench-unbound
+systems:
+  - system: structures/181L.pdb
+simulation:
+  platform: CUDA
+  setup_from: runs/bench-unbound-prepared
+  random_seed: 41
+  nvt_duration_ns: 0.5
+  npt_duration_ns: 1
+  duration_ns: 20
+analysis:
+  include: [rmsd, rg, rmsf, pl_contacts, pl_interactions, ligand_rmsd]

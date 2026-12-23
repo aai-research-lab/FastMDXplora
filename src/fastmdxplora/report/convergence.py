@@ -121,6 +121,9 @@ class Assessment:
     #: large a drift could go unseen with that few
     #: (:func:`fastmdxplora.statistics.drift_unseen_said`); empty otherwise.
     unseen: str = ""
+    #: Whether every frame averaged holds one value, so that nothing of its
+    #: sampling can be judged.
+    is_constant: bool = False
 
     @property
     def standard_error(self) -> float:
@@ -164,7 +167,8 @@ class Assessment:
     def has_equilibrated(self) -> bool | None:
         """Whether the observable has stopped moving in one direction.
 
-        ``None`` where the series is too short to tell. A two-point series
+        ``None`` where the series is too short to tell, or holds one value
+        in every frame (:attr:`is_constant`). A two-point series
         reported as equilibrated is a claim from no evidence, and it appeared
         beside "too few independent samples" about the same numbers.
         """
@@ -178,7 +182,9 @@ class Assessment:
 
         if self.withheld is not None and self.withheld_code in DRIFTING_CODES:
             return False
-        if not self.drift_is_measurable:
+        # One value in every frame is not judged, here as in the run's
+        # checks: the table said "yes" where the checks said "not judged".
+        if self.is_constant or not self.drift_is_measurable:
             return None
         return abs(self.drift_in_noise) < 2.0
 
@@ -234,6 +240,7 @@ class Assessment:
             "equilibrated": self.has_equilibrated,
             "settled": self.has_equilibrated,
             "drift_measurable": self.drift_is_measurable,
+            "constant": self.is_constant,
             "drift_in_noise": round(self.drift_in_noise, 2),
             "drifting_between_segments": self.drifts_between_segments,
         }
@@ -388,7 +395,7 @@ def assess_series(name: str, values: Any,
     if isinstance(record, dict) and _number(record.get("n_frames")) is not None:
         frames = int(record["n_frames"])
         recorded.add("n_frames")
-    from fastmdxplora.statistics import drift_unseen_said, withheld_code
+    from fastmdxplora.statistics import DRIFTING_CODES, drift_unseen_said, withheld_code
 
     code = str(getattr(getattr(reason, "refusal", None), "code", "") or "")
     if not code and isinstance(record, dict):
@@ -400,6 +407,11 @@ def assess_series(name: str, values: Any,
     kept = series[discard:] if discard < n else series[-1:]
     effective = (float(equilibrated.effective_samples) if equilibrated
                  else float(n / autocorrelation_time(series)))
+    # One or two frames say nothing of whether it changes; and one withheld
+    # as drifting (against its replicas, or between segments) has moved,
+    # though the frames kept hold one value.
+    constant = (kept.size >= 3 and float(np.ptp(kept)) == 0.0 and bool(reason)
+                and code not in DRIFTING_CODES)
     return Assessment(
         name=name,
         n_frames=frames,
@@ -417,8 +429,12 @@ def assess_series(name: str, values: Any,
         # report asked the whole series, transient and all, and called the
         # correlation of an RMSD the Analysis page had determined
         # unresolved.
-        correlation_is_measurable=code != "analysis.sampling.correlation_unresolved",
+        # A joined run some of whose segments never change has no error to
+        # pool by, which is not the whole run resolved.
+        correlation_is_measurable=constant or code not in (
+            "analysis.sampling.correlation_unresolved", "analysis.sampling.no_variance"),
         drift_is_measurable=bool(kept.size >= 6),
+        is_constant=constant,
         withheld=str(reason) if reason else None,
         recorded_error=recorded_error,
         recorded=frozenset(recorded),
@@ -540,7 +556,7 @@ def assess_run(
     still_drifting = [a.name for a in assessments.values()
                       if a.has_equilibrated is False]
     undecidable = [a.name for a in assessments.values()
-                   if a.has_equilibrated is None]
+                   if a.has_equilibrated is None and not a.is_constant]
     # Drifting between a joined run's segments, said with its record's own
     # refusal (its p and remedy), one line a mean: their means need not
     # move one way at every step, so "in one direction" is not said of them.
@@ -569,6 +585,17 @@ def assess_run(
             "compare."
         )
 
+    constant = [a.name for a in assessments.values() if a.is_constant]
+    if constant:
+        findings.append(
+            "The same in every frame averaged: " + _named(constant)
+            + ". There is no spread to estimate an error or a correlation from, so "
+            "none is given, and the run's checks do not judge "
+            + ("it." if len(constant) == 1 else "them.")
+        )
+    varying = [a for a in assessments.values() if not a.is_constant]
+    still = "the same in every frame averaged: " + _named(constant)
+
     unmeasurable = [a.name for a in assessments.values()
                     if not a.correlation_is_measurable]
     if unmeasurable:
@@ -582,7 +609,7 @@ def assess_run(
             "that was found."
         )
 
-    thin = [a.name for a in assessments.values()
+    thin = [a.name for a in varying
             if not a.is_sampled_enough and a.correlation_is_measurable]
     if thin:
         findings.append(
@@ -597,13 +624,17 @@ def assess_run(
         verdicts["equilibrated"] = (False, "still moving: " + _named(still_drifting))
     elif undecidable:
         verdicts["equilibrated"] = (None, "too short to say: " + _named(undecidable))
+    elif varying:
+        verdicts["equilibrated"] = (True, "on " + _named([a.name for a in varying]))
     elif assessments:
-        verdicts["equilibrated"] = (True, "on " + _named(list(assessments)))
+        verdicts["equilibrated"] = (None, still)
     if unmeasurable:
         verdicts["correlation"] = (False, "not resolved: " + _named(unmeasurable))
+    elif varying:
+        verdicts["correlation"] = (True, "on " + _named([a.name for a in varying]))
     elif assessments:
-        verdicts["correlation"] = (True, "on " + _named(list(assessments)))
-    measurable = [a for a in assessments.values() if a.correlation_is_measurable]
+        verdicts["correlation"] = (None, still)
+    measurable = [a for a in varying if a.correlation_is_measurable]
     if thin:
         verdicts["sampled"] = (False, "too few: " + _named(thin))
     elif measurable:
@@ -616,6 +647,8 @@ def assess_run(
             + independent_samples_said(fewest.effective_samples)
             + _worked_out(fewest, "effective_samples")
             + ("; the rest cannot be counted" if unmeasurable else ""))
+    elif assessments and not varying:
+        verdicts["sampled"] = (None, still)
     elif assessments:
         verdicts["sampled"] = (None, "no observable's correlation time could be resolved")
 
@@ -653,7 +686,7 @@ def assess_run(
         # The single question somebody wants answered, and the honest answer
         # for most short runs is no.
         "interpretable": not (thin or still_drifting or unmeasurable
-                              or undecidable),
+                              or undecidable or (assessments and not varying)),
     }
 
 

@@ -182,6 +182,7 @@ def weighted_uncertainty(
     resamples: int = 200,
     seed: int = 0,
     block_length: int | None = None,
+    inefficiency: float | None = None,
 ) -> "dict[str, object]":
     """A standard error on a reweighted average, and whether to trust it.
 
@@ -197,7 +198,9 @@ def weighted_uncertainty(
     reweighted average, and shuffling them apart would put one frame's
     value with another's weight. The block length is taken from the values
     unless ``block_length`` is given; a caller that knows the collective
-    variable decorrelates more slowly passes ``ceil(2 g)`` of it.
+    variable decorrelates more slowly passes its ``g`` as ``inefficiency``,
+    and the block and the widening of the spread
+    (:func:`fastmdxplora.uncertainty.spread_factor`) are read from it.
 
     **It is reported as a floor where the weights concentrate.** Against the
     spread of the estimator over 200 independent realisations it holds to
@@ -223,8 +226,8 @@ def weighted_uncertainty(
         return float(np.sum(a * b) / total) if total else float("nan")
 
     result = paired_block_bootstrap([v, w], _mean, resamples=resamples,
-                                    seed=seed,
-                                    block_length=block_length).as_dict()
+                                    seed=seed, block_length=block_length,
+                                    inefficiency=inefficiency).as_dict()
     ess = float(weights.effective_sample_size)
     fraction = ess / float(v.size) if v.size else 0.0
     result["effective_sample_size"] = ess
@@ -303,6 +306,7 @@ def reweighted_estimate(
         RESOLVED_SAMPLES,
         UNCORRELATED_INEFFICIENCY,
         Withholding,
+        _for_the_mean,
         correlation_is_resolved,
         independent_samples_said,
     )
@@ -316,15 +320,29 @@ def reweighted_estimate(
         "statistical_inefficiency": g,
         "independent_samples": independent,
     }
-    n = int(array.size)
+    finite = array[np.isfinite(array)]
+    n = int(finite.size)
     cv_resolved = (not np.isfinite(inefficiency) or inefficiency < UNCORRELATED_INEFFICIENCY
                    or n / float(inefficiency) >= RESOLVED_SAMPLES)
     reason = None
-    if n < 3 or not (correlation_is_resolved(array) and cv_resolved):
+    if n and float(np.ptp(finite)) == 0.0:
+        reason = Withholding(
+            f"The same value, {finite[0]:.4g}, in every one of the {n} frames: there is "
+            "no spread to put an error on, so none is given. A longer run helps only if "
+            "the quantity goes on to change.",
+            code="analysis.sampling.no_variance")
+    elif n < 3 or not (correlation_is_resolved(array) and cv_resolved):
+        # The inefficiency it was judged on, corrected for the sample mean:
+        # the one before that said more samples than the 25 it fell short of.
+        judged = max(g, _for_the_mean(array)[0]) if n >= 3 else g
+        independent, g = float(weights.effective_sample_size) / judged, judged
+        record.update(statistical_inefficiency=g, independent_samples=independent)
+        # Cut, not rounded: 24.96 of them is not 25.
+        hold = np.floor(10.0 * n / g) / 10.0
         reason = Withholding(
             f"{n} frames are not long against their own correlation time "
-            f"(one independent sample every {g:.0f} frames, and "
-            f"{RESOLVED_SAMPLES:g} of them resolve it), so a resampling error "
+            f"(one independent sample every {g:.1f} frames, so {hold:.1f} "
+            f"of them, and {RESOLVED_SAMPLES:g} resolve it), so a resampling error "
             "on this reweighted mean would be too small by an unknown factor. "
             "The remedy is a longer run.",
             code="analysis.sampling.correlation_unresolved",
@@ -346,13 +364,15 @@ def reweighted_estimate(
         record["refusal"] = reason.refusal.code
         return record
 
-    # Blocks of 2g of the slower series, as `block_length_for` would choose
-    # from the values alone: the weights carry the collective variable's
-    # correlation, and blocks shorter than it break what is really there.
-    block = max(1, min(n, int(np.ceil(2.0 * g))))
+    # Blocks from g of the slower series, as `block_length_for` would
+    # choose from the values alone: the weights carry the collective
+    # variable's correlation, and blocks shorter than it break what is
+    # really there.
     bootstrap = weighted_uncertainty(array, weights, resamples=resamples,
-                                     seed=seed, block_length=block)
+                                     seed=seed, inefficiency=g)
     record["standard_error"] = float(bootstrap["standard_error"])
+    # What the resamples' spread was widened by (`uncertainty.spread_factor`).
+    record["spread_factor"] = float(bootstrap["spread_factor"])
     record["is_a_floor"] = bool(bootstrap["is_a_floor"])
     if bootstrap.get("note"):
         record["note"] = bootstrap["note"]

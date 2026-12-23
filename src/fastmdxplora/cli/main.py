@@ -1176,8 +1176,9 @@ def _build_parser() -> argparse.ArgumentParser:
     gui.add_argument("--demo", nargs="?", const=".", default=None, metavar="DIR",
                      help="Copy the demo study, trypsin with benzamidine (3PTB), "
                           "finished, into DIR (default: the current folder) and "
-                          "open it. Fetched the first time (about 11 MB) and kept "
-                          "in the cache, once it is published; it is not yet.")
+                          "open it. Fetched the first time (about 11 MB) and saved "
+                          "in the cache, once it is published; it is not yet "
+                          "for 2.6.1.")
     gui.add_argument("--open", default=None, metavar="SOURCE",
                      help="Open a shared study: its DOI (10.5281/zenodo.N), its Zenodo "
                           "address, or the archive's file. Every file is checked against "
@@ -1237,7 +1238,7 @@ def _build_parser() -> argparse.ArgumentParser:
                              "FastMDXplora's own without.")
     hosted.add_argument("--product-logo", default="", metavar="FILE",
                         help="With --hosted: the service's logo (PNG, JPEG, GIF, "
-                             "WebP, ICO or SVG, at most 256 KB), shown as the "
+                             "WebP, ICO or SVG, at most 256 KiB), shown as the "
                              "tab's icon and the avatar in place of the lab's.")
     hosted.add_argument("--runs-url", default="", metavar="PATH",
                         help="With --hosted: the service's page that runs a "
@@ -1443,8 +1444,9 @@ def _build_parser() -> argparse.ArgumentParser:
     ag.add_argument("--host", default="127.0.0.1",
                     help=("Bind address for the panel (default: 127.0.0.1). "
                           "Anything else disables the endpoints that read "
-                          "the filesystem or spend an API key, because "
-                          "there is no login."))
+                          "the filesystem or spend an API key; every bind "
+                          "answers only the printed address, which carries "
+                          "the launch's key."))
     ag.add_argument("--port", type=int, default=8765,
                     help="Port to serve the panel on (default: 8765).")
     ag.add_argument("--no-browser", action="store_true",
@@ -1928,7 +1930,12 @@ def _start_dashboard_for_command(args: argparse.Namespace, output_dir: Path):
         port=args.dashboard_port,
         config=config,
     )
-    print(f"FastMDXplora GUI running at: {session.url}")
+    # The address to open, with this launch's key: said once, here (to a
+    # terminal; a job's output file names where it is saved instead).
+    from fastmdxplora.gui.launch_key import address_said
+
+    print("FastMDXplora GUI running at: "
+          f"{address_said(session.url, session.keyed_url, session.key, sys.stdout)}")
     if session.port_was_changed:
         print(
             f"Requested port {session.requested_port} was busy, "
@@ -1940,12 +1947,16 @@ def _start_dashboard_for_command(args: argparse.Namespace, output_dir: Path):
         )
         print("Use --dashboard-host 127.0.0.1 for local-only access.")
     print(f"Watching output folder: {output_dir}")
-    print("Open this URL in your browser to monitor the run.")
+    print("Open the address with the key in your browser to monitor the run.")
     if args.dashboard_stop_on_complete:
         print("The GUI stops automatically when the exploration completes.")
     else:
         print("Press Ctrl+C to stop the GUI after the exploration completes.")
-    print()
+    # Written out now: to a job's output file the address waited in the
+    # buffer behind the whole run.
+    from fastmdxplora.gui.server import _said
+
+    _said("")
     return session
 
 
@@ -2005,25 +2016,106 @@ def _said_stopped_before_its_simulation(args: argparse.Namespace,
     return 130
 
 
+def _what_ended_the_job() -> str | None:
+    """The signal that asked the whole command to end while its study ran:
+    a SIGTERM, or a SIGINT where no terminal is there to give another. None
+    for a Ctrl-C at a terminal and for the GUI's Stop, which stop the study
+    and leave its GUI to look at it."""
+    import signal
+
+    from fastmdxplora.simulation import runner
+
+    if signal.SIGTERM in runner._stop_signals_heard:
+        return "SIGTERM"
+    if signal.SIGINT in runner._stop_signals_heard and not any(
+            _is_a_terminal(stream) for stream in (sys.stdin, sys.stdout, sys.stderr)):
+        return "SIGINT"
+    return None
+
+
+def _is_a_terminal(stream: Any) -> bool:
+    try:
+        return bool(stream is not None and stream.isatty())
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
+#: SIGTERM's and SIGHUP's handlers before a command's GUI (`main` puts them back).
+_HANDLERS_BEFORE_ITS_GUI: dict[int, Any] = {}
+
+
+def _no_key_left_by_a_signal() -> None:
+    """A SIGTERM or SIGHUP nothing else handles (before and after the study's
+    own listening; a closed terminal at any time) ends the command by the
+    signal, as with no handler, but with the GUI's key file removed first (and
+    once the main thread is back from a long call, as any handler here)."""
+    import signal
+    import threading
+
+    from fastmdxplora.gui.launch_key import remove_as_the_process_ends
+
+    if threading.current_thread() is not threading.main_thread():
+        return
+
+    def end(number: int, _frame: Any) -> None:
+        remove_as_the_process_ends()
+        signal.signal(number, signal.SIG_DFL)
+        os.kill(os.getpid(), number)
+
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        # One ignored (`nohup`), or handled by a caller, stays so.
+        if number is None or signal.getsignal(number) is not signal.SIG_DFL:
+            continue
+        try:
+            _HANDLERS_BEFORE_ITS_GUI[number] = signal.signal(number, end)
+        except (OSError, ValueError):  # pragma: no cover - a platform without it
+            continue
+
+
 def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0) -> None:
     if session is None:
         return
     if args.dashboard_stop_on_complete:
         session.stop()
         return
-    print()
-    # Said as it ended: "complete" followed a study stopped or failed.
-    ended = {0: "complete", 130: "stopped"}.get(rc, "ended with an error")
-    print(f"Exploration {ended}. The GUI is still running at: {session.url}")
-    print("Press Ctrl+C to stop the GUI.")
-    # A Ctrl-C ends the wait, whatever the study left it as.
+    ended_by = _what_ended_the_job()
+    if ended_by:
+        # The study heard the job's end and stopped: the GUI went on to wait
+        # for a Ctrl-C no one was there to press, until the job was killed.
+        from fastmdxplora.gui.server import _said as said
+
+        session.stop()
+        said(f"\nGUI stopped ({ended_by}){', as its study was' if rc == 130 else ''}.")
+        return
+    from fastmdxplora.gui.launch_key import address_said_again
+    from fastmdxplora.gui.server import (
+        _said,
+        _said_stopped_by_a_signal,
+        _stopping_on_hangup_and_terminate,
+    )
+
+    # A Ctrl-C ends the wait, whatever the study left it as; a job's end
+    # (SIGTERM) or a closed terminal stops it too, its key file removed.
+    # Taken before anything is said, so a stop at any moment of it is too.
     _listening_as_the_command_began()
+    restore = _stopping_on_hangup_and_terminate()
     try:
+        # Said as it ended: "complete" followed a study stopped or failed.
+        ended = {0: "complete", 130: "stopped"}.get(rc, "ended with an error")
+        # Not with its key: that was said as the GUI started, once.
+        _said(f"\nExploration {ended}. The GUI is still running at: "
+              f"{address_said_again(session.url, getattr(session, 'key', None))}")
+        _said("Press Ctrl+C to stop the GUI.")
         session.wait_forever()
     except KeyboardInterrupt:
-        print("\nGUI stopped.")
+        _said("\nGUI stopped.")
+    except SystemExit as stop:
+        _said_stopped_by_a_signal(stop)
+        raise
     finally:
         session.stop()
+        restore()
 
 
 def _cmd_explore(args: argparse.Namespace) -> int:
@@ -2137,6 +2229,7 @@ def _cmd_explore(args: argparse.Namespace) -> int:
     )
     session = None
     if _dashboard_requested(args) and not getattr(args, "dry_run", False):
+        _no_key_left_by_a_signal()
         session = _start_dashboard_for_command(args, dashboard_output_dir)
     try:
         with _then_quiet_once_stopped():
@@ -3471,15 +3564,18 @@ def _cmd_gui(args: argparse.Namespace, *, panel: str = "") -> int:
     # race; the browser still opens best-effort.
     on_ready = None
     if not getattr(args, "no_browser", False):
-        import webbrowser
+        from fastmdxplora.gui.launch_key import open_in_browser
 
         fragment = f"#{panel}" if panel else ""
 
         def on_ready(url: str) -> None:
+            # `url` carries the key: opened through a private page, never
+            # on the browser's command line.
             try:
-                webbrowser.open(f"{url}{fragment}", new=2)
-            except Exception:  # noqa: BLE001 - best effort
-                pass
+                open_in_browser(f"{url}{fragment}")
+            except Exception:  # noqa: BLE001 - best effort, and said
+                print("The browser was not opened: open the address said above.",
+                      file=sys.stderr)
 
     serve_dashboard(
         output=output,
@@ -4094,12 +4190,48 @@ def _run_staged(args: Any, config: dict) -> int:
     return 0
 
 
+def _more_was_pasted() -> bool:
+    """Whether the terminal holds more words than the line just read, which
+    are then thrown away: a paste of several lines arrives at once, or over
+    a slow connection nearly so. A blank line after it is nothing more."""
+    try:
+        import select
+        import termios
+    except ImportError:  # pragma: no cover - Windows
+        return False
+    try:
+        terminal = sys.stdin.fileno()
+        before = termios.tcgetattr(terminal)
+    except (OSError, ValueError, AttributeError, termios.error):
+        return False  # not a terminal
+    # A last line without its end is only seen letter by letter.
+    each = [*before[:3], before[3] & ~termios.ICANON, *before[4:]]
+    more = b""
+    try:
+        termios.tcsetattr(terminal, termios.TCSANOW, each)
+        while select.select([terminal], [], [], 0.3)[0]:
+            read = os.read(terminal, 4096)
+            if not read:
+                break
+            more += read
+    except (OSError, termios.error):
+        pass
+    finally:
+        termios.tcsetattr(terminal, termios.TCSANOW, before)
+    return bool(more.strip())
+
+
 def _choose_model() -> int:
     """`fastmdx agent model` -- pick a provider and, optionally, store a key."""
     from fastmdxplora.agent import (
         PROVIDERS, ModelChoice, describe_choice, load_choice, save_choice,
     )
-    from fastmdxplora.agent.models import default_model, list_models, save_cache_for
+    from fastmdxplora.agent.models import (
+        default_model, environment_key, list_models, none_suggested, reads_newest,
+        save_cache_for, stored_key,
+    )
+    from fastmdxplora.credentials import is_a_key, sendable, shown_address, usable_address
+    from fastmdxplora.refusals import StudyError
 
     # What is in use first, so a look at the choice is not a change to it:
     # nothing is saved unless an AI model is picked below.
@@ -4126,24 +4258,62 @@ def _choose_model() -> int:
         if not base_url:
             print("A base URL is needed for an OpenAI-compatible server.")
             return 1
+        try:
+            base_url = usable_address(base_url)
+        except StudyError as exc:
+            print(f"{exc} Nothing is saved.")
+            return 1
 
-    # The newest of the default's family the provider offers, where there
-    # is a key in the environment to ask it with; the written one otherwise.
+    # The key before the AI model, so the provider's own list can be read
+    # with it: a name written in goes stale (`gpt-5` was shut down).
+    env_name = str(PROVIDERS[picked]["env"])
+    saved_key = stored_key(ModelChoice(picked, "", base_url))
+    if saved_key:
+        print(f"API key (leave blank to use the one saved, or type - to remove it; "
+              f"{env_name} in the environment is used first when set):")
+    else:
+        print(f"API key (leave blank to read {env_name} from the environment "
+              "instead):")
+    typed = input("> ")
+    if _more_was_pasted():
+        # Its first line would be saved as the key, over a good one, and its
+        # second taken for the AI model's name.
+        print("The key was pasted on more than one line, so only part of it was read. "
+              "Nothing is saved. Paste it again on one line.")
+        return 1
     try:
-        offered = list_models(ModelChoice(picked, "", base_url))
-    except Exception:  # noqa: BLE001 - the written default still works
-        offered = ()
+        key = sendable(typed, named="the key given")
+    except StudyError as exc:
+        print(f"{exc} Nothing is saved.")
+        return 1
+    removing = key == "-"
+    if removing:
+        key = ""
+
+    # The newest of the default's family the provider offers, asked with
+    # that key; none where it cannot be asked, and the name is typed.
+    offered: tuple = ()
+    # A key being removed is not asked with: with none given, the list
+    # would be read with the saved one.
+    if reads_newest(picked) and not (removing and saved_key
+                                     and not environment_key(picked)):
+        try:
+            offered = list_models(ModelChoice(picked, "", base_url), key=key)
+        except Exception:  # noqa: BLE001 - a name can still be typed
+            offered = ()
     suggested = default_model(picked, offered)
+    if not suggested and reads_newest(picked):
+        print(none_suggested(picked, offered,
+                             key_known=bool(key or (saved_key and not removing)
+                                            or environment_key(picked))))
     prompt = (f"AI model [{suggested}]: " if suggested else "AI model: ")
     model = input(prompt).strip() or suggested
     if not model:
         print("An AI model name is needed.")
         return 1
-
-    env_name = str(PROVIDERS[picked]["env"])
-    print(f"API key (leave blank to read {env_name} from the environment "
-          "instead):")
-    key = input("> ").strip()
+    if is_a_key(model, key):
+        print("What was given as the AI model's name looks like a key. Nothing is saved.")
+        return 1
 
     cache = "auto"
     if picked == "anthropic":
@@ -4156,14 +4326,37 @@ def _choose_model() -> int:
             print(f"{cache!r} is not auto, 1h or 5m.")
             return 1
 
-    where = save_choice(ModelChoice(picked, model, base_url), key=key)
+    # One choice is saved at a time: another provider's key saved before
+    # goes with it, and is said to.
+    before = load_choice()
+    replaced = (before is not None and (before.provider, before.base_url) != (picked, base_url)
+                and stored_key(before))
+    where = save_choice(ModelChoice(picked, model, base_url), key=key,
+                        remove_key=removing)
     save_cache_for(cache)
     print(f"\n  ✓ Saved to {where}")
+    in_env = bool(environment_key(picked))
+    first = (f" {env_name} in the environment is used first while it is set."
+             if in_env else "")
     if key:
-        print("  ✓ Key stored there, readable only by you. It is never "
-              "written into a study.")
-    else:
-        print(f"  ✓ No key stored; {env_name} will be read at call time.")
+        print("  ✓ Key saved there, readable only by you. It is never written into "
+              f"a study.{first}")
+    elif saved_key and removing:
+        print("  ✓ The key saved before is removed."
+              + (f" {env_name} in the environment is used." if in_env else ""))
+    elif saved_key and in_env:
+        print(f"  ✓ The key saved before stays saved.{first}")
+    elif saved_key:
+        print("  ✓ The key saved before is used.")
+    elif in_env:
+        print(f"  ✓ No key saved; {env_name} in the environment is used.")
+    if replaced:
+        whose = (f"key saved before for {shown_address(before.base_url)}" if before.base_url
+                 else f"{PROVIDERS[before.provider]['label']} key saved before")
+        print(f"  ✓ The {whose} is removed: one choice and its key are saved at a time.")
+    if not key and not in_env and (removing or not saved_key):
+        print(f"  No key saved, and {env_name} is not set: set it, or run "
+              "`fastmdx agent model` again with a key, before asking the Agent.")
     return 0
 
 
@@ -4196,6 +4389,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         next((word for word in given if not word.startswith("-")), None)
         in ("explore", "xplore", "resume"))
     runner._A_STUDY_HEARD_A_STOP = runner._ITS_STOP_SAID = False
+    runner._stop_signals_heard.clear()
     _COMMAND_S_HANDLERS.clear()
     _COMMAND_S_HANDLERS.update(before)
     _COMMAND_LINE[:] = given
@@ -4204,7 +4398,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         if argv is not None:
             _listening_as_the_command_began()
+            for number, handler in _HANDLERS_BEFORE_ITS_GUI.items():
+                signal.signal(number, handler)
+        _HANDLERS_BEFORE_ITS_GUI.clear()
         runner._A_STUDY_HEARD_A_STOP = runner._ITS_STOP_SAID = False
+        runner._stop_signals_heard.clear()
         _COMMAND_S_HANDLERS.clear()
         _COMMAND_LINE.clear()
 

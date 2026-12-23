@@ -45,7 +45,8 @@ from fastmdxplora.refusals import StudyError
 #: resolution the counting statistics do not support.
 SHELL_BIN_WIDTH = 0.005
 
-#: Pairs beyond this many are subsampled before the shell search. The count
+#: Pairs beyond this many are subsampled before the shell search, more in a
+#: short run (:func:`fastmdxplora.analysis.rdf.pairs_for`). The count
 #: itself is exact -- it uses a neighbour search, not the histogram -- so
 #: this caps only the curve the cutoff is read from.
 MAX_PAIRS_FOR_SHELL = 200_000
@@ -157,7 +158,9 @@ def _out_of(floor: float, resolved: float) -> float:
 
 def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
                    smooth_noise: np.ndarray | None = None,
-                   record: dict[str, Any] | None = None) -> tuple[float, str]:
+                   record: dict[str, Any] | None = None,
+                   frozen: bool = False,
+                   volume: float | None = None) -> tuple[float, str]:
     """Where the first solvation shell ends, or why it cannot be said.
 
     Returns ``(cutoff_nm, "")`` on success and ``(nan, reason)`` otherwise.
@@ -169,12 +172,16 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     level across it.
 
     A first minimum is only meaningful after a first maximum: the curve has
-    to rise into a shell before it can fall out of one. So the peak is
-    located first, and must stand above bulk by more than its own scatter
-    times the bar a 1% chance of noise reaching it in any of the bins
-    searched sets (about 3.9 for 300 bins, never under 3). The minimum is
+    to rise into a shell before it can fall out of one. So the first peak is
+    located first (:func:`fastmdxplora.analysis.rdf.first_peak`): the first
+    that stands above bulk by more than its own scatter times the bar a 1%
+    chance of noise reaching it in any of the bins searched sets (about 3.9
+    for 300 bins, never under 3), not the tallest, which skipped water O-H's
+    hydrogen-bond peak (0.183 nm) for the 0.32 nm one and read 18
+    neighbours in a simple cubic lattice whose first two shells, 6 and 12,
+    stand equally tall. The minimum is
     then the first dip clear below bulk after it that the curve climbs
-    back out of before going lower, back to bulk and by more than a
+    back out of before any lower point, back to bulk and by more than a
     difference of two smoothed values could by noise (three of its
     scatters, more where a long trough is searched): the lowest point after
     the peak could lie past the second shell, and a shallow trough can run
@@ -182,7 +189,7 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
 
     The trough around it that is within two scatters of a difference (or a
     tenth of its depth) of it is where the minimum could be. Where the count
-    changes by under 1% across it, as across the empty gap between a
+    changes by 1% or less across it, as across the empty gap between a
     crystal's shells, its middle is the cutoff; where it is wider than
     :data:`FLAT_TROUGH_NM` and the count does change, there is no minimum
     to read.
@@ -205,37 +212,44 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             "no region a shell could occupy."
         )
 
-    masked = np.where(searchable & finite, g, -np.inf)
-    peak = int(np.argmax(masked))
-    if not np.isfinite(masked[peak]):
-        return float("nan"), "g(r) is empty over the searchable range."
+    from fastmdxplora.analysis.rdf import first_peak
 
-    height = float(g[peak]) - 1.0
-    scatter = float(noise[peak]) if np.isfinite(noise[peak]) else np.inf
-    searched = max(1, int(np.count_nonzero(searchable & finite)))
-    bar = max(3.0, NormalDist().inv_cdf(1.0 - 0.01 / searched))
-    if height <= bar * scatter:
+    from fastmdxplora.analysis.rdf import why_no_first_peak
+
+    found = first_peak(radii, g, noise, smooth_noise, volume)
+    peak = found[0]
+    why, kind = why_no_first_peak(radii, g, noise, found, smooth_noise, frozen=frozen,
+                                  volume=volume)
+    if why:
+        from fastmdxplora.analysis.rdf import WHAT_WOULD_CHANGE_IT
+
+        remedy = WHAT_WOULD_CHANGE_IT[kind]
+        # A shell under bulk, whatever the kind says of a frozen run.
+        if kind.startswith("under bulk") or kind == "frozen, under bulk":
+            after = "There is no peak above bulk to read a first minimum after"
+        elif kind == "climbing" or not found[4]:
+            after = "There is no first minimum to take a cutoff from"
+        else:
+            after = ("There is no first shell resolved here, so there is no "
+                     "first minimum to take a cutoff from")
         return float("nan"), (
-            f"g(r) rises {height:+.3f} above bulk at its tallest point "
-            f"({radii[peak]:.3f} nm), against a scatter of {scatter:.3f} at "
-            "that separation, from its own counts and from how much it "
-            f"varies over the run, and {bar:.1f} times that is needed where "
-            f"the tallest of {searched} bins is taken. There is no first "
-            "shell resolved here, so "
-            "there is no first minimum to take a cutoff from. Give `cutoff` "
-            "explicitly, or run for longer."
-        )
+            f"{why} {after}. Give `cutoff` explicitly"
+            + (f". {remedy}" if remedy else "."))
 
     after_r = radii[peak:]
     if after_r.size < 3:
         return float("nan"), (
-            f"The tallest point of g(r) is at {radii[peak]:.3f} nm, at the "
+            f"The first peak of g(r) is at {radii[peak]:.3f} nm, at the "
             "edge of the range the box resolves, so the curve never falls out of "
             "the first shell within half the box. No cutoff can be read from "
             "it."
         )
 
     bins = _smoothing_bins(radii)
+    width = float(radii[1] - radii[0]) if len(radii) > 1 else SHELL_BIN_WIDTH
+    # Frames of one configuration are not helped by more of them.
+    longer = ("; frames that move, or more atoms, would tell whether it has one" if frozen
+              else ", or run for longer")
     smooth = _smoothed(np.where(finite, g, 1.0), bins)[peak:]
     if smooth_noise is None:
         smooth_noise = np.asarray(noise, dtype=np.float64) / np.sqrt(bins)
@@ -262,12 +276,20 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
 
     minimum = -1
     for k in range(1, min(end, n - 1)):
-        if not (smooth[k] <= smooth[k - 1] and smooth[k] < smooth[k + 1]
-                and smooth[k] < 1.0 - climb * spread[k]):
+        if not (smooth[k] <= smooth[k - 1] and smooth[k] < smooth[k + 1]):
             continue
         later = smooth[k + 1:]
         lower = np.nonzero(later < smooth[k])[0]
-        out = np.nonzero(later > _out_of(smooth[k], resolved[k]))[0]
+        if smooth[k] < 1.0 - climb * spread[k]:
+            out = np.nonzero(later > _out_of(smooth[k], resolved[k]))[0]
+        else:
+            # A dip that does not fall clear below bulk between two shells
+            # that stand clear above it: the next shell begins there, so it
+            # is the first shell's end (a simple cubic lattice at 0.03 nm,
+            # whose trough at 0.36 nm falls to 0.96, read 25 to 81 neighbours
+            # past it), and passing it would count that shell too.
+            out = np.nonzero((later > smooth[k] + resolved[k])
+                             & (later > 1.0 + climb * spread[k + 1:]))[0]
         if out.size and (not lower.size or out[0] < lower[0]):
             minimum = k
             break
@@ -275,7 +297,8 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
         if not below.size:
             reached = np.nonzero(smooth - 1.0 <= climb * spread)[0]
             ended = (f"; the shell has ended by {after_r[reached[0]]:.3f} nm, "
-                     "where the curve is back at bulk" if reached.size else "")
+                     "where the curve is back at bulk, and a cutoff there also "
+                     "counts the bulk atoms inside it" if reached.size else "")
             return float("nan"), (
                 f"After its first peak at {radii[peak]:.3f} nm g(r) does not "
                 "fall below bulk by more than its scatter within the range "
@@ -291,12 +314,12 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             )
         lowest = int(np.argmin(smooth[:end]))
         return float("nan"), (
-            f"After its first peak g(r) falls to {1.0 - smooth[lowest]:.3f} "
-            f"below bulk (at {after_r[lowest]:.3f} nm) and does not climb back "
-            "out of the trough by more than its scatter before going lower, "
-            "so the trough has no minimum to read, and a cutoff in it would "
-            "be a choice rather than a measurement. Give `cutoff` "
-            "explicitly, or run for longer."
+            f"After its first peak g(r) falls by {1.0 - smooth[lowest]:.3f} "
+            f"below bulk, to {smooth[lowest]:.3f} at {after_r[lowest]:.3f} nm "
+            f"(smoothed over {bins * width:.2g} nm), and does not climb back "
+            "out of the trough by more than its scatter, so the trough has no "
+            "minimum to read, and a cutoff in it would be a choice rather "
+            f"than a measurement. Give `cutoff` explicitly{longer}."
         )
 
     # The basin the minimum lies in, up to where the curve climbs out of it
@@ -310,13 +333,15 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     depth = 1.0 - floor
     # Two smoothed values are told apart at LEVEL_SCATTERS scatters of
     # their difference, which is root two of one's.
-    level = floor + max(0.1 * depth, LEVEL_SCATTERS * np.sqrt(2.0) * float(spread[minimum]))
+    level = floor + max(0.1 * max(depth, 0.0),
+                        LEVEL_SCATTERS * np.sqrt(2.0) * float(spread[minimum]))
     near = left + np.nonzero(smooth[left:right + 1] <= level)[0]
     low, high = float(after_r[near[0]]), float(after_r[near[-1]])
     edges, running = _running(radii, g)
     counted = np.interp([low, float(after_r[minimum]), high], edges, running)
     change = float(counted[2] - counted[0]) / max(float(counted[1]), 1e-300)
-    flat = change <= LEVEL_COUNT
+    # A stretch of one bin is a minimum, not a level gap.
+    flat = change <= LEVEL_COUNT and high > low
     if record is not None:
         record.update(range_nm=(low, high), level=flat)
     if flat:
@@ -324,11 +349,12 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
     if high - low > FLAT_TROUGH_NM:
         return float("nan"), (
             f"After its first peak g(r) stays within its scatter of its "
-            f"lowest point ({depth:.3f} below bulk) from {low:.3f} to "
+            f"lowest point ({abs(depth):.3f} {'below' if depth >= 0 else 'above'} "
+            f"bulk) from {low:.3f} to "
             f"{high:.3f} nm, and the count changes by {100.0 * change:.0f}% "
             "across that, so the trough has no minimum to read, and a cutoff "
             "anywhere in it would be a choice rather than a measurement. "
-            "Give `cutoff` explicitly, or run for longer."
+            f"Give `cutoff` explicitly{longer}."
         )
     return float(after_r[minimum]), ""
 
@@ -451,12 +477,13 @@ class CoordinationNumber(Analysis):
     ) -> float:
         """The first minimum of g(r) between the two groups, in nm."""
         half_box = _complete_shells_reach(traj)
-        from fastmdxplora.analysis.rdf import PairHistogram, _pairs_between
+        from fastmdxplora.analysis.rdf import PairHistogram, _pairs_between, pairs_for
 
         # Drawn as the RDF analysis draws them, without listing every pair
         # first: a protein against its water is tens of millions of them.
-        pairs, available = _pairs_between(a, b, np.random.default_rng(0),
-                                          limit=MAX_PAIRS_FOR_SHELL)
+        pairs, available = _pairs_between(
+            a, b, np.random.default_rng(0),
+            limit=pairs_for(traj.n_frames, MAX_PAIRS_FOR_SHELL))
         if len(pairs) == 0:
             raise StudyError(
                 "The two selections name the same single atom, so there are "
@@ -469,10 +496,15 @@ class CoordinationNumber(Analysis):
         bins = _smoothing_bins(radii)
 
         def read(frames):
+            # The cell's volume over the frames read, as g(frames) is
+            # normalised: a half of a run whose box changed has its own.
             found: dict[str, Any] = {}
             cutoff, reason = _first_minimum(
                 radii, histogram.g(frames), histogram.scatter(frames),
-                histogram.scatter(frames, window=bins), found)
+                histogram.scatter(frames, window=bins), found,
+                frozen=histogram.frozen,
+                volume=float(histogram.sizes[frames].sum())
+                / float(histogram.inverse_volume[frames].sum()))
             return cutoff, reason, found
 
         cutoff, reason, found = read(slice(None))
@@ -482,7 +514,7 @@ class CoordinationNumber(Analysis):
         # Neighbours per atom of `a` up to r, from the curve: the pairs in a
         # shell are g times all the pairs times the shell over the volume.
         edges, running = _running(radii, histogram.g())
-        density = available / float(len(a)) * float(np.mean(1.0 / histogram.volumes))
+        density = available / float(len(a)) * float(histogram.inverse_volume.sum()) / histogram.n_frames
 
         def count(r: float) -> float:
             return float(density * np.interp(r, edges, running))
@@ -502,25 +534,28 @@ class CoordinationNumber(Analysis):
         if found["level"]:
             said = (
                 f"The cutoff, {cutoff:.3f} nm, is the middle of the trough "
-                f"between the first two shells of g(r), which is level from "
-                f"{low:.3f} to {high:.3f} nm: the count is the same anywhere "
-                "in it.")
+                "between the first two shells of g(r), which is level "
+                f"from {low:.3f} to {high:.3f} nm: the count changes by "
+                f"{100 * LEVEL_COUNT:.0f}% or less across it.")
         else:
             said = (
-                f"The cutoff, {cutoff:.3f} nm, is the first minimum of g(r). "
-                f"The curve is within its scatter of that minimum from "
-                f"{low:.3f} to {high:.3f} nm, over which the count runs from "
-                f"{count(low):.2f} to {count(high):.2f} neighbours per atom of "
-                "`selection_a`.")
+                f"The cutoff, {cutoff:.3f} nm, is the first minimum of g(r)."
+                + (f" The curve is within its scatter of that minimum from "
+                   f"{low:.3f} to {high:.3f} nm, over which the count runs from "
+                   f"{count(low):.2f} to {count(high):.2f} neighbours per atom "
+                   "of `selection_a`." if high > low else ""))
 
         # Read again from each half of the run: a minimum that moves with
         # the frames read, outside where the whole run places it, is not one
         # the run measures (O-O in 1 M NaCl; the halves of a slowly moving
         # gas), and neither is one no half finds on its own.
-        if traj.n_frames >= 2:
-            half = traj.n_frames // 2
+        if histogram.frozen:
+            # Two halves of one configuration agree by construction.
+            said += (" The run's frames are all one configuration, so its "
+                     "halves are not read apart.")
+        elif traj.n_frames >= 2:
             halves = []
-            for frames in (np.arange(half), np.arange(half, traj.n_frames)):
+            for frames in histogram.halves():
                 value, failed, _ = read(frames)
                 halves.append(None if failed else value)
             shell["cutoff_from_each_half_nm"] = halves

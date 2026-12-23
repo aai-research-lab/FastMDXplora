@@ -15,6 +15,7 @@ import json
 import pytest
 import yaml
 
+from tests._launch import keyed
 from tests.test_the_workspace_says_its_studies import _study
 
 
@@ -32,6 +33,8 @@ def _ask(study, hosting, method="GET", body=None, secret="s" * 40):
     runtime.hosting = hosting
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
         study.parent, runtime=runtime, allow_control=True, hosting=hosting))
+    if hosting is None:
+        keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     headers = {SECRET_HEADER: secret, "Host": "app.example.org"} if hosting else {}
     data = None
@@ -98,6 +101,7 @@ def _schema(study, *, allow_control):
     # Bound to loopback either way: the flag is what the gate reads.
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
         study.parent, runtime=runtime, allow_control=allow_control))
+    keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         with urllib.request.urlopen(
@@ -164,6 +168,7 @@ def test_beyond_loopback_the_config_handed_back_neither_shows_nor_says_the_folde
         runtime = DashboardRuntime(workspace_root=study.parent, exploration_root=study.parent)
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
             study.parent, runtime=runtime, allow_control=allow_control))
+        keyed(httpd)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
             return _config(f"http://127.0.0.1:{httpd.server_address[1]}", body)
@@ -298,13 +303,14 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
     page = _open(browser, started.url)
     page.click("#settings-scope-folder")
     page.wait_for_selector(f"{ph} .settings-control")
-    reads, writes = [], []
+    reads, writes, to_hold = [], [], []
 
     def held(route):
-        if route.request.method == "GET":
+        if route.request.method == "GET" and to_hold:
             # Answered now, with the file as it is, and given to the page later.
+            to_hold.pop()
             reads.append((route, route.fetch()))
-        elif hold_writes:
+        elif route.request.method == "POST" and hold_writes:
             writes.append(route)
         else:
             route.continue_()
@@ -328,6 +334,7 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
     hold_writes = False
     page.route("**/api/defaults-file", held)
     # A read asked, then two changes sent and answered before it is.
+    to_hold.append(True)
     page.evaluate("() => window.FastMDXSettings.reload()")
     answered(reads)
     page.fill(f"{ph} .settings-control", "6.5")
@@ -344,6 +351,7 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
     page.fill(f"{ph} .settings-control", "6.0")
     page.press(f"{ph} .settings-control", "Enter")
     answered(writes)
+    to_hold.append(True)
     page.evaluate("() => window.FastMDXSettings.reload()")
     answered(reads)
     read_given(*reads.pop())
@@ -352,7 +360,7 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
         writes.pop().continue_()
     page.wait_for_selector(f"{ph} .settings-status.is-saved")
     found_again = row("setup.ph")
-    page.unroute("**/api/defaults-file")
+    page.unroute_all(behavior="wait")
     errors = page.errors
     page.context.close()
     assert errors == []
@@ -375,14 +383,18 @@ def test_a_read_asked_while_a_change_is_in_flight_does_not_undo_it(browser, sess
     page = _open(browser, started.url)
     page.click("#settings-scope-folder")
     page.wait_for_selector(f"{ph} .settings-control")
-    reads, writes = [], []
+    reads, writes, gets = [], [], []
 
     def held(route):
-        if route.request.method == "GET":
-            # Read now, the change not yet written, and given to the page later.
-            reads.append((route, route.fetch()))
-        else:
+        if route.request.method != "GET":
             writes.append(route)
+        elif gets:
+            # The read the page asks again once the change is answered.
+            route.continue_()
+        else:
+            # Read now, the change not yet written, and given to the page later.
+            gets.append(route)
+            reads.append((route, route.fetch()))
 
     def answered(routes):
         while not routes:
@@ -405,7 +417,7 @@ def test_a_read_asked_while_a_change_is_in_flight_does_not_undo_it(browser, sess
     page.wait_for_timeout(300)
     shown = (page.get_attribute(ph, "class"), page.input_value(f"{ph} .settings-control"),
              page.text_content(f"{ph} .settings-status"))
-    page.unroute("**/api/defaults-file")
+    page.unroute_all(behavior="wait")
     errors = page.errors
     page.context.close()
     assert errors == [] and not writes
@@ -516,7 +528,7 @@ def test_new_study_says_a_refused_defaults_file(browser, session):
     assert errors == []
     assert said[0].startswith("Your defaults are not used. "), said[0]
     assert "sets setup.mutations, which says what one study simulates" in said[0], said[0]
-    assert "FastMDXplora's own values until the file is put right" in said[0]
+    assert "FastMDXplora's own values, and a study started here is refused until the file is put right" in said[0]
     assert said[0].count(str(where)) == 1 and "`" not in said[0]
     assert "setup.mutations" in said[1]
     assert scope == "true"
@@ -730,7 +742,7 @@ def test_the_agent_s_mode_and_ceiling_are_saved(browser, session):
     page.context.close()
     assert errors == []
     assert said[:2] == ["autonomous", "12"]
-    assert said[2] == said[3] == "Ranger: built-in, autonomous"
+    assert said[2] == said[3] == "Ranger"
     assert "Ranger" in said[4]
 
 

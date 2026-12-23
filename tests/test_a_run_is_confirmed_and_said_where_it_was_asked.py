@@ -237,7 +237,9 @@ def test_a_run_ended_can_run_again_and_one_going_is_not_run_twice(ui) -> None:
     "Running" and "run it" answered that it was running; after a reload while
     one ran, its Run started it again. The server's word decides."""
     page = ui.page
-    said = {"status": "running", "process_running": True}
+    # Nothing runs at first: a page told that a study does refuses "run it",
+    # until a poll tells it otherwise.
+    said = {"status": "idle", "process_running": False}
 
     def state(route):
         body = route.fetch().json()
@@ -249,8 +251,6 @@ def test_a_run_ended_can_run_again_and_one_going_is_not_run_twice(ui) -> None:
                    {"ok": False, "action": "run", "where": "", "confirm": False}]
     _send(page, "chignolin for 2 ns")
     page.wait_for_selector("#agent-thread .agent-study:not([hidden])")
-    said.update(status="idle", process_running=False)
-    page.wait_for_timeout(500)
     _send(page, "run it")
     page.wait_for_selector("#agent-thread .agent-running .agent-running-stop")
     # Asked again at once rather than at the page's next poll.

@@ -664,6 +664,8 @@
       load(false);
     });
     window.addEventListener("dashboard:metrics-updated", function () { renderFacts(null); });
+    // Its line copies the live cells, drawn again in the hours just chosen.
+    window.addEventListener("dashboard:settings-updated", function () { renderVerdict(); });
     window.addEventListener("dashboard:run-changed", function () {
       resultsUnread = [];
       resultsWhy = {};

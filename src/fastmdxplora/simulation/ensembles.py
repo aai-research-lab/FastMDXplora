@@ -35,12 +35,30 @@ from __future__ import annotations
 from typing import Any
 
 __all__ = ["NPT", "NVT", "ENSEMBLES", "resolve_ensemble", "recorded_ensemble",
-           "describe_choice"]
+           "describe_choice", "WITHOUT_A_THERMOSTAT", "holds_no_temperature"]
 
 NPT = "npt"
 NVT = "nvt"
 ENSEMBLES = (NPT, NVT)
 
+#: The integrators with no thermostat. Every stage a run has holds a
+#: temperature (the NVT stage, NPT, and production in either ensemble), and
+#: nothing else in the system keeps one, so with these each of them is
+#: constant-energy dynamics instead: a "300 K" run from a minimised structure
+#: settles near 175 K as the kinetic energy it starts with fills the
+#: potential, and a Monte Carlo barostat over it samples no defined ensemble.
+WITHOUT_A_THERMOSTAT = ("verlet", "variable_verlet")
+
+
+def holds_no_temperature(integrator: Any, friction_per_ps: Any) -> bool:
+    """Whether a run's integrator held no temperature: one with no
+    thermostat, or a Langevin one at a friction of 0, which is the same
+    dynamics. Neither starts now; a record from before each was refused is
+    read with this."""
+    if str(integrator or "").lower() in WITHOUT_A_THERMOSTAT:
+        return True
+    return (isinstance(friction_per_ps, (int, float))
+            and not isinstance(friction_per_ps, bool) and friction_per_ps == 0)
 
 
 def resolve_ensemble(simulation: dict[str, Any] | None) -> str:
@@ -52,9 +70,9 @@ def resolve_ensemble(simulation: dict[str, Any] | None) -> str:
     every config already written keeps its meaning.
     """
     block = simulation or {}
-    stated = block.get("ensemble")
+    stated = str(block.get("ensemble") or "").lower()
     if stated in ENSEMBLES:
-        return str(stated)
+        return stated
     return NPT if _npt_stage_steps(block) > 0 else NVT
 
 
@@ -71,8 +89,9 @@ def recorded_ensemble(record: dict[str, Any] | None) -> str:
     record = record or {}
     resolved = record.get("resolved")
     resolved = resolved if isinstance(resolved, dict) else {}
-    if resolved.get("ensemble") in ENSEMBLES:
-        return str(resolved["ensemble"])
+    ran = str(resolved.get("ensemble") or "").lower()
+    if ran in ENSEMBLES:
+        return ran
     asked = record.get("parameters")
     block = dict(asked) if isinstance(asked, dict) else {}
     if resolved.get("npt_steps") is not None:
@@ -104,7 +123,7 @@ def describe_choice(simulation: dict[str, Any] | None) -> str:
     """
     block = simulation or {}
     ensemble = resolve_ensemble(block)
-    if block.get("ensemble") in ENSEMBLES:
+    if str(block.get("ensemble") or "").lower() in ENSEMBLES:
         return f"{ensemble.upper()} production, as the config asks"
     steps = _npt_stage_steps(block)
     if ensemble == NPT:
