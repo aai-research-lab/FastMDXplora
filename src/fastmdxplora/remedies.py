@@ -370,6 +370,12 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
             # The step itself where the refusal gives it as one: the terminal
             # and the Overview show only the refusal's first sentence.
             fix = str(found.details.get("step") or "Take the step the refusal names.")
+            if found.code == "environment.path.not_found":
+                # A setting of the study's own, which the form can show; one
+                # of a system's or a sweep's is named in the words.
+                settings = tuple(name for name in _named(found)
+                                 if re.fullmatch(r"[a-z_]+\.[a-z_]+", name)
+                                 and not name.startswith("sweep."))
     else:
         decision = True
         settings = DECIDED_IN.get(found.code, ())

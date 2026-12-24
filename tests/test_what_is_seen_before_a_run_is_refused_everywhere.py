@@ -36,6 +36,7 @@ SEEN = [
     ([{"id": "a", "system": "MKTAYIAKQRQISFVKSHFSRQ"}], "reads as an amino-acid sequence",
      "environment.backend.missing"),
 ]
+NO_LIGAND = ("No ligand file at 'no.sdf'", "environment.path.not_found")
 SELECTION = ("is not an MDTraj selection", "config.option.not_permitted")
 
 
@@ -59,10 +60,17 @@ def _cases():
     yield ({"systems": [{"id": "a", "system": "1L2Y",
                          "analysis": {"options": {"rmsd": {"selection": BAD}}}}]},
            *SELECTION)
+    # A ligand's file, which setup refused once the run had begun.
+    yield ({"systems": [{"id": "a", "system": "1L2Y"}], "setup": {"ligand": "no.sdf"}}, *NO_LIGAND)
+    yield ({"systems": [{"id": "a", "system": "1L2Y", "setup": {"ligand": ["no.sdf"]}}]},
+           *NO_LIGAND)
+    yield ({"systems": [{"id": "a", "system": "1L2Y"}],
+            "sweep": {"setup.ligand": ["no.sdf", "none.mol2"]}}, *NO_LIGAND)
 
 
 CASES = list(_cases())
-IDS = ["missing-file", "not-an-id", "sequence", "selection", "a-system-s-selection"]
+IDS = ["missing-file", "not-an-id", "sequence", "selection", "a-system-s-selection",
+       "ligand", "a-system-s-ligand", "a-swept-ligand"]
 
 
 @pytest.mark.parametrize("config, says, code", CASES, ids=IDS)
@@ -318,3 +326,61 @@ def test_a_refusal_your_defaults_make_names_them(wire, tmp_path, monkeypatch):
         "config": "systems:\n  - system: 1L2Y\n"}})["result"]
     said = result["content"][0]["text"]
     assert result["isError"] and str(root / DEFAULTS_FILE) in said and BAD in said, said
+
+
+def test_a_ligand_file_that_is_there_or_never_read_is_not_refused(tmp_path) -> None:
+    from fastmdxplora.config.before_run import refuse_what_can_be_seen
+
+    (tmp_path / "a.sdf").touch()
+    (tmp_path / "b.mol2").touch()
+    system = [{"id": "a", "system": "1L2Y"}]
+    for given in ("a.sdf", str(tmp_path / "a.sdf"), ["a.sdf", "b.mol2"], None):
+        refuse_what_can_be_seen({"systems": system, "setup": {"ligand": given}}, base=tmp_path)
+    # A system's own in place of the study's, and a setup that is not run.
+    refuse_what_can_be_seen({"systems": [{**system[0], "setup": {"ligand": "a.sdf"}}],
+                             "setup": {"ligand": "no.sdf"}}, base=tmp_path)
+    refuse_what_can_be_seen({"systems": system, "setup": {"ligand": "no.sdf"},
+                             "include_phase": ["analysis"]}, base=tmp_path)
+    refuse_what_can_be_seen({"systems": system, "setup": {"ligand": "no.sdf"},
+                             "simulation": {"setup_from": "before"}}, base=tmp_path)
+    # No folder to read it from: setup says it.
+    refuse_what_can_be_seen({"systems": system, "setup": {"ligand": "no.sdf"}})
+
+
+def test_two_ligand_files_written_as_one_are_said_to_be_a_list(tmp_path) -> None:
+    from fastmdxplora.config.before_run import refuse_what_can_be_seen
+    from fastmdxplora.config.loader import ConfigError
+
+    with pytest.raises(ConfigError, match="Several files are a list"):
+        refuse_what_can_be_seen({"systems": [{"system": "1L2Y"}],
+                                 "setup": {"ligand": "a.sdf, b.sdf"}}, base=tmp_path)
+
+
+@pytest.mark.parametrize("given, says, code", [
+    ("BNZ", "looks like a residue's name", "environment.path.not_found"),
+    ("~nobody-of-this-name/a.sdf", "No ligand file at", "environment.path.not_found"),
+    # Whether a file of another kind is there is not told, so the words are the same.
+    ("there.txt", "Unsupported ligand format", "setup.ligand.format_unsupported"),
+    ("not-there.txt", "Unsupported ligand format", "setup.ligand.format_unsupported"),
+])
+def test_a_ligand_that_is_no_such_file_is_said_as_what_it_is(tmp_path, given, says, code) -> None:
+    from fastmdxplora.config.before_run import refuse_what_can_be_seen
+    from fastmdxplora.config.loader import ConfigError
+    from fastmdxplora.refusals import refusal_of
+
+    (tmp_path / "there.txt").touch()
+    with pytest.raises(ConfigError, match=says) as caught:
+        refuse_what_can_be_seen({"systems": [{"system": "1L2Y"}], "setup": {"ligand": given}},
+                                base=tmp_path)
+    assert refusal_of(caught.value).code == code
+
+
+def test_the_form_can_show_the_ligand_s_field(tmp_path) -> None:
+    from fastmdxplora.gui.config_builder import config_yaml
+
+    said = config_yaml({"systems": [{"system": "1L2Y"}], "setup": {"ligand": "no.sdf"}},
+                       base=tmp_path)
+    assert said["remedy"]["settings"] == ["setup.ligand"]
+    said = config_yaml({"systems": [{"system": "1L2Y", "setup": {"ligand": "no.sdf"}}]},
+                       base=tmp_path)
+    assert said["remedy"]["settings"] == []
