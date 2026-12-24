@@ -1779,16 +1779,23 @@ class DashboardRuntime:
 
     def _output_folder(self, requested: str) -> Path | None:
         """Where a run named `requested` is written: an absolute path as it
-        is, a bare name beside the others this GUI made. Hosted, only inside
+        is, any other from the folder this GUI saves in. Hosted, only inside
         the workspace, a path shown as ``~/...`` included; None otherwise."""
         if self.hosting is not None:
             if requested.startswith("~") or Path(requested).is_absolute() or "/" in requested:
                 return self.hosting.inside(requested)
             return (self.exploration_root / _slug(requested)).resolve()
+        if "\0" in requested:
+            return None  # No folder can have the name.
         candidate = Path(requested).expanduser()
         if candidate.is_absolute():
             return candidate.resolve()
-        return (self.exploration_root / _slug(requested)).resolve()
+        if ".." in candidate.parts:
+            # Never out of it by a relative name.
+            return (self.exploration_root / _slug(requested)).resolve()
+        # As it is given, as the form and the command beside it say it:
+        # `runs/smoke` was written to `runs_smoke`, and `my study` to `my_study`.
+        return (self.exploration_root / candidate).resolve()
 
     def launch_from_config(
         self,
@@ -1855,7 +1862,8 @@ class DashboardRuntime:
             return {"ok": False, "refused_for": "folder", "error": _no_such_home_said(exc)}
         if output_dir is None:
             return {"ok": False, "refused_for": "folder",
-                    "error": "The output folder must be inside your workspace."}
+                    "error": "No folder can have that name." if "\0" in requested
+                    else "The output folder must be inside your workspace."}
 
         # An output directory must be empty or absent, as `launch` and
         # `launch_existing_config` both already require. Two reasons, and

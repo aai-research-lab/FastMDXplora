@@ -638,7 +638,7 @@ def study_cost(config: dict[str, Any], estimate: Any, time: dict[str, Any], *,
         waters = int(getattr(built, "waters", 0) or 0)
         sites = WATER_SITES.get(str(getattr(built, "water_model", "")).lower(), 3)
         kept = run.get("save_selection", "not water")
-        if kept in (None, "", "all"):
+        if kept in (None, "") or str(kept).strip().lower() in ("all", "*"):
             return everything, "every atom"
         if str(kept).strip() == "not water":
             return max(0, everything - waters * sites), "the atoms but water"

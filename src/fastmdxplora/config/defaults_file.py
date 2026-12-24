@@ -567,7 +567,9 @@ def with_defaults(config: dict[str, Any],
     simulation = config.get("simulation") if isinstance(config.get("simulation"), dict) else {}
     if simulation.get("resume_from"):
         return config, []
-    skipped_blocks = {"setup"} if simulation.get("setup_from") else set()
+    # (`prepared_from` is its earlier name.)
+    skipped_blocks = {"setup"} if (simulation.get("setup_from")
+                                   or simulation.get("prepared_from")) else set()
     swept = _swept(config)
     out = dict(config)
     decisions = dict(out.get("decisions") or {}) if isinstance(

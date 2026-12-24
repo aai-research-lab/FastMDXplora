@@ -464,6 +464,28 @@ def test_settings_that_answer_one_question_are_not_filled_beside_each_other(tmp_
     assert names == ["analysis.include"]
 
 
+@pytest.mark.parametrize("name", ["setup_from", "prepared_from"])
+def test_a_study_prepared_already_is_given_no_setup_of_yours(tmp_path, name):
+    """By its earlier name the form's file gave it your pH, and a reason for
+    a pH nothing was prepared at."""
+    from fastmdxplora.gui.config_builder import build_config
+
+    given = read_defaults(_write(tmp_path))
+    form = {"systems": [{"system": "1L2Y"}], "simulation": {name: "earlier/setup"}}
+    for full in (False, True):
+        config = build_config(form, defaults=given, full=full)
+        assert "setup.ph" not in (config.get("decisions") or {})
+        assert (config.get("setup") or {}).get("ph") != LAB["setup"]["ph"]
+        assert config["simulation"]["temperature_K"] == 310
+
+
+@pytest.mark.parametrize("every", ["all", "ALL", "*"])
+def test_every_atom_saved_is_no_selection_to_parse(every):
+    from fastmdxplora.config.before_run import refuse_what_can_be_seen
+
+    refuse_what_can_be_seen({"simulation": {"save_selection": every}})
+
+
 def test_a_refusal_your_defaults_cause_names_the_file(tmp_path, monkeypatch):
     import fastmdxplora.config.loader as loader
     from fastmdxplora.config.defaults_file import refused_with

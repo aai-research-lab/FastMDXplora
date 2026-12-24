@@ -62,7 +62,9 @@ def _yours_for(state: dict[str, Any], defaults: Any) -> dict[str, dict[str, Any]
     return {phase: {key: value for key, value in given.items()
                     if f"{phase}.{key}" not in swept}
             for phase, given in values.items()
-            if phase in PHASE_SCHEMAS and not (phase == "setup" and simulation.get("setup_from"))}
+            if phase in PHASE_SCHEMAS and not (
+                phase == "setup" and (simulation.get("setup_from")
+                                      or simulation.get("prepared_from")))}
 
 
 def _coerce(value: Any, field: Any) -> Any:

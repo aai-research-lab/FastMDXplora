@@ -168,7 +168,9 @@ def selections_in(config: dict[str, Any]) -> list[tuple[str, str]]:
                             continue
                         found.append((f"{where}analysis.options.{name}.{key}", value))
         simulation = holder.get("simulation")
-        if isinstance(simulation, dict) and isinstance(simulation.get("save_selection"), str):
+        if (isinstance(simulation, dict) and isinstance(simulation.get("save_selection"), str)
+                # Every atom, as the runner reads it: MDTraj has no `ALL` nor `*`.
+                and simulation["save_selection"].strip().lower() not in ("all", "*")):
             found.append((f"{where}simulation.save_selection", simulation["save_selection"]))
         if isinstance(simulation, dict) and simulation.get("restrain") not in (None, ""):
             from fastmdxplora.simulation.restraints import restraint_selections

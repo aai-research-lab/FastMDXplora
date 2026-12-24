@@ -910,6 +910,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   within seconds; it said "Failed" alone for up to half a minute.
 - `docs/first_study.md` names the form's own fields and button, and says that the
   study takes minutes only with a graphics card.
+- A results folder given in New study is the one written to: `runs/smoke` was
+  written to `runs_smoke` and `my study` to `my_study`, and the form said
+  otherwise.
+- A study given `prepared_from`, the earlier name of `setup_from`, is given none
+  of your setup defaults in New study's file, which named a pH nothing was
+  prepared at. The command line was right.
+- `save_selection: ALL` and `*`, which save every atom, are no longer refused
+  before the run.
 
 ## [2.6.1] - 2026-11-16
 

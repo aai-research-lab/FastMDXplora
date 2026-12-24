@@ -342,6 +342,13 @@ class TestRunAsItStands:
         assert session.runtime.output_of_existing_config(str(path)) == (
             studies / "plain_output").resolve()
 
+    def test_a_folder_in_a_folder_is_the_one_named(self, home_gui) -> None:
+        """`runs/smoke`, as the form said it, was written to `runs_smoke`."""
+        session, studies, _url = home_gui
+        for named, there in (("runs/smoke", "runs/smoke"), ("my study", "my study"),
+                             ("./a b/\u00e9tude", "a b/\u00e9tude"), ("../beside", "beside")):
+            assert session.runtime.folder_asked_for({"output": named}) == (studies / there).resolve()
+
     def test_a_folder_asked_for_still_wins(self, home_gui) -> None:
         session, studies, _ = home_gui
         path = studies / "asis.yml"
