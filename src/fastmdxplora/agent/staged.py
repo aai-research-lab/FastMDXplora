@@ -809,9 +809,9 @@ def _runs_of(config: dict[str, Any], out: Path
     from fastmdxplora.cost import total_steps
 
     try:
-        _, specs, umbrella = _expanded(config)
+        data, specs, umbrella = _expanded(config)
     except Exception:  # noqa: BLE001 - refused before setup, where there is a budget
-        specs, umbrella = [], False
+        data, specs, umbrella = config, [], False
     if len(specs) <= 1:
         # The run's own settings, not the study's block: a length given in
         # its system's block, or by a sweep of one value, was not priced, and
@@ -844,13 +844,13 @@ def _runs_of(config: dict[str, Any], out: Path
         simulate_from = shared
     runs = [(spec.run_id, shared, steps_of(spec)) for spec in specs]
     first = (specs[0].options.get("simulation") or {}).get("umbrella") or {}
-    if study.get("steered") and not first.get("seed_from"):
-        # The pull that seeds the windows is a run of its own, in the same
-        # system, as long as the first window's production.
-        from fastmdxplora.simulation.umbrella import the_pull_s_settings
+    from fastmdxplora.simulation.seeding import the_pull_asked_for, the_pull_s_settings
 
-        pull = the_pull_s_settings(study)
-        runs.append(("the pull that seeds the windows", shared, total_steps(pull)))
+    if the_pull_asked_for(data) and not first.get("seed_from"):
+        # The pull that seeds the windows is a run of its own, in the same
+        # system, as long as a window's production.
+        runs.append(("the pull that seeds the windows", shared,
+                     total_steps(the_pull_s_settings(data))))
     return runs, simulate_from
 
 
@@ -858,10 +858,14 @@ def _what_each_runs_on(config: dict[str, Any], count: int, platform_name: str,
                        precision: str) -> list[tuple[str, str]]:
     """The platform and precision of each of the ``count`` runs
     :func:`_runs_of` counts, from wherever each was given them; of the pull
-    that seeds the windows, which is no window, the first window's."""
+    that seeds the windows, which is no window, as its windows' system has."""
+    from fastmdxplora.simulation.seeding import the_pull_s_settings
+
     try:
-        _, specs, umbrella = _expanded(config)
+        data, specs, umbrella = _expanded(config)
         blocks = [spec.options.get("simulation") for spec in specs]
+        if umbrella:
+            blocks += [the_pull_s_settings(data)] * (count - len(blocks))
     except Exception:  # noqa: BLE001 - priced as one run
         blocks, umbrella = [], False
     blocks += [blocks[0] if umbrella else config.get("simulation")] * (count - len(blocks))

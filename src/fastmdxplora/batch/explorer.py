@@ -2714,6 +2714,18 @@ class BatchExplorer:
         # determined, its report again, its campaign's comparison).
         from fastmdxplora.orchestrator import _hold_run_process
 
+        # Before the hold too: refused after it, the record of the process
+        # running the pull was replaced by this one's and then removed, and a
+        # later command took the pull from under it.
+        if self._is_umbrella:
+            from fastmdxplora.simulation.resume import _still_running
+
+            self._refuse_a_pull_still_running(self.output_dir / "seed_pull")
+            if _still_running(self.output_dir):
+                raise StudyError(
+                    f"A run of this study is still going, in {self.output_dir}. "
+                    "Run it again once it has ended.", code="environment.path.exists")
+
         # Its rule's round as it stood before this process took the study:
         # a study's phases run again (`fastmdx report --rerun`) carry no
         # round on, and are said with that round (`_round_ended`).
@@ -3411,7 +3423,9 @@ class BatchExplorer:
             # that reaches it.
             reused = self._windows_share()
             supplied = reused.get("setup_from") or reused.get("prepared_from")
-            if supplied and not only_preparing:
+            # Only for windows about to be simulated: their analyses or report
+            # made again need no pull.
+            if supplied and "simulation" in wanted - set(exclude or []):
                 self._give_each_window_its_start(
                     _the_system_named(supplied) or Path(supplied))
             return None
@@ -3576,11 +3590,16 @@ class BatchExplorer:
             with_general_selection_names,
         )
         from fastmdxplora.simulation.seeding import seed_windows
-        from fastmdxplora.simulation.umbrella import (
-            ConeToMeasure,
+        from fastmdxplora.simulation.umbrella import ConeToMeasure
+
+        raw = self._raw or {}
+        from fastmdxplora.simulation.seeding import (
+            cut_short,
+            the_pull_asked_for,
             the_pull_s_settings,
         )
 
+        pull_spec = the_pull_asked_for(raw)
         plan = self._window_set()
         if plan is None:
             return {}
@@ -3589,7 +3608,6 @@ class BatchExplorer:
         # block or a sweep of one value can give the windows a temperature
         # the study's does not hold, and the pull ran at the study's.
         simulation = self._windows_share()
-        pull_spec = simulation.get("steered")
         first_window = simulation.get("umbrella") or {}
         reuse = first_window.get("seed_from")
         if not pull_spec and not reuse:
@@ -3597,6 +3615,33 @@ class BatchExplorer:
 
         pull_output = (Path(reuse) if reuse
                        else self.output_dir / "seed_pull")
+        self._refuse_a_pull_still_running(pull_output, named=bool(reuse))
+        cut = cut_short(pull_output)
+        # Not where every window is run again: they are still there now, and
+        # were started from the old seeds, whatever centres are asked for.
+        seeded = (self._windows_seeded_already()
+                  if cut is not None and not self.force else None)
+        if seeded is not None:
+            from fastmdxplora.simulation.umbrella import windows_not_from_their_seeds
+
+            if windows_not_from_their_seeds(self._window_folders(), self.output_dir / "seeds"):
+                # They did not begin from it at all, which is said, with what
+                # mends it, as they are recombined.
+                return seeded
+            logger.warning(
+                "The pull that started the windows %s, so those past where it got started from "
+                "its last frames. They have all run, so nothing is pulled again; "
+                "`fastmdx explore` with --force-overwrite pulls and runs them again.", cut)
+            return seeded
+        if cut is not None and reuse:
+            raise MissingResultError(
+                f"`umbrella.seed_from` names a pull that {cut}: {pull_output}. The windows past "
+                "where it got would start from its last frames. Name a pull that ran to its "
+                "end, or leave `seed_from` out and give `steered` beside `umbrella`.",
+                code="simulation.seed.unusable")
+        if cut is not None:
+            # A pull is not carried on: its anchor moves by the step number.
+            self._set_the_cut_pull_aside(pull_output, cut)
         if pull_spec and not _a_pull_is_there(pull_output):
             print("\nPulling once, to start every window where it belongs\n"
                   + "=" * 52)
@@ -3607,7 +3652,7 @@ class BatchExplorer:
             # window 0, restrained at 0.4 nm, dragging nothing anywhere.
             options = dict(self.run_specs[0].to_dict())
             options["run_id"] = "seed-pull"
-            carried = the_pull_s_settings(simulation)
+            carried = the_pull_s_settings(raw)
             carried["prepared_from"] = str(prepared)
             carried["steered"] = pull_spec
             # Every atom, overriding whatever the study saves elsewhere. A
@@ -3628,7 +3673,12 @@ class BatchExplorer:
                 raise MissingResultError(
                     "The pull that seeds the windows did not finish, so "
                     "there are no starting structures to take: "
-                    f"{result.message or pull_output}"
+                    f"{result.message or pull_output} To go on, "
+                    + (f"`fastmdx resume {self.output_dir}`"
+                       if (self.output_dir / "batch_manifest.json").is_file()
+                       else "give `fastmdx explore` its config again")
+                    + ": the system prepared is used as it is, and the pull is run again "
+                      "from its start."
                 , code="analysis.data.absent")
 
         centres = [w.centre for w in plan.windows]
@@ -3657,7 +3707,8 @@ class BatchExplorer:
             # `or 0` turned an unset seed into 0, which OpenMM reads as a
             # request to choose one: the first window's velocities were
             # drawn afresh every time while the rest were seeded.
-            random_seed=_the_seeder_s_seed(simulation.get("random_seed")),
+            random_seed=_the_seeder_s_seed(
+                the_pull_s_settings(raw).get("random_seed")),
             # Measured here, off the trajectory the seeder has already
             # opened. The pull is the one continuous path from the site to
             # bulk, so it is where the way out is visible -- and reading it
@@ -3709,6 +3760,59 @@ class BatchExplorer:
             if block.get("index") is not None:
                 folders[int(block["index"])] = self._run_output_dir(spec)
         return folders
+
+    # ------------------------------------------------------------------
+    def _windows_seeded_already(self) -> dict[int, str] | None:
+        """Where each window started, once every one has run from its seed:
+        nothing is left to pull for, whatever became of the pull since. None
+        while a window has yet to run."""
+        if not all((self._run_output_dir(spec) / "simulation" / "COLVAR").is_file()
+                   for spec in self.run_specs):
+            return None
+        found = {}
+        for spec in self.run_specs:
+            window = (spec.options.get("simulation") or {}).get("umbrella") or {}
+            index = int(window.get("index") or 0)
+            found[index] = str(self.output_dir / "seeds" / f"window-{index:02d}")
+        return found if all(Path(where).is_dir() for where in found.values()) else None
+
+    # ------------------------------------------------------------------
+    def _refuse_a_pull_still_running(self, pull: Path, *, named: bool = False) -> None:
+        """Refuse, before anything moves, where another process runs the pull:
+        its folder was moved from under it. ``named``: another study's, given
+        to `umbrella.seed_from`."""
+        from fastmdxplora.simulation.resume import _still_running, elsewhere_until
+
+        if _still_running(pull):
+            raise StudyError(
+                f"The pull that starts the windows is still running, in {pull}. "
+                "Run the study again once it has ended.", code="environment.path.exists")
+        going = elsewhere_until(pull)
+        if going is None:
+            return
+        where, last, until = going
+        # Not `resume --taken-over` on the pull: a pull is not carried on.
+        raise StudyError(
+            f"The pull that starts the windows, in {pull}, was running {where}, which cannot be "
+            f"asked from here: its records were last written at {last}. Run the study again "
+            f"after {until}"
+            + (", or once it has ended there." if named else
+               ". If it has ended there, it can be run again now: move that folder out of the "
+               "study first."), code="environment.path.exists")
+
+    # ------------------------------------------------------------------
+    def _set_the_cut_pull_aside(self, pull: Path, cut: str) -> None:
+        """Move a pull that did not reach its end to ``superseded/``, and say
+        so, for it to be run again."""
+        import shutil
+        from datetime import datetime, timezone
+
+        aside = self.output_dir / "superseded"
+        aside.mkdir(parents=True, exist_ok=True)
+        moved = aside / f"{pull.name}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+        shutil.move(str(pull), str(moved))
+        print(f"\nThe pull that starts the windows {cut}, and a pull cannot be carried on. "
+              f"It is run again from its start; what it wrote is in {moved.relative_to(self.output_dir)}")
 
     # ------------------------------------------------------------------
     def _maybe_build_pmf(self, *, bootstrap_resamples: int | None = None) -> None:
@@ -5063,4 +5167,7 @@ def _a_pull_is_there(directory: Path) -> bool:
     """
     root = directory / "simulation"
     root = root if root.is_dir() else directory
-    return any(root.glob("*.dcd")) or any(root.glob("*.xtc"))
+    from fastmdxplora.simulation.seeding import cut_short
+
+    return ((any(root.glob("*.dcd")) or any(root.glob("*.xtc")))
+            and cut_short(directory) is None)

@@ -253,6 +253,8 @@ def label_of(inner: str) -> str:
     parts = path.parts
     if parts[:1] == ("previous",) and len(parts) > 1:
         return f"{label_of('/'.join(parts[1:]))}, set aside"
+    if parts[:1] == ("superseded",) and len(parts) > 2 and parts[1].startswith("seed_pull"):
+        return f"{label_of('/'.join(parts[2:]))}, of a pull that was cut short"
     if parts[:1] == ("superseded",) and len(parts) > 2:
         return f"{label_of('/'.join(parts[2:]))}, of a window run again"
     if parts[:1] == ("viewer_beside",):

@@ -1755,6 +1755,10 @@ class _StopInTheStudy(_StopInTheRounds):
                 _say_stop(CTRL_C_UNDER_WAY)
             return
         again = run_again_before_its_price()
+        if not again and self.stage == "preparation" and self.folder is not None \
+                and not (Path(self.folder) / "resolved_config.yml").is_file():
+            # Its record is written as its windows begin: nothing to resume.
+            again = "give `fastmdx explore` its config again to go on"
         if heard == "first":
             self.signal = number
             if self.in_a_run:

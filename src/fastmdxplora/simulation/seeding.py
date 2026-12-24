@@ -1014,6 +1014,74 @@ def _refuse_seeds_outside_the_cone(trajectory: Any, ligand_resname: str,
     , code="simulation.cone.windows_outside")
 
 
+def the_pull_s_settings(expanded: dict[str, Any]) -> dict[str, Any]:
+    """The simulation settings of the pull that seeds an umbrella's windows:
+    what its windows run at, wherever it is written, and neither bias.
+    ``expanded`` is the config with a system for each window. Not the system
+    named to start from, which is given to it as the one its windows share.
+
+    Read from the study's block alone, a system with a temperature of its
+    own was pulled at the study's, or at 300 K, and its windows started from
+    frames of another ensemble than they sample."""
+    from fastmdxplora.simulation.umbrella import what_the_windows_share
+
+    return {key: value for key, value in what_the_windows_share(expanded).items()
+            if key not in ("umbrella", "steered", "setup_from", "prepared_from")}
+
+
+def the_pull_asked_for(expanded: dict[str, Any]) -> Any:
+    """The `steered` block beside the study's `umbrella`, wherever it is
+    written; None where the study asks for no pull."""
+    from fastmdxplora.simulation.umbrella import what_the_windows_share
+
+    return what_the_windows_share(expanded).get("steered")
+
+
+def cut_short(pull: Path | str) -> str | None:
+    """How far a pull got that did not reach its end, by its last
+    checkpoint; None for one that did, or that nothing says of.
+
+    One killed part way had its frames, and the windows past where it got
+    were started from its last ones."""
+    import json
+
+    from fastmdxplora.simulation.runner import read_checkpoint_sidecar
+
+    folder = Path(pull) / "simulation"
+    folder = folder if folder.is_dir() else Path(pull)
+    side = read_checkpoint_sidecar(folder / "checkpoint.chk") or {}
+    trajectories = [*folder.glob("*.dcd"), *folder.glob("*.xtc")]
+    if trajectories and not any(one.stat().st_size for one in trajectories):
+        return "wrote no frame"
+
+    def read(where: Path) -> dict[str, Any]:
+        try:
+            found = json.loads(where.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    # Any one of what only a pull that ended has. Files are deleted to save
+    # room, and an earlier version's checkpoint does not say.
+    run = folder.parent if folder.name == "simulation" else folder
+    phases = read(run / "manifest.json").get("phases")
+    if (side.get("finished") is True or (folder / "state_final.xml").is_file()
+            or (folder / "steered_work.json").is_file()
+            or read(folder / "live_status.json").get("status") == "completed"
+            or any(isinstance(one, dict) and one.get("name") == "simulation"
+                   and one.get("status") == "ok"
+                   for one in (phases if isinstance(phases, list) else []))):
+        return None
+    if side.get("stage") == "production":
+        return f"stopped after step {int(side.get('step') or 0):,}"
+    # Written as a run begins, the first not with `live_telemetry: false`. A
+    # folder with none of these holds a trajectory somebody put there, which
+    # says nothing of where it ended.
+    begun = ((folder / "live_status.json").is_file()
+             or any((run / name).is_file() for name in ("resolved_config.yml", "fastmdxplora.log")))
+    return "stopped before its first checkpoint" if begun else None
+
+
 def _pull_files(pull: Path) -> tuple[Path, Path]:
     """The pull's trajectory and the topology that reads it."""
     simulation = pull / "simulation"

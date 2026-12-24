@@ -488,9 +488,8 @@ def _run_plan(config: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     window = plan[0][1].get("umbrella")
     if (isinstance(window, dict) and window.get("centre") is not None
             and plan[0][1].get("steered") and not window.get("seed_from")):
-        from fastmdxplora.simulation.umbrella import the_pull_s_settings
-
-        plan.append((plan[0][0], the_pull_s_settings(plan[0][1])))
+        plan.append((plan[0][0], {k: v for k, v in plan[0][1].items()
+                                  if k not in ("umbrella", "steered")}))
     return plan
 
 

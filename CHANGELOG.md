@@ -125,10 +125,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   used: every window began from the one prepared structure. 2.6.1 has the
   fault. Recombined again, by `fastmdx resume` too, such a study says which
   windows began so, on the console, in `pmf.json` and in its comparison. Run
-  them again with `--rerun-window`; the pull is not run again. Windows that
-  stayed at their centres are no evidence that it did no harm: they can have
-  been held in the wrong state of something slower.
-  A record of such a study that names each window's own start, as its report
+  them again with `--rerun-window`; the pull is run again only if it was cut
+  short. Windows that stayed at their centres are no evidence that it did no
+  harm: they can have been held in the wrong state of something slower. A
+  record of such a study that names each window's own start, as its report
   made again writes it, is read as naming the system they share.
 - `simulation.setup_from` in an umbrella study can name a study that named
   another's prepared system in its turn, as it could in a plain one.
@@ -368,6 +368,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   frame, and frames with none of the interactions are no longer counted as a
   binding mode ("1 binding mode(s) seen; the most common held 100%" was said
   of a ligand in the solvent).
+- **An umbrella's windows are not started from a pull that was cut short.**
+  Killed part way, the pull that seeds the windows was taken as finished when
+  the study was run again, and the windows past where it got started from its
+  last frames. It is moved to `superseded/` and run again; one named by
+  `umbrella.seed_from` is refused. A study whose pull is still running is
+  refused before anything of it moves.
 - "Scattering 73.3 times what their own errors predict" gave a ratio of
   variances as a scatter; replicas and segments are now said to scatter 8.6
   times as far. The verdicts are the same.

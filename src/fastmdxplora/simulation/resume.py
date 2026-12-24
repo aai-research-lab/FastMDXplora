@@ -3367,17 +3367,30 @@ def going_elsewhere(root: str | Path) -> str:
     resumed from here and how before then. Empty otherwise: once quiet it
     reads as its records say it ended."""
     import shlex
+
+    root = Path(root)
+    going = elsewhere_until(root)
+    if going is None:
+        return ""
+    where, last, until = going
+    return (f"It is going {where}, which cannot be asked from here: its records were last "
+            f"written at {last}. It can be resumed from here after "
+            f"{until}, or now with `fastmdx resume "
+            f"--taken-over {shlex.quote(str(root))}` once it has ended there.")
+
+
+def elsewhere_until(root: str | Path) -> tuple[str, str, str] | None:
+    """Of a folder whose process was on another machine or container and
+    wrote within `ANOTHER_HOST_QUIET_SECONDS`: where, when it last wrote, and
+    when it is taken to have ended, as times of day. None otherwise."""
     import time
 
     root = Path(root)
     where = another_host_said(root)
     last = _last_written(root) if where else None
     if last is None or time.time() - last > ANOTHER_HOST_QUIET_SECONDS:
-        return ""
-    return (f"It is going {where}, which cannot be asked from here: its records were last "
-            f"written at {_clock(last)}. It can be resumed from here after "
-            f"{_clock(last + ANOTHER_HOST_QUIET_SECONDS)}, or now with `fastmdx resume "
-            f"--taken-over {shlex.quote(str(root))}` once it has ended there.")
+        return None
+    return where, _clock(last), _clock(last + ANOTHER_HOST_QUIET_SECONDS)
 
 
 #: Why `fastmdx resume --taken-over` is refused: it overrides only a
@@ -3516,6 +3529,12 @@ def resume_study(study: str | Path, *,
     held = _held_elsewhere(root, taken_over=taken_over)
     if held:
         return {"study": str(root), "ok": False, "did": RESUMED_NOTHING, "error": held}
+    if taken_over and another_host_said(root / "seed_pull"):
+        # The pull of an umbrella study keeps a record of its own, and ended
+        # there with the study.
+        from fastmdxplora.orchestrator import RUN_PROCESS_FILE
+
+        (root / "seed_pull" / RUN_PROCESS_FILE).unlink(missing_ok=True)
     try:
         with _carrying_on_to_its_end(root):
             return _resume_study(root, device_index=device_index)
@@ -3541,6 +3560,19 @@ def _resume_study(study: str | Path, *,
     root = Path(study).expanduser().resolve()
     base = {"study": str(root)}
     resolved = root / "resolved_config.yml"
+    if not resolved.is_file() and any(
+            (root / name).is_dir() for name in ("shared_setup", "seed_pull")):
+        # An umbrella study writes its record as its windows begin.
+        from fastmdxplora.batch.explorer import _a_prepared_system_is_there
+
+        # With no shared setup, its Config named the prepared system.
+        again = ("again: the system prepared is used as it is"
+                 if not (root / "shared_setup").is_dir()
+                 or _a_prepared_system_is_there(root / "shared_setup" / "setup")
+                 else "again, with --force-overwrite: its setup had not ended")
+        return {**base, "ok": False, "did": RESUMED_NOTHING,
+                "error": f"{root} stopped before its windows began, so there is no record to "
+                         f"carry it on from. Give `fastmdx explore` its config {again}."}
     if not resolved.is_file():
         return {**base, "ok": False, "did": RESUMED_NOTHING,
                 "error": f"{root} is not a study to resume: it has no "

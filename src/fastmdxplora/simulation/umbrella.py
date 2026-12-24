@@ -1073,8 +1073,8 @@ def _settings_of_each_system(config: dict[str, Any]) -> list[dict[str, Any]]:
     for axis, values in (config.get("sweep") or {}).items():
         phase, _, option = str(axis).partition(".")
         if phase == "simulation" and option != "umbrella":
-            first = values[0] if isinstance(values, (list, tuple)) and values else values
-            swept[option] = first
+            swept[option] = (values[0] if isinstance(values, (list, tuple)) and values
+                             else values)
     return [over("simulation", over("simulation", study, entry.get("simulation")), swept)
             for entry in config.get("systems") or [] if isinstance(entry, dict)]
 
@@ -1145,13 +1145,6 @@ def plan_from_runs(simulations: "Iterable[Any]") -> UmbrellaPlan | None:
         cone=cone,
         bootstrap_resamples=resamples,
     )
-
-
-def the_pull_s_settings(window: dict[str, Any]) -> dict[str, Any]:
-    """The simulation settings of the pull that seeds the windows, from the
-    first window's: a pull at the study's temperature began windows at
-    another, which its system's block or a sweep of one value had given."""
-    return {k: v for k, v in window.items() if k not in ("umbrella", "steered")}
 
 
 def check_one_set_of_windows(runs: "Iterable[Any]") -> None:
@@ -1324,7 +1317,7 @@ def said_of_starts_not_used(record: Any, study: Any) -> str:
             "fault of earlier versions). A window that then stayed near its centre can "
             "still have been held in the wrong state beside it. "
             f"`{again}` runs {'it' if len(astray) == 1 else 'them'} again from the pull's starts, "
-            "and the pull is not run again.")
+            "and the pull is run again only if it was cut short.")
 
 
 def values_swept(runs: "Iterable[Any]") -> str:
