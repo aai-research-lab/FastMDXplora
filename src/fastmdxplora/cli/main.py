@@ -1680,6 +1680,56 @@ def _sweep_from_flags(given: list[str]) -> dict[str, list[Any]]:
         raise SystemExit(f"fastmdx: {exc}") from exc
 
 
+def _flags_over_each_system(config: dict[str, Any], phase: str,
+                            given: dict[str, Any]) -> None:
+    """Take from each system's own block what a flag was typed for, under
+    either of its names: a system's value is laid over the study's, so a flag
+    laid over the study alone was dropped without a word."""
+    from fastmdxplora.config.loader import every_word_for
+
+    alike = {"include": {"include", "exclude"}, "exclude": {"include", "exclude"}}
+    entries = config.get("systems")
+    for entry in entries if isinstance(entries, list) else []:
+        block = entry.get(phase) if isinstance(entry, dict) else None
+        if not isinstance(block, dict):
+            continue
+        window = "umbrella" in block
+        whose = entry.get("id") or entry.get("system")
+        for key, value in given.items():
+            if value is None or key == "umbrella":
+                continue
+            if key == "options":
+                _options_over_its_own(block.get(key), value, whose)
+                continue
+            if key == "plumed_script":
+                if value and block.pop("plumed", None) is not None:
+                    print(f"  {whose}: the flag's PLUMED script ({value}) replaces its "
+                          "own plumed block", file=sys.stderr)
+                continue
+            names = alike[key] if phase == "analysis" and key in alike else (
+                every_word_for(phase, key))
+            for name in sorted(names):
+                held = block.pop(name, None)
+                if held is not None and held != value and not window:
+                    print(f"  {whose}: the flag's {key} ({value}) replaces its own "
+                          f"{name} ({held})", file=sys.stderr)
+
+
+def _options_over_its_own(own: Any, given: Any, whose: Any) -> None:
+    """Lay the flag's options of each analysis over a system's own."""
+    if not isinstance(own, dict) or not isinstance(given, dict):
+        return
+    for analysis, options in given.items():
+        if not isinstance(options, dict):
+            continue
+        held = own.get(analysis) if isinstance(own.get(analysis), dict) else {}
+        for name, value in options.items():
+            if held.get(name) is not None and held[name] != value:
+                print(f"  {whose}: the flag's {analysis} {name} ({value}) replaces its "
+                      f"own ({held[name]})", file=sys.stderr)
+        own[analysis] = {**held, **options}
+
+
 def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     """Assemble the config dict that drives an `explore` run.
 
@@ -1693,6 +1743,7 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     one, written with the flat output layout).
     """
     from fastmdxplora.config import load_config_file
+    from fastmdxplora.config.loader import every_word_for
     from fastmdxplora.config.recorded import laid_over
 
     # Start from the file, if any; else, given no system, from the study
@@ -1720,7 +1771,14 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
             harvested = _normalize_analysis_options(harvested)
         if harvested:
             orch_phase = _PHASE_TO_ORCH[phase]
-            config[orch_phase] = laid_over(dict(config.get(orch_phase) or {}), harvested)
+            # Typed, `--setup-forcefield auto` is a choice, where a record's
+            # `auto` is the default it writes: it replaces the file's list.
+            typed = {name for key, value in harvested.items() if value is not None
+                     for name in every_word_for(orch_phase, key) if name not in harvested}
+            config[orch_phase] = laid_over(
+                {key: value for key, value in (config.get(orch_phase) or {}).items()
+                 if key not in typed}, harvested, orch_phase)
+            _flags_over_each_system(config, orch_phase, harvested)
 
     # The flat --simulate-plumed-script flag maps to the nested `plumed` dict.
     sim_block = config.get("simulation")
@@ -2141,18 +2199,21 @@ def _cmd_explore(args: argparse.Namespace) -> int:
     # this rather than before it.
     from fastmdxplora.simulation.resume import study_to_continue
 
-    simulation = config.get("simulation") or {}
     resume_from = study_to_continue(config)
-    if resume_from is not None and not getattr(args, "dry_run", False):
-        from fastmdxplora.simulation.resume import extend_study
+    if resume_from is not None and getattr(args, "dry_run", False):
+        # Said as an extension: it was refused for naming no system.
+        [planned] = FastMDXplora(config_data=config).explore(dry_run=True)
+        if planned.status == "error":
+            print(f"fastmdx: {planned.message}", file=sys.stderr)
+            return 1
+        print(planned.message)
+        return 0
+    if resume_from is not None:
+        from fastmdxplora.simulation.extending import extend_as_configured
 
         try:
             with _then_quiet_once_stopped():
-                answer = extend_study(resume_from,
-                                      total_ns=simulation.get("duration_ns"),
-                                      more_ns=simulation.get("extra_ns"),
-                                      checkpoint_interval_steps=simulation.get(
-                                          "checkpoint_interval_steps"))
+                answer = extend_as_configured(resume_from, config)
         except KeyboardInterrupt as stop:
             # Between its studies (the join): said as `fastmdx resume` says
             # it; before, a traceback, the process ended by the signal.
@@ -2165,9 +2226,15 @@ def _cmd_explore(args: argparse.Namespace) -> int:
               f"{joined.get('segments') or '?'}.")
         if answer.get("analysed"):
             print(f"Analyses and report rerun over {answer['trajectory']}.")
+            _say_analyses_that_failed(resume_from)
         return 0
 
     if not config.get("systems"):
+        named = (config.get("simulation") or {}).get("resume_from")
+        if named and not Path(str(named)).expanduser().exists():
+            print(f"fastmdx: `simulation.resume_from` names {named}, which is not there.",
+                  file=sys.stderr)
+            return 2
         if "system" in config or getattr(args, "config", None):
             print(_no_systems_in(config, getattr(args, "config", None)),
                   file=sys.stderr)
@@ -2459,16 +2526,16 @@ def _worth_knowing(config: dict[str, Any]) -> list[str]:
     """What the GUI's Check it says is worth knowing about a config, each
     with what to do about it, read from the same function."""
     from fastmdxplora.advisories import advise
+    from fastmdxplora.config.loader import over
 
     holders = [config] + [e for e in config.get("systems") or [] if isinstance(e, dict)]
     said: list[str] = []
     for holder in holders:
         settings: dict[str, Any] = {}
-        for source in (config, holder):
-            for phase in ("setup", "simulation"):
-                block = source.get(phase)
-                if isinstance(block, dict):
-                    settings.update(block)
+        for phase in ("setup", "simulation"):
+            block, own = config.get(phase), holder.get(phase)
+            settings.update(over(phase, block if isinstance(block, dict) else {},
+                                 own if isinstance(own, dict) else {}))
         try:
             found = advise({}, settings)
         except Exception:  # noqa: BLE001 - advice, never a verdict
@@ -2551,6 +2618,24 @@ def _analyses_asked_for_that_failed(config: dict[str, Any],
             where = f" in {run.run_id}" if len(results) > 1 else ""
             failed.append(f"{name}{where} ({why})" if why else f"{name}{where}")
     return failed
+
+
+def _analyses_that_failed(study: str | Path) -> list[str]:
+    """Each analysis of a study that failed, with why, but one the run was
+    too short for. A study's record names its whole plan, so which of them it
+    was asked for is not known from there."""
+    from fastmdxplora.analysis.orchestrator import available_analyses
+
+    return _analyses_asked_for_that_failed(
+        {"analysis": {"include": list(available_analyses())}},
+        _runs_in(Path(study).expanduser()))
+
+
+def _say_analyses_that_failed(study: str | Path) -> None:
+    failed = _analyses_that_failed(study)
+    if failed:
+        print(f"fastmdx: {len(failed)} of its analyses failed: "
+              + "; ".join(failed) + ".", file=sys.stderr)
 
 
 def _stopped_by_ctrl_c(results: list[Any]) -> bool:
@@ -3694,6 +3779,8 @@ def _cmd_resume(args: argparse.Namespace) -> int:
             print(answer.get("detail") or said["reported"])
         else:
             print(said.get(answer.get("did"), "Done."))
+        if answer.get("did") != "nothing":
+            _say_analyses_that_failed(answer.get("study") or args.study)
         if answer.get("rule_said"):
             # What its rule decided, last of what was done.
             print(f"Its stopping rule: {answer['rule_said']}")
@@ -3728,7 +3815,8 @@ def _cmd_resume(args: argparse.Namespace) -> int:
         # A round not carried on is fixed as its sentence says: a run's own
         # remedy (`fastmdx resume` for its owed analyses) said otherwise.
         fixes = ([] if answer.get("round_ended")
-                 else _what_would_fix_it(answer.get("study") or args.study))
+                 else _what_would_fix_it(answer.get("study") or args.study,
+                                         said=str(answer.get("error") or "")))
         if fixes:
             print("\n".join(fixes), file=sys.stderr)
     if answer.get("ok"):
@@ -4057,7 +4145,7 @@ def _said_reply(args: Any, proposal: Any) -> int:
     # sign that anything checked the config, and the count is worth seeing.
     for attempt in proposal.attempts:
         if attempt.refusal is not None:
-            print(f"  ✗ {attempt.refusal.message}")
+            print(f"  ✗ {_in_plain_text(attempt.refusal.message)}")
     # What the AI model's calls cost, where the provider said.
     if proposal.usage:
         from fastmdxplora.agent.turns import Usage
@@ -4080,7 +4168,7 @@ def _said_reply(args: Any, proposal: Any) -> int:
         # produce a study of the wrong molecule that validates perfectly.
         print(f"\n  ? {_in_plain_text(proposal.question)}")
         for choice in proposal.choices:
-            print(f"      - {choice}")
+            print(f"      - {_in_plain_text(str(choice))}")
         print("\nAdd that to the request and try again.")
         return 2
     if not proposal.accepted:
@@ -4140,13 +4228,17 @@ def _in_plain_text(text: str) -> str:
     """A reply written for the page, as a terminal shows it: emphasis
     without its asterisks, a link as its words and address. Code in
     backticks is kept as written, since it is what to type (`*.pdb`,
-    `src/__init__.py`), and so is a name with underscores in it."""
+    `src/__init__.py`), and so is a name with underscores in it. Nothing in
+    it moves the terminal."""
+    from fastmdxplora.agent.turns import _plain as shown
+
+    text = shown(text or "")
     out, at = [], 0
-    for code in _CODE.finditer(text or ""):
+    for code in _CODE.finditer(text):
         out.append(_plain(text[at:code.start()]))
         out.append(code.group(0))
         at = code.end()
-    out.append(_plain((text or "")[at:]))
+    out.append(_plain(text[at:]))
     return "".join(out)
 
 
@@ -4276,7 +4368,8 @@ def _choose_model() -> int:
         print(f"API key (leave blank to use the one saved, or type - to remove it; "
               f"{env_name} in the environment is used first when set):")
     else:
-        print(f"API key (leave blank to read {env_name} from the environment "
+        none = "if the server asks for none, or " if picked == "compatible" else ""
+        print(f"API key (leave blank {none}to read {env_name} from the environment "
               "instead):")
     typed = input("> ")
     if _more_was_pasted():
@@ -4358,7 +4451,10 @@ def _choose_model() -> int:
         whose = (f"key saved before for {shown_address(before.base_url)}" if before.base_url
                  else f"{PROVIDERS[before.provider]['label']} key saved before")
         print(f"  ✓ The {whose} is removed: one choice and its key are saved at a time.")
-    if not key and not in_env and (removing or not saved_key):
+    if picked == "compatible" and not key and not in_env and (removing or not saved_key):
+        print("  No key saved: the server is asked without one. If it wants one, run "
+              "`fastmdx agent model` again and give it.")
+    elif not key and not in_env and (removing or not saved_key):
         print(f"  No key saved, and {env_name} is not set: set it, or run "
               "`fastmdx agent model` again with a key, before asking the Agent.")
     return 0

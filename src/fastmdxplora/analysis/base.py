@@ -423,6 +423,20 @@ class Analysis(ABC):
         """Y-axis label when the user has not overridden it. See :meth:`default_xlabel`."""
         return None
 
+    def _with_its_molecules_whole(self, traj: md.Trajectory) -> md.Trajectory:
+        """The trajectory to analyse, its molecules made whole where they
+        were given split (:func:`_whole_if_broken`), and that said in the
+        findings. For ``run`` and every ``run`` that replaces it.
+
+        Said before ``compute``, and written again if ``compute`` then
+        fails, so a failed run still says it; cleared first, so an instance
+        run again does not carry it."""
+        self.findings.pop("made_whole", None)
+        traj, made_whole = _whole_if_broken(traj)
+        if made_whole:
+            self.findings["made_whole"] = made_whole
+        return traj
+
     # ------------------------------------------------------------------
     # Public entry points
     # ------------------------------------------------------------------
@@ -438,13 +452,7 @@ class Analysis(ABC):
         options_path = self._write_options_manifest()
 
         try:
-            # Said before `compute`, and written again below if `compute`
-            # then fails, so a failed run still says it; cleared first, so
-            # an instance run again does not carry it.
-            self.findings.pop("made_whole", None)
-            traj, made_whole = _whole_if_broken(traj)
-            if made_whole:
-                self.findings["made_whole"] = made_whole
+            traj = self._with_its_molecules_whole(traj)
             self.result = self.compute(traj)
             self._record_what_the_mean_is_worth(traj)
             self._qualify_by_the_solute_image(traj)

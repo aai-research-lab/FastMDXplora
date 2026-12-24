@@ -81,3 +81,11 @@ def test_code_and_names_with_underscores_are_kept_as_written():
         "foo__bar__baz and snake_case_name")
     assert _in_plain_text("**bold** *it* [a](https://x.org/a_b)") == (
         "bold it a (https://x.org/a_b)")
+
+
+def test_nothing_in_a_reply_moves_the_terminal():
+    from fastmdxplora.cli.main import _in_plain_text
+
+    said = _in_plain_text("RMSD\x1b[2J\x1b]0;title\x07 is a **distance**.\nNext, `a\x1b[1mb`.")
+    assert "\x1b" not in said and "\x07" not in said
+    assert said.endswith(" is a distance.\nNext, `ab`.")

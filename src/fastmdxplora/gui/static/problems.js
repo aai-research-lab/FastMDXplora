@@ -188,17 +188,27 @@
     var next = panel.nextSibling;
     var dialog = byId("problems-mobile");
     var phone = byId("problems-phone");
-    phone.addEventListener("click", function () {
+    var openedFrom = null;
+    var openSheet = function () {
+      openedFrom = document.activeElement;
       dialog.appendChild(panel);
       dialog.showModal();
+    };
+    phone.addEventListener("click", function () {
+      openSheet();
       window.FastMDXFrame.showTab("problems");
       byId("problems-tab").focus();
       load();
     });
     dialog.addEventListener("close", function () {
       home.insertBefore(panel, next);
-      phone.focus();
+      (openedFrom && openedFrom.isConnected && openedFrom !== document.body ? openedFrom : phone).focus();
     });
+    /* For a file asked for on a page (frame.js `previewPath`): at a phone's
+     * width, where the panel shows only here. */
+    window.FastMDXStudySheet = { open: function () {
+      if (phoneWide.matches && !dialog.open) openSheet();
+    } };
     /* Closed as the window widens past a phone's. The list is made again
      * when the Display size changes: one made before kept the lengths of
      * the size it was made at (theme-first.js), and at 125% loaded, then

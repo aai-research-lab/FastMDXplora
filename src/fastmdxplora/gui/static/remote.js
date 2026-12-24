@@ -910,6 +910,13 @@
       window.FastMDXDashboard.on("navigate", function (detail) {
         refresh(detail && detail.page);
       });
+      // Read again once an old tab is let go on: refused meanwhile, the
+      // machines "could not be read" until another page was opened.
+      window.FastMDXDashboard.on("key-there", function () {
+        var open = document.querySelector("section.page:not([hidden])");
+        // Read as they are: left alone, with the machine picked among them.
+        if (open && unread) refresh(open.getAttribute("data-page"));
+      });
     }
     var shown = document.querySelector("section.page:not([hidden])");
     if (shown) refresh(shown.getAttribute("data-page"));

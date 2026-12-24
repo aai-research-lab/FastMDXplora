@@ -204,7 +204,7 @@ def build_config(state: dict[str, Any], *, full: bool = False,
     # reads it: the top-level keys are copied out before the phase list is
     # consulted, and canonicalising later left the earlier spelling
     # uncopied and every phase reading as running.
-    from fastmdxplora.config.loader import canonical_phase_keys
+    from fastmdxplora.config.loader import canonical_phase_keys, same_setting
 
     state = canonical_phase_keys(dict(state))
     config: dict[str, Any] = {}
@@ -358,7 +358,12 @@ def build_config(state: dict[str, Any], *, full: bool = False,
             # settings that were actually chosen -- unless the whole point of
             # this file is to record every value the run used.
             if not full and value == own.get(name) and value == left_at.get(
-                    phase, {}).get(name, value):
+                    phase, {}).get(name, value) and not (
+                    # Nor where yours give its other spelling: 1 bar chosen
+                    # beside your `pressure_atm: 2` ran at 2 atm. (A system's
+                    # own pressure, in either, is still that system's.)
+                    (same_setting(f"{phase}.{name}") - {f"{phase}.{name}"})
+                    & {f"{phase}.{key}" for key in left_at.get(phase, {})}):
                 continue
             kept[name] = value
             chosen.add(name)
@@ -368,8 +373,6 @@ def build_config(state: dict[str, Any], *, full: bool = False,
             # whose other spelling is chosen, here or by a system, is left to
             # it (a default `pressure_bar` beside a chosen `pressure_atm` is
             # the pressure the run would take).
-            from fastmdxplora.config.loader import same_setting
-
             swept = set(config.get("sweep") or ())
             spelled = {f"{phase}.{name}" for name in chosen} | {
                 f"{phase}.{key}" for entry in config.get("systems") or ()
@@ -684,15 +687,22 @@ def render_config(config: dict[str, Any], *, full: bool = False,
             return refusal(caught)
     try:
         command = cli_command(_without_yours_reasons(decided), defaults=defaults)
+        # A command of several lines cannot be a comment: its second line was
+        # read as the config, and the file refused (as for a character YAML
+        # does not read).
         header += (
             "# Or, without this file:\n"
             "#\n"
             f"#     {command}\n"
             "#\n"
+        ) if command.isprintable() else (
+            "# (A value here has a line break or another character that its command\n"
+            "# cannot have in a comment; use this file.)\n"
+            "#\n"
         )
     except UntranslatableSetting as why:
         command = None
-        header += f"# ({why})\n#\n"
+        header += f"# ({' '.join(str(why).split())})\n#\n"
 
     body = yaml.safe_dump(config, sort_keys=False, default_flow_style=False)
     from fastmdxplora.gui.plan import plan_of, sourced

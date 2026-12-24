@@ -430,7 +430,113 @@ def _where_the_system_was_prepared(
     if not prepared_from:
         return orchestrator.output_dir / "setup", False
 
-    return where_a_prepared_system_sits(_as_named(prepared_from)), True
+    named = _as_named(prepared_from)
+    sits = where_a_prepared_system_sits(named)
+    if not _a_prepared_system_sits_in(sits):
+        # A study made with `setup_from` prepared nothing: the system it
+        # simulated is the one it was made from. Every replica that shares
+        # its water is one, and none could be extended or resumed.
+        sits = the_system_a_study_simulated(named) or sits
+    return sits, True
+
+
+def the_system_a_study_simulated(study: str | Path) -> Path | None:
+    """The prepared system a study simulated, found where it is now. None
+    where it is not there.
+
+    The one its run recorded by content. A run killed before that record is
+    known by its config, written as it started: what its `setup_from` names,
+    looked for where its manifest says, then from the study outwards, then
+    from here; with none named, its own ``setup/``. Its checkpoint says which
+    system it was by content; one from before it did cannot, so two different
+    systems found under the one name are refused rather than chosen between.
+    """
+    study = Path(study)
+    reference = _prepared_system_recorded(study)
+    if reference is not None:
+        return _the_system_recorded(study, reference)
+    names = _setup_from_recorded(study)
+    if names:
+        taken = _setup_taken_from(study)
+        # The manifest is the last finished run's: of use only where it is of
+        # what the config, written as this run began, names.
+        places = [taken] if taken is not None and any(
+            _named_so(taken, name) for name in names) else []
+        for name in names:
+            places += _places_named(study, name)
+    else:
+        places = [study / "setup"]
+    return _the_one_system(study, places, _system_in_the_checkpoint(study),
+                           ", ".join(dict.fromkeys(names)) or "setup")
+
+
+def the_system_named_from(study: str | Path, name: Any) -> Path | None:
+    """The prepared system a study's config names, looked for as
+    :func:`the_system_a_study_simulated` looks: for a run that never began."""
+    study = Path(study)
+    # A run of the same study that finished recorded it by content.
+    runs = sorted((study / "runs").iterdir()) if (study / "runs").is_dir() else []
+    recorded = {reference["system_xml_sha256"] for run in runs
+                if (reference := _prepared_system_recorded(run)) is not None
+                and reference.get("given") == str(name)}
+    # One stopped before that is known by its checkpoint.
+    recorded |= {digest for run in runs if str(name) in _setup_from_recorded(run)
+                 and (digest := _system_in_the_checkpoint(run)) is not None}
+    return _the_one_system(study, _places_named(study, name),
+                           recorded.pop() if len(recorded) == 1 else None, str(name))
+
+
+def _named_so(place: Path, name: Any) -> bool:
+    """Whether a prepared system's place is one `setup_from: name` could
+    mean: the folder itself or a study holding it."""
+    tail = tuple(part for part in Path(str(name)).expanduser().parts if part not in (".", ".."))
+    return bool(tail) and any(folder.parts[-len(tail):] == tail
+                              for folder in (place, *list(place.parents)[:2]))
+
+
+def _places_named(study: Path, name: Any) -> list[Path]:
+    given = Path(str(name)).expanduser()
+    if given.is_absolute():
+        return [given]
+    return [base / given for base in (study, *study.resolve().parents, Path.cwd())]
+
+
+def _system_in_the_checkpoint(study: Path) -> str | None:
+    from fastmdxplora.simulation.runner import read_checkpoint_sidecar
+
+    side = read_checkpoint_sidecar(study / "simulation" / "checkpoint.chk") or {}
+    return str(side.get("system_digest") or "") or None
+
+
+def _the_one_system(study: Path, places: list[Path], wanted: str | None,
+                    named: str) -> Path | None:
+    found: dict[Path, str | None] = {}
+    for place in places:
+        sits = where_a_prepared_system_sits(place)
+        if (not _a_prepared_system_sits_in(sits) and place.resolve() != study.resolve()
+                and _setup_from_recorded(place)):
+            # Itself a study made with `setup_from`.
+            sits = the_system_a_study_simulated(place) or sits
+        if _a_prepared_system_sits_in(sits):
+            sits = sits.resolve()
+            if sits not in found:
+                found[sits] = system_digest(sits)
+                if wanted is not None and found[sits] == wanted:
+                    return sits
+    if not found:
+        return None
+    if wanted is not None or len(set(found.values())) > 1:
+        there = ", ".join(str(path) for path in found)
+        raise MissingResultError(
+            f"{study.name} was simulated from the prepared system {named}, and "
+            + (f"its checkpoint is of another system than what is there now ({there}). "
+               "Put the prepared system it used back."
+               if wanted is not None else
+               f"different systems are found under that name ({there}), with no record of "
+               "which it was. Move or rename the ones it did not use."),
+            code="analysis.data.not_this_system", recorded=named,
+            found=[str(path) for path in found])
+    return next(iter(found))
 
 
 def _as_named(prepared_from: Any) -> Path:
@@ -601,6 +707,9 @@ def _the_system_recorded(run: Path, reference: dict[str, Any], *,
             "its recorded path.",
             code="analysis.data.not_this_system",
             recorded=reference.get("resolved"), found=[str(p) for p in different])
+    if not all(_may_look(path) for path in looked):
+        # A read held to the study did not look, so it cannot say it is gone.
+        return None
     logger.warning(
         "The prepared system %s %s is not where its record points "
         "(looked in %s). Readers that need it -- the setup record, the "

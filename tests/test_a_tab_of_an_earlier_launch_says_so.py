@@ -185,3 +185,101 @@ def test_a_page_opens_one_change_stream(tmp_path) -> None:
             browser.close()
     finally:
         session.stop()
+
+
+def test_new_study_is_checked_again_once_the_key_is_there(tmp_path) -> None:
+    """Changed while the notice stood, New study said "The server could not be
+    reached" after the tab had gone on, until the form was changed again."""
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_builder_runs_what_it_shows import _peptide, _system, _type
+    from tests.test_the_workspace_says_its_studies import _study
+
+    study = _study(tmp_path / "study")
+    (tmp_path / "small.pdb").write_text(_peptide(), encoding="utf-8")
+    first = start_dashboard_session(output=str(study), host="127.0.0.1", port=0,
+                                    exploration_root=tmp_path)
+    second = None
+    status = "document.getElementById('run-status').dataset.state"
+    note = "document.getElementById('run-note').textContent"
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            context = browser.new_context(viewport={"width": 1440, "height": 900})
+            page = context.new_page()
+            page.set_default_timeout(60000)
+            page.goto(first.url + "#run", wait_until="domcontentloaded")
+            page.wait_for_selector("body.state-ready")
+            page.wait_for_selector("#run-start [data-start]")
+            page.evaluate("() => window.FastMDXRun.setStart('structure')")
+            _system(page, "small.pdb")
+            page.wait_for_function(f"() => ['ok', 'costed'].includes({status})")
+            first.stop()
+            second = start_dashboard_session(output=str(study), host="127.0.0.1",
+                                             port=first.port, exploration_root=tmp_path)
+            page.wait_for_selector("#gui-restarted:not([hidden])")
+            _type(page, "#set-simulation-temperature_K", "310")
+            page.wait_for_function(f"() => {status} === 'refused'")
+            other = context.new_page()
+            other.goto(second.url + "#overview", wait_until="domcontentloaded")
+            page.wait_for_selector("#gui-restarted", state="hidden")
+            page.wait_for_function(f"() => ['ok', 'costed'].includes({status})")
+            assert page.evaluate(f"() => {note}") == ""
+            page.wait_for_function("() => !/could not be reached/.test("
+                                   "document.getElementById('page-run')?.textContent"
+                                   " || document.querySelector('[data-page=run]').textContent)")
+            assert page.input_value("#set-simulation-temperature_K") == "310"
+            browser.close()
+    finally:
+        (second or first).stop()
+
+
+def test_the_machines_are_read_again_only_where_they_were_not(tmp_path) -> None:
+    """Refused while the notice stood, "Your machines could not be read"
+    stayed until another page was opened. Read already, the machine a person
+    picked is left as it is."""
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+    from tests.test_the_workspace_says_its_studies import _study
+
+    session = start_dashboard_session(output=str(_study(tmp_path / "study")),
+                                      host="127.0.0.1", port=0)
+    there = {"ok": True, "jobs": [], "machines": [{"name": "a", "ready": True},
+                                                  {"name": "b", "ready": True}]}
+    said = [{"ok": False, "error": "The server answered 403."}]
+    asked: list[str] = []
+
+    def machines(route) -> None:
+        asked.append(route.request.url)
+        route.fulfill(json=said[0])
+
+    host = "document.getElementById('run-remote').textContent"
+    # As dashboard.js says it (`keyThere`).
+    key_there = "() => window.dispatchEvent(new CustomEvent('dashboard:key-there', {detail: {}}))"
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1440, "height": 900})
+            page.set_default_timeout(60000)
+            page.route("**/api/remote/machines", machines)
+            page.goto(session.url + "#run", wait_until="domcontentloaded")
+            page.wait_for_function(f"() => /could not be read/.test({host})")
+            # The page reads them more than once as it loads: once it is still.
+            page.wait_for_timeout(3000)
+            assert "could not be read" in page.evaluate(f"() => {host}")
+            said[0] = there
+            page.evaluate(key_there)
+            page.wait_for_selector("#run-remote-machine", state="attached")
+            assert "could not be read" not in page.evaluate(f"() => {host}")
+            page.evaluate("() => { document.getElementById('run-remote-machine').value = 'b'; }")
+            page.wait_for_timeout(500)
+            before = len(asked)
+            page.evaluate(key_there)
+            page.wait_for_timeout(1000)
+            assert page.evaluate("() => document.getElementById('run-remote-machine').value") == "b"
+            assert len(asked) == before
+            browser.close()
+    finally:
+        session.stop()

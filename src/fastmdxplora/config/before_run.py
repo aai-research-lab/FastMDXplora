@@ -1,12 +1,12 @@
 """What can be refused about a study before anything is built.
 
 The validator judges each setting against the schema; it does not open a
-file or parse a selection. Two things a person writes can be found wrong
+file or parse a selection. Three things a person writes can be found wrong
 without building anything, and were found only when setup or an analysis
 reached them, after the time it took to get there: a system setup cannot
 read (a structure file that is not there, a name that is neither a file nor
-a PDB ID, a sequence this software cannot build), and a selection MDTraj
-cannot parse.
+a PDB ID, a sequence this software cannot build), an analysis named that the
+simulation would leave nothing for, and a selection MDTraj cannot parse.
 
 One check, said the same way by every door a study comes through:
 `fastmdx explore` (a dry run and a run alike, before anything is written),
@@ -197,10 +197,66 @@ def selections_in(config: dict[str, Any]) -> list[tuple[str, str]]:
     return found
 
 
+def _refuse_analyses_with_nothing_to_read(config: dict[str, Any]) -> None:
+    """Refuse an analysis named (`analysis.include`) that the study's own
+    simulation would leave nothing for: any of them after a production of 0,
+    which ran and ended well with none of them done; and `water_sites` where
+    the frames are saved without water, the default, which failed once the
+    whole simulation had run.
+
+    Judged only where the run itself writes the trajectory it analyses, and
+    not where a sweep varies what decides it. Of other water analyses nothing is said:
+    whether an `rdf` reads water is in its selections."""
+    from fastmdxplora.config.loader import _split_on_commas, over
+    from fastmdxplora.simulation.lengths import DEFAULT_TIMESTEP_FS
+    from fastmdxplora.simulation.runner import plan_stages
+
+    if not {"simulation", "analysis"} <= set(phases_planned(config)):
+        return
+    sweep = config.get("sweep")
+    swept = {str(axis) for axis in sweep} if isinstance(sweep, dict) else set()
+    if swept & {"analysis.include", "analysis.trajectory", "simulation.resume_from"}:
+        return
+
+    def block(holder: Any, phase: str) -> dict[str, Any]:
+        found = holder.get(phase) if isinstance(holder, dict) else None
+        return found if isinstance(found, dict) else {}
+
+    for entry in config.get("systems") or []:
+        analysis = over("analysis", block(config, "analysis"), block(entry, "analysis"))
+        simulation = over("simulation", block(config, "simulation"), block(entry, "simulation"))
+        named = _split_on_commas(analysis.get("include")) or []
+        if not named or analysis.get("trajectory") or simulation.get("resume_from"):
+            continue
+        steps = plan_stages(
+            duration_ns=simulation.get("duration_ns"),
+            timestep_fs=float(simulation.get("timestep_fs") or DEFAULT_TIMESTEP_FS),
+            nvt_steps=None, npt_steps=None,
+            production_steps=simulation.get("production_steps"))["production_steps"]
+        if steps == 0 and not swept & {"simulation.production_steps",
+                                       "simulation.duration_ns"}:
+            raise ConfigError(
+                f"This study names analyses ({', '.join(map(str, named))}) and runs no "
+                "production, so there would be no frame to analyse. Give it a "
+                "production length, or leave `analysis.include` out to equilibrate only.",
+                code="config.option.conflicting",
+                options=["analysis.include", "simulation.production_steps"])
+        # Given as null, every atom is saved.
+        if ("water_sites" in named and "simulation.save_selection" not in swept
+                and simulation.get("save_selection", "not water") == "not water"):
+            raise ConfigError(
+                "`water_sites` reads the water in the frames, and the frames are saved "
+                "without it (`simulation.save_selection: not water`, the default), so it "
+                "would fail once the simulation had run. Set `simulation.save_selection: "
+                "all`, or leave `water_sites` out.",
+                code="config.option.conflicting",
+                options=["analysis.include", "simulation.save_selection"])
+
+
 def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None) -> None:
     """Raise, as a Config error, what can be found wrong before anything is
-    built: a system setup will read and cannot, and a selection MDTraj
-    cannot parse.
+    built: a system setup will read and cannot, an analysis named that would
+    have nothing to read, and a selection MDTraj cannot parse.
 
     ``base`` is the folder a run starts in, which a relative structure path
     is read from; with none, only what needs no folder is checked.
@@ -213,6 +269,8 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None)
         refusal = _system_refused(str(system), base)
         if refusal is not None:
             raise refusal
+
+    _refuse_analyses_with_nothing_to_read(config)
 
     found = selections_in(config)
     if not found:

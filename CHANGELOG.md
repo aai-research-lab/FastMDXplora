@@ -66,12 +66,6 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
-- A study put in the queue (`submit_study`, and the Agent's campaigns) runs
-  the production the same Config runs directly. The queue counted the steps
-  itself: a million by default whatever the timestep, so 4 ns at 4 fs where
-  the runner runs 2 ns, and 1 ns at 1 fs; and a duration truncated (666,666
-  steps at 1.5 fs, not 666,667). It now counts as `plan_stages` does.
-
 - A chain of segments the budget refuses is abandoned after its first
   segment, as after any other failure. The first was marked failed and the
   rest were left blocked on it, waiting for good.
@@ -608,7 +602,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A browser tab left open as the GUI is started again says so, and what
   address to open, where it said "The server did not answer" and asked
   some 160 times a minute without end; once the new address is open in the
-  same browser the tab goes on by itself, its live updates too.
+  same browser the tab goes on by itself, its live updates too, New study is
+  checked again, and machines that could not be read are.
 - `explore --dashboard` in a batch job ends with its study: a SIGTERM (a
   job's end) while the study ran stopped it, and the GUI then waited for a
   Ctrl-C until the scheduler killed the job. A Ctrl-C at a terminal and the
@@ -618,6 +613,138 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   says a value that is FastMDXplora's own where your `fastmdx-defaults.yml`
   says another: 300 K given beside a default of 310 K was left out, and the
   command ran 310 K in that folder.
+- The Config Builder's plan says there is none while the form is refused,
+  where it said "Being worked out", and a refusal goes from under Run once it
+  no longer holds. A results folder that holds something is said before Run is
+  pressed, for as long as it does, as is one that cannot be made or whose own
+  `fastmdx-defaults.yml` is wrong; Download and Copy command stay offered. A
+  config file checked is not given the form's advice.
+- "Apply range" on the plots of a report written from now on works where the
+  GUI shows the report.
+- 1 bar chosen in the Config Builder beside a `pressure_atm` in your
+  `fastmdx-defaults.yml` is written in the file, as any usual value chosen
+  over another spelling of yours; it was left out, and yours was run.
+- A config file whose report title has several lines is read again: its
+  command, given in a comment at the file's head, ran past the comment.
+- The side panel shows the figures of a Markdown file (every one of
+  `report.md` was missing in View), and its links open the study's files in a
+  tab. Above a study's own HTML page it says what the page names beside itself
+  and is not loaded there (scripts, style sheets, videos). Below 800 px, a
+  file's eye on the Files page opens the study panel, where it showed nothing.
+- A study's file whose folder or name holds a `%`, `#` or `?` opens and is
+  downloaded from the Files page, the side panel and the standalone
+  dashboard, where it was not found.
+- In a study of runs with no analysis figure of its own, the Files page no longer
+  offers "Every figure as SVG", which answered 404: each run's figures are in
+  its analyses' zips.
+- A setting given nearer a run replaces the study's under every name it has.
+  A system's `pressure_atm: 2` under the study's `pressure_bar: 1.5` ran at
+  1.5 bar, and `--simulate-pressure-atm` over a file's `pressure_bar` was
+  ignored; `--simulate-production-steps` over a file's `duration_ns` was
+  refused as two lengths. The same holds of the equilibration lengths, a
+  force field by name or by files, `heterogens` and `keep_heterogens`,
+  `selection` and `select_atoms`, a ligand's two names and `setup_from` and
+  `prepared_from`, for a system's block, umbrella windows among them, a flag
+  and `explore(options=...)`. In a file `forcefield: auto` and
+  `keep_heterogens: false`, which every record writes, replace nothing.
+- A flag replaces a system's own value too, as the docs said, and says so:
+  its analysis options one at a time, and its `plumed` block under
+  `--simulate-plumed-script`.
+- `pressure_bar` beside a `pressure_atm` that is another pressure, in one
+  place, is refused; bar was run and the other was not read. A study whose
+  record states two is read by the one it ran at, which is said, and one of
+  several runs is finished, analysed again and reported with the settings its
+  first runs had.
+- A study that names an analysis (`analysis.include`) and runs no production
+  is refused by `fastmdx explore`, its dry run, the GUI and `check_study`
+  before anything is built. It ran its equilibration, did none of them and
+  exited 0. One that names none still equilibrates only.
+- `water_sites` named where the frames are saved without water, the default,
+  is refused there too; it failed once the whole simulation had run.
+- The warning that a box is too small for the cutoff reads the bounding
+  sphere of what setup keeps of the structure, as OpenMM sizes the box from
+  it, not the file's longest side, its crystal water included. It said setup
+  would refuse studies that setup prepared, and missed boxes too small. The
+  padding it advises is rounded up. The estimate of the box counts crystal
+  water kept with `keep_water`. Setup's own line on growing the padding gives
+  the width it needs, the barostat's 10% included.
+- Segments are not joined, nor a study extended or resumed, after a piece
+  whose trajectory file is gone or holds fewer frames than its run recorded
+  (a full disk, a power failure, a copy cut short;
+  `simulation.resume.frames_missing`). The missing frames left a jump at the
+  join and every later frame a time too early, with nothing said. The file
+  is named, with what to do, before anything runs or is moved. A last
+  segment cut short is joined as it is, with a warning, and the report says
+  how many frames are missing. A study of one piece whose production is whole
+  is carried on: nothing is joined, its analysis may read another file, and
+  frames missing from its own are said, on the console and in the report.
+  `resolved_config.yml` says in its header which folder a trajectory named by
+  a relative path was named from, so an analysis stopped part-way is finished
+  on it, an extended study's too.
+- `fastmdx resume` is no longer offered as the fix for a run it
+  refuses for missing frames or for a run with no thermostat.
+- `Cluster` and `DimRed` make whole a molecule given split across the
+  periodic boundary, as every other analysis does. Run from Python on a
+  trajectory straight from `md.load`, one state wrapped atom by atom read as
+  several clusters. Studies run by `fastmdx` were made whole as they loaded.
+- A projection's figure numbers its frames as its data file does where the
+  analysis starts after the first frame.
+- A projection centres its coordinates, and saves their mean structure, in
+  double precision. Over several hundred thousand frames of a nearly rigid
+  selection far from the origin a coordinate of the mean was up to 0.03 nm
+  off. Principal components of ordinary studies do not change; a t-SNE or
+  UMAP map from the same seed can come out arranged differently.
+- A config that extends a study (`simulation.resume_from` naming it) and
+  states a setting or a system that is not the study's is refused before
+  anything runs (`simulation.resume.setting_differs`). The setting was
+  dropped without a word: a study at 300 K extended "at 350 K" ran at 300 K.
+  The study's own settings said again are taken as they are, its
+  `duration_ns` beside `extra_ns` among them; another `duration_ns` beside
+  `extra_ns` is refused, where `extra_ns` was dropped. `device_index` is now
+  used, and analysis, report and phase settings that are not used are named
+  in a warning. `fastmdx explore --dry-run` says how much an extension would
+  run, or why it would not, instead of asking for a system.
+- A study made with `setup_from`, a replica that shares its water among them,
+  can be extended and resumed, from any folder. It was looked for a prepared
+  system of its own and refused. Where the system it simulated is gone or is
+  another one now, that is said before anything runs or is moved.
+- `fastmdx resume` says that the analyses or the report did not finish, and
+  exits 1, where they failed; it said they were run. It names each analysis
+  that failed, as an extension does.
+- A checkpoint records which prepared system its run simulated, and is not
+  loaded into another one with as many atoms. A study killed after it was
+  simulated again from another system was carried on with its first.
+- `join_finished` and `join_segments` read a trajectory saved without its
+  water, the default; every such join was refused.
+- A study split into segments with no length stated runs the default 2 ns at
+  any timestep; it ran 1,000,000 steps, 4 ns at 4 fs. Every segment ends on a
+  frame and writes frames at the whole study's spacing, and segments after
+  the first start from the first one's prepared system rather than each
+  preparing its own.
+- The documentation no longer says that protein-ligand counts agree with
+  ProLIF once the settings are matched. Hydrogen bonds did on the system
+  checked, though some acceptors differ. Hydrophobic contacts do not at any
+  distance: ProLIF leaves out methyl carbons and takes a thioether's sulfur,
+  where FastMDXplora takes PLIP's atoms (every carbon bonded only to carbon
+  or hydrogen). `docs/interactions_design.md` sets out the atoms, and how to
+  give ProLIF the same ones. The hydrogen-bond criterion is no longer credited
+  to McDonald and Thornton there or in `docs/interactions.md`; their limits
+  are wider. No result changes.
+- An OpenAI-compatible server is asked without a key where none is given, as
+  the page says a local one may be. The Agent refused to ask it, and any word
+  had to be typed as a key.
+- What an AI provider answers is read whole. A reason beside a bare "Bad
+  Request" is said; an account with no credit is known by a code given beside
+  the error, by Moonshot's code, and by a 402 in the middle of a reply; and an
+  empty error field no longer ends a good reply. Nothing in a provider's words
+  moves the terminal they are shown in.
+- A provider's list of AI models is read where its server has moved it, with
+  the key; it came out empty. A redirect that cannot be read is no longer
+  blamed on the key. Zenodo's token is no longer sent on to another server
+  Zenodo redirects to.
+- The fix offered for `forcefield: charmm36m` says that `charmm36` is a
+  release without the CHARMM36m protein parameters. It listed `charmm36` with
+  nothing said.
 
 ## [2.6.1] - 2026-11-16
 

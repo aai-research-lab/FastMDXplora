@@ -178,21 +178,7 @@
      * report/ or analysis/; point them at the artifacts route. */
     /* A study of runs keeps its comparison, and its figures, under
      * comparison/ rather than report/; the payload says which. */
-    var under = "/artifacts/" + (data.figures_under || "report") + "/";
-    Array.prototype.forEach.call(doc.querySelectorAll("img"), function (img) {
-      var src = img.getAttribute("src") || "";
-      if (src && !/^(https?:|\/|data:)/.test(src)) {
-        img.src = under + src.replace(/^\.\//, "");
-      }
-    });
-    Array.prototype.forEach.call(doc.querySelectorAll("a[href]"), function (a) {
-      var href = a.getAttribute("href") || "";
-      if (href && !/^(https?:|#|\/|mailto:)/.test(href)) {
-        a.href = under + href.replace(/^\.\//, "");
-        a.target = "_blank";
-        a.rel = "noopener";
-      }
-    });
+    window.FastMDXFrame.besideTheDocument(doc, (data.figures_under || "report").split("/"));
     chipFigures(doc, data.figure_provenance || {});
     if (window.FastMDXReportOutline) window.FastMDXReportOutline.render(doc, data);
   }

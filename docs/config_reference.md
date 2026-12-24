@@ -221,7 +221,8 @@ By default the runs must be replicas and must agree with each other. See
 | `minimize_max_iterations` | int | `0` | `0` means until convergence |
 
 `setup_from` accepts the study directory (`runs/reference`) and finds the
-`setup/` inside. **Naming one turns preparation off**, because a second
+`setup/` inside, or, for a study itself made with `setup_from`, the prepared
+system that study simulated. **Naming one turns preparation off**, because a second
 preparation is the same system only with the same settings and
 `setup.random_seed`: otherwise it is a second set of atoms, and anything taken
 from the named one then belongs to a different molecule.
@@ -256,7 +257,7 @@ this for you: see [Continuing a study that stopped](agent.md#continuing-a-study-
 |---|---|---|---|
 | `temperature_K` | int or float | `300.0` | Production temperature |
 | `pressure_bar` | int or float | `1.0` | Monte Carlo barostat pressure (OpenMM-native) |
-| `pressure_atm` | int or float | none | The same in atm. `pressure_bar` wins if both |
+| `pressure_atm` | int or float | none | The same in atm. Give one: two that differ are refused |
 | `friction_per_ps` | int or float | `1.0` | Langevin thermostat friction, above 0: at 0 there is no thermostat, and it is refused |
 | `barostat_frequency` | int | `25` | Volume-move attempt interval in steps |
 

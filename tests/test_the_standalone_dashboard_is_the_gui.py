@@ -471,3 +471,19 @@ def test_a_report_in_a_tab_of_its_own_opens_its_figures_and_says_no_download(
     page.wait_for_selector("#dashboard-toast.show")
     assert "Files page" in page.text_content("#dashboard-toast")
     assert "dashboard.html" in page.url
+
+
+def test_a_series_range_is_applied_in_the_gui_s_side_panel(report_in_the_gui) -> None:
+    """The sandbox submits no form: Apply range did nothing there, by its
+    button or by Enter."""
+    page, _ = report_in_the_gui
+    frame = _framed(page)
+    frame.evaluate("() => { location.hash = '#analysis'; }")
+    status = frame.wait_for_selector(".series-range .series-range-status", state="attached")
+    ends = frame.query_selector_all(".series-range input")
+    ends[0].fill("1")
+    frame.click(".series-range button:has-text('Apply range')")
+    assert status.text_content() == "Showing the selected range."
+    ends[1].fill("99")
+    ends[1].press("Enter")
+    assert status.text_content() == "End must be within the available range."

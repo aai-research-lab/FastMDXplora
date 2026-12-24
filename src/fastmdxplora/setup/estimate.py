@@ -154,6 +154,9 @@ class SystemEstimate:
     #: as its shape is drawn. For a dodecahedron, the narrowest width over
     #: the square root of a half.
     width_nm: float = 0.0
+    #: The solute's bounding sphere, about the middle of its box, which
+    #: OpenMM sizes the padded box from.
+    radius_nm: float = 0.0
     #: Where the box's centre sits in the structure's own frame (Angstrom):
     #: OpenMM centres the solute's bounding box in it.
     centre_angstrom: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -275,7 +278,8 @@ def estimate_system(structure: str | Path, setup: dict[str, Any] | None = None,
     count *= copies
     charge *= copies
 
-    drawn = _coordinates(kept, lines, chains, copies, heterogens)
+    drawn = _coordinates(kept, lines, chains, copies, heterogens,
+                         water=bool(setup.get("keep_water")))
     coordinates = [a.xyz for a in drawn]
     elements = [a.element for a in drawn]
     centre = [(min(c[i] for c in coordinates) + max(c[i] for c in coordinates)) / 2
@@ -319,7 +323,8 @@ def estimate_system(structure: str | Path, setup: dict[str, Any] | None = None,
         positive_ion=str(setup.get("ion_positive") or "Na+"),
         negative_ion=str(setup.get("ion_negative") or "Cl-"), water_model=model,
         particles=count + sites * waters + positive + negative, notes=notes,
-        width_nm=width, centre_angstrom=tuple(round(c, 3) for c in centre), atoms=drawn)
+        width_nm=width, radius_nm=round(radius, 4),
+        centre_angstrom=tuple(round(c, 3) for c in centre), atoms=drawn)
 
 
 def _atoms(lines: list[str]) -> list[_Atom]:
@@ -418,13 +423,13 @@ def _disulfides(atoms: list[_Atom], polymer: dict[tuple[str, int, str], str]) ->
 
 
 def _coordinates(kept: list[_Atom], lines: list[str], chains: list[str], copies: int,
-                 heterogens: str = "auto") -> list[_Atom]:
+                 heterogens: str = "auto", water: bool = False) -> list[_Atom]:
     """What setup keeps, in the place it keeps it: each chain and ligand,
     and the copies the assembly's operators make of them, each copy under
     chain IDs of its own as setup gives them."""
     def kept_here(atom: _Atom) -> bool:
         if atom.resname in WATER_RESNAMES:
-            return False
+            return water
         if atom.resname in RESIDUE_ATOMS or REPLACED.get(atom.resname) in RESIDUE_ATOMS:
             return True
         return _kept_heterogen(atom.resname, heterogens)

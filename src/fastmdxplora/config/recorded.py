@@ -76,7 +76,7 @@ def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any]
     """
     import yaml
 
-    from fastmdxplora.simulation.resume import _found_from
+    from fastmdxplora.simulation.resume import _as_its_runs_were_begun, _found_from
 
     study = Path(study)
     try:
@@ -85,6 +85,11 @@ def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any]
         return None
     if not isinstance(config, dict):
         return None
+    from fastmdxplora.config.loader import one_pressure_as_it_ran
+
+    # Read as it ran, so what is run again of it is the same study.
+    one_pressure_as_it_ran(config, said=True)
+    _as_its_runs_were_begun(study, config)
     recorded_at = config.pop("output", None)
     config.pop("budget_hours", None)
     config["systems"] = [
@@ -141,15 +146,20 @@ def keep_the_study_s_phases(study: Path, include: Any, exclude: Any) -> None:
         _put_in_place(record, header + yaml.safe_dump(config, sort_keys=False))
 
 
-def laid_over(recorded: dict[str, Any], given: dict[str, Any]) -> dict[str, Any]:
-    """The settings given over the recorded ones.
+def laid_over(recorded: dict[str, Any], given: dict[str, Any],
+              phase: str = "") -> dict[str, Any]:
+    """The settings given over the recorded ones, those of ``phase``: one
+    given under either of its names replaces it under both.
 
     An analysis's ``options`` are merged one analysis at a time rather than
     replaced whole. Analyses named to run replace a recorded list of those
     to leave out, and the other way round, since a phase takes one or the
     other: the two together were refused.
     """
-    out = dict(recorded)
+    from fastmdxplora.config.loader import over
+
+    kept = over(phase, recorded, given)
+    out = {key: recorded[key] for key in recorded if key in kept}
     for key, value in given.items():
         if key == "options" and isinstance(value, dict) and isinstance(out.get("options"), dict):
             merged = {name: dict(found) for name, found in out["options"].items()}
@@ -173,10 +183,14 @@ def as_a_record(config: Any) -> Any:
     :func:`phase_settings` reads it. `resume` loaded the record itself and
     gave it to the study as a Config, which refused the name a study saved
     by an earlier version lists. ``config`` is returned, changed in place."""
-    from fastmdxplora.config.loader import without_the_reweighting_pass
+    from fastmdxplora.config.loader import (
+        one_pressure_as_it_ran,
+        without_the_reweighting_pass,
+    )
 
     if not isinstance(config, dict):
         return config
+    one_pressure_as_it_ran(config)
     blocks = [config.get("analysis")]
     for key in ("systems", "runs"):
         entries = config.get(key)

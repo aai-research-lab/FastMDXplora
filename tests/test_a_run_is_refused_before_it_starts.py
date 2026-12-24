@@ -83,3 +83,38 @@ def test_run_as_it_stands_refuses_a_missing_chemistry_stack(runtime, monkeypatch
     assert answer["ok"] is False and answer["error"] == "PDBFixer is not installed.", answer
     assert sorted(p.name for p in runtime.exploration_root.iterdir()
                     if not p.name.startswith(".")) == before
+
+
+def test_a_results_folder_s_refusal_tells_no_visitor_of_a_file_above(tmp_path) -> None:
+    """A wrong defaults file above a hosted workspace is the host's: named in
+    the refusal, it told its path to the person served."""
+    from fastmdxplora.gui.exploration import _folder_taken_said
+
+    (tmp_path / "fastmdx-defaults.yml").write_text("simulation: {nonsense: 3}\n",
+                                                   encoding="utf-8")
+    folder = tmp_path / "workspace" / "run"
+    assert "nonsense" in _folder_taken_said(folder)
+    assert _folder_taken_said(folder, hosted=True) is None
+
+
+def test_a_home_that_is_not_there_is_said(tmp_path) -> None:
+    from fastmdxplora.gui.exploration import DashboardRuntime
+
+    runtime = DashboardRuntime(workspace_root=tmp_path, exploration_root=tmp_path)
+    state = {"output": "~no-such-account/run", "system": "1L2Y"}
+    assert "Output folder cannot be used" in runtime.folder_refused(state)
+    answer = runtime.launch_from_config(state)
+    assert answer["ok"] is False and answer["refused_for"] == "folder", answer
+
+
+@pytest.mark.parametrize("output", ["~no-such-account/run", "/tmp/" + "n" * 300])
+def test_a_file_s_results_folder_that_cannot_be_used_is_said(tmp_path, output) -> None:
+    """Run as it stands answered "Dashboard request failed.", where the check
+    of the same file said why."""
+    runtime = DashboardRuntime(workspace_root=tmp_path, exploration_root=tmp_path)
+    (tmp_path / "small.pdb").write_text("ATOM\n", encoding="utf-8")
+    config = tmp_path / "one.yml"
+    config.write_text(f"systems: [{{system: small.pdb}}]\noutput: {output!r}\n", encoding="utf-8")
+    answer = runtime.launch_existing_config(str(config))
+    assert answer["ok"] is False and answer["refused_for"] == "folder", answer
+    assert "Output folder cannot be used" in answer["error"]

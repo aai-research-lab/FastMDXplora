@@ -336,10 +336,11 @@ def _solvate_with_room_for_the_cutoff(
             return padding
         padding = grown
         logger.info(
-            "Box came out %.2f nm across, which is under twice the %.2f nm "
-            "cutoff. Re-solvating with %.2f nm padding so no particle sees "
-            "its own periodic image%s.",
-            smallest, nonbonded_cutoff_nm, padding,
+            "Box came out %.3f nm across, under the %.3f nm that twice the %.2f nm "
+            "cutoff needs with %.0f%% to spare for the barostat. Re-solvating with "
+            "%.2f nm padding so no particle sees its own periodic image%s.",
+            smallest, wanted, nonbonded_cutoff_nm,
+            100.0 * (NPT_CONTRACTION_MARGIN - 1.0), padding,
             " (the smallest box this cutoff allows for any solute this small)"
             if smallest_box else "",
         )

@@ -43,7 +43,12 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
-from fastmdxplora.credentials import sendable, shown_address, usable_address
+from fastmdxplora.credentials import (
+    read_from_its_server,
+    sendable,
+    shown_address,
+    usable_address,
+)
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.user_dir import user_config_dir
 
@@ -360,7 +365,8 @@ def _key_from(provider: str) -> str:
 
 
 def _key_for(choice: ModelChoice, path: Path | None = None) -> str:
-    """The key, environment first.
+    """The key, environment first; ``""`` for an OpenAI-compatible server
+    given none.
 
     Environment before file so a cluster job, a CI run or a shared machine
     can supply one per session without anybody storing it, and so a stored
@@ -382,6 +388,10 @@ def _key_for(choice: ModelChoice, path: Path | None = None) -> str:
         return sendable(stored, named="the key saved for "
                         + str(PROVIDERS[choice.provider]["label"]),
                         then=" in the Agent's settings or with `fastmdx agent model`")
+    if choice.provider == "compatible":
+        # A server of one's own usually takes any request; one that wants a
+        # key says so itself (`turns.refused`).
+        return ""
     raise StudyError(
         f"No API key for {PROVIDERS[choice.provider]['label']}. Set "
         f"{env_name} in the environment, or run `fastmdx agent model` and "
@@ -440,12 +450,9 @@ def list_models(choice: ModelChoice | None = None, *,
         headers = {"Authorization": f"Bearer {key}"}
 
     try:
-        request = urllib.request.Request(usable_address(url))
-        for name, value in headers.items():
-            # Not sent on to another server it is redirected to.
-            request.add_unredirected_header(name, value)
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+        payload = json.loads(read_from_its_server(
+            urllib.request.Request(usable_address(url)), headers,
+            timeout=timeout).decode("utf-8"))
     except (urllib.error.URLError, OSError, ValueError, RecursionError,
             http.client.HTTPException, StudyError):
         return fallback
@@ -455,7 +462,7 @@ def list_models(choice: ModelChoice | None = None, *,
     if not isinstance(rows, list):
         return fallback
     found = tuple(str(r["id"]) for r in rows
-                  if isinstance(r, dict) and r.get("id"))
+                  if isinstance(r, dict) and r.get("id") and str(r["id"]).isprintable())
     return found or fallback
 
 
@@ -495,7 +502,7 @@ def completion_for(choice: ModelChoice | None = None, *,
                 "model": settled.model, "max_tokens": 4000,
                 "messages": [{"role": "user", "content": prompt}]}
         else:
-            headers = {"Authorization": f"Bearer {key}"}
+            headers = {"Authorization": f"Bearer {key}"} if key else {}
             body = {"model": settled.model,
                     "messages": [{"role": "user", "content": prompt}]}
         headers["content-type"] = "application/json"
@@ -525,7 +532,8 @@ def completion_for(choice: ModelChoice | None = None, *,
                     continue
                 raise turns.refused(PROVIDERS[settled.provider]["label"], exc.code,
                                     said, url, settled.model,
-                                    [key], _key_from(settled.provider)) from None
+                                    [key], _key_from(settled.provider),
+                                    without_key=not key) from None
             except urllib.error.URLError as exc:
                 raise StudyError(
                     f"Could not reach {url}: {exc.reason}",
@@ -564,7 +572,7 @@ def completion_for(choice: ModelChoice | None = None, *,
             headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
             shape = "blocks"
         else:
-            headers = {"Authorization": f"Bearer {key}"}
+            headers = {"Authorization": f"Bearer {key}"} if key else {}
             shape = "chat"
         return take_turn(url=settled.url, headers=headers, shape=shape,
                          model=settled.model, system=system, messages=messages,
@@ -672,7 +680,9 @@ def describe_choice(path: Path | None = None) -> str:
     env_name = str(PROVIDERS[settled.provider]["env"])
     where = (f"{env_name} in the environment" if environment_key(settled.provider)
              else "the saved file" if _has_stored_key(path)
-             else f"nowhere ({env_name} is not set and no key is saved)")
+             else f"nowhere ({env_name} is not set and no key is saved)"
+             + ("; the server is asked without one" if settled.provider == "compatible"
+                else ""))
     said = f"{settled}\nKey read from: {where}"
     if not _takes_tools(path):
         said += ("\nThis server does not take tool calls, so the Agent writes to it "

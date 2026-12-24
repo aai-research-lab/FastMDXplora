@@ -131,8 +131,8 @@ def test_a_stored_key_is_never_sent_to_another_provider(monkeypatch, tmp_path):
         _key_for(ModelChoice("openai", "gpt-5"), path)
     save_choice(ModelChoice("compatible", "deepseek-chat", "https://api.deepseek.com"),
                 key="sk-ds", path=path)
-    with pytest.raises(StudyError):
-        _key_for(ModelChoice("compatible", "x", "https://openrouter.ai/api/v1"), path)
+    # Another server is asked without a key: never with this one's.
+    assert _key_for(ModelChoice("compatible", "x", "https://openrouter.ai/api/v1"), path) == ""
     assert json.loads(path.read_text())["api_key"] == "sk-ds"
 
 

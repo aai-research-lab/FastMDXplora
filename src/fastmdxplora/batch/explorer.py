@@ -1192,10 +1192,11 @@ def _check_selections_against(prepared: Path, spec: dict[str, Any]) -> None:
         return
 
 
-def _what_would_fix_it(study: Any, *, leave_out: Any = ()) -> list[str]:
+def _what_would_fix_it(study: Any, *, leave_out: Any = (), said: str = "") -> list[str]:
     """What would fix each thing that stopped the study, and its price, as
     the console says it. Nothing where nothing stopped it. ``leave_out``:
-    runs, by name, whose remedies are not said."""
+    runs, by name, whose remedies are not said. ``said``: a refusal just
+    printed; a remedy that only repeats it is not printed after it."""
     try:
         from fastmdxplora.remedies import remedies_of
 
@@ -1206,6 +1207,12 @@ def _what_would_fix_it(study: Any, *, leave_out: Any = ()) -> list[str]:
     left = set(leave_out or ())
     found = [remedy for remedy in found or []
              if not (remedy.where in left or (remedy.covers and set(remedy.covers) <= left))]
+    if said:
+        from fastmdxplora.remedies import NOT_CARRIED_ON
+
+        found = [remedy for remedy in found
+                 if not (remedy.fix.startswith(NOT_CARRIED_ON)
+                         and remedy.fix[len(NOT_CARRIED_ON):].rstrip(".") in said)]
     if not found:
         return []
     lines = ["What would fix it:"]

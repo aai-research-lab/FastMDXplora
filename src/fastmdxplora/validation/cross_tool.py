@@ -123,6 +123,13 @@ def our_kind_family(kind: str) -> str | None:
 # tests/test_what_holds_the_ligand_is_measured.py, where every published
 # threshold is pinned as a test. CONFIRM these against that file before
 # trusting a harmonized run; they are parameters to ProLIF's classes.
+#
+# Distances only. ProLIF keeps its own hydrophobic atoms (no methyl carbon,
+# and a thioether's sulfur; see `analysis.interactions.hydrophobic_atoms`),
+# acceptors, 130 degree hydrogen-bond angle (120 here) and stacking geometry,
+# and measures a charge from an atom rather than its group's centre, so rows
+# can differ by far more than the tolerance. The set is the registered
+# benchmark's, and is left as it was registered.
 HARMONIZED_PARAMETERS = {
     # FastMDXplora's native hydrophobic rule is 0.40 nm (4.0 A). Keep the
     # independent tool on the same geometric cutoff for the judged table.

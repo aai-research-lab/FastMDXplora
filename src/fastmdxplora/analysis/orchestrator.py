@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -969,6 +970,12 @@ class AnalysisOrchestrator:
                 str(self._trajectory_input)
                 if not isinstance(self._trajectory_input, (list, tuple))
                 else [str(p) for p in self._trajectory_input]
+            ),
+            # Where that was: as typed, a relative name is another file's
+            # wherever else it is read.
+            "trajectory_read_at": (
+                os.path.abspath(str(self._trajectory_input))
+                if isinstance(self._trajectory_input, (str, Path)) else None
             ),
             "topology_input": (
                 str(self._topology_input) if self._topology_input else None

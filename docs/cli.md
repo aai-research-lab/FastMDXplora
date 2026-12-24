@@ -737,7 +737,10 @@ stdout; what the runs print goes to stderr, the C libraries' output included. Se
 ## Flags and Configs together
 
 **Flags win over the file.** Only flags you actually typed override it; an
-unset flag leaves the file's value alone.
+unset flag leaves the file's value alone. A flag replaces a system's own value
+too, which is said (an umbrella study's windows are not listed one by one), and
+replaces a setting under either of its names (`--simulate-pressure-atm` a
+file's `pressure_bar`, `--simulate-production-steps` its `duration_ns`).
 
 ```bash
 fastmdx explore --config study.yml --setup-ph 6.0

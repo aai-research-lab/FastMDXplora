@@ -41,6 +41,7 @@ it caches a repeated beginning by itself (the chat shape).
 
 from __future__ import annotations
 
+import http
 import http.client
 import json
 import re
@@ -337,16 +338,30 @@ def stop_on_an_error(event: dict[str, Any], url: str, secrets: Any = ()) -> None
     and beside a choice or not (OpenRouter sends both): passed over, a reply
     cut off would be taken as finished."""
     error = event.get("error")
+    if isinstance(error, dict) and not any(error.values()) and (
+            event.get("choices") or event.get("usage")):
+        # A part of a reply with every field of an error there and none
+        # filled. Alone, it is an error that gives no reason.
+        error = None
     if event.get("type") != "error" and not error:
         return
-    status = error.get("code") if isinstance(error, dict) else None
     said = _stream_error(event, secrets)
-    if _no_credit(status if isinstance(status, int) else 0, _Said.of(event, secrets)):
+    if _no_credit(_status_in(error, event), _Said.of(event, secrets)):
         raise StudyError(
             f"{said.rstrip('.')}. Add credit in the account this key belongs to, or give "
             "another key, in the Agent's settings or with `fastmdx agent model`.",
             code="environment.credentials.no_credit", url=url)
     raise StudyError(said, code="environment.service.unusable_response", url=url)
+
+
+def _status_in(*held: Any) -> int:
+    """The status an event gives in its ``code``, a number or its digits;
+    0 where it gives none."""
+    for one in held:
+        code = str(one.get("code") or "") if isinstance(one, dict) else ""
+        if re.fullmatch(r"[1-5]\d\d", code):
+            return int(code)
+    return 0
 
 
 def _blocks_streamed(response: Any, on_text: Callable[[str], None] | None,
@@ -463,6 +478,20 @@ def _no_tools(status: int, detail: str) -> bool:
     return status in (400, 404, 422, 501) and any(words in said for words in _NO_TOOLS_SAID)
 
 
+#: What a terminal or a page would act on, not show: a terminal's own
+#: sequences, other control characters, and those that turn the order of
+#: what is read around.
+_NOT_SHOWN = re.compile(
+    r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b[\]P^_X][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[ -/]*[0-~]?|"
+    r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
+def _plain(text: str) -> str:
+    """What a service said, as it can be shown: nothing in it a terminal
+    would act on, and no half of a character, which cannot be written out."""
+    return re.sub(r"[\ud800-\udfff]", "\ufffd", _NOT_SHOWN.sub("", text))
+
+
 @dataclass(frozen=True)
 class _Said:
     """What a provider answered in place of a reply, read apart: its own
@@ -473,6 +502,8 @@ class _Said:
     codes: frozenset[str]
     message: str
     shown: str
+    #: A second sentence, given beside the error.
+    beside: str = ""
 
     @classmethod
     def of(cls, answer: str | dict[str, Any], secrets: Any = ()) -> _Said:
@@ -485,38 +516,62 @@ class _Said:
         if isinstance(given, list) and given and isinstance(given[0], dict):
             given = given[0]
         if not isinstance(given, dict):
-            text = str(answer).strip()
+            text = _plain(str(answer).strip())
             return cls(frozenset(), "" if text.startswith("<") else text[:400],
                        redacted(text, secrets)[:400])
         error = given.get("error") or given
-        message, codes = "", set()
+        beside = next((given[k] for k in ("message", "detail")
+                       if isinstance(given.get(k), str) and given[k].strip()), "")
+        message, other, codes = "", "", set()
+        for held in (given, error, *((error.get("details"), error.get("metadata"))
+                                     if isinstance(error, dict) else ())):
+            if isinstance(held, dict):
+                codes |= {str(held[k]).lower() for k in
+                          ("type", "code", "error_code", "error_type", "limit_source")
+                          if isinstance(held.get(k), str)}
         if isinstance(error, dict):
             message = next((error[k] for k in ("message", "detail")
-                            if isinstance(error.get(k), str)), "")
-            for held in (error, error.get("details"), error.get("metadata")):
-                if isinstance(held, dict):
-                    codes |= {str(held[k]).lower() for k in
-                              ("type", "code", "error_code", "error_type", "limit_source")
-                              if isinstance(held.get(k), str)}
+                            if isinstance(error.get(k), str)), "") or beside
         else:
             message = str(error)
+            if beside and beside.strip() != message.strip():
+                other = beside
         raw = answer if isinstance(answer, str) else json.dumps(answer)
         # The sentence where there is one: the rest is punctuation to a
         # person. A router (OpenRouter) says only that the provider behind
         # it failed, and holds that one's answer apart: shown, not read, as
         # an account it speaks of is the router's own.
-        shown = message or raw
+        shown = _one_said(message, other) or raw
         behind = error.get("metadata") if isinstance(error, dict) else None
         behind = behind.get("raw") if message and isinstance(behind, dict) else None
         if isinstance(behind, (str, dict)) and behind:
-            shown = f"{message} ({cls.of(behind, secrets).shown or behind})"
-        return cls(frozenset(codes), message[:400], redacted(shown, secrets)[:400])
+            shown = f"{shown} ({cls.of(behind, secrets).shown or behind})"
+        return cls(frozenset(codes), message[:400], redacted(_plain(shown), secrets)[:400],
+                   other[:400])
 
     def has(self, *codes: str) -> bool:
         return any(code in held for held in self.codes for code in codes)
 
     def says(self, *words: str) -> bool:
-        return any(word in self.message.lower() for word in words)
+        return any(word in said.lower() for said in (self.message, self.beside)
+                   for word in words)
+
+    def starts(self, *words: str) -> bool:
+        return any(said.strip().lower().startswith(words)
+                   for said in (self.message, self.beside))
+
+
+def _one_said(error: str, beside: str) -> str:
+    """An error and the sentence beside it as one. A server may give a
+    status's name as either ("Bad Request") and the reason as the other:
+    the name goes first, and nothing is said twice."""
+    if not beside:
+        return error
+    names = {status.phrase.lower() for status in http.HTTPStatus}
+    first, then = error.strip().rstrip(" .:"), beside.strip()
+    if then.rstrip(" .:").lower() in names and first.lower() not in names:
+        first, then = then.rstrip(" .:"), error.strip()
+    return then if then.lower().startswith(first.lower()) else f"{first}: {then}"
 
 
 #: OpenRouter's 402 while other requests are still being answered: it passes.
@@ -525,15 +580,16 @@ _IN_FLIGHT = "openrouter_in_flight_budget"
 
 def _spent(said: _Said) -> bool:
     """Whether a refusal is the account's credit or spending limit, by the
-    codes OpenAI, Anthropic and OpenRouter give it, or the sentences
+    codes OpenAI, Moonshot, Anthropic and OpenRouter give it, or the sentences
     Anthropic says it in on a 400."""
-    return said.has("insufficient_quota", "credit_balance_exhausted", "spend_limit",
+    return said.has("insufficient_quota", "exceeded_current_quota",
+                    "credit_balance_exhausted", "spend_limit",
                     "usage_limit_exceeded", "billing_error",
                     "billing_hard_limit", "openrouter_guardrail_budget",
                     "openrouter_workspace_budget", "openrouter_key_limit") or (
-        said.message.lower().startswith(("your credit balance is too low",
-                                         "you have reached your specified api usage limits",
-                                         "you have reached your specified workspace api usage")))
+        said.starts("your credit balance is too low",
+                    "you have reached your specified api usage limits",
+                    "you have reached your specified workspace api usage"))
 
 
 def _no_credit(status: int, said: _Said) -> bool:
@@ -542,7 +598,7 @@ def _no_credit(status: int, said: _Said) -> bool:
 
 def _too_large(status: int, said: _Said) -> bool:
     """A single request over what the account may send in a minute."""
-    return status == 429 and said.message.lower().startswith("request too large")
+    return status == 429 and said.starts("request too large")
 
 
 def _no_such_model(status: int, answer: str, said: _Said, model: str) -> bool:
@@ -554,10 +610,11 @@ def _no_such_model(status: int, answer: str, said: _Said, model: str) -> bool:
         return "model" in answer[:400].lower() and not answer.lstrip().startswith("<")
     # DeepSeek and OpenRouter say it with a 400, whose sentence names it.
     return status == 400 and (
-        said.message.lower().startswith("model not exist")
+        said.starts("model not exist")
         or bool(re.search(r"(?<![\w.-])" +
                           re.escape(model) + r"[`'\"]?\s+(?:is not a valid model|does not exist"
-                          r"|doesn't exist|was not found|not found)", said.message)))
+                          r"|doesn't exist|was not found|not found)",
+                          f"{said.message}\n{said.beside}")))
 
 
 #: Where a key or an address that was refused is given again.
@@ -593,7 +650,10 @@ def opened(url: str, data: bytes, headers: dict[str, str], timeout: float) -> An
     except (urllib.error.URLError, OSError):
         raise
     except (ValueError, http.client.InvalidURL):
-        broken = True
+        # The address is usable (above), so with headers that can be sent
+        # it is where it was sent on to that could not be read.
+        broken = not all(_can_be_sent(value) for value in headers.values())
+        led_to = "" if broken else ", which cannot be read"
     if broken:
         raise StudyError(
             "The request to the AI model's provider could not be made: its key or its "
@@ -602,9 +662,15 @@ def opened(url: str, data: bytes, headers: dict[str, str], timeout: float) -> An
     # A server's name is read in lower case, so a key given as one is too.
     secrets = [form for value in headers.values() for form in (value, value.lower())]
     raise StudyError(
-        f"{url} sends requests on to another address{redacted(led_to, secrets)}. The "
-        "key was not sent there. If that is the server you mean, give its address, up to "
+        f"{url} sends requests on to another address{redacted(led_to, secrets)}. "
+        + ("The key was not sent there. " if any(
+            name.lower() in ("authorization", "x-api-key") for name in headers) else "")
+        + "If that is the server you mean, give its address, up to "
         f"/v1,{GIVEN_AGAIN}.", code="environment.model.address")
+
+
+def _can_be_sent(value: str) -> bool:
+    return value.isascii() and value.isprintable()
 
 
 def _led_to(url: str, answer: Any) -> str:
@@ -666,12 +732,14 @@ def asked_again(error: urllib.error.HTTPError, answer: str) -> bool:
 
 
 def refused(label: str, status: int, answer: str, url: str, model: str,
-            secrets: Any = (), key_from: str = "") -> StudyError:
+            secrets: Any = (), key_from: str = "", *,
+            without_key: bool = False) -> StudyError:
     """A provider's refusal, said in words a person can act on, with its own
     sentence after them, every one of ``secrets`` replaced. What each means
     is read from ``answer`` (`_Said`); anything else is said as the provider
     said it. ``key_from`` names the environment's variable the key came
-    from: giving another in the settings changes nothing while it is set."""
+    from: giving another in the settings changes nothing while it is set.
+    ``without_key``: none was sent."""
     from urllib.parse import urlsplit
 
     # An OpenAI-compatible server is named by its address, not by the
@@ -729,6 +797,16 @@ def refused(label: str, status: int, answer: str, url: str, model: str,
             f"{who} has no AI model '{model}' for this key ({status}): it may have been "
             f"retired or renamed. Choose another {where}, from the list {who} gives "
             f"there.{said}", code="environment.model.unknown", url=url, model=model)
+    if status == 401 and without_key:
+        return StudyError(
+            f"{who} takes no request without a key, and none is saved or set in "
+            f"{PROVIDERS['compatible']['env']} ({status}). Give the key it was set up with, "
+            f"{where}.{said}", code="environment.credentials.absent", url=url)
+    if status == 403 and without_key:
+        return StudyError(
+            f"{who} refused the request, which was sent without a key ({status}). It may "
+            f"want one: give it {where}. Or it may not take requests from here.{said}",
+            code=service, url=url)
     if status in (401, 403):
         elsewhere = (" If the key works elsewhere, the provider may not serve the country or "
                      "network you are on.") if status == 403 else ""
@@ -798,11 +876,11 @@ def take_turn(*, url: str, headers: dict[str, str], shape: str, model: str,
             if asked_again(exc, answer) and attempt < MOST_TRIES - 1:
                 _sleep(_wait_for(exc, attempt))
                 continue
-            detail = redacted(answer, secrets)[:400]
+            detail = redacted(_plain(answer), secrets)[:400]
             if tools and _no_tools(exc.code, detail):
                 raise NoToolCalling(detail) from None
             raise refused(label, exc.code, answer, url, model, secrets,
-                          key_from) from None
+                          key_from, without_key=not secrets) from None
         except urllib.error.URLError as exc:
             raise StudyError(f"Could not reach {url}: {exc.reason}",
                              code="environment.service.unreachable", url=url) from None

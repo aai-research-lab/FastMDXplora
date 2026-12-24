@@ -48,7 +48,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from fastmdxplora.credentials import redacted, sendable
+from fastmdxplora.credentials import read_from_its_server, redacted, sendable
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.sharing import UNWRITABLE, ShareRefused, said_size
 
@@ -350,8 +350,8 @@ def _call(method: str, url: str, *, token: str = "", body: Any = None,
     Zenodo says to (:data:`AGAIN`) or could not be reached; refused, naming
     what Zenodo said, where it does not answer as it documents."""
     headers = {"User-Agent": _AGENT, "Accept": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {_as_sent(token)}"
+    # For Zenodo alone, wherever it may send the request on to.
+    secret = {"Authorization": f"Bearer {_as_sent(token)}"} if token else {}
     sent: bytes | None = None
     if body is not None:
         sent = json.dumps(body).encode("utf-8")
@@ -370,9 +370,9 @@ def _call(method: str, url: str, *, token: str = "", body: Any = None,
         try:
             # Zenodo answers an upload once it has kept the file, which for
             # gigabytes takes longer than an answer otherwise does.
-            with urllib.request.urlopen(request, timeout=timeout or (
-                    TIMEOUT_S if upload is None else UPLOAD_TIMEOUT_S)) as answer:
-                text = answer.read().decode("utf-8", errors="replace")
+            text = read_from_its_server(request, secret, timeout=timeout or (
+                TIMEOUT_S if upload is None else UPLOAD_TIMEOUT_S)).decode(
+                    "utf-8", errors="replace")
             break
         except urllib.error.HTTPError as exc:
             if missing_ok and exc.code in (404, 410):

@@ -743,6 +743,25 @@
     host.appendChild(pre);
   }
 
+  /* The figures and links a study's document names beside itself, pointed at
+   * the study's files: read against the GUI's own address, every figure of
+   * report.md was missing here. ``folder``: the document's, its parts. An
+   * address of any other scheme is left a path, so it leads nowhere. */
+  function besideTheDocument(doc, folder) {
+    var under = "/artifacts/" + folder.map(function (part) { return encodeURIComponent(part) + "/"; }).join("");
+    Array.prototype.forEach.call(doc.querySelectorAll("img"), function (img) {
+      var src = img.getAttribute("src") || "";
+      if (src && !/^(https?:|\/|data:)/i.test(src)) img.setAttribute("src", under + src.replace(/^\.\//, ""));
+    });
+    Array.prototype.forEach.call(doc.querySelectorAll("a[href]"), function (a) {
+      var href = a.getAttribute("href") || "";
+      if (!href || href.charAt(0) === "#") return;
+      if (!/^(https?:|\/|mailto:)/i.test(href)) a.setAttribute("href", under + href.replace(/^\.\//, ""));
+      a.target = "_blank";
+      a.rel = "noopener";
+    });
+  }
+
   function renderDoc(host, data) {
     /* The server renders Markdown with the same library the report page
      * uses, so a .md reads the same on both and nothing is vendored. On
@@ -751,7 +770,21 @@
     var div = document.createElement("div");
     div.className = "report-document";
     if (data.html) {
-      div.innerHTML = data.html;
+      // Read apart first: put in the page as it is, each figure was asked
+      // for at the GUI's own address before it was pointed at the study's.
+      var read = new DOMParser().parseFromString(data.html, "text/html").body;
+      besideTheDocument(read, previewed ? previewed.path.split("/").slice(0, -1) : []);
+      div.append.apply(div, Array.prototype.slice.call(read.childNodes));
+      div.addEventListener("click", function (event) {
+        // A place in the document, not a page of the GUI.
+        var to = event.target.closest && event.target.closest('a[href^="#"]');
+        if (!to) return;
+        event.preventDefault();
+        var named = to.getAttribute("href").slice(1);
+        try { named = decodeURIComponent(named); } catch (error) { /* as written */ }
+        var place = named && div.querySelector("[id=\"" + CSS.escape(named) + "\"]");
+        if (place) place.scrollIntoView({ block: "start" });
+      });
     } else {
       var pre = document.createElement("pre");
       pre.textContent = data.text || "";
@@ -1294,6 +1327,52 @@
   }
   window.addEventListener("message", followFromThePage);
 
+  /* What a page of a study names beside itself and does not get here: its
+   * sandbox sends no key with what it asks for, and only images are given
+   * without one. Said above it, where a page with no style or a dead script
+   * looked broken. Read from the page's text, nothing in it run or loaded. */
+  var NOT_LOADED = [
+    ["script[src]", "src", "script", "scripts"],
+    ["link[rel~='stylesheet' i][href]", "href", "style sheet", "style sheets"],
+    ["video[src], video source[src]", "src", "video", "videos"],
+    ["audio[src], audio source[src]", "src", "sound", "sounds"],
+    ["iframe[src], embed[src], frame[src]", "src", "page or file in a frame", "pages or files in frames"],
+    ["object[data]", "data", "page or file in a frame", "pages or files in frames"],
+  ];
+  function sayWhatIsNotLoaded(item, kept, body) {
+    fetch(item.href).then(function (r) { return r.ok ? r.text() : ""; }).then(function (text) {
+      if (previewed !== kept || !text) return;
+      var page = new DOMParser().parseFromString(text, "text/html");
+      var beside = location.origin + artifactAddress(item.path);
+      var base = page.querySelector("base[href]");
+      try { if (base) beside = new URL(base.getAttribute("href"), beside).href; } catch (error) { /* as none */ }
+      var counted = {};
+      NOT_LOADED.forEach(function (kind) {
+        var seen = {};
+        Array.prototype.forEach.call(page.querySelectorAll(kind[0]), function (one) {
+          var at;
+          try { at = new URL(one.getAttribute(kind[1]), beside); } catch (error) { return; }
+          if (at.origin !== location.origin || /\.(png|jpe?g|gif|svg|webp)$/i.test(at.pathname)) return;
+          seen[at.href] = true;
+        });
+        var n = Object.keys(seen).length;
+        if (n) counted[kind[2]] = { n: n + ((counted[kind[2]] || {}).n || 0), many: kind[3] };
+      });
+      var said = Object.keys(counted).map(function (one) {
+        return counted[one].n + " " + (counted[one].n === 1 ? one : counted[one].many);
+      });
+      if (!said.length) return;
+      var note = document.createElement("div");
+      note.className = "side-preview-note side-preview-not-loaded";
+      note.setAttribute("role", "status");
+      note.textContent = "Not loaded here: " + (said.length > 1
+        ? said.slice(0, -1).join(", ") + " and " + said[said.length - 1] : said[0])
+        + " named beside this page. Of the files beside a study's page the GUI loads its images "
+        + "alone. Open the file from its folder to see it whole.";
+      body.insertBefore(note, body.firstChild);
+    }).catch(function () { /* The page itself is shown, or says why not. */ });
+  }
+
   function preview(item) {
     var pane = el("side-preview");
     var body = el("side-preview-body");
@@ -1334,6 +1413,7 @@
       if (ext === "html") frame.setAttribute("sandbox", "allow-scripts");
       frame.title = item.name;
       body.appendChild(frame);
+      if (ext === "html") sayWhatIsNotLoaded(item, kept, body);
       if (ext !== "html") { frame.src = item.href; return; }
       // Whose page it is, for the links pressed in it (followFromThePage):
       // the study the server has open before it is asked for and once it is
@@ -1873,6 +1953,9 @@
      * 99b21cc6). */
     panelChosen = true;
     setCollapsed(false);
+    // At a phone's width the panel is a sheet, opened for it: shown nowhere,
+    // the file was asked for and nothing came.
+    if (window.FastMDXStudySheet) window.FastMDXStudySheet.open();
     showTab("files");
     var open = function () {
       var item = lastArtifacts.find(function (it) { return it.path === path; });
@@ -1923,5 +2006,6 @@
 
   window.FastMDXFrame = { showTab: showTab, setCollapsed: setCollapsed, applyTheme: applyTheme,
                           applyAccent: applyAccent, fitThePage: fitThePage,
-                          previewPath: previewPath, previewing: previewing };
+                          previewPath: previewPath, previewing: previewing,
+                          besideTheDocument: besideTheDocument };
 })();

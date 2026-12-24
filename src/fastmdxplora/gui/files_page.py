@@ -34,10 +34,19 @@ from datetime import datetime, timezone
 from html import escape
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from fastmdxplora.gui.sidebar_icons import ICONS as SIDEBAR_ICONS
-from fastmdxplora.study_files import FILTERS, PHASES, STORED, filter_of, kind_of, label_of, place
+from fastmdxplora.study_files import (
+    FILTERS,
+    PHASES,
+    STORED,
+    artifact_address,
+    filter_of,
+    kind_of,
+    label_of,
+    place,
+)
 
 __all__ = ["FOLDED", "Links", "files_model", "human_size", "render", "render_folders"]
 
@@ -549,7 +558,7 @@ class Links:
     def href(self, entry: dict[str, Any]) -> str:
         if self.here is not None:
             return self.here(entry["path"])
-        return entry.get("href") or f"/artifacts/{quote(entry['path'])}"
+        return entry.get("href") or artifact_address(entry["path"])
 
     def download(self, entry: dict[str, Any]) -> str:
         if self.here is not None:
@@ -869,7 +878,10 @@ def _by_phase(model: dict[str, Any], links: Links, by_path: dict[str, dict[str, 
             if loose:
                 body.append('<div class="files-theme">The analyses\' record</div>')
                 body.extend(_row(e, links) for e in loose)
-            if not links.standalone and any(e["name"].endswith(".svg") for e in entries):
+            # The zip holds the study's own figures; each run's are in its
+            # analyses' zips, and with none of its own it answered 404.
+            if not links.standalone and any(e["name"].endswith(".svg") and
+                                            e["path"].startswith("analysis/") for e in entries):
                 extra = (f'<a class="ghost-btn files-sec-btn" href="/analysis-figures-svg.zip" '
                          f'download>{icon("download")} Every figure as SVG</a>')
             meta = escape(f'{len(model["analyses"])} analyses · ') + _meta(entries)

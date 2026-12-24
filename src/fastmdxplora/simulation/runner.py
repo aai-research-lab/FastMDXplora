@@ -2645,7 +2645,8 @@ def _the_set_s_sidecar_waits(checkpoint: Path) -> bool:
 
 def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
                        npt_steps: int, timestep_fs: float,
-                       ensemble: str | None = None) -> dict[str, Any] | None:
+                       ensemble: str | None = None,
+                       system_digest: str | None = None) -> dict[str, Any] | None:
     """Refuse a plan that would not continue the checkpoint.
 
     A production checkpoint continues only into a run that neither
@@ -2655,7 +2656,9 @@ def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
     constant volume without a word. A checkpoint with no
     sidecar loads as it always did, with a warning naming the risk: there
     is nothing to check it against, and refusing would lock out every
-    checkpoint made before this existed.
+    checkpoint made before this existed. ``system_digest`` is the system this
+    run simulates, by content: a checkpoint loads into any system of as many
+    particles, whatever their masses and charges.
     """
     side = read_checkpoint_sidecar(path)
     if side is None:
@@ -2685,6 +2688,15 @@ def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
             code="simulation.resume.would_reequilibrate",
             details={"path": str(path), "stage": stage, "step": side.get("step"),
                      "minimize": minimize, "nvt_steps": nvt_steps, "npt_steps": npt_steps})
+    of_system = side.get("system_digest")
+    if of_system and system_digest and of_system != system_digest:
+        from fastmdxplora.refusals import StudyError
+
+        raise StudyError(
+            f"{Path(path).name} was written by a run of another prepared system "
+            f"(system.xml SHA-256 {str(of_system)[:12]}, and this run's is "
+            f"{system_digest[:12]}). Name the one it was run from in `setup_from`.",
+            code="simulation.resume.checkpoint_rejected", path=str(path))
     written_fs = side.get("timestep_fs")
     if isinstance(written_fs, (int, float)) and abs(float(written_fs) - float(timestep_fs)) > 1e-9:
         from fastmdxplora.refusals import StudyError
@@ -2956,8 +2968,9 @@ def run_simulation(
     # ---- Resolve pressure (OpenMM's barostat is in bar) ----------------
     # Accept either pressure_bar or pressure_atm; atm is the unit lab
     # scientists think in (and what AMBER uses), bar is
-    # OpenMM-native. If both are given, bar wins (it's the native unit);
-    # if neither, default to 1 bar.
+    # OpenMM-native. A study that gives two that differ is refused before
+    # it runs (`config/loader.py` `_check_pressures_agree`); called
+    # directly with both, this reads bar. If neither, default to 1 bar.
     if pressure_bar is not None:
         resolved_pressure_bar = float(pressure_bar)
     elif pressure_atm is not None:
@@ -2996,6 +3009,11 @@ def run_simulation(
         system = omm["openmm"].XmlSerializer.deserialize(fh.read())
     with state_xml_path.open(encoding="utf-8") as fh:
         state = omm["openmm"].XmlSerializer.deserialize(fh.read())
+    # Which system this is, by content, for every checkpoint to say.
+    from fastmdxplora.simulation.pipeline import system_digest
+
+    simulated = system_digest(system_xml_path.parent) if (
+        system_xml_path.name == "system.xml") else None
 
     pdb = omm["PDBFile"](str(topology_path))
     topology = pdb.topology
@@ -3400,7 +3418,8 @@ def run_simulation(
         # wrote it; the plan says what this run would do to it.
         check_continuation(resume_from, minimize=bool(minimize),
                            nvt_steps=int(plan["nvt_steps"]), npt_steps=int(plan["npt_steps"]),
-                           timestep_fs=float(timestep_fs), ensemble=ensemble)
+                           timestep_fs=float(timestep_fs), ensemble=ensemble,
+                           system_digest=simulated)
         # require_seal: the predecessor is sealed on a clean finish, so a
         # missing seal means it was killed. Resuming one is allowed only
         # when the caller says so by passing resume_unsealed, which a study
@@ -4045,7 +4064,7 @@ def run_simulation(
             sidecar={"stage": "production", "ensemble": "npt" if wants_npt_production else "nvt",
                      "temperature_K": float(temperature_K),
                      "timestep_fs": float(timestep_fs),
-                     "study": str(output_dir.parent),
+                     "study": str(output_dir.parent), "system_digest": simulated,
                      "trajectory_interval_steps": int(trajectory_interval_steps)},
         )
         if telemetry is not None:
@@ -4094,7 +4113,7 @@ def run_simulation(
                          "ensemble": "npt" if wants_npt_production else "nvt",
                          "temperature_K": float(temperature_K),
                          "timestep_fs": float(timestep_fs),
-                         "study": str(output_dir.parent),
+                         "study": str(output_dir.parent), "system_digest": simulated,
                          "trajectory_interval_steps": int(trajectory_interval_steps)},
                 planned_steps=int(plan["production_steps"]),
                 trajectory_interval_steps=trajectory_interval_steps,
@@ -4147,6 +4166,7 @@ def run_simulation(
                 stage="production", step=int(simulation.currentStep),
                 ensemble="npt" if wants_npt_production else "nvt", temperature_K=float(temperature_K),
                 timestep_fs=float(timestep_fs), study=str(output_dir.parent), finished=True,
+                system_digest=simulated,
                 trajectory_interval_steps=int(trajectory_interval_steps),
                 time_ps=_time_ps(simulation)))
         except Exception:  # noqa: BLE001 - a run that finished still finished

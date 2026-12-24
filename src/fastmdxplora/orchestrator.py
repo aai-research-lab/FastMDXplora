@@ -857,10 +857,11 @@ class FastMDXplora:
         mean what they mean there: `duration_ns` the total production the
         study should end with, `extra_ns` an amount more.
         """
-        from fastmdxplora.simulation.resume import extend_study, extension_of
+        from fastmdxplora.simulation.extending import (
+            extend_as_configured,
+            extension_as_configured_said,
+        )
 
-        simulation = dict(config.get("simulation") or {})
-        total, more = simulation.get("duration_ns"), simulation.get("extra_ns")
         root = study.resolve()
         self.output_dir = root
         manifest = {}
@@ -870,17 +871,13 @@ class FastMDXplora:
             pass
         system = str(manifest.get("system") or root.name)
         if dry_run:
-            plan = extension_of(root, total_ns=total, more_ns=more)
+            possible, said = extension_as_configured_said(root, config)
             result = RunResult(
                 run_id="s1", system=system, output_dir=root,
-                status="planned" if plan.possible else "error",
-                message=(f"Would extend {root.name}: {plan.as_text()}"
-                         if plan.possible else str(plan.refusal)))
+                status="planned" if possible else "error", message=said)
             self.results = [result]
             return self.results
-        answer = extend_study(root, total_ns=total, more_ns=more,
-                              checkpoint_interval_steps=simulation.get(
-                                  "checkpoint_interval_steps"))
+        answer = extend_as_configured(root, config)
         if not answer.get("ok"):
             result = RunResult(run_id="s1", system=system, status="error",
                                output_dir=root, message=str(answer.get("error")),
@@ -1237,8 +1234,10 @@ class FastMDXplora:
         unset or names no prepared system: then setup runs as asked, and the
         simulation phase refuses a name that points at nothing, as before.
         """
-        simulation = {**(self.options.get("simulation") or {}),
-                      **((override or {}).get("simulation") or {})}
+        from fastmdxplora.config.loader import over
+
+        simulation = over("simulation", self.options.get("simulation"),
+                          (override or {}).get("simulation"))
         named = simulation.get("setup_from") or simulation.get("prepared_from")
         if not named:
             return None
@@ -1287,6 +1286,8 @@ class FastMDXplora:
     def _merge_options(
         self, override: dict[str, dict[str, Any]] | None
     ) -> dict[str, dict[str, Any]]:
+        from fastmdxplora.config.loader import over
+
         merged: dict[str, dict[str, Any]] = {p: dict(self.options.get(p, {})) for p in PHASES}
         if override:
             for phase, opts in override.items():
@@ -1294,7 +1295,7 @@ class FastMDXplora:
                     raise StudyError(
                         f"Unknown phase '{phase}' in options. Valid: {PHASES}"
                     , code="config.phase.unknown")
-                merged[phase].update(opts)
+                merged[phase] = over(phase, merged[phase], opts)
             # Settings given to explore() pass the validator, as those given
             # anywhere else do. They were merged over the constructor's
             # unchecked, so explore(options={"simulation": {"duraton_ns": 50}})

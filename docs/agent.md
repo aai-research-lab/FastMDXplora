@@ -116,8 +116,9 @@ because they speak the OpenAI chat shape. One entry rather than one per vendor:
 a list of vendors goes stale and a protocol does not. It takes a base URL:
 `https://api.deepseek.com`, `http://localhost:11434/v1`,
 `http://localhost:8000/v1`. An address starts with `http://` or `https://` and
-holds no name or password. A local server that asks for no key still needs
-something given as one: any word, such as `ollama`.
+holds no name or password. Leave the key empty for a server that asks for none,
+as most local ones do: it is asked without one, and one that does want a key
+says so.
 
 **Nothing extra has to be installed.** `fastmdxplora.agent` ships with the
 package; `pip install "fastmdxplora[agent]"` installs no additional

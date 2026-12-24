@@ -44,6 +44,7 @@ from fastmdxplora.gui.series import (
     series_column,
     why_not_read,
 )
+from fastmdxplora.study_files import artifact_address
 
 #: The manifest's status words, as the page says them.
 _STATUS_SAID = {"ok": "done", "completed": "done", "complete": "done",
@@ -325,7 +326,7 @@ def _data_files(root: Path, name: str) -> list[dict[str, str]]:
                        key=lambda p: (p.stem != name, p.name))
     except OSError:
         return []
-    return [{"name": p.name, "href": f"/artifacts/analysis/{name}/{p.name}"}
+    return [{"name": p.name, "href": artifact_address(f"analysis/{name}/{p.name}")}
             for p in files[:12]]
 
 
