@@ -78,6 +78,12 @@ def a_value_other_than_the_default(block: str, name: str) -> Any:
         # Checked against the bonds setup can hold, as a choice in any
         # letter case, though not declared as `choices`.
         return "AllBonds"
+    if (block, name) == ("setup", "ligand"):
+        # One that is there: a ligand's file that is not is refused.
+        return str(Path(__file__).parent / "data/ligands_real/FAD_ideal.sdf")
+    if (block, name) == ("simulation", "stop_when"):
+        # Of one run: without this it asks for replicas the study has not.
+        return {**f.example, "independent_starts": "not_required"}
     if f.choices:
         return next((c for c in f.choices if c != default), f.choices[0])
     kind = f.type

@@ -26,6 +26,12 @@ READS = {"getsource", "getsourcelines", "getfile", "getsourcefile"}
 #: test -> why it reads source. "not yet converted" marks the ones still to
 #: be rewritten to run the code; anything else is kept on purpose.
 READS_THE_SOURCE: dict[str, str] = {
+ 'test_a_biasing_block_is_held_to_its_own_settings.py::test_the_bound_lists_hold_what_the_bounds_read':
+     'kept: each setting the planner reads, found where it is read, so that the list a config is held to has it',
+ 'test_a_biasing_block_is_held_to_its_own_settings.py::test_the_metadynamics_list_holds_every_setting_the_planner_reads':
+     'kept: each setting the planner reads, found where it is read, so that the list a config is held to has it',
+ 'test_a_biasing_block_is_held_to_its_own_settings.py::test_the_steered_list_holds_every_setting_the_pull_reads':
+     'kept: each setting the planner reads, found where it is read, so that the list a config is held to has it',
  'test_a_provisional_surface_says_why.py::test_every_reason_the_simulation_gives_is_of_a_kind':
      'kept: each refusal the simulation can write, found where it is written, so that a new one is given its words',
  'test_a_figure_says_what_it_shows.py::TestEveryRowCanBeToldFromEveryOther.test_the_compute_path_records_the_atom_names': 'not '
