@@ -28,9 +28,9 @@
   }
   function visible() { return byId("problems-pane") && !byId("problems-pane").hidden; }
   /* The count, for the status bar (statusbar.js); null where not known. */
-  function counted(count, partial) {
+  function counted(count, partial, warnings) {
     window.dispatchEvent(new CustomEvent("dashboard:problems-counted",
-      { detail: { count: count, partial: Boolean(partial) } }));
+      { detail: { count: count, partial: Boolean(partial), warnings: warnings || 0 } }));
   }
   /* Where the tab stands: in its summary, or where there is the page's
    * one block (page-states.js: reading, nothing open, or not read with Try
@@ -73,25 +73,31 @@
     rendered = key;
     var body = byId("problems-body");
     body.replaceChildren();
-    var items = data.items || [];
+    /* What the run warned of is listed after its problems and counted apart:
+     * its own words say what to do, where there is something. */
+    var isWarning = function (item) { return item.kind === "warning"; };
+    var warnings = (data.items || []).filter(isWarning);
+    var items = (data.items || []).filter(function (item) { return !isWarning(item); });
     var read = data.read || [];
     var missing = (data.unavailable || []).length > 0;
     /* For the status bar: none is said only of every record read, as the
      * headline says it; where a record could not be read, those found. */
     var partial = !data.available || missing;
-    counted(partial && !items.length ? null : items.length, partial);
+    counted(partial && !items.length ? null : items.length, partial, warnings.length);
     var found = items.length + (items.length === 1 ? " recorded problem" : " recorded problems");
+    var warned = !warnings.length ? "" : (warnings.length === 1
+      ? " 1 warning, listed below." : " " + warnings.length + " warnings, listed below.");
     /* "No problems" is said only of every record read. Where one could
      * not be, the headline says so, and the notes name it. */
-    byId("problems-summary").textContent = !data.available
+    byId("problems-summary").textContent = (!data.available
       ? (items.length ? found + "; other records are unavailable." : "Records unavailable.")
       : items.length
-        ? found + (missing ? "; some records are unavailable." : "")
+        ? found + (missing ? "; some records are unavailable." : warned ? "." : "")
         : missing
           ? "Some records are unavailable. The " + read.length +
             (read.length === 1 ? " record read lists" : " records read list") + " no problems."
-          : "No problems listed in the records read.";
-    items.forEach(function (item) {
+          : "No problems listed in the records read.") + warned;
+    items.concat(warnings).forEach(function (item) {
       var card = element("article", "problem-item");
       card.dataset.problemId = item.id;
       card.appendChild(element("h3", "", item.title));
@@ -100,9 +106,12 @@
       // Named as the Overview's card is (fixes.js): a run stopped as asked
       // is not a fault, and is carried on rather than fixed. The stop is
       // read from a phase's refusal or from the run's health record.
+      if (isWarning(item)) card.dataset.kind = "warning";
       var stopped = item.code === "simulation.run.stopped" || item.id === "health:stopped";
-      card.appendChild(element("h4", "", stopped ? "To carry it on" : "What would fix it"));
-      card.appendChild(element("p", "", item.fix || "No remedy is recorded."));
+      if (!isWarning(item)) {
+        card.appendChild(element("h4", "", stopped ? "To carry it on" : "What would fix it"));
+        card.appendChild(element("p", "", item.fix || "No remedy is recorded."));
+      }
       if (item.file) {
         var file = element("div", "problem-file");
         file.appendChild(element("code", "", item.file));

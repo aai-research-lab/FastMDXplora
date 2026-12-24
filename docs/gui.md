@@ -149,11 +149,14 @@ which has written nothing for a day, is interrupted; a stop being carried on,
 or carried on to the end, is no longer a problem, and neither are the stop's
 own warnings); the report's verdict that an observable has not equilibrated,
 read from its convergence checks in `report/report.md` with the observables
-still moving; each warning recorded in `simulation/live_events.log`, in a
+still moving; and each mean not determined, with the quantity and why. After
+them, counted apart ("2 warnings" in the status bar), come the run's own
+warnings: each recorded in `simulation/live_events.log`, in a
 piece's own narration, or in the study's log (`fastmdxplora.log`), each
 once, but not one the log keeps from a phase a later run did again (each run
-appends to the log; a phase run again replaces it and the phases after it);
-and each mean not determined, with the quantity and why. Under **What
+appends to the log; a phase run again replaces it and the phases after it).
+OpenMM's plugins for one platform that did not load are said in one, with why.
+Under **What
 would fix it** is the remedy the records hold: for a mean withheld for want
 of samples, its record's own words for the more production it asks for;
 where the records hold none, it says no remedy is recorded. A quantity the

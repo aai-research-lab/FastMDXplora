@@ -903,6 +903,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A study saved as `runs/<name>`, as `docs/first_study.md` does, opens as a study
   of its own and is listed on All studies. Its Overview said that a link to a file
   outside the study was not read, of a folder holding no link.
+- A run's warnings are listed after its problems and counted apart: with no NVIDIA
+  driver a healthy run showed "4 problems", each with "No remedy is recorded.".
+  OpenMM's plugins for one platform that did not load are said in one, with why.
 
 ## [2.6.1] - 2026-11-16
 

@@ -68,6 +68,7 @@ def sessions(tmp_path_factory):
                "second": _write_study(base / "second", "Second study's reason."),
                "clean": _write_study(base / "clean", None),
                "no-manifest": _write_study(base / "no-manifest", None),
+               "warned": _write_study(base / "warned", None),
                "vanishing": _write_study(base / "vanishing", None),
                "running": _write_study(base / "running", None),
                "empty": base / "empty",
@@ -331,6 +332,40 @@ def test_the_endpoint_refuses_to_read_a_different_study(sessions):
     assert answer["ok"] is False
     assert answer["reason"] == "The open study changed."
     assert "items" not in answer
+
+
+def test_a_warning_is_listed_and_not_counted_as_a_problem(browser, sessions):
+    import logging as levels
+
+    from fastmdxplora.utils.logging import attach_file_logger, detach_file_logger, get_logger
+
+    session = sessions[0]["warned"]
+    log = sessions[1]["warned"] / "fastmdxplora.log"
+    attach_file_logger(log, level=levels.DEBUG)
+    try:
+        get_logger("orchestrator").warning("The padding was grown to 1.55 nm.")
+    finally:
+        detach_file_logger(log)
+    page = _open(browser, session)
+    page.wait_for_function("() => /^\\s*1 warning\\s*$/.test(document.getElementById('sb-problems').textContent)")
+    assert "1 warning of the run's" in page.evaluate(
+        "() => { const one = document.getElementById('sb-problems');"
+        " return one.title + (one.querySelector('[title]') || {title: ''}).title; }")
+    page.wait_for_selector(".problem-item[data-kind=warning]", state="attached")
+    assert page.text_content("#problems-summary") == (
+        "No problems listed in the records read. 1 warning, listed below.")
+    card = page.text_content(".problem-item[data-kind=warning]")
+    assert "The padding was grown to 1.55 nm." in card and "fix it" not in card
+    assert "remedy" not in card
+    # Said too where a record is missing, as a study that only analyses has it.
+    (sessions[1]["warned"] / "simulation" / "live_status.json").unlink()
+    (sessions[1]["warned"] / "manifest.json").unlink()
+    page.click("#problems-refresh")
+    page.wait_for_function("() => /Some records are unavailable/.test("
+                           "document.getElementById('problems-summary').textContent)")
+    page.wait_for_function("() => /^\\s*1 warning\\s*$/.test(document.getElementById('sb-problems').textContent)"
+                           " && !document.getElementById('sb-problems').hidden")
+    page.context.close()
 
 
 def test_an_empty_list_says_so_and_names_the_records_it_read(browser, sessions):

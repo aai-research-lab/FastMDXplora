@@ -237,14 +237,21 @@
     var item = byId("sb-problems");
     if (!item) return;
     var count = detail && typeof detail.count === "number" ? detail.count : null;
-    item.hidden = count === null || !(app && app.active_run);
+    // Where a record could not be read and none of the rest holds a problem,
+    // how many there are is not known; the warnings read are still said.
+    var warnings = (detail && detail.warnings) || 0;
+    item.hidden = (count === null && !warnings) || !(app && app.active_run);
     if (item.hidden) return;
-    setItem(item, "problem", count === 0 ? "No problems" : count + (count === 1 ? " problem" : " problems"),
+    var problems = !count ? "No problems" : count + (count === 1 ? " problem" : " problems");
+    var warned = warnings + (warnings === 1 ? " warning" : " warnings");
+    setItem(item, "problem", !warnings ? problems : !count ? warned : problems + ", " + warned,
       (count === 0 ? "No problems listed in the open study's records"
+        : count === null ? "Some of the open study's records could not be read"
         : count + " recorded in the open study"
           + (detail.partial ? "; some of its records could not be read" : ""))
+        + (warnings ? "\n" + warned + " of the run's" : "")
         + "\nOpen the Problems tab");
-    item.dataset.count = String(count);
+    item.dataset.count = String(count || 0);
   }
 
   function openProblems() {
