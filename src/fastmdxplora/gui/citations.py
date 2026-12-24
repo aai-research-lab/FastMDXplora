@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-__all__ = ["cited_findings"]
+__all__ = ["cited_findings", "numbers_of_its_own"]
 
 #: How an answer may name each analysis, beside its folder's own name. Words
 #: a person would use; none so common that ordinary prose names it by
@@ -62,6 +62,49 @@ LABELS: dict[str, str] = {
 MOST = 8
 
 _FOLDER = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+
+
+#: A number as an answer writes one: with its unit against it ("300K") or
+#: apart, and not the digits of a name (1L2Y, CHARMM36, TIP3P, C-7).
+_NUMBER = re.compile(
+    r"(?<![\w.])(?<![A-Za-z]-)[-+\u2212]?(\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE]([-+]?\d{1,3}))?"
+    r"(?=(?:K|ns|ps|fs|us|ms|nm|mM|M|bar|atm|kJ|kcal|kDa|Da|g|mL|x|h|min|s)?(?![\w]))")
+#: What is no claim about the study: code, an address, a list's own numbers.
+_NOT_READ = re.compile(r"```.*?```|`[^`]*`|https?://\S+|^[ \t]*\d+[.)]\s", re.S | re.M)
+
+
+#: As much of a text as is read for its numbers.
+MOST_READ = 200_000
+
+
+def _numbers(text: str) -> list[tuple[float, int]]:
+    """Each number of ``text``, unsigned, and the decimals it is given to."""
+    found = []
+    for match in _NUMBER.finditer(text):
+        digits, power = match.group(1).replace(",", ""), int(match.group(2) or 0)
+        if abs(power) <= 30 and len(digits) <= 30:
+            found.append((float(digits) * 10.0 ** power,
+                          min(12, len(digits.partition(".")[2]) - power)))
+    return found
+
+
+def numbers_of_its_own(answer: str, *told: Any) -> str:
+    """Whether an answer that cites no record holds numbers that nothing it
+    was ``told`` holds: "all" of its numbers, "some", or "" for none.
+    What it was told is the message and those before it, the run as it
+    stands, the config and what it looked up. A number it was not stood on
+    the page like one read from the study. One it was told is the same
+    rounded, or in a unit a thousand times larger or smaller, or as a
+    percentage."""
+    asked = set(_numbers(_NOT_READ.sub(" ", answer or "")[:MOST_READ]))
+    if not asked:
+        return ""
+    given = {value * by for text in told if text
+             for value, _ in _numbers(str(text)[:MOST_READ]) for by in (1.0, 1e3, 1e-3, 100.0)}
+    by_decimals = {places: {round(one, places) for one in given}
+                   for places in {decimals for _, decimals in asked}}
+    own = sum(round(value, places) not in by_decimals[places] for value, places in asked)
+    return "all" if own == len(asked) else "some" if own else ""
 
 
 def cited_findings(answer: str, root: Any) -> list[dict[str, Any]]:

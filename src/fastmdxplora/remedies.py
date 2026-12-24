@@ -339,6 +339,21 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
         if settings == ("simulation.friction_per_ps",) and found.details.get("given") == 0:
             # The schema's range and default, not a value chosen for them.
             fix = "Set `simulation.friction_per_ps` above 0; the default is 1."
+        held = found.details.get("structure_ligands")
+        if (found.code == "setup.ligand.place_unsaid" and settings == ("setup.ligand_name",)
+                and isinstance(held, (list, tuple)) and held):
+            # The structure's own names, as the refusal gives them; which of
+            # the two is meant stays the person's to say.
+            names = list(dict.fromkeys(map(str, held)))
+            names = [name for name in names if re.search(
+                rf"the structure's {re.escape(name)}\b", found.message)] or names
+            settings = ("setup.ligand_name", "setup.ligand_pose")
+            fix = (f"If it is the structure's {names[0]}, set `setup.ligand_name: {names[0]}`, "
+                   "and it is placed where the structure has it." if len(names) == 1 else
+                   "If it is one the structure holds, set `setup.ligand_name` to its name "
+                   f"there ({', '.join(names)}), and it is placed where the structure has it.")
+            fix += (" To simulate it at its file's own coordinates, set "
+                    "`setup.ligand_pose: file`.")
     elif found.code == "simulation.resume.ensemble_differs" and found.details.get("written"):
         # Its `path` is the checkpoint, which has nothing to correct.
         settings = ("simulation.ensemble",)

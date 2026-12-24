@@ -63,6 +63,26 @@ def test_one_named_for_no_residue_is_refused(tmp_path, trypsin, named, name) -> 
     assert not (tmp_path / "o" / "prepared.pdb").exists()
 
 
+def test_what_would_fix_it_gives_the_name_the_structure_has(tmp_path, trypsin) -> None:
+    """The card said that the value is yours to choose, beside a refusal that
+    gives it."""
+    from fastmdxplora.remedies import remedy_for
+
+    pytest.importorskip("rdkit")
+    with pytest.raises(LigandError) as caught:
+        _setup(trypsin, tmp_path / "o", ligand=str(BEN))
+    refusal = refusal_of(caught.value)
+    remedy = remedy_for(refusal)
+    assert "If it is the structure's BEN, set `setup.ligand_name: BEN`" in remedy.fix
+    assert "`setup.ligand_pose: file`" in remedy.fix
+    assert remedy.settings == ("setup.ligand_name", "setup.ligand_pose")
+    record = refusal.as_dict()
+    record["details"]["structure_ligands"] = ["BEN", "HEM", "BEN"]
+    # The one the refusal says it may be, and all of them where it says none.
+    assert "the structure's BEN, set" in remedy_for(record).fix
+    assert "(BEN, HEM)" in remedy_for({**record, "message": "It has no place."}).fix
+
+
 def test_what_the_refusal_says_to_write_is_a_config_that_reads(tmp_path, trypsin) -> None:
     """The first wording gave a list the schema refuses for several."""
     import re

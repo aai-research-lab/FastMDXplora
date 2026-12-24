@@ -267,19 +267,21 @@ def propose_endpoint(payload: dict[str, Any],
     if emit is not None:
         complete = _written_as_it_goes(complete, emit)
         _say_each_look(tools, emit)
+    run_status = _run_status(runtime)
     try:
         # The study open is what `@study` and an analysis named with @ refer
         # to; the plan is the one the page shows, as the Agent last kept it.
         from fastmdxplora.agent.context import plan_of
 
+        plan = plan_of(payload.get("steps"))
         proposal = propose_config(
             request, complete, phases=list(phases),
             max_cycles=int(payload.get("attempts") or DEFAULT_ATTEMPTS),
             history=history or None, current_config=current,
-            run_status=_run_status(runtime), attachments=attachments or None,
+            run_status=run_status, attachments=attachments or None,
             tools=tools, defaults=defaults, memory=memory,
             study=getattr(runtime, "active_root", None),
-            plan=plan_of(payload.get("steps")))
+            plan=plan)
     except StudyError as exc:
         found = refusal_of(exc)
         return {"ok": False, "error": found.message, "code": found.code,
@@ -299,6 +301,20 @@ def propose_endpoint(payload: dict[str, Any],
     answer = _proposal_answer(proposal, payload, runtime, request, mode)
     answer["looks"] = [look.as_record() for look in proposal.looks]
     answer["context_receipt"] = receipt
+    if (answer.get("answer") and not answer.get("cites")
+            and _is_study(getattr(runtime, "active_root", None))):
+        from fastmdxplora.agent.context import plan_said
+        from fastmdxplora.gui.citations import numbers_of_its_own
+
+        # Said under the answer, muted: nothing here checks such a number.
+        # Its own from an earlier answer is not one it was told.
+        answer["own_numbers"] = numbers_of_its_own(
+            answer["answer"], request, run_status, current,
+            memory.said() if memory is not None else "", defaults.said() if defaults else "",
+            plan_said(plan), *(look.said for look in proposal.looks),
+            *(str(h.get("text") or "") for h in (payload.get("history") or [])
+              if isinstance(h, dict) and not h.get("own_numbers")),
+            *(one["text"] for one in attachments))
     if _grows_from(memory, request):
         # Read for the memory once the reply is given, never before it: the
         # page asks `/api/agent/memory` for what changed (`reply`).
