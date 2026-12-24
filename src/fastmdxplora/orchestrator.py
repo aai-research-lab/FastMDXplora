@@ -780,6 +780,11 @@ class FastMDXplora:
         # of results and no way to trace them. The bundle is refreshed rather
         # than rebuilt: everything else in it is already correct.
         self._add_run_record_to_bundle()
+        # And the dashboard, which said the run was going: it is written in
+        # the report phase, and how the run ended is known only now.
+        from fastmdxplora.gui.dashboard_ended import say_how_it_ended
+
+        say_how_it_ended(self.output_dir)
         self._presenter.done()
 
         # Wrap the phase results into a single RunResult (a study of one).
@@ -1537,21 +1542,12 @@ class FastMDXplora:
         """
         import zipfile
 
-        bundle = self.output_dir / "report" / "project_bundle.zip"
-        if not bundle.is_file():
+        if not (self.output_dir / "report" / "project_bundle.zip").is_file():
             return
-
-        wanted = [name for name in ("manifest.json", "resolved_config.yml")
-                  if (self.output_dir / name).is_file()]
-        if not wanted:
-            return
+        from fastmdxplora.report.bundle import refresh_bundle
 
         try:
-            with zipfile.ZipFile(bundle, "a", zipfile.ZIP_DEFLATED) as archive:
-                held = set(archive.namelist())
-                for name in wanted:
-                    if name not in held:
-                        archive.write(self.output_dir / name, name)
+            refresh_bundle(self.output_dir)
         except (OSError, zipfile.BadZipFile) as exc:  # pragma: no cover
             logger.warning("Could not add the run record to the bundle: %s", exc)
 

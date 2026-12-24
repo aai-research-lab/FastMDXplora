@@ -209,6 +209,7 @@ FastMDXplora/
 │       │   ├── files_page.py      # The Files page: the study's files in the order it ran, for the GUI and the report
 │       │   ├── settings_page.py   # Settings' This folder: the workspace's defaults file, shown and changed
 │       │   ├── report_dashboard.py  # Static dashboard written into a report
+│       │   ├── dashboard_ended.py   # That page, and the bundle's copy, written again as the run ended
 │       │   ├── static/            # theme.css (shared tokens), dashboard.css, dashboard.js,
 │       │   │                      #   frame.js (columns, side panel, theme), side-panel-head.js
 │       │   │                      #   (the side panel's tabs, More and close button), theme-first.js

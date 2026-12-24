@@ -283,7 +283,7 @@ def build_dashboard(
     live_status = read_study_status(project_root) or {}
     phase_rows = _phase_rows(manifest, live_status)
     metrics = _metric_rows(project_root, analysis_manifest)
-    status = _project_status(manifest)
+    status = _project_status(manifest, live_status)
     phase_notice = ""
     if phase_context.is_analysis_from_existing_trajectory:
         phase_notice = (
@@ -320,7 +320,9 @@ def build_dashboard(
     )
 
     dashboard_path = output_dir / "dashboard.html"
-    dashboard_path.write_text(html, encoding="utf-8")
+    from fastmdxplora.orchestrator import _put_in_place
+
+    _put_in_place(dashboard_path, html)
     logger.debug("dashboard: wrote %s", dashboard_path)
     return ["dashboard.html"]
 
@@ -384,7 +386,9 @@ def _summary_cards(
         for p in phases
         if p.get("status") == "ok" and p.get("name")
     ]
-    status = _project_status(manifest)
+    from fastmdxplora.gui.telemetry import read_study_status
+
+    status = _project_status(manifest, read_study_status(project_root))
     if manifest:
         cards = [
             DashboardCard(
@@ -518,13 +522,35 @@ def _summary_cards(
     return cards
 
 
-def _project_status(manifest: dict[str, Any]) -> str:
+def _phase_ended(phase: dict[str, Any]) -> str:
+    """A phase's recorded status, one that was asked to stop said stopped:
+    the record's word for it is an error's, with a stop's code."""
+    from fastmdxplora.simulation.runner import STOPPED_CODE
+
+    refusal = phase.get("refusal")
+    status = str(phase.get("status") or "")
+    if status == "error" and isinstance(refusal, dict) and refusal.get("code") == STOPPED_CODE:
+        return "stopped"
+    return status
+
+
+def _project_status(manifest: dict[str, Any],
+                    live_status: dict[str, Any] | None = None) -> str:
+    """How the study ended, by its manifest; one whose phases ended well and
+    was then carried on, by its live record where the piece it was carried
+    on in stopped or failed, as the GUI says it."""
     phases = [p for p in manifest.get("phases", []) if isinstance(p, dict)]
     if not phases:
         return "unknown"
-    if any(p.get("status") == "error" for p in phases):
+    ended = [_phase_ended(p) for p in phases]
+    if "error" in ended:
         return "error"
+    if "stopped" in ended:
+        return "stopped"
     if all(p.get("status") in {"ok", "skipped"} for p in phases):
+        live = str((live_status or {}).get("status") or "").lower()
+        if "piece" in (live_status or {}) and live in ("stopped", "interrupted", "failed"):
+            return "error" if live == "failed" else live
         return "ok"
     return "unknown"
 
@@ -581,7 +607,7 @@ def _phase_rows(
             else:
                 rows.append(PhaseRow(name.title(), "pending", "Not yet"))
             continue
-        raw_status = str(phase.get("status") or "unknown")
+        raw_status = _phase_ended(phase) or "unknown"
         if raw_status == "ok":
             detail = "Completed"
         elif raw_status == "error":
@@ -1662,7 +1688,7 @@ def _stage_steps(
     stages before the one in progress done. Stages this run cannot reach are
     left out, as the GUI leaves them out."""
     phase_map = {
-        str(p.get("name") or "").lower(): str(p.get("status") or "").lower()
+        str(p.get("name") or "").lower(): _phase_ended(p).lower()
         for p in manifest.get("phases", []) if isinstance(p, dict)
     }
     live = live_status or {}
@@ -1710,12 +1736,14 @@ def _study_state(manifest: dict[str, Any], live_status: dict[str, Any] | None, *
             ended = None
         if ended is not None:
             return ended.state, "error" if ended.state == "failed" else "waiting"
-    recorded = _project_status(manifest)
+    recorded = _project_status(manifest, live_status)
     if manifest.get("phases"):
         if recorded == "ok":
             return "completed", "completed"
         if recorded == "error":
             return "failed", "error"
+        if recorded in ("stopped", "interrupted"):
+            return recorded, "waiting"
         return "recorded", "stale"
     status = str((live_status or {}).get("status") or "").lower()
     if status in {"failed", "error"}:

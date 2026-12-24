@@ -1292,6 +1292,25 @@ def study_to_continue(config: dict[str, Any] | None) -> Path | None:
     return study if study.is_dir() else None
 
 
+@contextlib.contextmanager
+def _carrying_on_to_its_end(root: Path) -> Iterator[None]:
+    """:func:`_carrying_on`, and once it is let go, however that ended, the
+    study's dashboard as it then stands: it was written before the join was
+    said done, or while the study was being carried on."""
+    from fastmdxplora.gui.dashboard_ended import as_they_stand, say_how_it_ended
+
+    was = as_they_stand(root)
+    held = False
+    try:
+        with _carrying_on(root):
+            held = True
+            yield
+    finally:
+        # An extension a resume makes is said by the resume.
+        if held and not _carried_here.get(root):
+            say_how_it_ended(root, was, carried_on=True)
+
+
 def extend_study(study: str | Path, *, total_ns: float | None = None,
                  more_ns: float | None = None,
                  analyse: bool = True,
@@ -1322,7 +1341,7 @@ def extend_study(study: str | Path, *, total_ns: float | None = None,
         return {"ok": False, "stage": "planning",
                 "error": held.replace(_STILL_GOING, _STILL_GOING_TO_EXTEND)}
     try:
-        with _carrying_on(root):
+        with _carrying_on_to_its_end(root):
             return _extend_study(root, total_ns=total_ns, more_ns=more_ns, analyse=analyse,
                                  device_index=device_index,
                                  checkpoint_interval_steps=checkpoint_interval_steps)
@@ -3331,7 +3350,7 @@ def resume_study(study: str | Path, *,
     if held:
         return {"study": str(root), "ok": False, "did": RESUMED_NOTHING, "error": held}
     try:
-        with _carrying_on(root):
+        with _carrying_on_to_its_end(root):
             return _resume_study(root, device_index=device_index)
     except _CarriedOnElsewhere:
         return {"study": str(root), "ok": False, "did": RESUMED_NOTHING, "error": _STILL_GOING}

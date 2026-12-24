@@ -2484,9 +2484,11 @@ class BatchExplorer:
         one too, and goes when it ends, however it ends, with each run's made
         in this process (`_forget_this_process_s_records`).
         """
+        from fastmdxplora.gui.dashboard_ended import as_they_stand, say_how_it_ended
         from fastmdxplora.simulation.runner import StopNow, listening_for_the_study
 
         self._holding_its_record = False
+        was = as_they_stand(self.output_dir)
         try:
             # The study's stop listener for the whole of it, its first pieces
             # to its summary (`runner._StopInTheStudy`): a second stop
@@ -2500,6 +2502,9 @@ class BatchExplorer:
                     raise
         finally:
             self._forget_this_process_s_records()
+            # A run's report is written before its study's rule is done with
+            # it, and its record put back after a report written again.
+            say_how_it_ended(self.output_dir, was)
 
     def _what_follows(self) -> str:
         """What the study does once a stop now was taken where it landed: a
