@@ -1137,6 +1137,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   were set side by side with no word of it. A trend is read and plotted within one
   system, at one value of every other swept setting; the first system's lowest value was
   set against the last one's highest.
+- Under an answer of the Agent's page that holds a number and cites no record of the
+  study: "Numbers here are as I give them, not read from the study's
+  records." Not where it was told the number, or looked it up.
+- "What would fix it", for a supplied ligand named for no residue of the structure,
+  gives the name the structure has, as the refusal does.
 
 ## [2.6.1] - 2026-11-16
 

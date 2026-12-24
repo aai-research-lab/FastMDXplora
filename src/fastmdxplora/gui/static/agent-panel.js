@@ -123,6 +123,16 @@
    * it; then its verdict, then its image note on a line of its own (the
    * note inside the value put "not determined" after it, read as of the
    * image). Built as elements, never as markup: a label is data. */
+  function ownNumbers(box, own) {
+    /* A number the AI model made reads like one of the study's. */
+    if (!own) return;
+    var said = document.createElement("p");
+    said.className = "agent-own-numbers";
+    said.textContent = (own === "some" ? "Some numbers here" : "Numbers here") +
+      " are as I give them, not read from the study's records.";
+    box.appendChild(said);
+  }
+
   function cite(box, cites) {
     if (!cites || !cites.length) return null;
     var row = document.createElement("div");
@@ -2968,11 +2978,13 @@
         p.innerHTML = prose(data.answer);
         box.appendChild(p);
         cite(box, data.cites);
-        history.push({ role: "agent", text: data.answer });
+        ownNumbers(box, data.own_numbers);
+        history.push({ role: "agent", text: data.answer, own_numbers: Boolean(data.own_numbers) });
         var answered = withSteps({ role: "agent", kind: "answer", text: data.answer,
                                    cites: data.cites || [], looks: data.looks || [],
                                    receipt: receipt, usage: data.usage || null });
         if (data.scene) answered.scene = data.scene;
+        if (data.own_numbers) answered.own_numbers = data.own_numbers;
         transcript.push(answered);
         sceneCard(box, data.scene, answered);
         stepsCard(box, steps);
@@ -5068,9 +5080,10 @@
           p.innerHTML = prose(e.text);
           box.appendChild(p);
           cite(box, e.cites);
+          ownNumbers(box, e.own_numbers);
           sceneCard(box, e.scene, e);
           if (e.cites !== undefined || e.usage) meta(r, e);
-          history.push({ role: "agent", text: e.text });
+          history.push({ role: "agent", text: e.text, own_numbers: Boolean(e.own_numbers) });
         } else if (e.kind === "question") {
           // Waiting for you only while it is the last thing said; its
           // candidates pressable only then.

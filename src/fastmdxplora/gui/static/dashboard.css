@@ -5067,6 +5067,7 @@ html[data-fixes="some"] .sidebar-progress[data-run="failed"] .sidebar-fix { disp
     display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px;
     margin: 10px 0 4px; max-width: 720px;
 }
+.agent-own-numbers { margin: 8px 0 4px; font-size: var(--text-xs); color: var(--text-muted); }
 .agent-cites-lead { font-size: var(--text-xs); color: var(--text-muted); margin-right: 2px; }
 .agent-cite {
     display: inline-flex; align-items: baseline; gap: 6px;
