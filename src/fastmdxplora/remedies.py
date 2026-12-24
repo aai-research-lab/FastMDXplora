@@ -908,6 +908,16 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
                     fix=barred, decision=True))
                 continue
         remedies.append(remedy_for(refusal, study=folder, where=run_id))
+    # What no resume carries on is said run by run beside what one does: a
+    # metadynamics run cut short, offered with the others, was refused.
+    barred = {run_id: why for run_id, folder in
+              [(run_id, folder) for run_id, folder, _ in stopped] + list(ended)
+              if (why := _not_to_be_resumed([folder], root)) is not None}
+    if barred and (unstarted or len(barred) < len(stopped) + len(ended)):
+        remedies.extend(Remedy(code=STOPPED_REFUSAL, where=run_id, why="It was cut short.",
+                               fix=why, decision=True) for run_id, why in barred.items())
+        stopped = [one for one in stopped if one[0] not in barred]
+        ended = [one for one in ended if one[0] not in barred]
     if stopped or unstarted or ended:
         # A run ended with its worker is carried on from its last checkpoint,
         # as a run whose process is gone is.

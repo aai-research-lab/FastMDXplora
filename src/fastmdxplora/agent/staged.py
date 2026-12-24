@@ -210,11 +210,14 @@ def run_in_stages(
     # said: from a command (``again``), it is a stop asked, raised.
     raising = _ASigtermRaises() if again else None
     try:
-        return _run_in_stages(config, output_dir, budget_hours=budget_hours,
-                              platform_name=platform_name, precision=precision,
-                              explore=explore, measure=measure, staged=staged,
-                              force=force, keep_previous=keep_previous,
-                              again=again, again_argv=again_argv, raising=raising)
+        ended = _run_in_stages(config, output_dir, budget_hours=budget_hours,
+                               platform_name=platform_name, precision=precision,
+                               explore=explore, measure=measure, staged=staged,
+                               force=force, keep_previous=keep_previous,
+                               again=again, again_argv=again_argv, raising=raising)
+        if ended.refusal is not None and ended.setup_done and not ended.simulating:
+            _said_not_started(Path(output_dir), ended.refusal)
+        return ended
     except KeyboardInterrupt:
         # Stopped before the second stage began (its pricing): the study's
         # record says what runs it again, where a run's record of the stop
@@ -579,6 +582,66 @@ def _said_where_it_heard_the_stop(out: Path) -> None:
             except OSError:  # its stop lines said it
                 pass
         return
+
+
+#: Where a study's record says that its simulation was refused after setup.
+_NOT_STARTED = "simulation_not_started"
+
+
+def _said_not_started(out: Path, refusal: Refusal) -> None:
+    """Say in the study's own record that its simulation was refused: every
+    record of it says setup alone, done, and a resume read it finished."""
+    import json
+
+    from fastmdxplora.orchestrator import _put_in_place
+
+    for name in ("batch_manifest.json", "manifest.json"):
+        where = out / name
+        try:
+            record = json.loads(where.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict):
+            try:
+                _put_in_place(where, json.dumps(
+                    {**record, _NOT_STARTED: refusal.as_dict()}, indent=2, default=str))
+            except OSError:  # the refusal was printed
+                pass
+        return
+
+
+def simulation_not_started(study: Path | str) -> str | None:
+    """Why a resume has nothing to carry on in a study with a budget whose
+    simulation never started, refused after setup or stopped before its
+    price, and what runs it; None for any other study."""
+    import json
+    import shlex
+
+    root = Path(study)
+    records = _its_records(root)
+    if not records or any(_phases_recorded(path) != ["setup"] for path in records):
+        return None
+    for name in ("batch_manifest.json", "manifest.json"):
+        try:
+            record = json.loads((root / name).read_text(encoding="utf-8"))
+            refused = record.get(_NOT_STARTED)
+        except (OSError, ValueError, AttributeError):
+            continue
+        if isinstance(refused, dict):
+            details = refused.get("details") or {}
+            if refused.get("code") == "environment.budget.exhausted" and details:
+                hours, budget = (float(details["estimate_hours"]), float(details["budget_hours"]))
+                return (f"Its simulation was not started: it is estimated at "
+                        f"{_hours_beside(hours, budget)} GPU-hours and its budget is "
+                        f"{budget:g}. To run it, start the study again with a larger budget "
+                        "or a shorter length, and --force-overwrite.")
+            return (f"Its simulation was not started: {refused.get('message')} "
+                    "Once that is settled, start the study again with --force-overwrite.")
+    again = stopped_before_its_price(root)
+    if again is None:
+        return None
+    command = f": `fastmdx {shlex.join(again['argv'])}`" if again["argv"] else ""
+    return f"Its simulation was not started: it stopped in setup. Start the study again{command}."
 
 
 def stopped_before_its_price(study: Path | str) -> dict[str, Any] | None:

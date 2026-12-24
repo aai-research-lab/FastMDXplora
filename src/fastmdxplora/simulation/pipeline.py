@@ -986,26 +986,8 @@ def run(
                 f"{result.duration_ns_actual:.3f} ns on {result.platform_used}"
             )
 
-        # A metadynamics run used to end here, with PLUMED's HILLS and COLVAR
-        # on disk and nothing reading them: the run produced files rather than
-        # a result, and whoever wanted a surface summed the hills themselves
-        # and got one with nothing attached. Umbrella sampling went from a
-        # config block to a curve or a refusal; this went to a pair of files.
-        if params.get("metadynamics"):
-            written = _write_metadynamics_surface(
-                output_dir, presenter,
-                temperature_K=float(params["temperature_K"]))
-            if written is not None:
-                artifacts.append(written)
-
-        # And a steered run, for the same reason: it ended with COLVAR on
-        # disk and nothing reading it, so the work -- the one number this
-        # method produces -- was available rather than reported.
-        if params.get("steered"):
-            written = _write_steered_work(output_dir, params, presenter)
-            if written is not None:
-                artifacts.append(written)
-        elif params.get("plumed"):
+        artifacts.extend(write_what_the_bias_gave(output_dir, params, presenter))
+        if params.get("plumed") and not params.get("steered"):
             # A steered block reaches the runner as a PLUMED script, and if
             # anything downstream reads the script rather than the block the
             # record is never written -- the pull happens and nothing
@@ -1051,6 +1033,7 @@ def run(
         if whole:
             notes.append(f"Stopped when asked at its last step: {exc}")
             artifacts.extend(artifacts_of_a_whole_production(output_dir))
+            artifacts.extend(write_what_the_bias_gave(output_dir, params, presenter))
         else:
             notes.append(f"Simulation failed: {type(exc).__name__}: {exc}")
         if presenter:
@@ -1070,6 +1053,23 @@ def run(
 
     logger.debug("simulation: wrote %d artifact(s) to %s", len(artifacts), output_dir)
     return artifacts
+
+
+def write_what_the_bias_gave(output_dir: Path, params: dict[str, Any],
+                             presenter: Any) -> list[str]:
+    """The surface of a metadynamics production and the work of a steered
+    one, written beside it, and their files' names.
+
+    A metadynamics run used to end with PLUMED's HILLS and COLVAR on disk
+    and nothing reading them, and a steered one with its work, the one
+    number the method produces, available rather than reported."""
+    written = []
+    if params.get("metadynamics"):
+        written.append(_write_metadynamics_surface(
+            output_dir, presenter, temperature_K=float(params.get("temperature_K") or 300.0)))
+    if params.get("steered"):
+        written.append(_write_steered_work(output_dir, params, presenter))
+    return [name for name in written if name is not None]
 
 
 #: What a simulation writes, as its record names the files (``artifacts_planned``
