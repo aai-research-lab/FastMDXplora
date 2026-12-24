@@ -73,7 +73,9 @@ def preview_of_config(config: dict[str, Any], *,
     if isinstance(first.get("setup"), dict):
         setup = over("setup", setup, first["setup"])
     try:
-        estimate = estimate_system(structure, setup)
+        supplied = _ligand_files(setup, structure, path_for)
+        estimate = estimate_system(structure, setup, **({"supplied": supplied}
+                                                        if supplied else {}))
     except (OSError, ValueError) as exc:
         return {"ok": False, "reason": str(exc)}
 
@@ -110,11 +112,127 @@ def preview_of_config(config: dict[str, Any], *,
         # What the file holds before anything is chosen or discarded: the
         # chains to choose among, its models, its heterogens.
         "structure": facts_of(counted),
+        "ligand_files": _said_of_the_files(setup, supplied),
         "forcefield": _forcefield_said(setup),
         # Which analyses the study leaves nothing for, with what the
         # structure holds: its models, and the ligands setup simulates.
         "not_applicable": _not_applicable(config, counted, estimate),
     }
+
+
+def _ligand_files(setup: dict[str, Any], structure: str | Path,
+                  path_for: Callable[[Any], str | None] | None) -> list[dict[str, Any]]:
+    """The ligands whose files the study gives setup, one a molecule, named as
+    setup names them (`expand_ligand_files`) and read for what the estimate
+    counts (`supplied_ligand`), each with whether the structure holds a
+    residue of its name (``in_the_structure``) and the ligands it holds
+    (``held``). A file not there, or not to be read here, says why instead
+    (``unread``)."""
+    import tempfile
+
+    from fastmdxplora.setup.estimate import supplied_ligand
+    from fastmdxplora.setup.ligand import (LigandError, _as_name, _split_records,
+                                           expand_ligand_files)
+    from fastmdxplora.structure_info import count_structure
+
+    def listed(value: Any) -> list[str]:
+        return [str(v).strip() for v in (value if isinstance(value, (list, tuple))
+                                         else str(value or "").split(",")) if str(v).strip()]
+
+    files = listed(setup.get("ligand"))
+    if not files:
+        return []
+    names = listed(setup.get("ligand_name")) or listed(setup.get("ligand_resname"))
+    held = sorted({str(name).upper()
+                   for name in count_structure(structure).get("ligand_resnames") or []})
+    # Any residue: a haem or a glycan named for its file is no ligand there.
+    there = {line[17:20].strip().upper() for line in Path(structure).read_text(
+        encoding="utf-8", errors="replace").splitlines() if line.startswith("HETATM")}
+    paths = [Path((path_for(given) if path_for is not None else given) or "").expanduser()
+             if path_for is None or path_for(given) is not None else None for given in files]
+    readable = [path for path in paths if path is not None and path.is_file()]
+
+    def molecules(path: Path) -> int:
+        with open(path, encoding="utf-8", errors="surrogateescape", newline="") as handle:
+            return max(1, len(_split_records(handle.read(), path.suffix.lower())))
+
+    found: list[dict[str, Any]] = []
+    with tempfile.TemporaryDirectory() as apart:
+        why = "could not be read here"
+        try:
+            counts = [molecules(path) for path in readable]
+            each = expand_ligand_files([str(path) for path in readable], apart,
+                                       named=len(names) == sum(counts))
+        except Exception as exc:  # noqa: BLE001 - said, as setup will say it
+            readable, counts, each = [], [], []
+            # Its own refusal in its words; another error's may name a path
+            # of this machine.
+            if isinstance(exc, LigandError):
+                why = f"is refused ({str(exc).rstrip('.')})"
+        apiece = iter(each)
+        for given, path in zip(files, paths):
+            file = Path(given).name
+            if path in readable:
+                for _ in range(counts[readable.index(path)]):
+                    one = supplied_ligand(part := next(apiece))
+                    found.append({**one, "file": file, "stem": Path(part).stem,
+                                  "unread": "" if one["atoms"] else "could not be read here"})
+            else:
+                found.append({"file": file, "atoms": None, "charge": None,
+                              "stem": Path(given).stem,
+                              "unread": why if path is not None and path.is_file()
+                              else "is not a file there" if path is not None else "is not read here"})
+    # The default name, which a record writes, names no one of several.
+    named = names if len(names) == len(found) and (
+        len(found) == 1 or [name.upper() for name in names] != ["LIG"]) else []
+    for n, one in enumerate(found):
+        stem = one.pop("stem")
+        one["name"] = named[n] if named else "LIG" if len(found) == 1 else _as_name(stem)
+        one["in_the_structure"] = one["name"].upper() in there
+        one["held"] = held
+    return found
+
+
+def _signed(charge: int) -> str:
+    return f"{charge:+d}" if charge else "0"
+
+
+def _said_of_the_files(setup: dict[str, Any], supplied: list[dict[str, Any]]) -> list[str]:
+    """What the person should know of the ligand files given, as setup will
+    take them, beside what is counted of them."""
+    said = [f"{one['file']} {one['unread'].rstrip('.')}: "
+            + ("the structure's " + one["name"] + " is counted for it."
+               if one["in_the_structure"] else "it is not counted.")
+            for one in supplied if one["unread"]]
+    names = setup.get("ligand_name") or setup.get("ligand_resname")
+    names = [names] if isinstance(names, str) else list(names or [])
+    if len(supplied) > 1 and names and len(names) != len(supplied) and names != ["LIG"]:
+        said.append(f"The files give {len(supplied)} ligands and {len(names)} "
+                    f"{'name is' if len(names) == 1 else 'names are'} given: setup refuses "
+                    "that. Give one name for each, or none.")
+    given = setup.get("ligand_net_charge")
+    given = given if isinstance(given, int) else None
+    if given is not None and len(supplied) > 1:
+        said.append(f"One net charge is given and the files give {len(supplied)} ligands: "
+                    "leave it out, and each file's own is taken.")
+    for one in supplied if given is not None and len(supplied) == 1 else []:
+        if one["charge"] is not None and given != one["charge"]:
+            said.append(f"The net charge given is {_signed(given)} and {one['file']} says "
+                        f"{_signed(one['charge'])}: setup refuses the two together.")
+    held = supplied[0]["held"] if supplied else []
+    named = {one["name"].upper() for one in supplied}
+    astray = [one["name"] for one in supplied if not one["in_the_structure"]]
+    if held and astray and str(setup.get("ligand_pose") or "auto").lower() != "file":
+        said.append(f"The structure holds {', '.join(held)} and no {', '.join(astray)}. If the "
+                    f"file is of {'it' if len(held) == 1 else 'one of these'}, name the ligand "
+                    "as its residue there, so it is placed where the structure has it.")
+    elif supplied and str(setup.get("heterogens") or "auto").lower() == "auto" \
+            and not setup.get("keep_heterogens") and set(held) - named:
+        said.append(f"The structure's {', '.join(sorted(set(held) - named))} "
+                    "is left out: no file gives it." if len(set(held) - named) == 1 else
+                    f"The structure's {', '.join(sorted(set(held) - named))} "
+                    "are left out: no file gives them.")
+    return said
 
 
 def _not_applicable(config: dict[str, Any], counted: dict[str, Any], estimate: Any) -> dict[str, str]:
@@ -445,7 +563,10 @@ def _estimates_of(config: dict[str, Any], first: Any,
             found[name] = None
             continue
         try:
-            found[name] = estimate_system(structure_file(given, path_for), setup)
+            structure = structure_file(given, path_for)
+            supplied = _ligand_files(setup, structure, path_for)
+            found[name] = estimate_system(structure, setup, **({"supplied": supplied}
+                                                               if supplied else {}))
         except Exception:  # noqa: BLE001 - not worked out, and said so
             found[name] = None
     return found

@@ -51,6 +51,17 @@ _SAYS: dict[str, tuple[str, ...]] = {
 _SOURCES = (("person", "asked"), ("fastmdx-defaults.yml", "yours"), ("agent", "agent"))
 
 
+def _ligands_said(files: Any, names: Any) -> str:
+    """Each ligand's file, by its own name, and the residue it is named for:
+    a list was said as Python writes it, its whole path in it."""
+    listed = [value if isinstance(value, (list, tuple)) else [value] if value else []
+              for value in (files, names)]
+    given = [str(name) for name in listed[1]]
+    return ", ".join(
+        Path(str(path)).name + (f" ({given[n]})" if n < len(given) else "")
+        for n, path in enumerate(listed[0]))
+
+
 def plan_of(config: dict[str, Any]) -> list[dict[str, Any]]:
     """Lines of ``{"label", "value", "default", "settings"}``, in the order a
     study runs; ``settings`` the dotted names a line says, so where each
@@ -332,10 +343,9 @@ def _plan_of_one(config: dict[str, Any]) -> list[dict[str, Any]]:
             line("Membrane", f"{lipid} bilayer" if lipid else "a bilayer")
         # The ligand is named by its file, its residue name in the structure,
         # or both; a ligand named only by residue was not said at all.
-        if setup.get("ligand") and setup.get("ligand_name"):
-            line("Ligand", f"{setup['ligand']} ({setup['ligand_name']})")
-        elif setup.get("ligand"):
-            line("Ligand", str(setup["ligand"]))
+        if setup.get("ligand"):
+            line("Ligand", _ligands_said(setup["ligand"], setup.get("ligand_name")
+                                         or setup.get("ligand_resname")))
         elif setup.get("ligand_name"):
             line("Ligand", f"{setup['ligand_name']}, as the structure holds it")
 

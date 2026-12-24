@@ -1031,6 +1031,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A message typed to the Agent while it asks "Run it" or "Not now" (or whether to
   stop a run) is sent. It was taken as no and answered "Not run.", and the Agent
   never had it.
+- "What setup will build" reads the ligand files New study is given: their atoms and
+  the net charge each file states are counted, with the ions that balance it, and a
+  ligand named for no residue of the structure is said so. The Agent's plan names a
+  list of ligand files by their names, not as Python writes the list.
 
 ## [2.6.1] - 2026-11-16
 

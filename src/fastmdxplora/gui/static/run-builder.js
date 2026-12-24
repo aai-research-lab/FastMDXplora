@@ -3361,7 +3361,11 @@
         `${count(e.residues)} residues in ${chains}` +
         (e.gaps_built ? ` (${count(e.gaps_built)} missing ones built)` : "") +
         `, ${count(e.solute_atoms)} atoms with hydrogens, net charge ${signed(e.net_charge)}`);
-    row("Ligands", e.ligands.length ? e.ligands.join(", ") : "none");
+    const supplied = Array.isArray(e.supplied) ? e.supplied : [];
+    const own = e.ligands.filter((name) => !supplied.some((one) => one.name === name));
+    row("Ligands", own.concat(supplied.map((one) => `${one.name} from ${one.file}` +
+      (one.charge === null ? "" : `, net charge ${signed(one.charge)} in it`))).join("; ") || "none");
+    (answer.ligand_files || []).forEach((said) => row("", said, "warning"));
     row("Water", `${count(e.waters)} ${String(e.water_model).toUpperCase()}`);
     row("Ions", `${count(e.ions_positive)} ${e.positive_ion} and ${count(e.ions_negative)} ${e.negative_ion}`);
     if (e.refuses) {
