@@ -1821,6 +1821,7 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     """
     from fastmdxplora.config import load_config_file
     from fastmdxplora.config.loader import every_word_for
+    from fastmdxplora.config.recorded import RECORDED as RECORDED_CONFIG
     from fastmdxplora.config.recorded import laid_over
 
     # Start from the file, if any; else, given no system, from the study
@@ -1828,6 +1829,14 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     recorded = None
     if getattr(args, "config", None):
         config = load_config_file(args.config)
+        # A study's own record, given back as a config: its header says to
+        # run it that way. A setting an older release accepted and no run
+        # used is taken out of it here as it is when the study is resumed,
+        # rather than refusing the file the study itself wrote.
+        if Path(args.config).name == RECORDED_CONFIG:
+            from fastmdxplora.config.recorded import drop_what_no_run_used
+
+            drop_what_no_run_used(config, Path(args.config).parent)
         its_output = config.get("output")
     else:
         recorded = _the_study_s_config(args)

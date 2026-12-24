@@ -1075,6 +1075,34 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A results folder `../x` that leads out of the workspace is refused, with why. It
   was written to a folder of another name inside it.
 - A study started at the moment a page asks whether one may start is not refused.
+- A metadynamics or steered setting the block does not have is refused where
+  the file is read, as an umbrella setting already was. `height: 2.0` was
+  accepted, never used, and then written into `simulation_parameters.json`,
+  `resolved_config.yml` and the report as though it had been, while PLUMED
+  was given the default 1.2: a paper written from that report states a number
+  no run simulated. The names people write for a setting that exists under
+  another (`height`, `pace`, `biasfactor`, `kappa`) are named in the refusal
+  with the setting they meant. A record of a study that already ran is still
+  read and reported on. A metadynamics block with no `sigma` is refused in
+  the same place; it used to pass the dry run and stop after setup had done
+  its work. A setting given one level out is named where it belongs, since
+  its spelling is right and its place is not: `upper: 2.0` beside the
+  variable did nothing and belongs inside `walls`. The settings inside
+  `walls` and `funnel` are held to their own lists for the same reason.
+  `variables`, which a two-variable block has always carried, and the
+  settings each variable's own definition takes (`q_cutoff`, `q_beta`,
+  `q_lambda`, `q_min_seq_separation`, `coordination_r0`) were missing from
+  the list of accepted settings and are now in it; a test reads the lists
+  off what the planners read, rather than trusting a list kept by hand.
+  A study run before this that carries such a setting is read, reported on,
+  analysed and carried on as before: the setting is left out of what is run
+  again, said in the study's log, and the report now names it as recorded by
+  a release that accepted it and used by no run. What is taken out is the
+  setting itself, never what holds it, and an umbrella block in a record is
+  read the same way. A block being built up in
+  the Config Builder, or a config opened there for editing, is not asked for
+  its hill width; a study about to run is.
+
 
 ## [2.6.1] - 2026-11-16
 

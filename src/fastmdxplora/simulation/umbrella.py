@@ -530,6 +530,15 @@ _UMBRELLA_OWN_KEYS: frozenset[str] = frozenset({
     # A wall on the angle, so the shell at each radius stops needing to be
     # sampled and the bulk reference means what it says.
     "cone",
+    # Kept, and read by nothing. It was accepted here while it sat in the
+    # collective-variable list by mistake (it is a setup setting, and a
+    # funnel's own turn-on distance is read inside `funnel`), so studies
+    # recorded it. The umbrella block is checked inside `expand_umbrella`,
+    # which runs while a config file is being read, before a record can
+    # have it taken out: refusing it now would leave those studies
+    # unreadable. Taking it out belongs with moving that check to where
+    # the others are.
+    "switch_distance_nm",
     # Written by the expansion onto each window, and read back from it.
     "centre", "index",
 })
@@ -566,6 +575,18 @@ def _in_reading_order(keys: "frozenset[str] | set[str]") -> list[str]:
     return known + sorted(set(keys) - set(known))
 
 
+def settings_umbrella_does_not_have(spec: Any) -> list[tuple[Any, ...]]:
+    """Where an umbrella block holds a setting umbrella does not have, each
+    as the path to it. The shape :func:`check_umbrella_keys` refuses, said
+    rather than raised, for a record being read back."""
+    if not isinstance(spec, dict):
+        return []
+    accepted = _accepted_keys()
+    return [(key,) for key in sorted(
+        (key for key in spec if key not in accepted
+         and key != "equilibration_steps"), key=str)]
+
+
 def check_umbrella_keys(spec: dict[str, Any]) -> None:
     """Refuse a setting the block does not have.
 
@@ -581,7 +602,9 @@ def check_umbrella_keys(spec: dict[str, Any]) -> None:
     from fastmdxplora.config.loader import ConfigError, _suggest
 
     accepted = _accepted_keys()
-    unknown = sorted(set(spec) - accepted)
+    # Sorted as they read: a record is YAML, which gives `1:` as an integer,
+    # and sorting a mixture of those raises where it should refuse.
+    unknown = sorted((key for key in set(spec) - accepted), key=str)
     if not unknown:
         return
     if "equilibration_steps" in unknown:
@@ -600,7 +623,7 @@ def check_umbrella_keys(spec: dict[str, Any]) -> None:
             "production, which is what the discard is actually expressed in."
         , code="config.option.inapplicable")
     named = ", ".join(
-        f"'{key}'{_suggest(key, set(accepted))}" for key in unknown)
+        f"'{key}'{_suggest(str(key), set(accepted))}" for key in unknown)
     raise ConfigError(
         f"Unknown umbrella setting{'s' if len(unknown) > 1 else ''}: {named}. "
         "Accepted: " + ", ".join(_in_reading_order(

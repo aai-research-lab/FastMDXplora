@@ -571,7 +571,9 @@ def export_config(config: dict[str, Any], *, full: bool = False) -> dict[str, An
 
     chosen = deepcopy(config)
     try:
-        validate_config(deepcopy(chosen))
+        # Downloading what is in the form, which may still be short of what
+        # a study needs before it starts.
+        validate_config(deepcopy(chosen), being_built=True)
     except ConfigError as exc:
         return {"ok": False, "error": str(exc), **refused(exc)}
     filled = {}
@@ -919,7 +921,11 @@ def check_config(data: dict[str, Any], *, to_run: bool = False,
     data.update(_lists_as_lists(dict(data)))
     as_given = copy.deepcopy(data)
     try:
-        validate_config(data, require_systems=to_run and not _sound_with_yours(as_given, defaults))
+        # A file opened in the builder is held to everything but what a
+        # study needs only when it starts: it is about to be edited, and
+        # the form asks for the rest before Run.
+        validate_config(data, require_systems=to_run and not _sound_with_yours(as_given, defaults),
+                        being_built=not to_run)
     except ConfigError as exc:
         said = refused(exc)
         if (said["refusal"].get("code") == "config.option.missing_companion"

@@ -707,7 +707,8 @@ class TestFindingAndChanging:
         page.evaluate("""() => {
             const s = window.FastMDXRun.state;
             s.values.simulation = Object.assign({}, s.values.simulation,
-                {metadynamics: {collective_variables: [{kind: 'distance', atoms: [1, 2]}]}});
+                {metadynamics: {collective_variable: 'torsion', selection: 'name CA',
+                                sigma: 0.35}});
             s.decisions['simulation.metadynamics'] = {why: 'The barrier is slow.', source: 'person'};
             window.FastMDXRun.renderSettings();
         }""")
@@ -729,7 +730,8 @@ class TestFindingAndChanging:
             s.values.setup = Object.assign({}, s.values.setup, {ph: '7.0'});
             s.decisions['setup.ph'] = {why: 'The assay buffer is pH 7.0.', source: 'person'};
             s.values.simulation = Object.assign({}, s.values.simulation,
-                {metadynamics: {collective_variables: [{kind: 'distance', atoms: [1, 2]}]}});
+                {metadynamics: {collective_variable: 'torsion', selection: 'name CA',
+                                sigma: 0.35}});
             s.decisions['simulation.metadynamics'] = {why: 'The barrier is slow.', source: 'person'};
             window.FastMDXRun.renderSettings();
         }""")

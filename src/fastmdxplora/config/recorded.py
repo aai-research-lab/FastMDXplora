@@ -27,6 +27,9 @@ def phase_settings(source: Path, phase: str, *, study: Path | None = None) -> di
     from fastmdxplora.config.loader import load_config_file, phase_options, validate_config
 
     data = load_config_file(source)
+    # A setting an older release accepted and no run used, out of the way
+    # before the record is read: the study is still the study it was.
+    drop_what_no_run_used(data, Path(source).parent)
     # A line about the record is said in the log of the study it is the
     # record of, where it is now: ``study``, or the folder the record is in.
     validate_config(data, as_record=True, study=study if study is not None else (
@@ -388,6 +391,7 @@ def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any]
         from fastmdxplora.config.loader import read_as_the_analyses_that_ran
 
         read_as_the_analyses_that_ran(config, study)
+    drop_what_no_run_used(config, study)
     simulation = config.get("simulation")
     if phases is not None and "simulation" not in phases and isinstance(simulation, dict):
         config["simulation"] = {key: value for key, value in simulation.items()
@@ -436,6 +440,83 @@ def phases_of_the_study(study: Path, plan: "list[str] | None") -> tuple[Any, Any
         kept.remove("simulation")
     return with_the_phases_run(record.get("include_phase"), record.get("exclude_phase"),
                                [*kept, *(plan or [])])
+
+
+def drop_what_no_run_used(config: dict[str, Any], study: Path) -> None:
+    """Take out of a record every biasing setting the method does not have.
+
+    A release before 2.6.2 accepted `height` for `height_kjmol`, wrote it
+    into the record, and ran with the default; umbrella accepted its own
+    before the check that refuses them. The study is still the study it was,
+    so reading, reporting, analysing and carrying it on must go on working;
+    what cannot go on is the record passing such a setting to a run of its
+    own, or being written out again as though it meant something. Each is
+    taken out where it sits -- a typo inside `walls` takes the typo, not the
+    wall -- with a line in the study's log saying so.
+    """
+    from fastmdxplora.simulation.metadynamics import settings_no_method_has
+    from fastmdxplora.simulation.umbrella import settings_umbrella_does_not_have
+
+    dropped: list[str] = []
+    for where, simulation in _every_simulation_block(config):
+        for name in ("metadynamics", "steered", "umbrella"):
+            block = simulation.get(name)
+            if not isinstance(block, dict):
+                continue
+            paths = (settings_umbrella_does_not_have(block)
+                     if name == "umbrella"
+                     else settings_no_method_has(block, name))
+            for path in paths:
+                if _taken_out(block, path):
+                    dropped.append(where + name + _said_path(path))
+    if not dropped:
+        return
+    from fastmdxplora.utils.logging import get_logger
+
+    many = len(dropped) > 1
+    get_logger("config").warning(
+        "The record %s holds %s, which no run used. %s left out of what is "
+        "run again; what this study found does not change.",
+        Path(study) / RECORDED, ", ".join(sorted(dropped)),
+        "They are" if many else "It is")
+
+
+def _said_path(path: tuple[Any, ...]) -> str:
+    """`walls.kappaa`, and `variables[1].height_kjmol` for one of two."""
+    said = ""
+    for step in path:
+        said += f"[{step}]" if isinstance(step, int) else f".{step}"
+    return said
+
+
+def _every_simulation_block(config: dict[str, Any]):
+    """The study's own simulation block and each system's, with how to name
+    where it is. A record of several systems keeps a block per system, and a
+    setting left in one of those refuses the config just the same."""
+    simulation = config.get("simulation")
+    if isinstance(simulation, dict):
+        yield "simulation.", simulation
+    for index, entry in enumerate(config.get("systems") or []):
+        if isinstance(entry, dict) and isinstance(entry.get("simulation"), dict):
+            named = entry.get("id") or index
+            yield f"systems[{named}].simulation.", entry["simulation"]
+
+
+def _taken_out(block: dict[str, Any], path: tuple[Any, ...]) -> bool:
+    """One setting removed by its path, or False where the path does not
+    lead to one: a record is read as it is, not as it ought to be."""
+    here: Any = block
+    for step in path[:-1]:
+        if isinstance(here, dict) and step in here:
+            here = here[step]
+        elif isinstance(here, list) and isinstance(step, int) and step < len(here):
+            here = here[step]
+        else:
+            return False
+    if isinstance(here, dict) and path[-1] in here:
+        del here[path[-1]]
+        return True
+    return False
 
 
 def keep_the_study_s_phases(study: Path, include: Any, exclude: Any) -> None:
