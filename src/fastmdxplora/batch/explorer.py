@@ -1410,6 +1410,29 @@ def _resume_run(spec_dict: dict[str, Any], run_out: str,
     )
 
 
+def _not_begun_as_recorded(options: dict[str, Any], run_out: str,
+                           include: list[str] | None,
+                           exclude: list[str] | None) -> str | None:
+    """Why a run of a resumed study that never began is not run: a biased
+    value this release refuses, its own, a sweep's or the study's. None
+    where it holds none, or nothing is simulated."""
+    import copy
+
+    from fastmdxplora.config.before_run import phases_planned
+    from fastmdxplora.config.loader import ConfigError
+    from fastmdxplora.config.recorded import drop_what_no_run_used
+
+    if "simulation" not in phases_planned({"include_phase": include,
+                                           "exclude_phase": exclude}):
+        return None
+    try:
+        drop_what_no_run_used({"simulation": copy.deepcopy(options.get("simulation"))},
+                              Path(run_out).parent.parent, carrying_on=True)
+    except ConfigError as exc:
+        return str(exc)
+    return None
+
+
 def _execute_run(
     spec_dict: dict[str, Any],
     run_out: str,
@@ -1574,6 +1597,13 @@ def _execute_run(
         # Never started: whatever a killed parent left in its folder (the
         # folder itself, at most) is not a result to protect.
         force = True
+        said = _not_begun_as_recorded(options, run_out, include, exclude)
+        if said is not None:
+            _running_a_run = False
+            return RunResult(
+                run_id=spec_dict["run_id"], system=spec_dict["system"], status="error",
+                output_dir=Path(run_out), sweep_values=spec_dict["sweep_values"],
+                phases=[], message=said, error_type=RESUME_REFUSED)
 
     try:
         # Redirected only where output would collide. The guard exists so

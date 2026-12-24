@@ -1834,13 +1834,17 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
         # used is taken out of it here as it is when the study is resumed,
         # rather than refusing the file the study itself wrote.
         if Path(args.config).name == RECORDED_CONFIG:
+            from fastmdxplora.config.before_run import phases_planned
             from fastmdxplora.config.recorded import drop_what_no_run_used
 
-            # Running the record again is carrying the study on, not reading
-            # it: a value this release refuses is refused here as the resume
-            # refuses it, rather than taken out and the default used.
-            drop_what_no_run_used(config, Path(args.config).parent,
-                                  carrying_on=True)
+            # Simulating from the record is carrying the study on, not
+            # reading it: a value this release refuses is refused, as the
+            # resume refuses it, rather than taken out and the default used.
+            drop_what_no_run_used(
+                config, Path(args.config).parent,
+                carrying_on="simulation" in phases_planned(
+                    {"include_phase": args.include} if args.include else
+                    {"exclude_phase": args.exclude} if args.exclude else config))
         its_output = config.get("output")
     else:
         recorded = _the_study_s_config(args)

@@ -3684,10 +3684,13 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
     read before this resume took its process record. ``said_whole`` False
     leaves a run stopped at its end said stopped, for its rule to be
     applied before it is said whole (`_said_whole_last`)."""
+    import copy
+
     import yaml
 
     from fastmdxplora import FastMDXplora
     from fastmdxplora.analysis.joining import survey_segments
+    from fastmdxplora.config.before_run import phases_planned
     from fastmdxplora.config.loader import ConfigError
 
     resolved = root / "resolved_config.yml"
@@ -3695,14 +3698,11 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
         config = _as_its_phases_ran(
             _as_a_record(yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}), root)
         # A setting an older release accepted, recorded and never used: the
-        # study is carried on as it ran, which is without it. A value this
-        # release refuses stops the resume instead, since carrying on
-        # without it would simulate something else.
+        # study is carried on as it ran, which is without it.
         from fastmdxplora.config.recorded import drop_what_no_run_used
 
-        drop_what_no_run_used(config, root, carrying_on=True)
-    except ConfigError as exc:
-        return {**base, "ok": False, "did": RESUMED_NOTHING, "error": str(exc)}
+        as_recorded = copy.deepcopy(config)
+        drop_what_no_run_used(config, root)
     except (OSError, yaml.YAMLError) as exc:
         return {**base, "ok": False, "did": RESUMED_NOTHING,
                 "error": f"The study's config could not be read: {exc}"}
@@ -3773,6 +3773,13 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
         refused = _a_segment_gone(root) or _prepared_for_more(root)[1]
         if refused is not None:
             return {**base, **refused, "did": RESUMED_NOTHING}
+        if "simulation" in phases_planned(config):
+            # Production is still to run: a value this release refuses stops
+            # it, since without the value it would simulate something else.
+            try:
+                drop_what_no_run_used(as_recorded, root, carrying_on=True)
+            except ConfigError as exc:
+                return {**base, "ok": False, "did": RESUMED_NOTHING, "error": str(exc)}
     # An extension stopped before its first checkpoint left nothing to go
     # on from: the piece before it is carried on instead.
     aside = _set_aside_a_segment_never_checkpointed(root)
@@ -4246,8 +4253,9 @@ def resume_batch(root: str | Path) -> dict[str, Any]:
         from fastmdxplora.config.recorded import drop_what_no_run_used
 
         # What an older release recorded and no run used, a study of several
-        # as one of one: refused, its runs still to come were never run.
-        drop_what_no_run_used(config, root, carrying_on=True)
+        # as one of one: refused, its runs still to come were never run. A
+        # value this release refuses stops only the runs still to simulate.
+        drop_what_no_run_used(config, root)
         batch = BatchExplorer(config_data=config, output_dir=str(root), resume=True)
         from fastmdxplora.simulation.stopping import carried_on_marked
 

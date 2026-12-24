@@ -301,7 +301,8 @@ class TestARuleTwoSettingsBreakTogether:
         config = {"systems": [{"system": "x.pdb"}],
                   "simulation": {"plumed": dict(block)}}
         drop_what_no_run_used(config, pathlib.Path("."))
-        validate_config(config, require_systems=True)
+        validate_config({**config, "include_phase": ["analysis", "report"]},
+                        require_systems=True)
 
     def test_what_this_release_reads_is_left_alone(self, caplog):
         from fastmdxplora.config.recorded import drop_what_no_run_used
@@ -498,7 +499,8 @@ class TestWhatACleaRingKeeps:
         config = {"systems": [{"system": "x.pdb"}],
                   "simulation": copying.deepcopy(block)}
         drop_what_no_run_used(config, pathlib.Path("."))
-        validate_config(config, require_systems=True)
+        validate_config({**config, "include_phase": ["analysis", "report"]},
+                        require_systems=True)
         kept = config["simulation"][where].get(AS_RECORDED)
         assert kept, "what was cleared is kept where the record says it"
         with pytest.raises(ConfigError, match="would simulate something else"):
@@ -556,3 +558,115 @@ def test_a_block_kept_whole_is_refused_as_a_block():
                        "not read") as refused:
         drop_what_no_run_used(config, pathlib.Path("study"), carrying_on=True)
     assert "'script'" not in str(refused.value).split(":")[0]
+
+
+class TestAResumeRefusesOnlyWhatItWouldSimulate:
+    """A finished control with `height_kjmol: 0` could no longer be resumed,
+    with nothing of it left to simulate."""
+
+    def _run(self, root, step, **more):
+        import yaml
+
+        from tests.test_a_biased_production_is_not_run_over import _study as ran
+
+        ran(root, "metadynamics", step, **more)
+        record = root / "resolved_config.yml"
+        config = yaml.safe_load(record.read_text(encoding="utf-8"))
+        config["simulation"]["metadynamics"]["height_kjmol"] = 0
+        record.write_text(yaml.safe_dump(config), encoding="utf-8")
+        return root
+
+    @pytest.fixture
+    def explored(self, monkeypatch):
+        from fastmdxplora import FastMDXplora
+        from fastmdxplora.orchestrator import RunResult
+
+        ran = []
+
+        def explore(self, **_given):
+            ran.append(self._config_data.get("include_phase"))
+            return [RunResult(run_id="a", system="x.pdb", status="ok",
+                              output_dir=self.output_dir)]
+
+        monkeypatch.setattr(FastMDXplora, "explore", explore)
+        return ran
+
+    def test_production_done_is_analysed(self, tmp_path, explored):
+        from fastmdxplora.simulation.resume import resume_study
+
+        answer = resume_study(self._run(tmp_path / "s", 4000))
+        assert answer["ok"] and answer["did"] == "analysed", answer
+        assert explored == [["analysis", "report"]]
+
+    def test_production_to_run_is_refused(self, tmp_path, explored):
+        from fastmdxplora.simulation.resume import resume_study
+
+        root = self._run(tmp_path / "s", 0, checkpoint=False)
+        (root / "simulation" / "production.dcd").unlink()
+        answer = resume_study(root)
+        assert not answer["ok"] and "would simulate something else" in answer["error"]
+        assert explored == []
+
+    @pytest.mark.parametrize("swept", [False, True])
+    def test_of_several_runs_only_the_one_to_simulate_is(self, tmp_path, monkeypatch, swept):
+        import yaml
+
+        from fastmdxplora.batch import explorer
+        from fastmdxplora.orchestrator import RunResult
+        from fastmdxplora.simulation.resume import resume_study
+
+        control = {**TORSION, "height_kjmol": 0}
+        (tmp_path / "x.pdb").write_text("END\n", encoding="utf-8")
+        config = {"systems": [{"id": "a", "system": str(tmp_path / "x.pdb")}],
+                  "simulation": {} if swept else {"metadynamics": control},
+                  "sweep": {"simulation.metadynamics": [control, {**control, "sigma": 0.2}]}
+                  if swept else {"simulation.temperature_K": [300, 310]}}
+        study = tmp_path / "study"
+        (study / "runs").mkdir(parents=True)
+        (study / "resolved_config.yml").write_text(yaml.safe_dump(config), encoding="utf-8")
+        (study / "batch_manifest.json").write_text('{"runs": []}', encoding="utf-8")
+        real, begun = explorer._execute_run, []
+
+        def execute(spec, run_out, *given, **more):
+            if not begun:  # the first run finished before
+                begun.append(run_out)
+                return RunResult(run_id=spec["run_id"], system=spec["system"], status="ok",
+                                 output_dir=pathlib.Path(run_out))
+            return real(spec, run_out, *given, **more)
+
+        monkeypatch.setattr(explorer, "_execute_run", execute)
+        answer = resume_study(study)
+        assert [run["status"] for run in answer["runs"]] == ["ok", "error"], answer
+        assert "would simulate something else" in answer["runs"][1]["message"]
+        assert answer["refused"] == [answer["runs"][1]["run"]]
+
+    @pytest.mark.parametrize("phases, code", [
+        (["--include-phase", "analysis", "report"], 0),
+        (["--exclude-phase", "setup", "simulation"], 0), ([], 2)])
+    def test_a_record_given_back_is_read_where_nothing_is_simulated(
+            self, tmp_path, phases, code):
+        from fastmdxplora.cli.main import main
+
+        root = self._run(tmp_path / "s", 4000)
+        assert main(["explore", "-c", str(root / "resolved_config.yml"), "--output",
+                     str(tmp_path / "again"), "--dry-run", *phases]) == code
+
+
+def test_a_swept_plumed_block_is_checked_as_the_others_are():
+    def swept(block):
+        return {"systems": [{"system": "x.pdb"}], "sweep": {"simulation.plumed": [block]}}
+
+    validate_config(swept({"enabled": True, "script": "METAD ..."}), require_systems=True)
+    for block in ({"enabled": True}, {"enabled": "no", "script": "METAD ..."}):
+        with pytest.raises(ConfigError, match=r"sweep\[simulation.plumed\]\[0\]"):
+            validate_config(swept(block), require_systems=True)
+
+
+@pytest.mark.parametrize("name", ["metadynamics", "steered", "plumed"])
+def test_a_new_study_of_what_a_reading_kept_alone_is_refused(name):
+    study = _study({name: {"_as_recorded": {"height_kjmol": 0}}})
+    with pytest.raises(ConfigError, match="holds only `_as_recorded`"):
+        validate_config(study, require_systems=True)
+    # Read to be analysed, or opened to be edited, it is not a new one.
+    validate_config({**study, "include_phase": ["analysis"]}, require_systems=True)
+    validate_config(study, being_built=True)
