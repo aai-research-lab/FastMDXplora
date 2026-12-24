@@ -1319,11 +1319,12 @@ def _stopping_summary(root: Any) -> str:
         return ""
     import json
 
+    from fastmdxplora.batch.explorer import campaign_of
     from fastmdxplora.simulation.stopping import RECORD
 
     here = Path(root)
     # A replica's own folder is runs/<id>; the record is the study's.
-    for where in (here, here.parent.parent):
+    for where in (here, campaign_of(here) or here):
         try:
             record = json.loads((where / RECORD).read_text(encoding="utf-8"))
             break

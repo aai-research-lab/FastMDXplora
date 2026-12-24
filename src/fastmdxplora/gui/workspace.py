@@ -120,7 +120,9 @@ def studies_in(root: Path | str, *, deepest: int = DEEPEST,
             if len(found) >= most:
                 more = True
                 return
-            if child.name in _INSIDE_A_STUDY:
+            # A folder walked is no study, so its `runs` holds studies of their
+            # own: `runs/<name>` is where the first study is saved.
+            if child.name in _INSIDE_A_STUDY and child.name != "runs":
                 continue
             if is_study(child):
                 found.append(child)
@@ -247,7 +249,7 @@ def study_keyed(key: str, near: list[Path | str | None],
             looked += 1
             if looked > _LOOKED_IN:
                 return None
-            if child.name in _INSIDE_A_STUDY:
+            if child.name in _INSIDE_A_STUDY and child.name != "runs":
                 continue
             if matches(child):
                 return child

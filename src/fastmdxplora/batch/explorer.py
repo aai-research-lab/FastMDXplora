@@ -1662,11 +1662,11 @@ ALREADY_HOLD_RESULTS = "These output directories already hold results:"
 def campaign_of(run: Path) -> Path | None:
     """The study of several runs ``run`` (``<study>/runs/<run>``) is one of,
     or None: the one reading of "a run of a study". Its record of runs
-    (`batch_manifest.json`) names it; where that record is missing or not
-    readable as JSON, its record of rounds (`stopping.json`) names it; a
-    record of runs linked out of the study, and so not read, or naming no
-    run yet, leaves it a run of the study by its place. A study of its own saved in a folder named
-    ``runs`` is no run. Read in a hold of its own, the study's two records
+    (`batch_manifest.json`) names it, or its record of rounds
+    (`stopping.json`) does; a record of runs linked out of the study, and so
+    not read, or naming no run yet, leaves it a run of the study by its place.
+    A study of its own saved in a folder named ``runs`` is no run. Read in a
+    hold of its own, the study's two records
     only, never through a link, so a reader held to the run (Problems) has
     nothing refused for it."""
     import json
@@ -1689,7 +1689,7 @@ def campaign_of(run: Path) -> Path | None:
 
     def named_in(name: str, key_of: tuple[str, ...]) -> bool | None:
         try:
-            record = json.loads(record_access.read_text(study / name, encoding="utf-8"))
+            record = json.loads(record_access.read_text(held / name, encoding="utf-8"))
         except OutsideWorkspace:
             return True
         except (OSError, ValueError):
@@ -1698,7 +1698,8 @@ def campaign_of(run: Path) -> Path | None:
             return None
         found = set()
         for key in key_of:
-            for entry in record.get(key) or []:
+            entries = record.get(key)
+            for entry in entries if isinstance(entries, list) else []:
                 found.add(str(entry.get("run_id")) if isinstance(entry, dict) else str(entry))
         if not found:
             # A record of runs naming none yet: a run of it by its place.
@@ -1706,10 +1707,10 @@ def campaign_of(run: Path) -> Path | None:
         return run.name in found
 
     try:
-        with record_access.confined_records(study, admitted):
+        with record_access.confined_records(held, admitted):
             said = named_in("batch_manifest.json", ("planned", "runs"))
-            if said is None:
-                said = named_in("stopping.json", ("runs",))
+            if not said:
+                said = named_in("stopping.json", ("runs",)) or said
     except OSError:
         return None
     return study if said else None

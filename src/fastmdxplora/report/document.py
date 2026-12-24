@@ -430,11 +430,12 @@ def _stopping_record_of(project_root: Path, may_read: Any = None) -> dict[str, A
     own = _load_json_safely(project_root / "stopping.json")
     if isinstance(own, dict):
         return own
-    if project_root.parent.name != "runs":
+    from fastmdxplora.batch.explorer import campaign_of
+
+    study = campaign_of(project_root)
+    if study is None or (may_read is not None and not may_read(study)):
         return None
-    if may_read is not None and not may_read(project_root.parent.parent):
-        return None
-    campaign = _load_json_safely(project_root.parent.parent / "stopping.json")
+    campaign = _load_json_safely(study / "stopping.json")
     if isinstance(campaign, dict) and project_root.name in (campaign.get("runs") or []):
         return campaign
     return None

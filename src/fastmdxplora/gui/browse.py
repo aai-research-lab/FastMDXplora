@@ -208,10 +208,13 @@ def run_of(directory: Path) -> dict[str, Any] | None:
 
     from fastmdxplora import record_access
 
-    parent = directory.parent
-    if parent.name != "runs":
+    from fastmdxplora.batch.explorer import campaign_of
+
+    root = campaign_of(directory)
+    if root is None:
+        # A study of its own, saved in a folder named ``runs``, too: the
+        # record asked for beside it was said to be a link out of the study.
         return None
-    root = parent.parent
     try:
         # Through `record_access`: held to the study where the read is.
         data = json.loads(record_access.read_text(root / "batch_manifest.json",

@@ -1536,9 +1536,12 @@ def _as_its_study_plans_it(folder: Path) -> dict[str, Any]:
     """A run's ``simulation`` block as its study planned it, from the
     study's `batch_manifest.json` (``runs/<run>`` of the study); empty where
     it is not planned there."""
-    if folder.parent.name != "runs":
+    from fastmdxplora.batch.explorer import campaign_of
+
+    study = campaign_of(folder)
+    if study is None:
         return {}
-    batch = _read(folder.parent.parent / "batch_manifest.json")
+    batch = _read(study / "batch_manifest.json")
     for planned in (batch.get("planned") or []) if isinstance(batch, dict) else []:
         if isinstance(planned, dict) and str(planned.get("run_id")) == folder.name:
             options = planned.get("options") if isinstance(planned.get("options"), dict) else {}
