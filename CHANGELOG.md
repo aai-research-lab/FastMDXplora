@@ -88,7 +88,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   control with `height_kjmol: 0` would otherwise come back biased at the
   method's default with nothing saying so. One whose production is done is
   resumed for its analyses and report, and of several runs only those still
-  to simulate are refused.
+  to simulate are refused. New study's check of such a record says so too, and
+  a steered block with no `to` is refused at the check, not after setup.
 
 - A metadynamics or steered setting the block does not have is refused where
   the file is read, as an umbrella setting already was. `height: 2.0` was

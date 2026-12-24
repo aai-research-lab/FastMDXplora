@@ -1454,20 +1454,33 @@ def _check_biasing_blocks(simulation: dict[str, Any], *,
         check_biasing_keys(
             block, name,
             where=f"{where}." if where.endswith("]") else f"{where}{name}.")
-        if name == "metadynamics" and for_a_run:
+        if for_a_run:
             # A block being built up in the Config Builder has no hill width
             # yet, and a config opened for editing is not a study about to
             # run: the width is asked for where the study would start.
-            _check_the_hills_have_a_width(block)
+            _check_what_it_needs_to_start(block, name)
+
+
+def _check_what_it_needs_to_start(block: dict[str, Any], name: str) -> None:
+    """The one setting of each method that has no default: the width of the
+    hills, and where a pull ends. Without it a study was refused only once
+    its setup had run."""
+    if not [key for key in block if not str(key).startswith("_")]:
+        # Nothing left but what a reading of a record kept.
+        return
+    if name == "metadynamics":
+        _check_the_hills_have_a_width(block)
+    elif name == "steered" and "to" not in block:
+        raise ConfigError(
+            "Steered MD needs a `to`: the value of the collective variable to "
+            "pull towards. Without it there is no destination and nothing to "
+            "steer.",
+            code="config.option.missing_companion", option="simulation.steered.to")
 
 
 def _check_the_hills_have_a_width(block: dict[str, Any]) -> None:
     """A metadynamics block with no `sigma` stopped only after setup had run,
     where the umbrella's own mistakes are found before anything does."""
-    if not [key for key in block if not str(key).startswith("_")]:
-        # Nothing left but what a reading of a record kept: no hills, and
-        # nothing here for a run to lay them with.
-        return
     entries = block.get("variables")
     where = (entries if isinstance(entries, list) and entries
              else [] if "variables" in block else [block])

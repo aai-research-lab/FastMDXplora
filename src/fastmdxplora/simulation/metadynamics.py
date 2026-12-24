@@ -609,15 +609,13 @@ def check_biasing_values(spec: Any, block: str, *, where: str = "") -> None:
         if number is None:
             raise ConfigError(
                 f"'{named}' is a {kind}, and this one is {value!r}. It is "
-                f"{_what_it_is(does)}. Write it as a number: the run used to stop only "
-                "once it came to write the PLUMED input, and said so in "
-                "words that named no setting.",
+                f"{_what_it_is(does)}. Write it as a number.",
                 code="config.option.wrong_type", option=named,
                 expected_type=kind, found_type=type(value).__name__)
         if not math.isfinite(number):
             raise ConfigError(
                 f"'{named}' is {value!r}, which is not a number the run can "
-                f"use: it is {does}.",
+                f"use. It is {does}.",
                 code="config.option.out_of_range", option=named, given=value)
         if kind == "whole number" and isinstance(value, str) and not _reads_as_an_int(value):
             # `int("5e5")` is what the run does, and it fails there.
@@ -626,22 +624,21 @@ def check_biasing_values(spec: Any, block: str, *, where: str = "") -> None:
                 f"{int(number)}. It is {does}.",
                 code="config.option.wrong_type", option=named,
                 expected_type="whole number", found_type="string")
-        value = number
-        if kind == "whole number" and float(value) != int(value):
+        if kind == "whole number" and number != int(number):
             raise ConfigError(
                 f"'{named}' is a number of steps, and {value!r} is not whole: "
-                f"{int(value)} would run and {value!r} would be recorded. It "
+                f"{int(number)} would run and {value!r} would be recorded. It "
                 f"is {does}.",
                 code="config.option.wrong_type", option=named,
                 expected_type="whole number",
                 found_type=type(value).__name__)
         if not side:
             continue
-        past = value <= bound if side == "above" else value < bound
+        past = number <= bound if side == "above" else number < bound
         if past:
             raise ConfigError(
                 f"'{named}' is {value!r}, and it must be {side} "
-                f"{bound:g}: it is {does}.",
+                f"{bound:g}. It is {does}.",
                 code="config.option.out_of_range", option=named, given=value)
 
 

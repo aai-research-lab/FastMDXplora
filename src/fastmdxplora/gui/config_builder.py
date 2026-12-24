@@ -842,8 +842,14 @@ def check_config_file(path: str, *, to_run: bool = False,
     from fastmdxplora.config.recorded import RECORDED, drop_what_no_run_used
 
     if target.name == RECORDED:
-        # A study's own record is read as the command line reads it.
-        drop_what_no_run_used(data, target.parent)
+        # A study's own record is read as the command line reads it: to be
+        # simulated again, a value this release refuses is refused.
+        try:
+            drop_what_no_run_used(
+                data, target.parent,
+                carrying_on=to_run and "simulation" in phases_it_runs(data))
+        except ConfigError as exc:
+            return {"ok": False, "error": str(exc), **refused(exc), "path": str(target)}
     return {**check_config(data, to_run=to_run, defaults=defaults, base=base),
             "path": str(target)}
 
