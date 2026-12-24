@@ -48,7 +48,7 @@ def preview_of_config(config: dict[str, Any], *,
                       path_for: Callable[[Any], str | None] | None = None) -> dict[str, Any]:
     """The same, for a config rather than the builder's form: what the
     Agent's `preview_setup` tool reads."""
-    from fastmdxplora.advisories import advise
+    from fastmdxplora.advisories import advise_study
     from fastmdxplora.setup.estimate import estimate_system
     from fastmdxplora.structure_info import count_structure
 
@@ -82,8 +82,6 @@ def preview_of_config(config: dict[str, Any], *,
     except (OSError, ValueError) as exc:
         return {"ok": False, "reason": str(exc)}
 
-    settings = dict(setup)
-    settings.update(config.get("simulation") or {})
     counted = count_structure(structure)
     # Each system's own atoms, where its structure can be read here
     # without fetching it: a study of several systems is not priced as its
@@ -92,7 +90,7 @@ def preview_of_config(config: dict[str, Any], *,
     time = _time(config, estimate.particles, estimates=estimates)
     advisories = [
         {"setting": a.setting, "summary": a.summary, "detail": a.detail, "remedy": a.remedy}
-        for a in advise(_as_given(counted, given), settings)
+        for a in advise_study(config, _as_given(counted, given))
         # The box is said by the estimate, from the solute's bounding sphere
         # as OpenMM sizes it; the advisory's reckoning from the longest
         # extent could say otherwise beside it.
@@ -484,32 +482,16 @@ def _run_plan(config: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     (`batch.sweep.expand_runs`, base under system under sweep), a sweep of
     one value included; an umbrella study's pull, where it seeds the
     windows, a run of its own (as `agent.staged._runs_of` counts it)."""
-    import copy
+    from fastmdxplora.batch.sweep import runs_as_given
 
     study = config.get("simulation") or {}
-    first = (_system_ids(config) or [""])[0]
-    try:
-        from fastmdxplora.batch.sweep import expand_runs, normalize_sweep, normalize_systems
-        from fastmdxplora.config import phase_options, validate_config
-        from fastmdxplora.simulation.umbrella import plan_from_expanded
-
-        data = copy.deepcopy(config)
-        validate_config(data, require_systems=True)
-        specs = expand_runs(
-            systems=normalize_systems(data["systems"]),
-            sweep=normalize_sweep(data["sweep"]) if data.get("sweep") is not None else None,
-            base_options=phase_options(data))
-        plan = [(str(spec.system_id), spec.options.get("simulation") or {}) for spec in specs]
-        if plan and plan_from_expanded(data) is not None:
-            seeded = (plan[0][1].get("umbrella") or {}).get("seed_from")
-            if study.get("steered") and not seeded:
-                plan.append((plan[0][0], {k: v for k, v in study.items()
-                                          if k not in ("umbrella", "steered")}))
-        if plan:
-            return plan
-    except Exception:  # noqa: BLE001 - the study as one run, as setup reads it
-        pass
-    return [(first, study)]
+    plan = [(system, options.get("simulation") or {}) for system, options in runs_as_given(config)]
+    window = plan[0][1].get("umbrella")
+    if (isinstance(window, dict) and window.get("centre") is not None
+            and study.get("steered") and not window.get("seed_from")):
+        plan.append((plan[0][0], {k: v for k, v in study.items()
+                                  if k not in ("umbrella", "steered")}))
+    return plan
 
 
 def _system_ids(config: dict[str, Any]) -> list[str]:
@@ -733,15 +715,32 @@ def study_cost(config: dict[str, Any], estimate: Any, time: dict[str, Any], *,
     # The speed of one run, from the timing the time is worked out from.
     calibration = load_calibration() if time.get("ok") else None
     if calibration is not None and particles > 0:
-        timestep = float(simulation.get("timestep_fs") or DEFAULT_TIMESTEP_FS)
-        per_day = timestep * 1e-6 * 86400.0 / (calibration.seconds_per_particle_step * particles)
+        # Each run at its own timestep and its own system's size: the study's
+        # block alone gave one speed to a run at 2 fs and one at 5.
+        timed = [(float(run.get("timestep_fs") or DEFAULT_TIMESTEP_FS), size)
+                 for system, run in plan
+                 if (size := _particles_of(system, particles, estimates))]
+        timed = timed or [(DEFAULT_TIMESTEP_FS, particles)]
+        speeds = sorted({_three_figures(step * 1e-6 * 86400.0
+                                        / (calibration.seconds_per_particle_step * size)): (
+                             step / size) for step, size in timed}.items(), key=lambda one: one[1])
+        said_speed = speeds[0][0] + (f" to {speeds[-1][0]}" if len(speeds) > 1 else "")
+        sizes = sorted({size for _step, size in timed})
+        said_size = (f"about {sizes[0]:,}" + (f" to {sizes[-1]:,}" if len(sizes) > 1 else "")
+                     + " particles")
+        steps = sorted({step for step, _size in timed})
+        if len(steps) > 1:
+            said_size += f" and timesteps of {steps[0]:g} to {steps[-1]:g} fs"
+        if missing:
+            of = dict.fromkeys(system for system, _run in plan
+                               if _particles_of(system, particles, estimates))
+            said_size += f" ({', '.join(of)})"
         platform = str(time.get("platform") or "this machine")
         # A precision is the GPU's to choose; the CPU platform has its own.
         precision = (f" {time.get('precision')}" if time.get("precision")
                      and platform not in ("CPU", "Reference", "this machine") else "")
         lines.append({"kind": "speed", "level": "note", "said": (
-            f"about {_three_figures(per_day)} ns/day on {platform}{precision}, for about {particles:,} "
-            f"particles" + (f" ({plan[0][0]}, the first system)" if len(estimates or {}) > 1 else "")
+            f"about {said_speed} ns/day on {platform}{precision}, for {said_size}"
             + f", from this machine's timing of {str(calibration.measured_at)[:10]}")})
     else:
         why = str(time.get("reason") or "this machine has not been timed").rstrip(".")

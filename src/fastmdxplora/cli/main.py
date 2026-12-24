@@ -2659,36 +2659,31 @@ def _refused_as_held(args: argparse.Namespace, config: dict[str, Any]) -> int | 
 def _worth_knowing(config: dict[str, Any]) -> list[str]:
     """What the GUI's Check it says is worth knowing about a config, each
     with what to do about it, read from the same function."""
-    from fastmdxplora.advisories import advise
+    from fastmdxplora.advisories import advise_study
     from fastmdxplora.config.before_run import phases_planned
-    from fastmdxplora.config.loader import over
     from fastmdxplora.config.schema import SETUP, SIMULATION
 
     planned = phases_planned(config)
     if not {"setup", "simulation"} & set(planned):
         return []  # Its analysis or report again: what it ran with has run.
     simulated = "simulation" in planned
-    holders = [config] + [e for e in config.get("systems") or [] if isinstance(e, dict)]
+    if not simulated:
+        config = {**{key: value for key, value in config.items() if key != "simulation"},
+                  "systems": [{key: value for key, value in one.items() if key != "simulation"}
+                              if isinstance(one, dict) else one
+                              for one in config.get("systems") or []]}
+    try:
+        found = advise_study(config)
+    except Exception:  # noqa: BLE001 - advice, never a verdict
+        return []
     said: list[str] = []
-    for holder in holders:
-        settings: dict[str, Any] = {}
-        for phase in ("setup", "simulation") if simulated else ("setup",):
-            block, own = config.get(phase), holder.get(phase)
-            settings.update(over(phase, block if isinstance(block, dict) else {},
-                                 own if isinstance(own, dict) else {}))
-        try:
-            found = advise({}, settings)
-        except Exception:  # noqa: BLE001 - advice, never a verdict
+    for advisory in found:
+        if (not simulated and SETUP.get(advisory.setting) is None
+                and SIMULATION.get(advisory.setting) is not None):
             continue
-        for advisory in found:
-            if (not simulated and SETUP.get(advisory.setting) is None
-                    and SIMULATION.get(advisory.setting) is not None):
-                continue
-            line = " ".join(str(part).strip() for part in
-                            (f"({advisory.setting})", advisory.summary, advisory.remedy)
-                            if part)
-            if line not in said:
-                said.append(line)
+        said.append(" ".join(str(part).strip() for part in
+                             (f"({advisory.setting})", advisory.summary, advisory.remedy)
+                             if part))
     return said
 
 

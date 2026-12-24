@@ -972,15 +972,13 @@ def check_config(data: dict[str, Any], *, to_run: bool = False,
     systems = data.get("systems") or []
     # What the form says under Worth knowing, said for a file too: a 10 fs
     # timestep checked here as "Runs." and ran, to fail in NVT.
-    from fastmdxplora.advisories import advise
+    from fastmdxplora.advisories import advise_study
 
-    settings = {**(data.get("setup") if isinstance(data.get("setup"), dict) else {}),
-                **(data.get("simulation") if isinstance(data.get("simulation"), dict) else {})}
     try:
         # Each with what to do about it: a summary alone said what was
         # wrong and not what would run.
         knowing = [" ".join(str(part).strip() for part in (a.summary, a.remedy) if part)
-                   for a in advise({}, settings)]
+                   for a in advise_study(data)]
     except Exception:  # noqa: BLE001 - advice, never a verdict
         knowing = []
     return {

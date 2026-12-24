@@ -122,6 +122,27 @@ def _run_label(run: dict[str, Any], axis: str | None) -> str:
     return run.get("run_id", "run")
 
 
+def _alike_but_for(axis: str, run: dict[str, Any]) -> tuple[str, ...]:
+    """What a run has besides its value on ``axis`` and its seed: its system
+    and its values on the other swept settings. A trend is read among runs
+    that have these alike: read across all of them, the first system at 1 bar
+    was set against the second at 2 bar, as a change with the pressure."""
+    values = run.get("sweep_values") or {}
+    system, named, _swept = str(run.get("run_id", "")).partition("__")
+    return (system if named else str(run.get("system", "")), *(
+        f"{_short_axis(name)}={value}" for name, value in values.items()
+        if name != axis and name not in SEED_AXES))
+
+
+def _group_names(axis: str, runs: list[dict[str, Any]]) -> dict[tuple[str, ...], str]:
+    """Each such set of runs by what sets it apart; one alone has no name."""
+    groups = list(dict.fromkeys(_alike_but_for(axis, run) for run in runs))
+    if len(groups) < 2:
+        return dict.fromkeys(groups, "")
+    apart = [at for at in range(len(groups[0])) if len({group[at] for group in groups}) > 1]
+    return {group: ", ".join(group[at] for at in apart) for group in groups}
+
+
 def _short_axis(axis: str) -> str:
     """`simulation.temperature_K` -> `temperature_K` for compact labels."""
     return axis.split(".")[-1]
@@ -174,26 +195,31 @@ def _trend_plot(
     unit: str,
     summary_label: str,
     axis: str,
-    points: list[tuple[float, float, float | None]],
+    points: list[tuple[Any, ...]],
     out_path: Path,
 ) -> Path | None:
     """Plot each run's mean against the swept parameter, with its standard
     error where the run recorded one: a difference between two points is
     only a trend where it is larger than the bars."""
-    if len(points) < 2:
+    # A fourth value names the runs a point is read among (`_group_names`).
+    lines: dict[str, list[tuple[Any, ...]]] = {}
+    for point in sorted(points, key=lambda p: p[0]):
+        lines.setdefault(point[3] if len(point) > 3 else "", []).append(point)
+    if not any(len(line) > 1 for line in lines.values()):
         return None
-    points = sorted(points, key=lambda p: p[0])
-    xs = [p[0] for p in points]
-    ys = [p[1] for p in points]
-    errors = [p[2] if p[2] is not None else 0.0 for p in points]
     ylabel = f"{summary_label} {label} ({unit})" if unit else f"{summary_label} {label}"
     fig, ax = new_figure(
         title=f"{label} vs {_short_axis(axis)}",
         xlabel=_short_axis(axis),
         ylabel=ylabel,
     )
-    ax.errorbar(xs, ys, yerr=errors if any(errors) else None, marker="o",
-                linewidth=1.4, capsize=3)
+    for name, line in lines.items():
+        errors = [p[2] if p[2] is not None else 0.0 for p in line]
+        ax.errorbar([p[0] for p in line], [p[1] for p in line],
+                    yerr=errors if any(errors) else None, marker="o",
+                    linewidth=1.4, capsize=3, label=name or None)
+    if any(lines):
+        ax.legend(fontsize=8)
     return save_figure(fig, out_path)
 
 
@@ -289,7 +315,8 @@ def build_comparison_report(batch_output_dir: str | Path) -> Path | None:
 
         # Overlay: load each run's series again (cheap; keeps memory low).
         series_by_run: list[tuple[str, np.ndarray]] = []
-        trend_points: list[tuple[float, float]] = []
+        trend_points: list[tuple[float, float, float | None, str]] = []
+        among = _group_names(axis, runs) if axis is not None else {}
         overlaid: list[dict[str, Any]] = []
         trended: list[dict[str, Any]] = []
         for run in runs:
@@ -306,11 +333,18 @@ def build_comparison_report(batch_output_dir: str | Path) -> Path | None:
                 xval = _axis_numeric_value(run, axis)
                 if xval is not None and analysis in per_run_means.get(rid, {}):
                     mean = per_run_means[rid][analysis]
-                    trend_points.append((xval, mean["mean"], mean["error"]))
+                    trend_points.append((xval, mean["mean"], mean["error"],
+                                         among[_alike_but_for(axis, run)]))
                     trended.append({**who, "x": xval, "mean": mean["mean"],
                                     "error": mean["error"], "over": _over(mean),
                                     "said": with_its_error(mean["mean"], mean["error"])})
 
+        if len({one[0] for one in series_by_run}) < len(series_by_run):
+            # Two systems at one swept value: each by its run.
+            series_by_run = [(who["run_id"], *one[1:])
+                             for who, one in zip(overlaid, series_by_run)]
+            for who in (*overlaid, *trended):
+                who["label"] = who["run_id"]
         fig = _overlay_plot(
             analysis, label, unit, series_by_run,
             cmp_dir / f"overlay_{analysis}.png",
@@ -541,6 +575,9 @@ def _write_markdown(
         lines.append(f"This study compared **{n} successful runs**.")
     lines.append("")
 
+    if root is not None and umbrella is None:
+        lines.extend(_settings_that_differ(root, runs, axis, sweep))
+
     if axis is not None:
         lines.append(
             f"Trend plots use **`{_short_axis(axis)}`** as the independent "
@@ -562,12 +599,14 @@ def _write_markdown(
             lines.append(f"![{label} trend]({trend_figs[analysis].name})")
             lines.append("")
             # A one-line quantitative takeaway from the trend.
-            takeaway = _trend_takeaway(
-                analysis, label, flabel, unit, axis, runs, per_run_means,
-            )
-            if takeaway:
-                lines.append(takeaway)
-                lines.append("")
+            for group, name in _group_names(axis, runs).items():
+                takeaway = _trend_takeaway(
+                    analysis, label, flabel, unit, axis,
+                    [run for run in runs if _alike_but_for(axis, run) == group],
+                    per_run_means,
+                )
+                if takeaway:
+                    lines += [(f"**{name}.** " if name else "") + takeaway, ""]
 
     # Summary table (inline, plus CSV pointer).
     lines.append("## Summary")
@@ -745,6 +784,78 @@ def _recorded_mean(findings: dict[str, Any] | None) -> dict[str, Any] | None:
             "by_this_version": too_few_by_these_rules(record) is not None,
             # Its image note (`image_note`), said beside it in the table.
             "noted": said_short(note_of(record)) or None}
+
+
+#: Where a run was made and what it read of its own, not what it simulated.
+_NOT_OF_THE_PHYSICS = frozenset({
+    "simulation.device_index", "simulation.platform", "simulation.live_telemetry",
+    "analysis.trajectory", "analysis.topology",
+})
+
+
+def _settings_that_differ(root: Path, runs: list[dict[str, Any]], axis: str | None,
+                          sweep: dict[str, Any]) -> list[str]:
+    """The settings the runs were given that are not the same in all of them,
+    besides those the study sweeps and their seeds, each with its values: a
+    system's own block is not a sweep, and two systems run at 340 and 300 K
+    were set side by side with no word of it."""
+    from fastmdxplora.batch.aggregate import SEED_AXES
+    from fastmdxplora.config.diff import (WORKED_OUT_BY_THE_RUN, config_of, differences,
+                                         settings_of)
+    from fastmdxplora.config.loader import same_setting
+    from fastmdxplora.gui.exploration import value_said
+    from fastmdxplora.refusals import CodedError
+
+    held: list[tuple[str, dict[str, Any]]] = []
+    for run in runs:
+        try:
+            config, _ = config_of(member_directory(root, run))
+        except (CodedError, OSError, ValueError):
+            continue  # an old run, or its record lost: nothing is said of it
+        held.append((str(run.get("run_id", "")), config))
+    if len(held) < 2:
+        return []
+    told = set(SEED_AXES).union(*(same_setting(str(name)) | {str(name)} for name in sweep))
+    follows = (WORKED_OUT_BY_THE_RUN if told & {"setup.forcefield", "setup.force_field"}
+               else frozenset())  # the cutoff and the switch a force field brings
+    named: list[str] = []
+    for _label, config in held[1:]:
+        for one in differences(held[0][1], config):
+            if (one.setting in named or one.setting in told or one.where_only
+                    or one.unrecorded or one.setting.startswith(("systems", "execution"))
+                    or one.setting in _NOT_OF_THE_PHYSICS or one.setting in follows
+                    or same_setting(one.setting) & set(named)
+                    or (one.setting == "simulation.prepared_from"
+                        and "simulation.setup_from" in named)):
+                continue
+            named.append(one.setting)
+    flat = [(label, settings_of(config)) for label, config in held]
+    if all(one.get("setup.temperature_K") == one.get("simulation.temperature_K")
+           for _label, one in flat):
+        # Filled from the run's own temperature, which is said.
+        named = [name for name in named if name != "setup.temperature_K"]
+    if not named:
+        return []
+    lines = ["**The runs did not have the same settings.** What differs between them below "
+             "is not of " + ("the system" if axis is None else f"`{_short_axis(axis)}`")
+             + " alone where one of these differs:", "", "| Setting | Values |", "|---|---|"]
+    for setting in named:
+        by_value: dict[str, list[str]] = {}
+        for label, settings in flat:
+            value = settings.get(setting)
+            if isinstance(value, float):
+                value = float(f"{value:.12g}")
+                value = int(value) if value.is_integer() else value
+            elif isinstance(value, (list, tuple)):
+                value = ", ".join(map(str, value))
+            said = "not set" if value is None else " ".join(value_said(setting, value).split())
+            by_value.setdefault(said, []).append(label)
+        lines.append(f"| `{setting}` | " + "; ".join(
+            f"{said.replace('|', chr(92) + '|')} ("
+            + (", ".join(labels) if len(labels) <= 4 else f"{len(labels)} runs") + ")"
+            for said, labels in by_value.items()) + " |")
+    lines.append("")
+    return lines
 
 
 def _the_run(root: Path, run: dict[str, Any], axis: str | None,
