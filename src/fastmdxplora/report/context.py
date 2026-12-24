@@ -49,6 +49,16 @@ def load_phase_context(project_root: Path) -> PhaseContext:
     except (FileNotFoundError, OSError, json.JSONDecodeError):
         phases = set()
 
+    else:
+        # Killed before it wrote a Manifest and analysed since, its Manifest
+        # names the analysis alone: what the folder holds was still made here. Not a
+        # trajectory put there, which has no log of a run.
+        said = {str(phase.get("name", "")) for phase in raw_phases or ()
+                if isinstance(phase, dict)} if isinstance(raw_phases, list) else set()
+        for phase, made in (("setup", "system.xml"), ("simulation", "simulation.log")):
+            if phases and phase not in said and _records.is_file(project_root / phase / made):
+                phases.add(phase)
+
     if not phases:
         for phase in ("setup", "simulation", "analysis", "report"):
             if _records.is_dir(project_root / phase):
