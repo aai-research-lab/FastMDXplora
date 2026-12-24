@@ -1354,11 +1354,15 @@ def _before_extending(root: Path) -> tuple[str, dict[str, Any] | None]:
     since a piece ran, or the prepared system gone. The `setup_from` the next
     piece takes, and the answer refusing it."""
     from fastmdxplora.analysis.joining import frames_missing
-    from fastmdxplora.batch.explorer import refuse_while_part_cleared
+    from fastmdxplora.batch.explorer import campaign_of, refuse_while_part_cleared
     from fastmdxplora.refusals import OutputExistsError, refusal_of
 
     try:
         refuse_while_part_cleared(root, [])
+        # And the study a run is one of, which says what is cleared for it.
+        study = campaign_of(root)
+        if study is not None:
+            refuse_while_part_cleared(study, [])
     except OutputExistsError as exc:
         return str(root), {"ok": False, "stage": "planning", "error": str(exc),
                            "refusal": refusal_of(exc).as_dict()}

@@ -392,6 +392,30 @@ def _detect_ligand_resname(project_root: Path) -> str | None:
     return str(name) if name else None
 
 
+def nothing_to_analyse(project_root: Path, options: dict[str, Any]) -> str | None:
+    """Why the analysis asked for on its own would find nothing to read, or
+    None: asked before anything is moved or cleared for it.
+
+    It wrote that it was deferred and was said complete, its earlier results
+    cleared first where it was forced; a mistyped `analysis.trajectory` read
+    the same. A study with no production is skipped with its reason."""
+    for key in ("trajectory", "topology"):
+        named = options.get(key)
+        if named and not Path(str(named)).is_file():
+            return (f"`analysis.{key}` names {named}, which is not a file that is there. A "
+                    "relative path is read from where fastmdx was run.")
+    if options.get("trajectory"):
+        return None
+    root = Path(project_root).absolute()
+    path = study_trajectory(root)[0] or root / "simulation" / "production.dcd"
+    if (path.is_file() and path.stat().st_size) or _production_was_zero(root):
+        return None
+    said = "is empty" if path.is_file() else "is not there"
+    return (f"{project_root} has no trajectory to analyse: {path} {said}. Simulate the study "
+            "first (`fastmdx simulate`, or `fastmdx resume` where it stopped); for a "
+            "trajectory of your own, name it and its topology.")
+
+
 def _production_was_zero(project_root: Path) -> bool:
     """Whether the run's record says it ran no production steps."""
     import json

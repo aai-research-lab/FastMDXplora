@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 
 from fastmdxplora.utils.logging import get_logger
 from fastmdxplora.refusals import refusal_of
-from fastmdxplora.refusals import OutputExistsError
+from fastmdxplora.refusals import MissingResultError, OutputExistsError
 from fastmdxplora.refusals import RunStopped, StudyError, StudyFailed
 
 logger = get_logger("project")
@@ -74,6 +74,17 @@ class PhaseSkipped(Exception):
         self.artifacts = list(artifacts or [])
 
 
+def _was_deferred(result: "PhaseResult") -> bool:
+    """Whether an analysis wrote that it found no trajectory, and not that
+    each analysis asked for failed on the one it read."""
+    try:
+        said = json.loads((Path(result.output_dir) / "analysis_manifest.json").read_text(
+            encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return False
+    return isinstance(said, dict) and said.get("status") == "deferred"
+
+
 def _how_it_ended(result: "PhaseResult") -> dict[str, Any]:
     """The line a finished phase is shown with.
 
@@ -89,6 +100,11 @@ def _how_it_ended(result: "PhaseResult") -> dict[str, Any]:
             and not result.taken_from and "system.xml" not in result.artifacts):
         return {"status": "warning",
                 "message": "setup finished without preparing a system (see above)"}
+    if (result.name == "analysis" and result.status == "ok"
+            and result.artifacts == ["analysis_manifest.json"] and _was_deferred(result)):
+        # Deferred (`analysis.analyze.run`): nothing was measured.
+        return {"status": "warning",
+                "message": "analysis found no trajectory to read, and measured nothing"}
     return {"status": result.status}
 
 
@@ -660,6 +676,7 @@ class FastMDXplora:
             from fastmdxplora.batch.explorer import refuse_while_part_cleared
 
             refuse_while_part_cleared(Path(self.output_dir), plan)
+            self._refuse_with_nothing_to_analyse(plan, options)
             self._refuse_to_overwrite(plan, force=force)
             if force:
                 from fastmdxplora.simulation.resume import _still_running
@@ -1715,6 +1732,21 @@ class FastMDXplora:
         if isinstance(exclude, list) and "simulation" in exclude:
             return None
         return _with_the_phases_run(include, exclude, plan)
+
+    def _refuse_with_nothing_to_analyse(self, plan: list[str],
+                                        options: dict[str, Any] | None) -> None:
+        """Refuse a plan that analyses alone where there is nothing to read,
+        with nothing moved and no record written: a run of a study of several
+        is then an error of its own, and the others are analysed. A plan that
+        prepares or simulates is one whose trajectory is not expected yet."""
+        if "analysis" not in plan or {"setup", "simulation"} & set(plan):
+            return
+        from fastmdxplora.analysis.analyze import nothing_to_analyse
+
+        why = nothing_to_analyse(Path(self.output_dir),
+                                 self._merge_options(options).get("analysis") or {})
+        if why is not None:
+            raise MissingResultError(why, code="analysis.data.absent")
 
     def _make_way_as_asked(self, marker: Path, plan: list[str], *, keep: bool) -> None:
         """Clear what is run again, with the record the study will have saved

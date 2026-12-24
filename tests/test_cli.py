@@ -225,7 +225,8 @@ def test_cli_report_can_rerun_from_existing_output_without_system(tmp_path: Path
 def test_cli_single_phase_manifest_preserves_and_records_phase(tmp_path: Path) -> None:
     pdb = _make_pdb_stub(tmp_path)
     out = tmp_path / "run"
-    out.mkdir()
+    (out / "simulation").mkdir(parents=True)
+    (out / "simulation" / "production.dcd").write_bytes(b"1")
     (out / "manifest.json").write_text(json.dumps({
         "system": str(pdb),
         "phases": [{"name": "simulation", "status": "ok"}],
@@ -427,6 +428,9 @@ def test_cli_dashboard_uses_cli_output_path_for_other_phases(
     out = tmp_path / f"{command}_run"
     session = _FakeDashboardSession()
 
+    if command == "analyze":
+        (out / "simulation").mkdir(parents=True)
+        (out / "simulation" / "production.dcd").write_bytes(b"1")
     # A phase command runs through explore, which runs each phase by name.
     phase = {"simulate": "simulation", "analyze": "analysis", "report": "report"}[command]
     with patch(

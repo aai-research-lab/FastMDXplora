@@ -547,6 +547,7 @@ class _Lab:
             if phase == "simulation":
                 (where / "live_status.json").write_text(
                     json.dumps({"total_planned_steps": 1}), encoding="utf-8")
+                (where / "production.dcd").write_bytes(b"1")
             return orchestrator.PhaseResult(
                 name=phase, status="ok", output_dir=where, started_at="2026-01-01T00:00:00+00:00",
                 finished_at="2026-01-01T00:00:01+00:00")
@@ -1785,3 +1786,23 @@ def test_the_atoms_analysed_are_the_study_s_under_either_name(tmp_path, typed, y
                                "analysis": {typed: "name CB"}}, given)
     normalise_config(config)
     assert set(config["analysis"].values()) == {"name CB"}
+
+
+def test_a_run_of_a_study_part_cleared_is_not_extended(tmp_path):
+    from fastmdxplora.batch.explorer import CLEARING
+    from fastmdxplora.simulation.resume import extend_study, extension_said
+
+    # Its own folder holds no word of it: the study it is a run of does.
+    run = tmp_path / "study" / "runs" / "s1"
+    (run / "simulation").mkdir(parents=True)
+    (tmp_path / "study" / "batch_manifest.json").write_text(
+        '{"planned": [{"run_id": "s1"}]}', encoding="utf-8")
+    (tmp_path / "study" / CLEARING).write_text('{"plan": ["simulation"]}', encoding="utf-8")
+    answer = extend_study(run, more_ns=1)
+    assert not answer["ok"]
+    assert f"fastmdx resume {tmp_path / 'study'}`" in answer["error"]
+    assert answer["refusal"]["code"] == "environment.path.exists"
+    assert extension_said(run, more_ns=1) == (False, answer["error"])
+
+    (tmp_path / "study" / CLEARING).unlink()
+    assert "being cleared" not in extend_study(run, more_ns=1)["error"]

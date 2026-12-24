@@ -918,6 +918,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   prepared at. The command line was right.
 - `save_selection: ALL` and `*`, which save every atom, are no longer refused
   before the run.
+- `fastmdx analyze` where there is no trajectory to read (a study only set up,
+  one whose simulation was cleared, a mistyped `--trajectory` or
+  `--topology`) is refused before anything is cleared. It said "analysis
+  complete" and exited 0, its earlier results gone where it was forced. In a
+  study of several, a run without one is left as it is and counted as an
+  error, and the others are analysed.
+- A run of a study stopped as it was being cleared is not extended: the study
+  is resumed first.
 
 ## [2.6.1] - 2026-11-16
 

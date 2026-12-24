@@ -4306,6 +4306,17 @@ class BatchExplorer:
             f"pool takes no more runs. `fastmdx resume {self.output_dir}` runs it.")
             for spec in specs]
 
+    def _ends_the_study(self, result: "RunResult") -> bool:
+        """Whether the runs after ``result`` are not started for it.
+
+        Not for a run refused because it has no trajectory to analyse, before
+        any phase of it: the others hold theirs. One umbrella window without
+        one left the finished windows after it unanalysed, and the study said
+        to simulate them again."""
+        if result.status != "error" or self.continue_on_error:
+            return False
+        return bool(result.phases) or result.error_type != "MissingResultError"
+
     # ------------------------------------------------------------------
     def _run_sequential(self, include, exclude) -> list["RunResult"]:
         results: list[RunResult] = []
@@ -4361,7 +4372,7 @@ class BatchExplorer:
             if _was_stopped(result):
                 results.extend(self._not_started(self.run_specs[i:]))
                 break
-            if result.status == "error" and not self.continue_on_error:
+            if self._ends_the_study(result):
                 logger.error(
                     "Stopping after failed run '%s': %s",
                     spec.run_id, _why_it_failed(result))
@@ -4550,7 +4561,7 @@ class BatchExplorer:
                     stop.signal = -1
                 if stop.requested:
                     continue
-                if result.status == "error" and not self.continue_on_error:
+                if self._ends_the_study(result):
                     stopped_after = spec.run_id
                     logger.error(
                         "Stopping parallel batch after failed run '%s': %s",
