@@ -34,6 +34,9 @@ from fastmdxplora.analysis.base import Analysis
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.refusals import MissingResultError
+from fastmdxplora.utils.logging import get_logger
+
+logger = get_logger("analysis")
 
 
 class MetadynamicsSurface(Analysis):
@@ -75,6 +78,14 @@ class MetadynamicsSurface(Analysis):
             , code="analysis.data.absent")
         record = json.loads(path.read_text(encoding="utf-8"))
         self._refused = record.get("refused")
+        from fastmdxplora.simulation.metad_surface import hills_left_out
+
+        self._left_out = hills_left_out(path)
+        if self._left_out:
+            logger.warning("%s", self._left_out)
+            if self._left_out.startswith("No surface was made"):
+                # Its reason, that the run deposited nothing, was not so.
+                self._refused = self._left_out
         # Refused is provisional, whatever an earlier version's record says.
         self._provisional = bool(record.get("provisional") or self._refused)
         from fastmdxplora.simulation.metad_surface import why_provisional
@@ -216,6 +227,8 @@ class MetadynamicsSurface(Analysis):
             header = f"# {first_name} {second_name} free_energy_kjmol"
             if self._provisional:
                 header += f"\n# provisional: {self._why}"
+            if getattr(self, "_left_out", None):
+                header += f"\n# {self._left_out}"
             lines = [header]
             energy = result["free_energy_kjmol"]
             for i, x in enumerate(first):
@@ -237,6 +250,8 @@ class MetadynamicsSurface(Analysis):
             header += " convergence_band_kjmol"
         if self._provisional:
             header += f"\n# provisional: {self._why}"
+        if getattr(self, "_left_out", None):
+            header += f"\n# {self._left_out}"
         if band is not None:
             # Spelled out in the file, because a third column beside a free
             # energy is read as its error bar and this one is not that. The

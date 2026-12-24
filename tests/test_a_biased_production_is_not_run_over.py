@@ -142,8 +142,8 @@ def test_hills_a_killed_run_never_wrote_are_said(tmp_path, explored, written):
         f" {i} 0.{i} 0.05 1.2 10\n" for i in range(1, written + 1)))
     assert resume_study(root)["ok"]
     record = json.loads((simulation / "metadynamics_surface.json").read_text())
-    assert record["hills_lost"] == 8 - written
-    assert ("killed before" in str(record["refused"])) is (written == 0)
+    assert record["hills_lost"] == 7 - written
+    assert ("before PLUMED had written any" in str(record["refused"])) is (written == 0)
 
 
 def test_an_output_folder_with_a_space_is_one_name_for_plumed(tmp_path):

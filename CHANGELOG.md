@@ -1142,6 +1142,15 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   records." Not where it was told the number, or looked it up.
 - "What would fix it", for a supplied ligand named for no residue of the structure,
   gives the name the structure has, as the refusal does.
+- **A metadynamics free energy surface is made of every hill.** It was summed
+  as production ended, while PLUMED still held up to its last 45 or so hills in
+  memory: a run of 133 hills was summed from 105, and a short one said that it
+  had deposited none. Each hill is written as it is deposited (`FLUSH`), so a
+  killed run keeps them too, and the crossings are counted over the whole run.
+  The surface's record gives the hills deposited (`hills_deposited`), and a
+  warning says any that are missing. A surface of an earlier version made
+  without hills that are in its `HILLS` says so when it is analysed or
+  reported; it is not made again.
 
 ## [2.6.1] - 2026-11-16
 

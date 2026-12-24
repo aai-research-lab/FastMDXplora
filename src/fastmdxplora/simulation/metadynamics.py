@@ -1202,7 +1202,17 @@ def build_plumed_script(plan: MetadynamicsPlan, reference_pdb: str | None = None
     # whose convergence cannot be checked has not measured a free energy.
     lines.append(
         f"PRINT ARG=cv,metad.bias STRIDE={plan.pace_steps:d} FILE=COLVAR")
+    lines.append(_every_hill_on_disk(plan.pace_steps))
     return "\n".join(lines) + "\n"
+
+
+def _every_hill_on_disk(pace_steps: int) -> str:
+    """The line that has PLUMED write each hill out as it is deposited.
+
+    Last, so it comes after the hill of its step. PLUMED held its last 4 kB,
+    some 30 to 45 hills, until the run let go of it, and the surface was
+    summed before that; a run that was killed lost them."""
+    return f"FLUSH STRIDE={pace_steps:d}"
 
 
 @dataclass(frozen=True)
@@ -1345,5 +1355,6 @@ def build_plumed_script_pair(
     lines.append(
         "PRINT ARG=cv1,cv2,metad.bias STRIDE="
         f"{first.pace_steps:d} FILE=COLVAR")
+    lines.append(_every_hill_on_disk(first.pace_steps))
     lines.append("")
     return "\n".join(lines)

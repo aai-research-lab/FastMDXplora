@@ -1045,6 +1045,16 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
             lines.append(about.strip())
         lines.append("")
 
+        if analysis == "metad_surface":
+            from fastmdxplora.simulation.metad_surface import hills_left_out
+
+            for held in (project_root / "simulation", project_root):
+                left_out = hills_left_out(held / "metadynamics_surface.json")
+                if left_out:
+                    lines.append(f"**{left_out}**")
+                    lines.append("")
+                    break
+
         # Per-analysis result row from the analysis manifest
         result_meta = results.get(analysis, {})
         status = result_meta.get("status", "unknown")

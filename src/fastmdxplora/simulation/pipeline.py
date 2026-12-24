@@ -317,7 +317,8 @@ def _write_metadynamics_surface(
     import numpy as np
 
     from fastmdxplora.simulation.metad_surface import (
-        compute_surface, compute_surface_2d, periodic_dimensions, read_hills)
+        compute_surface, compute_surface_2d, hills_deposited, periodic_dimensions,
+        read_hills)
 
     hills = output_dir / "HILLS"
     if not hills.is_file():
@@ -390,6 +391,24 @@ def _write_metadynamics_surface(
                   else [[float(x) for x in row] for row in outcome["surface"]])
         ),
     }
+    # Every hill of the run, or said: a surface without some is another one.
+    deposited = hills_deposited(output_dir)
+    if deposited is not None:
+        record["hills_deposited"] = deposited
+        try:
+            lost = deposited - len(read_hills(hills))
+        except ValueError:
+            lost = deposited
+        if lost > 0:
+            record["hills_lost"] = lost
+            logger.warning(
+                "The free energy surface is made without %d of the %d hills the run deposited: "
+                "PLUMED had not written them when the run ended.", lost, deposited)
+            if lost == deposited:
+                # It said that the run had deposited nothing.
+                record["refused"] = (
+                    f"The run ended before PLUMED had written any of its {deposited} hills, so "
+                    "there is none to build a surface from.")
     written = output_dir / "metadynamics_surface.json"
     written.write_text(json.dumps(record, indent=2), encoding="utf-8")
 
