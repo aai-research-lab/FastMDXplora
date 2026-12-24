@@ -41,6 +41,7 @@ Outputs
 from __future__ import annotations
 
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -797,6 +798,7 @@ def prepare_system(
                 **_kept_in_the_study(path, output_dir),
                 "net_charge": _infer_net_charge(molecule),
                 "partial_charges": charges_given(molecule, sm_ff)}
+            placement.update(_chemistry_as_sdf(molecule, placement["file"], output_dir))
             # The chemistry comes from the supplied file and the pose from
             # the structure, where the structure has this residue. An ideal
             # SDF carries bond orders and an arbitrary geometry; using its
@@ -1730,6 +1732,41 @@ def _build_ligand_forcefield(force_field, small_molecule_ff, ligand_mols):
         molecules=list(ligand_mols),
     )
     return system_generator.forcefield, system_generator
+
+
+def _chemistry_as_sdf(molecule: Any, kept: str, setup_dir: str | Path) -> dict[str, Any]:
+    """The molecule read from a file other than an SDF, saved beside it as one.
+
+    A MOL2 states atom types, not formal charges, so whoever reads it decides
+    them again. The analyses read SDF, and guessed a MOL2 ligand's charge from
+    its coordinates (-1 for +1). This is the molecule that is parameterised.
+    Nothing, where it cannot be written: the analyses then say so.
+    """
+    if Path(kept).suffix.lower() == ".sdf":
+        return {}
+    folder = Path(setup_dir) / "ligands"
+    written: Path | None = None
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=folder, suffix=".sdf", delete=False) as handle:
+            written = Path(handle.name)
+        molecule.to_file(str(written), file_format="sdf")
+        written.chmod(0o644)
+        digest = _sha256_of(written)
+        target, number = folder / f"{Path(kept).stem}-read-by-setup.sdf", 1
+        # The same molecule saved by an earlier setup of this folder is it.
+        while target.exists() and _sha256_of(target) != digest:
+            number += 1
+            target = folder / f"{Path(kept).stem}-read-by-setup-{number}.sdf"
+        written.replace(target)
+    except Exception as exc:  # noqa: BLE001 - the record is not worth the setup
+        if written is not None:
+            written.unlink(missing_ok=True)
+        logger.warning("The chemistry read from %s could not be saved as an SDF for the "
+                       "analyses (%s).", Path(kept).name, exc)
+        return {}
+    return {"chemistry_file": target.relative_to(Path(setup_dir)).as_posix(),
+            "chemistry_sha256": digest}
 
 
 def _kept_in_the_study(path: str | Path, setup_dir: str | Path) -> dict[str, Any]:

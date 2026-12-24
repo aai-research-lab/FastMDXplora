@@ -1600,10 +1600,19 @@ def _findings_notes(findings: dict[str, Any]) -> list[str]:
             "ccd": "taken from the Chemical Component Dictionary",
             "perceived": "inferred from the coordinates, which is a guess",
         }.get(source, source)
-        notes.append(f"Ligand chemistry: {where}.")
+        charge = chemistry.get("formal_charge")
+        # Not of a guess: one that was ambiguous was used for nothing.
+        known = (f"; its net charge is {charge:+d}" if charge else "; its net charge is 0") \
+            if isinstance(charge, int) and source != "perceived" else ""
+        notes.append(f"Ligand chemistry: {where}{known}.")
+        if chemistry.get("supplied_not_used"):
+            notes.append("The ligand file you gave was not used: "
+                         f"{chemistry['supplied_not_used']}.")
         if chemistry.get("not_used"):
             notes.append("No chemistry was read from setup's files: "
-                         f"{chemistry['not_used']}.")
+                         f"{chemistry['not_used']}. To have it read, give the ligand's "
+                         "chemistry, every hydrogen in it, as an SDF (`ligand_chemistry` of `pl_interactions`) "
+                         "and analyze again.")
         if chemistry.get("charge_was_ambiguous"):
             notes.append(
                 "The ligand's charge was ambiguous, so the analyses that "

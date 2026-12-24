@@ -82,7 +82,8 @@ first of these that works:
    records it (`ligand_poses`): the one it fetched from the Chemical Component
    Dictionary and protonated for the pH, or the one you gave it, whatever its
    name, which is used with the protonation it has. Several ligands, and several
-   copies of one, are each read from their own file
+   copies of one, are each read from their own file. A MOL2 is read from the SDF setup saves of
+   the molecule it simulated
 3. inference from the coordinates with RDKit
 
 A file is used only where its atoms are this ligand's: its graph of elements

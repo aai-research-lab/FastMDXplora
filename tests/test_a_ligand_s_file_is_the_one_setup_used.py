@@ -114,11 +114,6 @@ class TestTheRecordedFileIsRead:
         notes = " ".join(_findings_notes({"ligand_chemistry": got.as_record()}))
         assert "hit1.sdf has changed since setup used it" in notes
 
-    def test_a_mol2_file_is_said_not_read(self, tmp_path):
-        _study(tmp_path, file="hit1.mol2")
-        assert "hit1.mol2 is a MOL2 file, which the analyses do not read" in _resolved(
-            tmp_path).not_used
-
     @pytest.mark.parametrize("record", [
         {"ligand_poses": [{"name": "BEN", "file": "ligands/hit\0.sdf"}]},
         {"parameters": {"_ligand_protonation": 7}}])
@@ -131,6 +126,120 @@ class TestTheRecordedFileIsRead:
         got = _resolved(tmp_path)
         assert got.source == "run" and got.protonation is None
         assert "pH" not in got.confidence
+
+
+MOL2 = """@<TRIPOS>MOLECULE
+BEN
+{atoms} {bonds}
+SMALL
+NO_CHARGES
+
+@<TRIPOS>ATOM
+{atom_lines}
+@<TRIPOS>BOND
+{bond_lines}
+"""
+
+
+def _write_mol2(path, mol, amidine=("C.cat", "N.pl3")):
+    """The molecule in Tripos types; an amidinium's carbon is C.cat."""
+    from rdkit import Chem
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    xyz = mol.GetConformer().GetPositions()
+    centre = mol.GetSubstructMatch(Chem.MolFromSmarts("[CX3](~[#7])~[#7]"))
+    lines = []
+    for atom in mol.GetAtoms():
+        i, symbol = atom.GetIdx(), atom.GetSymbol()
+        kind = (amidine[0] if i == centre[0] else amidine[1] if symbol == "N"
+                else "C.ar" if atom.GetIsAromatic() else symbol)
+        lines.append(f"{i + 1} {symbol}{i + 1} {xyz[i][0]:.4f} {xyz[i][1]:.4f} "
+                     f"{xyz[i][2]:.4f} {kind} 1 BEN 0.0")
+    bonds = [f"{b.GetIdx() + 1} {b.GetBeginAtomIdx() + 1} {b.GetEndAtomIdx() + 1} "
+             + ("ar" if b.GetIsAromatic() or
+                (centre[0] in (b.GetBeginAtomIdx(), b.GetEndAtomIdx())
+                 and "N" in (b.GetBeginAtom().GetSymbol(), b.GetEndAtom().GetSymbol()))
+                else str(int(b.GetBondTypeAsDouble())))
+             for b in mol.GetBonds()]
+    path.write_text(MOL2.format(atoms=mol.GetNumAtoms(), bonds=mol.GetNumBonds(),
+                                atom_lines="\n".join(lines), bond_lines="\n".join(bonds)))
+
+
+class TestAMol2:
+    def _study(self, root, **pose):
+        path = root / "setup" / "ligands" / "hit1.mol2"
+        _write_mol2(path, _molecule())
+        record = {"name": "BEN", "copy": 1, "file": "ligands/hit1.mol2",
+                  "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), **pose}
+        (root / "setup" / "setup_parameters.json").write_text(
+            json.dumps({"parameters": {}, "ligand_poses": [record]}))
+
+    def test_an_older_study_s_is_read_where_its_charge_agrees(self, tmp_path):
+        self._study(tmp_path, net_charge=1)
+        got = _resolved(tmp_path)
+        assert got.source == "run" and got.as_record()["formal_charge"] == 1
+        assert "read from hit1.mol2, given to setup" in got.confidence
+
+    @pytest.mark.parametrize("charge, said", [
+        (0, "sum to +1 where setup recorded 0"), (None, "recorded no net charge")])
+    def test_and_not_where_it_does_not_or_is_unknown(self, tmp_path, charge, said):
+        self._study(tmp_path, net_charge=charge)
+        got = _resolved(tmp_path)
+        assert got.source == "perceived" and said in got.not_used
+
+    def test_the_molecule_setup_saved_is_read_instead(self, tmp_path):
+        self._study(tmp_path)
+        saved = tmp_path / "setup" / "ligands" / "hit1-read-by-setup.sdf"
+        _write(saved, _molecule())
+        record = tmp_path / "setup" / "setup_parameters.json"
+        data = json.loads(record.read_text())
+        data["ligand_poses"][0].update(
+            chemistry_file="ligands/hit1-read-by-setup.sdf",
+            chemistry_sha256=hashlib.sha256(saved.read_bytes()).hexdigest())
+        record.write_text(json.dumps(data))
+        got = _resolved(tmp_path)
+        assert got.as_record()["formal_charge"] == 1 and got.file == "hit1.mol2"
+
+    def test_setup_saves_what_it_simulates_beside_a_mol2_alone(self, tmp_path):
+        from fastmdxplora.setup.prepare import _chemistry_as_sdf
+
+        class Molecule:
+            def to_file(self, path, file_format):
+                assert file_format == "sdf"
+                _write(type(tmp_path)(path), _molecule())
+
+        assert _chemistry_as_sdf(Molecule(), "ligands/hit1.sdf", tmp_path) == {}
+        said = _chemistry_as_sdf(Molecule(), "ligands/hit1.mol2", tmp_path)
+        saved = tmp_path / said["chemistry_file"]
+        assert said["chemistry_sha256"] == hashlib.sha256(saved.read_bytes()).hexdigest()
+        # Set up again in the same folder: the same file.
+        assert _chemistry_as_sdf(Molecule(), "ligands/hit1.mol2", tmp_path) == said
+        _write(saved, _molecule("CC"))
+        assert _chemistry_as_sdf(Molecule(), "ligands/hit1.mol2",
+                                 tmp_path)["chemistry_file"] != said["chemistry_file"]
+
+        class Unwritable:
+            def to_file(self, *_args, **_named):
+                raise OSError("full")
+
+        before = sorted((tmp_path / "ligands").iterdir())
+        assert _chemistry_as_sdf(Unwritable(), "ligands/x.mol2", tmp_path) == {}
+        assert _chemistry_as_sdf(Molecule(), "ligands/" + "x" * 250 + ".mol2", tmp_path) == {}
+        assert sorted((tmp_path / "ligands").iterdir()) == before
+
+    def test_the_mol2_is_read_where_the_saved_sdf_is_gone(self, tmp_path):
+        self._study(tmp_path, net_charge=1, chemistry_file="ligands/gone.sdf")
+        assert _resolved(tmp_path).as_record()["formal_charge"] == 1
+
+    def test_a_neutral_amidine_typed_as_its_cation_is_not_two_charges(self, tmp_path):
+        neutral = _molecule("NC(=N)c1ccccc1")
+        path = tmp_path / "setup" / "ligands" / "hit1.mol2"
+        _write_mol2(path, neutral)
+        (tmp_path / "setup" / "setup_parameters.json").write_text(json.dumps({
+            "ligand_poses": [{"name": "BEN", "file": "ligands/hit1.mol2", "net_charge": 0}]}))
+        traj, atoms = _trajectory(neutral)
+        got = resolve_ligand_chemistry(traj, "BEN", atoms, run_dir=tmp_path)
+        assert got.source == "perceived" and "opposite charges" in got.not_used
 
 
 class TestSeveralLigands:
@@ -203,6 +312,50 @@ class TestARunWhoseSystemCannotBeConfirmed:
         assert _resolved(analysis._run_directory()).source == "run"
 
 
+class TestAFileGivenAndNotUsedIsSaid:
+    @pytest.mark.parametrize("run", [True, False])
+    def test_an_sdf_without_its_hydrogens(self, tmp_path, run):
+        from rdkit import Chem
+
+        from fastmdxplora.report.document import _findings_notes
+
+        if run:
+            _study(tmp_path)
+        bare = tmp_path / "mine.sdf"
+        _write(bare, Chem.RemoveHs(_molecule()))
+        got = _resolved(tmp_path if run else None, supplied=bare)
+        assert got.source == ("run" if run else "perceived")
+        said = " ".join(_findings_notes({"ligand_chemistry": got.as_record()}))
+        assert "The ligand file you gave was not used: mine.sdf holds 9 atoms" in said
+
+    def test_one_that_is_used_is_not_complained_of(self, tmp_path):
+        _write(tmp_path / "mine.sdf", _molecule())
+        got = _resolved(None, supplied=tmp_path / "mine.sdf")
+        assert got.source == "supplied" and got.supplied_not_used is None
+
+    def test_a_saved_guess_given_by_the_person_is_their_word(self, tmp_path):
+        """Corrected in an editor, say, and given: its mark is still in it."""
+        mol = _molecule()
+        mol.SetProp("FastMDXplora_perceived", "bond orders inferred")
+        _write(tmp_path / "BEN.sdf", mol)
+        assert _resolved(None, supplied=tmp_path / "BEN.sdf").source == "supplied"
+
+    def test_one_that_is_not_there(self, tmp_path):
+        got = _resolved(None, supplied=tmp_path / "gone.sdf")
+        assert "was not found" in got.supplied_not_used
+
+    def test_a_right_file_for_two_copies_is_not_called_short_of_hydrogens(self, tmp_path):
+        _write(tmp_path / "mine.sdf", _molecule())
+        one = _trajectory(_molecule())[0]
+        traj = one.stack(one)
+        _study(tmp_path, ligand_poses=[{"name": "BEN", "file": "ligands/hit1.sdf"}] * 2)
+        got = resolve_ligand_chemistry(traj, "BEN", list(range(traj.n_atoms)),
+                                       supplied=tmp_path / "mine.sdf", run_dir=tmp_path)
+        assert got.source == "run"
+        assert "2 are analyzed together" in got.supplied_not_used
+        assert "hydrogen" not in got.supplied_not_used
+
+
 class TestAGuessStaysAGuess:
     def test_the_second_analysis_does_not_call_it_setup_s(self, tmp_path):
         traj, atoms = _trajectory(_molecule())
@@ -225,6 +378,7 @@ class TestWhatIsSaidOfItsProtonation:
         _study(tmp_path)
         said = self._said(_resolved(tmp_path))
         assert "resolved during setup" not in said
+        assert "its net charge is +1" in said
         assert "read from hit1.sdf, given to setup" in said and "no pKa was computed" in said
 
     def test_one_setup_protonated_names_its_ph(self, tmp_path):

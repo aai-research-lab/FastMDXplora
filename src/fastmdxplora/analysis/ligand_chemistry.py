@@ -97,6 +97,8 @@ class ResolvedChemistry:
     file: str | None = None
     #: Why the file setup recorded was not used, where there was one.
     not_used: str | None = None
+    #: Why the file the person gave was not used, where it was not.
+    supplied_not_used: str | None = None
 
     @property
     def confidence(self) -> str:
@@ -129,6 +131,8 @@ class ResolvedChemistry:
             "formal_charge": _formal_charge(self.mol),
             "protonation": self.protonation,
             **({"not_used": self.not_used} if self.not_used else {}),
+            **({"supplied_not_used": self.supplied_not_used}
+               if self.supplied_not_used else {}),
         }
 
 
@@ -206,7 +210,7 @@ def _topology_order(mol: Any, topology: Any, atom_indices: Any) -> list[int] | N
 
 
 def _from_sdf(
-    path: Path, resname: str, topology: Any, atom_indices: Any
+    path: Path, resname: str, topology: Any, atom_indices: Any, *, stated: bool = False
 ) -> tuple[ResolvedChemistry, bool] | None:
     """A file's molecule with its atoms in the trajectory's order, and
     whether they had to be reordered; None where it is not this ligand."""
@@ -217,7 +221,8 @@ def _from_sdf(
         mol = next((m for m in supplier if m is not None), None)
     except Exception:  # noqa: BLE001 - a bad file is a route that did not work
         return None
-    if mol is None or mol.HasProp(_PERCEIVED_MARK):
+    if mol is None or (mol.HasProp(_PERCEIVED_MARK) and not stated):
+        # (Given by the person, ``stated``, it is their word, corrected or not.)
         # A guess saved by an earlier analysis is made again rather than read
         # back as an answer: read back, it lost what makes it a guess.
         return None
@@ -439,8 +444,66 @@ def _protonated_by(record: dict[str, Any], resname: str) -> tuple[str | None, fl
 def _recorded(record: dict[str, Any]) -> list[dict[str, Any]]:
     """The ligands setup recorded with their files, in the order placed."""
     poses = record.get("ligand_poses")
-    return [p for p in poses if isinstance(p, dict) and p.get("file") and p.get("name")] \
-        if isinstance(poses, list) else []
+    if not isinstance(poses, list):
+        return []
+    # A record from before each pose held its net charge: the study's.
+    parameters = record.get("parameters")
+    stated = parameters.get("ligand_net_charge") if isinstance(parameters, dict) else None
+    if not isinstance(stated, list):
+        # One charge stated for copies of one ligand is each copy's.
+        names = {str(p.get("name")).strip().upper() for p in poses if isinstance(p, dict)}
+        stated = [stated] * len(poses) if len(names) == 1 else []
+    found = []
+    for index, pose in enumerate(poses):
+        if isinstance(pose, dict) and pose.get("file") and pose.get("name"):
+            if pose.get("net_charge") is None and len(stated) == len(poses):
+                pose = {**pose, "net_charge": stated[index]}
+            found.append(pose)
+    return found
+
+
+def _signed(charge: int | None) -> str:
+    return "none" if charge is None else f"{charge:+d}" if charge else "0"
+
+
+def _from_mol2(path: Path, resname: str, topology: Any, atom_indices: Any,
+               net_charge: Any) -> tuple[ResolvedChemistry, bool] | str:
+    """A MOL2's molecule in the trajectory's order, or why it is not read.
+
+    For studies set up before the molecule was saved as an SDF too. A MOL2
+    has no formal charges: RDKit works them out from the atom types, and what
+    it finds is used only where it sums to the net charge setup recorded.
+    """
+    from rdkit import Chem
+
+    try:
+        mol = Chem.MolFromMol2File(str(path), removeHs=False)
+    except Exception:  # noqa: BLE001 - a bad file is a route that did not work
+        mol = None
+    if mol is None:
+        return f"{path.name} could not be read as a molecule"
+    order = _topology_order(mol, topology, atom_indices)
+    if order is None:
+        return (f"{path.name} could not be matched to the atoms of {resname} in the "
+                "trajectory")
+    read = _formal_charge(mol)
+    if not isinstance(net_charge, int) or isinstance(net_charge, bool):
+        return (f"{path.name} is a MOL2, which states no formal charges, and setup "
+                "recorded no net charge to check them against")
+    if read != net_charge:
+        return (f"{path.name} is a MOL2, which states no formal charges, and those "
+                f"worked out from its atom types sum to {_signed(read)} where setup "
+                f"recorded {_signed(net_charge)}")
+    if mol.HasSubstructMatch(Chem.MolFromSmarts("[#7-]~[#6]~[#7+]")):
+        # A neutral amidine or guanidine typed as its cation (C.cat): RDKit
+        # gives one nitrogen +1 and the other -1, which sum to the right 0
+        # and would make a salt bridge of a neutral group.
+        return (f"{path.name} is a MOL2 whose atom types make a neutral amidine or "
+                "guanidine a pair of opposite charges")
+    reordered = order != list(range(len(order)))
+    if reordered:
+        mol = Chem.RenumberAtoms(mol, order)
+    return ResolvedChemistry(mol, "", "", resname, mol.GetNumAtoms()), reordered
 
 
 def _from_recorded(poses: list[dict[str, Any]], folder: Path, resname: str,
@@ -476,29 +539,39 @@ def _from_recorded(poses: list[dict[str, Any]], folder: Path, resname: str,
         found, why = None, []
         for pose in by_name[name]:
             # Relative to the setup folder; absolute where setup could not
-            # copy it there.
-            path = folder / str(pose["file"])
-            now = _sha256(path)
-            if now is None:
-                why.append(f"{path.name} could not be read")
-            elif pose.get("sha256") and now != pose["sha256"]:
-                why.append(f"{path.name} has changed since setup used it")
-            elif path.suffix.lower() == ".mol2":
-                why.append(f"{path.name} is a MOL2 file, which the analyses do not read "
-                           "(an SDF file of the ligand can be given as `ligand_chemistry`)")
-            else:
-                found = _from_sdf(path, name, topology, atoms)
-                if found is not None:
-                    break
-                why.append(f"{path.name} could not be matched to the atoms of "
-                           f"{name} in the trajectory")
+            # copy it there. The molecule as simulated, where setup saved it
+            # as an SDF beside a file of another format.
+            given = folder / str(pose["file"])
+            for key, sealed in (("chemistry_file", "chemistry_sha256"), ("file", "sha256")):
+                if not isinstance(pose.get(key), str):
+                    continue
+                path = folder / pose[key]
+                now = _sha256(path)
+                if now is None:
+                    why.append(f"{path.name} could not be read")
+                elif pose.get(sealed) and now != pose[sealed]:
+                    why.append(f"{path.name} has changed since setup used it")
+                elif path.suffix.lower() == ".mol2":
+                    read = _from_mol2(path, name, topology, atoms, pose.get("net_charge"))
+                    if not isinstance(read, str):
+                        found = read
+                        break
+                    why.append(read)
+                else:
+                    found = _from_sdf(path, name, topology, atoms)
+                    if found is not None:
+                        break
+                    why.append(f"{path.name} could not be matched to the atoms of "
+                               f"{name} in the trajectory")
+            if found is not None:
+                break
         if found is None:
             return None, "; ".join(why)
         by_name[name].remove(pose)
         parts.append(found[0].mol)
         moved = moved or found[1]
-        if path.name not in names:
-            names.append(path.name)
+        if given.name not in names:
+            names.append(given.name)
     if not parts:
         return None, None
     whole = parts[0]
@@ -518,6 +591,33 @@ def _sha256(path: Path) -> str | None:
         return hashlib.sha256(record_access.read_bytes(path)).hexdigest()
     except (OSError, ValueError):
         return None
+
+
+def _why_not_the_supplied(path: Path, topology: Any, atom_indices: Any) -> str:
+    """Why the file given is not this ligand's chemistry, in its reader's words."""
+    from rdkit import Chem
+
+    if not path.expanduser().is_file():
+        return f"{path.name} was not found"
+    n_atoms = len(atom_indices)
+    residues = {topology.atom(int(i)).residue.index for i in atom_indices}
+    if len(residues) > 1:
+        return (f"{path.name} is one molecule, and {len(residues)} are analyzed "
+                "together under the ligand's name")
+    try:
+        mol = next((m for m in Chem.SDMolSupplier(str(path), removeHs=False)
+                    if m is not None), None)
+    except Exception:  # noqa: BLE001 - missing, or not an SDF
+        mol = None
+    if mol is None:
+        return f"{path.name} could not be read as an SDF"
+    if mol.GetNumAtoms() != n_atoms:
+        return (f"{path.name} holds {mol.GetNumAtoms()} atoms and the ligand simulated "
+                f"has {n_atoms}, its hydrogens included"
+                + ("; every hydrogen has to be in the file"
+                   if mol.GetNumAtoms() < n_atoms else ""))
+    return (f"the atoms of {path.name}, their bonds or their order do not match the "
+            "ligand simulated")
 
 
 def resolve_ligand_chemistry(
@@ -565,6 +665,7 @@ def resolve_ligand_chemistry(
         Where no route works, saying which would.
     """
     tried: list[str] = []
+    supplied_not_used: str | None = None
     # Read only where there is a file to match against it.
     topology = traj.topology if (supplied or run_dir) else None
 
@@ -573,7 +674,7 @@ def resolve_ligand_chemistry(
                 if reordered else where)
 
     if supplied:
-        found = _from_sdf(Path(supplied), resname, topology, atom_indices)
+        found = _from_sdf(Path(supplied), resname, topology, atom_indices, stated=True)
         tried.append(f"the file you gave ({supplied})")
         if found:
             chemistry, reordered = found
@@ -581,6 +682,8 @@ def resolve_ligand_chemistry(
                                      described(str(supplied), reordered),
                                      resname, chemistry.n_atoms)
 
+        supplied_not_used = (None if _rdkit_is_absent() else
+                             _why_not_the_supplied(Path(supplied), topology, atom_indices))
     not_used: str | None = None
     if run_dir:
         folder = _setup_folder(run_dir)
@@ -597,7 +700,8 @@ def resolve_ligand_chemistry(
                 poses, folder, resname, topology, atom_indices)
             if chemistry is not None:
                 protonation, ph = _protonated_by(record, resname)
-                return replace(chemistry, protonation=protonation, ph=ph)
+                return replace(chemistry, protonation=protonation, ph=ph,
+                               supplied_not_used=supplied_not_used)
         else:
             for candidate in sorted(
                     Path(run_dir).glob(f"**/ligands/{resname}*.sdf")):
@@ -609,7 +713,7 @@ def resolve_ligand_chemistry(
                     return ResolvedChemistry(
                         chemistry.mol, "run", described(str(candidate), reordered),
                         resname, chemistry.n_atoms, protonation=protonation, ph=ph,
-                        file=candidate.name)
+                        file=candidate.name, supplied_not_used=supplied_not_used)
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -634,7 +738,7 @@ def resolve_ligand_chemistry(
             mol, "perceived",
             f"bond orders inferred from the coordinates {how}",
             resname, mol.GetNumAtoms(), charge_was_ambiguous=len(balanced) > 1,
-            not_used=not_used,
+            not_used=not_used, supplied_not_used=supplied_not_used,
         )
 
     raise StudyError(

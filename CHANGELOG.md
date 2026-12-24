@@ -975,6 +975,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   gives what setup worked out in place of `None`, and says where a precision
   was asked for on a platform that has none. The report names the inputs the
   study keeps, and what the structure's header says it is.
+- The analyses read the chemistry of a ligand given as a MOL2. They read SDF
+  alone, so its charge was guessed from the coordinates. Setup now saves the
+  molecule it simulates as an SDF beside the MOL2. In a study set up before,
+  the MOL2 is read, and used only where the charges worked out from its atom
+  types sum to the net charge that setup recorded.
+- A file given as `ligand_chemistry` that is not the ligand simulated (without
+  its hydrogens, say) was passed over with nothing said. The report says why.
+  It also gives the net charge of the chemistry that was read.
 
 ## [2.6.1] - 2026-11-16
 
