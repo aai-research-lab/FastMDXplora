@@ -27,7 +27,10 @@ def study(tmp_path, monkeypatch):
     """A study run with its simulation and analysis stood in by recorded
     ones, its report real."""
     from fastmdxplora.orchestrator import FastMDXplora
+    from fastmdxplora.simulation import runner
 
+    # A listener another test's thread left would keep the study from hearing a stop.
+    monkeypatch.setattr(runner, "_LISTENING", [])
     monkeypatch.setenv("HOME", str(tmp_path))
     real = FastMDXplora._resolve_phase_runner
 
