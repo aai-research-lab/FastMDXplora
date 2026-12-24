@@ -10,6 +10,7 @@ fails a test that asked; these tests hold it to that.
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -108,7 +109,8 @@ def test_is_held_to_it_after_one_that_may():
          "-p", "no:cacheprovider", "test_inner.py"],
         cwd=tmp_path, capture_output=True, text=True, timeout=300, check=False,
         env={**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT)])})
-    assert "4 passed, 1 error" in done.stdout, done.stdout + done.stderr
+    # A warning of the Python or of a plugin is counted between the two.
+    assert re.search(r"\b4 passed,.*\b1 error\b", done.stdout), done.stdout + done.stderr
     assert f"test_inner.py::test_asks asked outside: curl -I {URL}." in done.stdout
 
 
