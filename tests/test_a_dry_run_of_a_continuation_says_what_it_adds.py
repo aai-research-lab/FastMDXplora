@@ -86,7 +86,8 @@ def test_a_folder_after_a_gap_and_a_piece_still_running_are_judged_as_the_run_do
     assert possible, said
     assert "as segment-001 inside it" in said and "Would set segment-002 aside" in said, said
     # Not set aside while it runs, so refused as the run is.
-    monkeypatch.setattr(resume, "_still_running", lambda folder: folder == root / "segment-002")
+    monkeypatch.setattr(resume, "_still_running",
+                        lambda folder: Path(folder).name == "segment-002")
     possible, said = extension_as_configured_said(root, config)
     assert not possible and "segment-002 has no checkpoint" in said, said
 
@@ -274,7 +275,8 @@ def test_a_study_that_is_running_is_refused_as_the_run_refuses_it(monkeypatch) -
     from fastmdxplora.simulation import resume
 
     root = _study()
-    monkeypatch.setattr(resume, "_still_running", lambda folder: Path(folder) == root)
+    monkeypatch.setattr(resume, "_still_running",
+                        lambda folder: Path(folder).samefile(root))
     config = {"simulation": {"resume_from": str(root), "extra_ns": 0.2}}
     possible, said = extension_as_configured_said(root, config)
     assert not possible and said == extend_as_configured(root, config)["error"]
