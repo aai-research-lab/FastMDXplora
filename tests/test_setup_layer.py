@@ -23,9 +23,9 @@ def test_removed_heterogens_are_reported() -> None:
             return iter(self._residues)
 
     # The real composition of PDB 4W52.
-    counts = _heterogen_residue_counts(
-        _Topology(["ALA", "GLY", "BNZ", "EPE", "HOH", "HOH", "CL", "MSE"])
-    )
+    residues = _Topology(["ALA", "GLY", "BNZ", "EPE", "HOH", "HOH", "CL", "MSE"])
+    in_a_chain = [r for r in residues.residues() if r.name == "MSE"]
+    counts = _heterogen_residue_counts(residues, in_a_chain)
     assert counts == {"BNZ": 1, "EPE": 1}
 
     # Copies are counted so the message can say how many were lost.
@@ -83,14 +83,16 @@ class TestHeterogenRemovalIsAnnounced:
         counts = _heterogen_residue_counts(self._topology(["ALA"] * 10 + ["BNZ"] * 3))
         assert counts == {"BNZ": 3}
 
-    def test_modified_residues_are_not_flagged(self) -> None:
-        """MSE and protonation variants are protein, not heterogens."""
+    def test_protonation_variants_are_not_flagged(self) -> None:
+        """A protonation variant is protein, not a heterogen. A modified
+        residue is counted unless it is bonded into a chain, where the repair
+        replaces it in place and passes it in `modified`."""
         from fastmdxplora.setup.pdbfix import _heterogen_residue_counts
 
-        counts = _heterogen_residue_counts(
-            self._topology(["ALA", "MSE", "HID", "HIE", "CYX", "DA", "DT"])
-        )
-        assert counts == {}
+        residues = self._topology(["ALA", "MSE", "HID", "HIE", "CYX", "DA", "DT"])
+        in_a_chain = [r for r in residues.residues() if r.name == "MSE"]
+        assert _heterogen_residue_counts(residues, in_a_chain) == {}
+        assert _heterogen_residue_counts(residues) == {"MSE": 1}
 
 
 class TestMultipleLigands:

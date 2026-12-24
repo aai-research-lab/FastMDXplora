@@ -98,22 +98,70 @@ def _protect_capping_groups(topology):
     return _guard()
 
 
-def _remove_heterogens(fixer, *, keep_water: bool, sparing: frozenset[str]) -> None:
+#: Atoms closer than this (nm) are bonded: a peptide bond is 0.133, the bond
+#: between nucleotides 0.16.
+_LINKED_NM = 0.2
+
+
+def _modified_in_the_chain(fixer) -> list:
+    """The modified residues that are part of a chain, which PDBFixer is about
+    to replace with their standard equivalents.
+
+    Removed with the heterogens, a selenomethionine was gone before the step
+    that replaces it: rebuilt from the sequence without its coordinates where
+    the file gives one, left out at a chain's end, and simply missing from a
+    file without a sequence. Part of the chain is bonded to the residue before
+    or after it, so a free amino acid bound as a ligand is still a heterogen.
+    """
+    fixer.findNonstandardResidues()
+    found = [residue for residue, _standard in getattr(fixer, "nonstandardResidues", []) or []]
+    if not found:
+        return []
+    from openmm import unit
+
+    at = fixer.positions.value_in_unit(unit.nanometer) \
+        if hasattr(fixer.positions, "value_in_unit") else fixer.positions
+
+    def linked(before, after) -> bool:
+        for end, start in (("C", "N"), ("O3'", "P")):
+            pairs = [(a.index, b.index) for a in before.atoms() if a.name == end
+                     for b in after.atoms() if b.name == start]
+            for i, j in pairs:
+                apart = sum((float(at[i][k]) - float(at[j][k])) ** 2 for k in range(3)) ** 0.5
+                if apart < _LINKED_NM:
+                    return True
+        return False
+
+    neighbours: set[int] = set()
+    for chain in fixer.topology.chains():
+        residues = list(chain.residues())
+        for before, after in zip(residues, residues[1:]):
+            if linked(before, after):
+                neighbours.add(id(before))
+                neighbours.add(id(after))
+    return [residue for residue in found if id(residue) in neighbours]
+
+
+def _remove_heterogens(fixer, *, keep_water: bool, sparing: frozenset[str],
+                       modified: list = ()) -> None:
     """PDBFixer's heterogen removal, sparing the components named.
 
     The ligands re-added with their own parameters stay through the repair,
     so the residues built into a gap are placed around them, and go before
-    the hydrogens are added. Without them it is PDBFixer's own call.
+    the hydrogens are added. So do the ``modified`` residues of the chains,
+    which are replaced after. Without either it is PDBFixer's own call.
     """
-    if not sparing:
+    if not sparing and not modified:
         fixer.removeHeterogens(keepWater=keep_water)
         return
     from pdbfixer import pdbfixer as _pf
 
     keep = set(_pf.proteinResidues) | set(_pf.dnaResidues) | set(_pf.rnaResidues)
     keep |= {"N", "UNK"} | ({"HOH"} if keep_water else set())
+    spared = {id(residue) for residue in modified}
     _delete_residues(fixer, [residue for residue in fixer.topology.residues()
                              if residue.name not in keep
+                             and id(residue) not in spared
                              and residue.name.upper() not in sparing])
 
 
@@ -154,12 +202,16 @@ def _write_complex(fixer, target: Path, ph: float) -> None:
     logger.info(" - wrote the repaired complex to %s", target)
 
 
-def _heterogen_residue_counts(topology) -> dict[str, int]:
-    """Count non-water, non-ion heterogen residues about to be discarded."""
+def _heterogen_residue_counts(topology, modified: list = ()) -> dict[str, int]:
+    """Count non-water, non-ion heterogen residues about to be discarded; the
+    ``modified`` ones of the chains are not."""
+    spared = {id(residue) for residue in modified}
     counts: dict[str, int] = {}
     standard = _standard_residue_names()
     for residue in topology.residues():
         name = (residue.name or "").strip().upper()
+        if id(residue) in spared:
+            continue
         if not name or name in standard or name in _UNREMARKABLE_RESIDUES:
             continue
         counts[name] = counts.get(name, 0) + 1
@@ -222,13 +274,79 @@ def _standard_residue_names() -> frozenset[str]:
     """Amino acids and nucleotides, which are not heterogens."""
     amino = (
         "ALA ARG ASN ASP CYS GLN GLU GLY HIS ILE LEU LYS MET PHE PRO SER THR "
-        "TRP TYR VAL HID HIE HIP HSD HSE HSP CYX ASH GLH LYN MSE"
+        "TRP TYR VAL HID HIE HIP HSD HSE HSP CYX ASH GLH LYN"
     ).split()
     nucleic = (
         "A C G U T DA DC DG DT DU RA RC RG RU "
         "A3 A5 C3 C5 G3 G5 U3 U5 DA3 DA5 DC3 DC5 DG3 DG5 DT3 DT5"
     ).split()
     return frozenset(amino + nucleic)
+
+
+def _chains_not_matched(fixer, modified: list) -> list[str]:
+    """Chains whose SEQRES is longer than what was modelled and for which
+    nothing is scheduled: their unresolved residues cannot be placed.
+
+    PDBFixer matches a chain's residue names against SEQRES and allows only
+    equality or a gap, so a file naming MET in SEQRES where the coordinates
+    hold MSE matches nowhere, and the loops of that chain are left unbuilt
+    with nothing said.
+    """
+    missing = getattr(fixer, "missingResidues", None) or {}
+    scheduled = {key[0] for key in missing if isinstance(key, tuple) and key}
+    declared: dict[str, int] = {}
+    for sequence in getattr(fixer, "sequences", None) or []:
+        declared[str(sequence.chainId)] = max(declared.get(str(sequence.chainId), 0),
+                                              len(sequence.residues))
+    # By name and number, not by identity: removing the heterogens rebuilds
+    # the topology through `Modeller.delete`, so every residue is another
+    # object by now, and a structure with one water read as holding none.
+    spared = {(*_numbered(residue), residue.name) for residue in modified}
+    found = []
+    for index, chain in enumerate(fixer.topology.chains()):
+        residues = list(chain.residues())
+        # Only a chain holding one of the residues this spares: another is
+        # PDBFixer's own matching, as it was before.
+        if not any((*_numbered(residue), residue.name) in spared for residue in residues):
+            continue
+        if index not in scheduled and len(residues) < declared.get(str(chain.id), 0):
+            found.append(str(chain.id))
+    return found
+
+
+def _find_missing_residues(fixer, modified: list) -> list[str]:
+    """PDBFixer's search for unresolved residues, with the ``modified`` ones
+    of a chain read under their standard names where its sequence gives those;
+    the chains that still match nothing.
+
+    SEQRES says MET of many a selenomethionine. The chain then matched
+    nowhere, and a loop missing from it was bonded across, 4.2 A in 1AKE.
+    """
+    fixer.findMissingResidues()
+    chains = _chains_not_matched(fixer, modified) if modified else []
+    if not chains:
+        return []
+    spared = {(*_numbered(residue), residue.name) for residue in modified}
+    fixer.findNonstandardResidues()
+    renamed = [(residue, residue.name, standard)
+               for residue, standard in getattr(fixer, "nonstandardResidues", []) or []
+               if str(residue.chain.id) in chains
+               and (*_numbered(residue), residue.name) in spared]
+    try:
+        for residue, _name, standard in renamed:
+            residue.name = standard
+        fixer.findMissingResidues()
+    finally:
+        for residue, name, _standard in renamed:
+            residue.name = name
+    chains = _chains_not_matched(fixer, modified)
+    if chains:
+        logger.warning(
+            "The sequence the file declares for chain %s does not match the residues "
+            "in its coordinates, so any that are missing from inside it are not built "
+            "and the chain is bonded across the gap. Look at the prepared structure.",
+            ", ".join(chains))
+    return chains
 
 
 def _drop_untemplated_gaps(fixer) -> None:
@@ -545,6 +663,64 @@ def _apply_residue_states(fixer: Any, states: dict[tuple[str, str, str], str]) -
     return applied
 
 
+#: What a modified residue carries that its standard equivalent does not, for
+#: the common ones. Said when it is replaced: a phosphoserine simulated as a
+#: serine has lost the phosphate and its charge, which is usually the point of
+#: the study. Everything else is said in general terms.
+#: each as (the residue it is usually replaced by, what is then lost).
+_WHAT_A_REPLACEMENT_LOSES = {
+    "MSE": ("MET", "its selenium becomes sulfur"),
+    "SEP": ("SER", "its phosphate is not kept"),
+    "TPO": ("THR", "its phosphate is not kept"),
+    "PTR": ("TYR", "its phosphate is not kept"),
+    "SEC": ("CYS", "its selenium becomes sulfur"),
+    "HYP": ("PRO", "its hydroxyl is not kept"),
+    "MLY": ("LYS", "its methyl groups are not kept"),
+    "M3L": ("LYS", "its methyl groups are not kept"),
+    "ALY": ("LYS", "its acetyl is not kept"),
+    "KCX": ("LYS", "its carbamate is not kept"),
+    "CSO": ("CYS", "its oxidation is not kept"),
+    "CSD": ("CYS", "its oxidation is not kept"),
+    "OCS": ("CYS", "its oxidation is not kept"),
+    "CME": ("CYS", "its disulfide adduct is not kept"),
+    "CSX": ("CYS", "its oxidation is not kept"),
+    "CSS": ("CYS", "its sulfur adduct is not kept"),
+    "CGU": ("GLU", "its second carboxyl is not kept"),
+    "TYS": ("TYR", "its sulfate is not kept"),
+    "LLP": ("LYS", "its pyridoxal phosphate is not kept"),
+    "PCA": ("GLU", "its ring is opened"),
+    "FME": ("MET", "its formyl is not kept"),
+    "SMC": ("CYS", "its methyl is not kept"),
+    "CIR": ("ARG", "it becomes an arginine"),
+    "NLE": ("LEU", "it becomes a leucine"),
+    "ABA": ("ALA", "it becomes an alanine"),
+    "AIB": ("ALA", "its second methyl is not kept"),
+    "ORN": ("LYS", "it becomes a lysine, one carbon longer"),
+}
+
+#: The D amino acids PDBFixer replaces with their L forms.
+_D_RESIDUES = frozenset({"DAL", "DAR", "DAS", "DCY", "DGL", "DGN", "DHI", "DIL",
+                         "DLE", "DLY", "DPN", "DPR", "DSG", "DSN", "DTH", "DTR",
+                         "DTY", "DVA"})
+
+
+def _replacement_said(name: str, standard: str) -> str:
+    """What is lost where ``name`` is simulated as ``standard``.
+
+    From the residue it is actually replaced by, which a MODRES record can
+    make another than the usual one: an ornithine said to be an alanine is
+    not a lysine one carbon longer.
+    """
+    name, standard = name.strip().upper(), standard.strip().upper()
+    if name in _D_RESIDUES:
+        return "it is named for the L form, at the D coordinates it was deposited at"
+    usual, said = _WHAT_A_REPLACEMENT_LOSES.get(name, (None, None))
+    if usual == standard and said:
+        return said
+    return f"its side chain becomes that of {standard}" if usual \
+        else f"what distinguishes it from {standard} is not kept"
+
+
 def _numbered(residue: Any) -> tuple[str, str]:
     """A residue's chain and number, insertion code included."""
     return (str(getattr(getattr(residue, "chain", None), "id", "")).strip(),
@@ -713,10 +889,14 @@ def fix_pdb_with_pdbfixer(
                       {"chain": chain_id, "applied": applied})
 
     around = frozenset(str(name).upper() for name in reinstated)
+    modified: list = []
     if not keep_heterogens:
-        removed = _heterogen_residue_counts(fixer.topology)
+        modified = _modified_in_the_chain(fixer) if replace_nonstandard else []
+        # Kept, nothing is removed, and the chains keep what they held.
+        removed = _heterogen_residue_counts(fixer.topology, modified)
         with _protect_capping_groups(fixer.topology) as caps:
-            _remove_heterogens(fixer, keep_water=keep_water, sparing=around)
+            _remove_heterogens(fixer, keep_water=keep_water, sparing=around,
+                               modified=modified)
         if caps:
             logger.info(
                 "Kept %s: capping groups terminate the chain and are part of "
@@ -727,7 +907,7 @@ def fix_pdb_with_pdbfixer(
                       {"keep_water": keep_water, "protected_caps": sorted(caps),
                        "input_heterogen_counts": removed, "reinstated": reinstated,
                        "explained": explained})
-    fixer.findMissingResidues()
+    unmatched = _find_missing_residues(fixer, modified)
     observe_fixer(audit, "detected_missing_residues", fixer,
                   lambda: {
                       "scheduled": [
@@ -753,6 +933,8 @@ def fix_pdb_with_pdbfixer(
     # rebuilt at the wrong place -- appended to the chain terminus instead of
     # inserted into its gap. That failure is silent, and a quietly wrong
     # structure is worse than a loud crash.
+    if built is not None and modified:
+        built["sequence_not_matched"] = unmatched
     _drop_untemplated_gaps(fixer)
     wanted = _scheduled(fixer)
     _drop_terminal_extensions(fixer, build_termini=build_missing_termini,
@@ -780,19 +962,28 @@ def fix_pdb_with_pdbfixer(
         fixer.findNonstandardResidues()
         substitutions = [(residue, standard) for residue, standard
                          in getattr(fixer, "nonstandardResidues", []) or []
-                         if residue.name.upper() not in around]
+                         if residue.name.upper() not in around
+                         # A glycosylation site is named for the residue it
+                         # already is: nothing is replaced, nothing is lost.
+                         and residue.name.upper() != str(standard).strip().upper()]
         fixer.nonstandardResidues = substitutions
         if substitutions:
             replaced = [(_numbered(residue),
-                         f"{residue.name} {':'.join(_numbered(residue))} to {standard}")
+                         f"{residue.name} {':'.join(_numbered(residue))} to {standard} "
+                         f"({_replacement_said(residue.name, standard)})")
                         for residue, standard in substitutions]
-            described = ", ".join(
-                f"{residue.name}{getattr(residue, 'id', '')}->{standard}"
-                for residue, standard in substitutions
-            )
-            logger.info(
-                "Replaced %d modified residue(s) with their standard "
-                "equivalents: %s", len(substitutions), described,
+            # A warning, not a note: the modification is often what the study
+            # is about, and the structure simulated no longer carries it.
+            logger.warning(
+                "Replaced %d modified residue(s) with their standard equivalents, "
+                "with what each change costs: %s. "
+                "To simulate one as it stands, both "
+                "setup.replace_nonstandard_residues: false and "
+                "setup.keep_heterogens: true are needed, with a force field that "
+                "describes the residue; without the second it is removed and "
+                "leaves a gap in the chain.",
+                len(substitutions),
+                "; ".join(said for _where, said in replaced),
             )
             observe_fixer(
                 audit,

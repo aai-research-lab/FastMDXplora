@@ -718,8 +718,14 @@ def _repair_said(built: Any, ph: Any) -> str:
             f"sequence absent from the coordinates {'were' if left != 1 else 'was'} "
             "not built." if left else "")
     replaced = [str(r) for r in built.get("replaced") or []]
-    text = (f"Modified residues were replaced by their standard equivalents "
-            f"({', '.join(replaced)}). " if replaced else "")
+    text = (f"Modified residues were replaced by their standard equivalents, with what "
+            f"each change costs: {'; '.join(replaced)}. " if replaced else "")
+    unmatched = [str(c) for c in built.get("sequence_not_matched") or []]
+    if unmatched:
+        text += (f"The sequence declared for chain{'s' if len(unmatched) > 1 else ''} "
+                 f"{_and(unmatched)} does not match the residues modelled there, so "
+                 "nothing unresolved was built in "
+                 f"{'them' if len(unmatched) > 1 else 'it'}. ")
     if not parts:
         return text + ("No heavy atoms were missing from the protein residues present; "
                        f"hydrogens were added with PDBFixer at pH {ph}.{ends}")

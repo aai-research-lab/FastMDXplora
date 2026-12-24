@@ -983,6 +983,20 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A file given as `ligand_chemistry` that is not the ligand simulated (without
   its hydrogens, say) was passed over with nothing said. The report says why.
   It also gives the net charge of the chemistry that was read.
+- **A modified residue of a chain is replaced where it is.** Where a structure
+  had no ion to keep, setup removed selenomethionine, phosphoserine and the
+  like with the heterogens before it looked for them. Each was rebuilt from the
+  sequence without its deposited coordinates, left out at a chain's end, or
+  gone where the file has no sequence. A system prepared by an earlier version
+  from such a structure is worth preparing again. One that is bonded to no
+  neighbour is still a heterogen where the whole structure is stripped, and a
+  selenomethionine removed as one is now said; beside a kept ion it is kept, as
+  before, and replaced.
+- Replacing a modified residue is said as a warning, with what each loses (the
+  phosphate of a phosphoserine, the pyridoxal of an LLP lysine), in the log and
+  in the Methods. It was a note that named the replacement alone. Where a
+  chain's declared sequence does not match the residues modelled in it, so that
+  nothing unresolved can be built there, the Methods says so.
 
 ## [2.6.1] - 2026-11-16
 

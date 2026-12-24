@@ -178,7 +178,7 @@ class TestWhatWasBuilt:
                              "replaced": ["MSE A:12 to MET"]}, 7.4)
         assert "five residues absent from the coordinates and 12 heavy atoms missing " \
                "from three residues" in said
-        assert "(MSE A:12 to MET)" in said
+        assert "with what each change costs: MSE A:12 to MET" in said
 
     def test_an_older_record_says_any(self):
         from fastmdxplora.report.methods import _repair_said
