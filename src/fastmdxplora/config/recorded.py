@@ -442,7 +442,7 @@ def phases_of_the_study(study: Path, plan: "list[str] | None") -> tuple[Any, Any
                                [*kept, *(plan or [])])
 
 
-def drop_what_no_run_used(config: dict[str, Any], study: Path) -> None:
+def drop_what_no_run_used(config: dict[str, Any], study: Path) -> bool:
     """Take out of a record every biasing setting the method does not have.
 
     A release before 2.6.2 accepted `height` for `height_kjmol`, wrote it
@@ -452,7 +452,7 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path) -> None:
     what cannot go on is the record passing such a setting to a run of its
     own, or being written out again as though it meant something. Each is
     taken out where it sits -- a typo inside `walls` takes the typo, not the
-    wall -- with a line in the study's log saying so.
+    wall -- with a line in the study's log saying so. True where any was.
     """
     from fastmdxplora.simulation.metadynamics import settings_no_method_has
     from fastmdxplora.simulation.umbrella import settings_umbrella_does_not_have
@@ -470,7 +470,7 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path) -> None:
                 if _taken_out(block, path):
                     dropped.append(where + name + _said_path(path))
     if not dropped:
-        return
+        return False
     from fastmdxplora.utils.logging import get_logger
 
     many = len(dropped) > 1
@@ -479,6 +479,7 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path) -> None:
         "run again; what this study found does not change.",
         Path(study) / RECORDED, ", ".join(sorted(dropped)),
         "They are" if many else "It is")
+    return True
 
 
 def _said_path(path: tuple[Any, ...]) -> str:

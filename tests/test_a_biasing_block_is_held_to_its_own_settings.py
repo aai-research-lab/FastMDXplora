@@ -585,3 +585,35 @@ def test_a_key_that_is_not_a_word_in_an_umbrella_block():
 
     with pytest.raises(ConfigError, match="Unknown umbrella setting"):
         check_umbrella_keys({"collective_variable": "distance", 1: 2})
+
+
+HILLS = {"collective_variable": "phi_psi", "residue_index": 1, "sigma": [0.35, 0.35],
+         "height": 2.0}
+
+
+def test_a_study_of_several_recorded_with_one_is_carried_on(tmp_path, monkeypatch):
+    """Resuming it was refused for the setting, its runs to come never run."""
+    import yaml
+
+    from fastmdxplora.batch.explorer import BatchExplorer
+    from fastmdxplora.simulation.resume import resume_batch
+
+    (tmp_path / "runs").mkdir()
+    (tmp_path / "resolved_config.yml").write_text(yaml.safe_dump({
+        "systems": [{"id": "a", "system": "1L2Y"}, {"id": "b", "system": "1UBQ"}],
+        "simulation": {"duration_ns": 1.0, "metadynamics": dict(HILLS)}}), encoding="utf-8")
+    seen = []
+    monkeypatch.setattr(BatchExplorer, "run", lambda self: seen.append(self._raw) or [])
+    answer = resume_batch(tmp_path)
+    assert seen, answer
+    assert "height" not in seen[0]["simulation"]["metadynamics"]
+
+
+def test_a_swept_one_is_refused_of_a_new_study_and_read_of_a_record():
+    study = {"systems": [{"id": "a", "system": "1L2Y"}], "simulation": {"duration_ns": 1.0},
+             "sweep": {"simulation.metadynamics": [dict(HILLS)]}}
+    with pytest.raises(ConfigError, match="height"):
+        validate_config(study, require_systems=True)
+    # Its runs' folders are named for the values as they were given.
+    validate_config(study, require_systems=True, carried_on=True)
+    validate_config({**study, "include_phase": ["analysis", "report"]}, require_systems=True)

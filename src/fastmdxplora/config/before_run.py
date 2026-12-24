@@ -106,7 +106,7 @@ def _system_refused(system: str, base: Path | None) -> ConfigError | None:
     return None
 
 
-def _refuse_a_ligand_file_not_there(config: dict[str, Any], base: Path | None) -> None:
+def refuse_a_ligand_file_not_there(config: dict[str, Any], base: Path | None) -> None:
     """Refuse a study whose setup is given a ligand's file (`setup.ligand`:
     the study's, a system's own, or a value a sweep gives) that is not there.
     Read as setup reads it: a relative one from ``base``, the folder the run
@@ -388,7 +388,7 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None)
         if refusal is not None:
             raise refusal
 
-    _refuse_a_ligand_file_not_there(config, base)
+    refuse_a_ligand_file_not_there(config, base)
     refuse_another_s_trajectory(config)
     _refuse_analyses_with_nothing_to_read(config)
 

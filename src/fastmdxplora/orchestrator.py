@@ -686,6 +686,8 @@ class FastMDXplora:
                 "simulates that system. A second preparation would solvate "
                 "a box that is never simulated.", prepared)
 
+        if not self._expanded_from_a_validated_study:
+            self._refuse_a_ligand_not_there(self._merge_options(options), plan)
         # Dry run: report the plan and return without executing.
         if dry_run:
             self._print_dry_run_single(plan)
@@ -899,13 +901,23 @@ class FastMDXplora:
             from fastmdxplora.config import load_config_file
 
             config = load_config_file(self._config_path)
+            from fastmdxplora.config.recorded import RECORDED, drop_what_no_run_used
+
+            # A study's own record, given back as a Config.
+            if Path(self._config_path).name == RECORDED and drop_what_no_run_used(
+                    config, Path(self._config_path).parent):
+                self._config_data = config
         continued = study_to_continue(config)
         if continued is not None:
             return self._continue_study(continued, config, dry_run=dry_run)
 
         # The record of a study, fed back, names that study's trajectory: this
         # one analyses its own. Any other beside a simulation is refused.
-        from fastmdxplora.config.before_run import phases_planned, refuse_another_s_trajectory
+        from fastmdxplora.config.before_run import (
+            phases_planned,
+            refuse_a_ligand_file_not_there,
+            refuse_another_s_trajectory,
+        )
         from fastmdxplora.config.recorded import (
             leave_what_it_will_simulate,
             read_the_study_it_records,
@@ -921,6 +933,8 @@ class FastMDXplora:
         if dropped or config.get("analysis") is not before:
             self._config_data = config
         refuse_another_s_trajectory(config, phases=planned)
+        refuse_a_ligand_file_not_there(
+            {**config, "include_phase": planned, "exclude_phase": None}, Path.cwd())
 
         batch = BatchExplorer(
             config=self._config_path,
@@ -1052,10 +1066,20 @@ class FastMDXplora:
                 code="config.option.inapplicable")
         merged = self._merge_options({phase: dict(settings)})
         if phase == "setup":
+            self._refuse_a_ligand_not_there({"setup": merged["setup"]}, ["setup"])
             _fill_setup_temperature(merged)
         # Of this phase, with what it runs with: nothing else runs in it.
         self._say_the_banner({phase: merged[phase]}, [phase])
         return merged[phase]
+
+    def _refuse_a_ligand_not_there(self, settings: dict[str, Any], plan: list[str]) -> None:
+        """Refuse a ligand's file that is not there, as the command line does
+        before it writes anything."""
+        from fastmdxplora.config.before_run import refuse_a_ligand_file_not_there
+
+        refuse_a_ligand_file_not_there(
+            {**settings, "systems": [{"system": str(self.system)}], "include_phase": list(plan)},
+            Path.cwd())
 
     def compare(self, *, output_dir: str | os.PathLike | None = None) -> Path | None:
         """(Re)build the cross-run comparison report for a multi-run study.

@@ -497,6 +497,7 @@ def test_a_study_killed_before_its_manifest_names_every_phase_once_resumed(
     was = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     (root / "manifest.json").unlink()
     (root / "setup" / "system.xml").touch()
+    (root / "simulation" / "production.dcd").write_bytes(b"frames")
     if carried_on:
         # Killed in its first piece, which wrote no record; the next one did.
         piece = root / "segment-001" / "simulation"
@@ -527,6 +528,7 @@ def test_a_simulation_never_finished_is_not_said_done(study) -> None:
     root = study.root
     (root / "manifest.json").unlink()
     (root / "setup" / "system.xml").touch()
+    (root / "simulation" / "production.dcd").write_bytes(b"frames")
     (root / "simulation" / "simulation_parameters.json").unlink()
     (root / "simulation" / "simulation.log").touch()
     again = FastMDXplora(system="1UBQ", output_dir=str(root),

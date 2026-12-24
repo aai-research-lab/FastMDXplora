@@ -1126,7 +1126,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   its page saying "Running".
 - A ligand's file that is not there is refused at the check, in New study, a Config,
   `--dry-run`, `check_study` and before a run, for the study, a system of its own or a
-  sweep; the check passed it, and setup refused it once the run had begun.
+  sweep, from Python too; the check passed it, and setup refused it once the run had begun.
+- A study of several runs, or one that sweeps `metadynamics` or `steered`, recorded by an
+  earlier release with a setting that no run used, is still resumed, analysed and reported.
 
 ## [2.6.1] - 2026-11-16
 

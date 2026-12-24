@@ -839,6 +839,11 @@ def check_config_file(path: str, *, to_run: bool = False,
     if not isinstance(data, dict):
         return {"ok": False, "error": "A config is a mapping of settings."}
 
+    from fastmdxplora.config.recorded import RECORDED, drop_what_no_run_used
+
+    if target.name == RECORDED:
+        # A study's own record is read as the command line reads it.
+        drop_what_no_run_used(data, target.parent)
     return {**check_config(data, to_run=to_run, defaults=defaults, base=base),
             "path": str(target)}
 
