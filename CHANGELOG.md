@@ -947,6 +947,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   frame, and frames with none of the interactions are no longer counted as a
   binding mode ("1 binding mode(s) seen; the most common held 100%" was said
   of a ligand in the solvent).
+- The Agent page says that a server answered with a web page, or with
+  nothing, and what to check, as the command line does. It asked three times
+  and said "The reply was not a YAML mapping." A server that sends its reply
+  whole, not as a stream, is read.
 
 ## [2.6.1] - 2026-11-16
 

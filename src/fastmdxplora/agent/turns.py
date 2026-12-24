@@ -50,7 +50,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, NoReturn
 
 from fastmdxplora.credentials import redacted, usable_address
 from fastmdxplora.refusals import CodedError, StudyError
@@ -311,21 +311,80 @@ def _chat_reply(answer: dict[str, Any], url: str) -> Turn:
                 str(choices[0].get("finish_reason") or ""))
 
 
-def _events(response: Any):
-    """Each server-sent event's data, as a dict, until the stream says done."""
+#: How much of an answer that is not a stream is read to see what it is.
+_MOST_READ = 2_000_000
+
+
+#: What an event of either shape has one of: a page's script may hold a line
+#: `data: {"user": null}`.
+_OF_A_REPLY = frozenset({"choices", "type", "error", "usage"})
+
+
+class _SentWhole(Exception):
+    """The answer to a request for a stream was one JSON object."""
+
+    def __init__(self, answer: dict[str, Any]) -> None:
+        super().__init__("sent whole")
+        self.answer = answer
+
+
+def events_in(response: Any, url: str):
+    """Each server-sent event's data, as a dict, until the stream says done.
+
+    An answer with no event in it is not a reply with no words: a web page
+    was passed over line by line, and the Agent page said that the reply was
+    not a YAML mapping, after asking three times. It is said to be one here,
+    and a reply sent whole raises :class:`_SentWhole`."""
+    kept: list[bytes] = []
+    size, events = 0, False
     for raw in response:
         line = raw.decode("utf-8", "replace").strip()
-        if not line.startswith("data:"):
-            continue
-        data = line[5:].strip()
-        if data == "[DONE]":
-            return
-        try:
-            event = json.loads(data)
-        except ValueError:
-            continue
-        if isinstance(event, dict):
+        event: Any = None
+        if line.startswith("data:"):
+            data = line[5:].strip()
+            if data == "[DONE]":
+                return
+            try:
+                event = json.loads(data)
+            except ValueError:
+                pass
+        if isinstance(event, dict) and (events or _OF_A_REPLY & set(event)):
+            events, kept = True, []
             yield event
+        elif not events and not line.startswith((":", "event:", "id:", "retry:")):
+            # A web page's script may have a line that begins `data:` too.
+            kept.append(raw)
+            size += len(raw)
+            if size > _MOST_READ:
+                break
+    if events:
+        return
+    whole = as_json(b"".join(kept), url)
+    if isinstance(whole, dict):
+        raise _SentWhole(whole)
+    _refuse_the_shape(url)
+
+
+def _refuse_the_shape(url: str) -> NoReturn:
+    raise StudyError(
+        f"{url} answered in a shape this does not recognise. An OpenAI-compatible server "
+        "returns `choices[0].message.content`; Anthropic returns `content[].text`. Check "
+        "the address: an OpenAI-compatible server's usually ends in /v1.",
+        code="environment.service.unusable_response", url=url)
+
+
+def whole_reply(answer: Any, url: str, secrets: Any = ()) -> Turn:
+    """A reply sent whole, in either shape, or the error it is."""
+    if isinstance(answer, dict):
+        stop_on_an_error({"error": answer} if answer.get("object") == "error" else answer,
+                         url, secrets)
+        if isinstance(answer.get("content"), list) and all(
+                isinstance(one, dict) for one in answer["content"]):
+            return _blocks_reply(answer)
+        if isinstance(answer.get("choices"), list) and any(
+                isinstance(one, dict) for one in answer["choices"][:1]):
+            return _chat_reply(answer, url)
+    _refuse_the_shape(url)
 
 
 def _stream_error(event: dict[str, Any], secrets: Any = ()) -> str:
@@ -371,7 +430,7 @@ def _blocks_streamed(response: Any, on_text: Callable[[str], None] | None,
     blocks: dict[int, dict[str, Any]] = {}
     usage: dict[str, Any] = {}
     stop = ""
-    for event in _events(response):
+    for event in events_in(response, url):
         kind = event.get("type")
         stop_on_an_error(event, url, secrets)
         if kind == "message_start":
@@ -409,7 +468,7 @@ def _chat_streamed(response: Any, on_text: Callable[[str], None] | None,
     calls: dict[int, dict[str, Any]] = {}
     usage: dict[str, Any] = {}
     stop = ""
-    for event in _events(response):
+    for event in events_in(response, url):
         stop_on_an_error(event, url, secrets)
         if event.get("usage"):
             usage = event["usage"]
@@ -705,6 +764,11 @@ def as_json(answer: bytes, url: str) -> Any:
         return json.loads(answer)
     except (ValueError, RecursionError):
         pass
+    if not answer.strip():
+        raise StudyError(f"{url} answered with nothing. Check that the server there is an AI "
+                         "model's, that it has the one chosen loaded, and that its address "
+                         "ends as it should (an OpenAI-compatible server's usually in /v1).",
+                         code="environment.service.unusable_response", url=url)
     raise StudyError(f"{url} answered with something that is not an AI model's reply (a web "
                      "page, say). Check the address: an OpenAI-compatible server's usually "
                      "ends in /v1. A sign-in page or a proxy can answer so too.",
@@ -868,9 +932,16 @@ def take_turn(*, url: str, headers: dict[str, str], shape: str, model: str,
             with opened(url, data, sent, timeout) as response:
                 if streamed:
                     reader = _blocks_streamed if shape == "blocks" else _chat_streamed
-                    return reader(response, on_text, on_call, url, secrets)
-                answer = as_json(response.read(), url)
-                return _blocks_reply(answer) if shape == "blocks" else _chat_reply(answer, url)
+                    try:
+                        return reader(response, on_text, on_call, url, secrets)
+                    except _SentWhole as sent:
+                        turn = whole_reply(sent.answer, url, secrets)
+                    if turn.text and on_text is not None:
+                        on_text(turn.text)
+                    for call in turn.calls if on_call is not None else ():
+                        on_call(call.name)
+                    return turn
+                return whole_reply(as_json(response.read(), url), url, secrets)
         except urllib.error.HTTPError as exc:
             answer = answer_of(exc)
             if asked_again(exc, answer) and attempt < MOST_TRIES - 1:

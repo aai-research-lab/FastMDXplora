@@ -517,7 +517,13 @@ def completion_for(choice: ModelChoice | None = None, *,
                 with turns.opened(settled.url, json.dumps(body).encode(), headers,
                                   timeout) as response:
                     if on_text is not None:
-                        return _streamed(response, on_text, url, [key])
+                        try:
+                            return _streamed(response, on_text, url, [key])
+                        except turns._SentWhole as sent:
+                            said = turns.whole_reply(sent.answer, url, [key]).text
+                        if said:
+                            on_text(said)
+                        return said
                     answer = turns.as_json(response.read(), url)
                 break
             except urllib.error.HTTPError as exc:
@@ -540,18 +546,7 @@ def completion_for(choice: ModelChoice | None = None, *,
                     code="environment.service.unreachable", url=url,
                 ) from None
 
-        if "content" in answer:  # Anthropic
-            return "".join(part.get("text", "")
-                           for part in answer.get("content", []))
-        choices = answer.get("choices") or []  # OpenAI shape
-        if choices:
-            return str(choices[0].get("message", {}).get("content", ""))
-        raise StudyError(
-            f"{url} answered in a shape this does not recognise. "
-            "An OpenAI-compatible server returns `choices[0].message."
-            "content`; Anthropic returns `content[].text`.",
-            code="environment.service.unusable_response", url=url,
-        )
+        return turns.whole_reply(answer, url, [key]).text
 
     # Said on the function, so a caller can tell a completion that streams
     # from one that answers whole (a test's, or another's).
@@ -641,22 +636,10 @@ def _streamed(response: Any, on_text: Callable[[str], None], url: str,
               secrets: Any = ()) -> str:
     """A reply read as server-sent events, in content blocks or the OpenAI chat shape,
     each piece of text handed on as it arrives, the whole returned."""
-    from fastmdxplora.agent.turns import stop_on_an_error
+    from fastmdxplora.agent.turns import events_in, stop_on_an_error
 
     parts: list[str] = []
-    for raw in response:
-        line = raw.decode("utf-8", "replace").strip()
-        if not line.startswith("data:"):
-            continue
-        data = line[5:].strip()
-        if data == "[DONE]":
-            break
-        try:
-            event = json.loads(data)
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
-            continue
+    for event in events_in(response, url):
         stop_on_an_error(event, url, secrets)
         piece = ""
         delta = event.get("delta")
