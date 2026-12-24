@@ -80,3 +80,82 @@ def test_settings_given_to_explore_are_validated(tmp_path, dry_run) -> None:
                       include_phase=["report"])
     assert "did you mean 'duration_ns'" in str(caught.value)
     assert not (tmp_path / "study" / "setup").exists()
+
+
+# --- A phase run alone takes what its study was given --------------------------------
+
+def _what_each_phase_is_given(study, monkeypatch) -> None:
+    monkeypatch.setattr(study, "_run_phase", lambda phase, settings: (phase, settings))
+
+
+GIVEN = {
+    "setup": {"ph": 6.0, "ion_concentration_M": 0.1},
+    "simulation": {"temperature_K": 310, "production_steps": 400},
+    "analysis": {"include": ["rmsd"]},
+    "report": {"author": "A. Researcher"},
+}
+
+
+@pytest.mark.parametrize("call, phase", [
+    ("setup", "setup"), ("simulate", "simulation"), ("analyze", "analysis"), ("report", "report")])
+def test_one_phase_run_alone_takes_the_study_s_options(tmp_path, monkeypatch, call, phase) -> None:
+    # They were left out, unsaid: `simulate()` of a study given 400 steps at
+    # 310 K ran the default million at 300 K.
+    study = FastMDXplora(system="1UBQ", options=GIVEN, output_dir=str(tmp_path / "study"))
+    _what_each_phase_is_given(study, monkeypatch)
+    # The starting velocities' temperature is recorded, as `explore()` does.
+    drawn = {"temperature_K": 310.0} if phase == "setup" else {}
+    assert getattr(study, call)() == (phase, {**GIVEN[phase], **drawn})
+
+
+def test_an_option_changed_after_the_study_was_made_is_checked(tmp_path) -> None:
+    study = FastMDXplora(system="1UBQ", options={"simulation": {"temperature_K": 310}},
+                         output_dir=str(tmp_path / "study"))
+    study.options["simulation"]["temperature_K"] = -50
+    with pytest.raises(ConfigError):
+        study.simulate()
+
+
+def test_a_phase_given_no_block_takes_the_defaults(tmp_path, monkeypatch) -> None:
+    study = FastMDXplora(system="1UBQ", options={"report": None},
+                         output_dir=str(tmp_path / "study"))
+    _what_each_phase_is_given(study, monkeypatch)
+    assert study.report() == ("report", {})
+
+
+def test_what_the_call_gives_wins_and_the_rest_stays(tmp_path, monkeypatch) -> None:
+    study = FastMDXplora(system="1UBQ", options=GIVEN, output_dir=str(tmp_path / "study"))
+    _what_each_phase_is_given(study, monkeypatch)
+    assert study.simulate(temperature_K=290)[1] == {"temperature_K": 290, "production_steps": 400}
+    # One choice under two names is one: the call's.
+    assert study.analyze(exclude=["sasa"])[1] == {"exclude": ["sasa"]}
+    # The study's own are as they were given, for the next call.
+    assert study.simulate()[1] == GIVEN["simulation"]
+    assert study.options == GIVEN
+
+
+def test_the_banner_says_the_study_s_options_of_a_phase_run_alone(
+        tmp_path, monkeypatch, capsys) -> None:
+    study = FastMDXplora(system="1UBQ", options=GIVEN, output_dir=str(tmp_path / "study"))
+    _what_each_phase_is_given(study, monkeypatch)
+    study.simulate()
+    said = capsys.readouterr()
+    assert "310 K" in said.out + said.err
+
+
+def test_a_call_that_does_not_go_with_the_study_s_options_is_refused(tmp_path) -> None:
+    study = FastMDXplora(system="1UBQ", options={"simulation": {"nvt_steps": 10}},
+                         output_dir=str(tmp_path / "study"))
+    with pytest.raises(ConfigError):
+        study.simulate(temperature_K=-50)
+    assert not (tmp_path / "study" / "simulation").exists()
+
+
+def test_one_phase_of_a_config_is_refused_with_the_call_that_runs_it(tmp_path) -> None:
+    # It ended in an AttributeError.
+    from fastmdxplora.refusals import StudyError
+
+    study = FastMDXplora(config_data={"systems": [{"system": "1UBQ"}]},
+                         output_dir=str(tmp_path / "study"))
+    with pytest.raises(StudyError, match=r"explore\(include_phase=\['analysis'\]\)"):
+        study.analyze()

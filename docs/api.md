@@ -146,6 +146,10 @@ study.analyze(include=["rmsd", "rmsf"])
 study.report(author="A. Researcher")
 ```
 
+What the study was given in `options` is used here too, and a setting given to
+the call wins over it. A block inside a phase, such as `analysis`'s `options`,
+is replaced whole.
+
 Note the names: the methods are `simulate` and `analyze`, the phases are
 `"simulation"` and `"analysis"`.
 

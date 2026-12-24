@@ -1117,6 +1117,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   space; PLUMED refused its paths. A hill cut short by a kill is not read.
 - `fastmdx resume` on a study its budget refused said "Nothing to do: the
   study finished". It says that the simulation was not started, and why.
+- `setup()`, `simulate()`, `analyze()` and `report()` called on their own use the
+  `options` the study was made with, and a setting given to the call wins. They
+  left them out unsaid: `FastMDXplora(system, options={"simulation": {"duration_ns":
+  5, "temperature_K": 310}}).simulate()` ran the default 2 ns at 300 K. **This
+  changes what such a script runs**; a study made without `options`, or run with
+  `explore()`, runs as before.
 
 ## [2.6.1] - 2026-11-16
 

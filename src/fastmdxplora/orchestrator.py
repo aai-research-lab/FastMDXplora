@@ -963,21 +963,28 @@ class FastMDXplora:
         return self._run_phase("report", self._validated("report", kwargs))
 
     def _validated(self, phase: str, settings: dict[str, Any]) -> dict[str, Any]:
-        """The settings one phase is asked to run with, through the validator.
+        """The settings one phase run alone takes: the call's over those the
+        study was given, as ``explore()`` merges them, through the validator.
 
         Running one phase -- ``simulate(temperature_K=...)`` here, ``fastmdx
         simulate`` on the command line -- passed its settings straight to
         the phase. A misspelled ``duraton_ns`` and a temperature of -50 K
-        were both taken, where a configuration holding them is refused.
+        were both taken, where a configuration holding them is refused. And
+        the study's own ``options`` were left out without a word:
+        ``FastMDXplora(system, options={"simulation": {"temperature_K":
+        310}}).simulate()`` ran the default million steps at 300 K.
         """
-        if settings:
-            from fastmdxplora.config.loader import validate_config
-
-            validate_config({"systems": [{"system": str(self.system)}], phase: dict(settings)},
-                            require_systems=True)
-        # Of this phase, with what it is given: nothing else runs in it.
-        self._say_the_banner({phase: settings or {}}, [phase])
-        return settings
+        if self.system is None:
+            raise StudyError(
+                "One phase at a time is for a study given as `system=`. Run one of a Config's "
+                f"with explore(include_phase=[{phase!r}]).",
+                code="config.option.inapplicable")
+        merged = self._merge_options({phase: dict(settings)})
+        if phase == "setup":
+            _fill_setup_temperature(merged)
+        # Of this phase, with what it runs with: nothing else runs in it.
+        self._say_the_banner({phase: merged[phase]}, [phase])
+        return merged[phase]
 
     def compare(self, *, output_dir: str | os.PathLike | None = None) -> Path | None:
         """(Re)build the cross-run comparison report for a multi-run study.
@@ -1375,7 +1382,7 @@ class FastMDXplora:
     ) -> dict[str, dict[str, Any]]:
         from fastmdxplora.config.loader import over
 
-        merged: dict[str, dict[str, Any]] = {p: dict(self.options.get(p, {})) for p in PHASES}
+        merged: dict[str, dict[str, Any]] = {p: dict(self.options.get(p) or {}) for p in PHASES}
         if override:
             for phase, opts in override.items():
                 if phase not in PHASES:
