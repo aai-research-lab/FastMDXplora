@@ -321,7 +321,9 @@ def read_defaults(path: str | Path) -> YourDefaults:
         # place, and the file is filled in as written.
         import copy
 
-        validate_config(copy.deepcopy(data))
+        # A file of defaults is part of a config, never a study about to
+        # run: what a study needs only when it starts is not asked of it.
+        validate_config(copy.deepcopy(data), being_built=True)
     except ConfigError as exc:
         raise ConfigError(f"{where}: {exc}", code=exc.code,
                           **exc.refusal.details) from exc

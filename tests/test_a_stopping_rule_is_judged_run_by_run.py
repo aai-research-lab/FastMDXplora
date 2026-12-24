@@ -49,7 +49,7 @@ def test_the_batch_refuses_it_too(tmp_path) -> None:
     ({"analysis": {"exclude": ["rmsd"]}}, {}),
     ({"simulation": {"duration_ns": 8}}, {}),
     ({"simulation": {"duration_ns": 0}}, {}),
-    ({"simulation": {"metadynamics": {"collective_variable": "rg"}}}, {}),
+    ({"simulation": {"metadynamics": {"collective_variable": "rg", "sigma": 0.05}}}, {}),
     ({"simulation": {"stop_when": None}}, {}),
     ({"simulation": {"stop_when": {"measures": [{"analysis": "rg", "standard_error": 1}],
                                    "max_duration_ns": 9}}}, {})])
@@ -135,7 +135,7 @@ def test_a_sweep_of_the_analyses_is_judged_value_by_value() -> None:
 @pytest.mark.parametrize("simulation, said", [
     ({"duration_ns": 8}, "the 8 ns the first piece of system 'p2' runs"),
     ({"duration_ns": 0}, "system 'p2' runs none"),
-    ({"metadynamics": {"collective_variable": "rg"}}, "system 'p2' cannot be split"),
+    ({"metadynamics": {"collective_variable": "rg", "sigma": 0.05}}, "system 'p2' cannot be split"),
     ({"stop_when": {"measures": [{"analysis": "rg", "standard_error": 0.1}],
                     "max_duration_ns": 9}}, "system 'p2' gives its own"),
     ({"stop_when": None}, "system 'p2' turns it off")])

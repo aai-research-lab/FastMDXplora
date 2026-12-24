@@ -1086,6 +1086,11 @@ def _read_config(path: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, "it is not YAML"
     if not isinstance(config, dict):
         return None, "it is not a mapping of settings"
+    # A setting an older release accepted, recorded and never used is taken
+    # out here too: the study is carried on as it ran, which is without it.
+    from fastmdxplora.config.recorded import drop_what_no_run_used
+
+    drop_what_no_run_used(config, path.parent)
     simulation = config.get("simulation")
     if simulation is None:
         return config, None
@@ -3624,6 +3629,11 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
     try:
         config = _as_its_phases_ran(
             _as_a_record(yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}), root)
+        # A setting an older release accepted, recorded and never used: the
+        # study is carried on as it ran, which is without it.
+        from fastmdxplora.config.recorded import drop_what_no_run_used
+
+        drop_what_no_run_used(config, root)
     except (OSError, yaml.YAMLError) as exc:
         return {**base, "ok": False, "did": RESUMED_NOTHING,
                 "error": f"The study's config could not be read: {exc}"}

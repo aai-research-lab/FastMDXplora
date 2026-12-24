@@ -714,12 +714,108 @@ def _settings_listed(params: dict[str, Any], project_root: Path,
             worked_out = _code_text(_from_the_study(settled[key], project_root))
             lines.append(f"- **{_md_text(key)}**: `{worked_out}`, worked out by {by}")
             continue
+        if key in ("metadynamics", "steered", "umbrella") and isinstance(value, dict):
+            not_used = _settings_no_run_used(value, str(key))
+            if not_used:
+                lines.append(
+                    f"- **{_md_text(key)}**: `{said}`, of which "
+                    + ", ".join(f"`{_code_text(name)}`" for name in not_used)
+                    + (" was recorded and used by no run"
+                       if len(not_used) == 1 else
+                       " were recorded and used by no run")
+                    + ": a release that accepted the setting wrote it into "
+                      "the record as though something had read it."
+                    + _what_the_run_used_instead(value, not_used, str(key)))
+                continue
         if key == "precision" and _no_precision_on(platform_used):
             lines.append(f"- **{_md_text(key)}**: `{said}`, not applied: the "
                          f"{_md_text(platform_used)} platform has no such setting")
             continue
         lines.append(f"- **{_md_text(key)}**: `{said}`")
     return lines
+
+
+def _settings_no_run_used(block: dict[str, Any], name: str) -> list[str]:
+    """Settings in a recorded biasing block that the method does not have.
+
+    Before 2.6.2 one of these was accepted, never passed to PLUMED, and then
+    recorded. A report that lists it without saying so states a number the
+    run did not use, which is what a reader of the report takes away.
+    """
+    from fastmdxplora.config.recorded import _said_path
+    from fastmdxplora.simulation.metadynamics import settings_no_method_has
+    from fastmdxplora.simulation.umbrella import settings_umbrella_does_not_have
+
+    try:
+        paths = (settings_umbrella_does_not_have(block) if name == "umbrella"
+                 else settings_no_method_has(block, name))
+    except Exception:  # a block read from a record, shaped any way
+        return []
+    return [_said_path(path).lstrip(".") for path in paths]
+
+
+#: What a run used where one of these was written instead, so the report
+#: states the number that was simulated rather than only the one that was
+#: not. The value in the block wins where it is there; otherwise the
+#: method's own default, which is what the run was given.
+_INSTEAD_OF: dict[str, str] = {
+    "height": "height_kjmol", "hill_height": "height_kjmol",
+    "pace": "pace_steps", "stride": "pace_steps",
+    "biasfactor": "bias_factor", "gamma": "bias_factor",
+    "width": "sigma",
+}
+
+
+def _what_the_run_used_instead(block: dict[str, Any], not_used: list[str],
+                               name: str) -> str:
+    """A sentence naming what the run was given, for each recorded setting
+    that has a counterpart. Said only where it is known: a wall written into
+    a block that applies none had no value standing in for it."""
+    if name != "metadynamics":
+        return ""
+    from fastmdxplora.simulation.metadynamics import (
+        DEFAULT_BIAS_FACTOR,
+        DEFAULT_HEIGHT_KJMOL,
+        DEFAULT_PACE_STEPS,
+    )
+
+    defaults: dict[str, Any] = {"height_kjmol": DEFAULT_HEIGHT_KJMOL,
+                                "pace_steps": DEFAULT_PACE_STEPS,
+                                "bias_factor": DEFAULT_BIAS_FACTOR}
+    # One deposition is written for both variables of a pair, from the first
+    # entry, so that entry is where the number the run used is.
+    entries = block.get("variables")
+    first = entries[0] if isinstance(entries, list) and entries else None
+    first = first if isinstance(first, dict) else {}
+    said = []
+    for written in not_used:
+        where, _, name = str(written).rpartition(".")
+        # A setting under another name, or the same one given twice: in a
+        # two-variable block the first variable's is what was written.
+        real = _INSTEAD_OF.get(name) or (name if name in defaults else None)
+        if real is None:
+            continue
+        if real in defaults:
+            # The deposition is written once for the block, from the first
+            # variable where there are two: where the setting sits in the
+            # record says nothing about which number PLUMED was given.
+            used = first.get(real, block.get(real, defaults[real]))
+        elif where.startswith("variables["):
+            # A width belongs to its own variable.
+            try:
+                index = int(where[len("variables["):-1])
+                inside = entries[index]
+            except (ValueError, IndexError, TypeError):
+                continue
+            used = inside.get(real) if isinstance(inside, dict) else None
+        else:
+            used = block.get(real)
+        if used is None:
+            continue
+        said.append(f"`{_code_text(real)}`: {_code_text(used)}")
+    if not said:
+        return ""
+    return " The run used " + ", ".join(said) + "."
 
 
 def _no_precision_on(platform_used: Any) -> bool:

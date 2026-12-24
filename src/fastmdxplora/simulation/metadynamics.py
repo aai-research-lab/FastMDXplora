@@ -296,7 +296,7 @@ def detect_ligand(topology: Any) -> str | None:
 #: bilayer the same way whichever method is doing the biasing.
 COLLECTIVE_VARIABLE_KEYS: frozenset[str] = frozenset({
     "collective_variable", "selection", "site_selection", "bilayer_selection",
-    "axis_selection", "ligand_resname", "switch_distance_nm",
+    "axis_selection", "ligand_resname",
     # The setup block's word for the same string. Accepted by the reader
     # since both spellings became one concept, and it has to be accepted
     # here too -- a validator that refuses what the reader understands is
@@ -310,15 +310,265 @@ COLLECTIVE_VARIABLE_KEYS: frozenset[str] = frozenset({
     # in pairs. Read in a loop rather than one at a time, which is how they
     # went missing from the first version of this list.
     "selection_a", "selection_b",
+    # What each variable's own definition takes, read at this level beside
+    # the selections: the contact criteria of Q, and the switching distance
+    # a coordination number counts within.
+    "q_cutoff", "q_beta", "q_lambda", "q_min_seq_separation",
+    "coordination_r0",
+})
+
+#: What a wall block takes, and what a funnel takes. Checked where they are
+#: given: `upper: 2.0` beside the variable rather than inside `walls` was
+#: accepted and did nothing, which is the mistake this file is about.
+WALL_KEYS: frozenset[str] = frozenset({"upper", "lower", "kappa"})
+FUNNEL_KEYS: frozenset[str] = frozenset({
+    "axis_selection", "alpha_rad", "switch_distance_nm",
+    "cylinder_radius_nm", "kappa",
 })
 
 #: What belongs to metadynamics itself: the shape of the hills and the bounds
 #: on where the bias may go.
 METADYNAMICS_KEYS: frozenset[str] = COLLECTIVE_VARIABLE_KEYS | frozenset({
     "sigma", "height_kjmol", "pace_steps", "bias_factor",
-    "walls", "funnel", "lower", "upper", "kappa", "alpha_rad",
-    "cylinder_radius_nm", "unbounded",
+    "walls", "funnel", "unbounded",
+    # Two variables under one deposition, each entry shaped like a block of
+    # its own. It was read by `plan_pair_from_config` and missing from this
+    # list, which only a test of the registered Configs read.
+    "variables",
 })
+
+#: What a steered pull adds to the variable it pulls on. The deposition
+#: settings are not here: a pull lays no hills, so `height_kjmol` in a
+#: steered block is a setting that would be read and never used, which is
+#: what this list exists to refuse. `sigma` is the one exception, supplied
+#: with a default by the planner and carried only so a block written for
+#: metadynamics can be pulled on instead without being rewritten.
+STEERED_KEYS: frozenset[str] = COLLECTIVE_VARIABLE_KEYS | frozenset({
+    "to", "from", "force_constant", "steps", "sigma",
+})
+
+#: Deposition belongs to the hills, so it is given once for a block, not
+#: inside a `variables` entry: a second entry's own height and pace are read
+#: into a plan and never reach PLUMED, which writes one deposition for both.
+_DEPOSITION_KEYS: frozenset[str] = frozenset({
+    "height_kjmol", "pace_steps", "bias_factor",
+})
+
+#: What belongs to one variable of a two-variable block: the variable, the
+#: width of its own hills, and its own bounds, which are written per
+#: variable (`uwall_cv1: UPPER_WALLS ARG=cv1`). The deposition is one for
+#: the block and is read from the first entry, so a second entry's own is
+#: accepted by nothing downstream -- see :func:`_accepted_in`. A funnel is
+#: not here: it is built around one ligand coordinate and the axis it
+#: leaves along, and `plan_pair_from_config` refuses it beside a second
+#: biased variable, which is a refusal better met while the file is read.
+_IN_A_VARIABLE: frozenset[str] = COLLECTIVE_VARIABLE_KEYS | frozenset({
+    "sigma", "walls", "unbounded",
+})
+
+#: Names people write for a setting that exists under another: a mistake the
+#: edit distance does not catch, and one a run used to accept and ignore.
+_MEANT_INSTEAD: dict[str, dict[str, str]] = {
+    "metadynamics": {
+        "height": "height_kjmol", "hill_height": "height_kjmol",
+        "pace": "pace_steps", "stride": "pace_steps",
+        "biasfactor": "bias_factor", "gamma": "bias_factor",
+        "width": "sigma",
+        "cv": "collective_variable", "variable": "collective_variable",
+    },
+    "steered": {
+        "kappa": "force_constant", "k": "force_constant",
+        "spring": "force_constant", "at": "to", "target": "to",
+        "start": "from",
+        "cv": "collective_variable", "variable": "collective_variable",
+    },
+}
+
+#: The order a reader wants them in: what is biased, how the hills are laid,
+#: where the bias may go, and only then the selections.
+_BIASING_READING_ORDER: tuple[str, ...] = (
+    "collective_variable", "variables", "sigma", "height_kjmol", "pace_steps",
+    "bias_factor", "to", "from", "force_constant", "steps",
+    "walls", "funnel", "unbounded",
+)
+
+
+#: Settings that exist, but one level down. Named where they belong rather
+#: than as a near-miss, because the spelling is right and the place is not.
+_BELONGS_INSIDE: dict[str, str] = {
+    "upper": "walls", "lower": "walls",
+    "alpha_rad": "funnel", "cylinder_radius_nm": "funnel",
+    "switch_distance_nm": "funnel",
+}
+
+
+def _accepted_in(spec: dict[str, Any], block: str) -> frozenset[str]:
+    """What this block takes, which depends on what it is: a two-variable
+    block carries the deposition and its variables, and nothing else."""
+    if block == "variable":
+        # One deposition is written for both variables, from the first
+        # entry: height and pace given there are used, and the same words in
+        # the second entry would be read into a plan and never written.
+        return frozenset(_IN_A_VARIABLE | _DEPOSITION_KEYS)
+    if block == "later_variable":
+        return _IN_A_VARIABLE
+    if block == "metadynamics":
+        # Two variables under one deposition: the variables carry their own
+        # widths and bounds, and what is left at this level is the hills.
+        # An empty or absent `variables` is one variable, as the runner
+        # reads it, so the whole list is what the block takes.
+        return (frozenset(_DEPOSITION_KEYS | {"variables"})
+                if spec.get("variables") else METADYNAMICS_KEYS)
+    return STEERED_KEYS
+
+
+def _given_twice_to_a_pair(spec: dict[str, Any]) -> list[Any]:
+    """Deposition settings a two-variable block gives at the top level and
+    in its first variable as well. The first variable's is what PLUMED is
+    given, so the one at the top is read and never used."""
+    entries = spec.get("variables") or None
+    first = entries[0] if isinstance(entries, list) and entries else None
+    if not isinstance(first, dict):
+        return []
+    return sorted(key for key in _DEPOSITION_KEYS
+                  if key in spec and key in first)
+
+
+def settings_no_method_has(spec: Any, block: str) -> list[tuple[Any, ...]]:
+    """Where a block holds a setting the method does not have, each as the
+    path to it: ``("height",)``, ``("walls", "kappaa")``,
+    ``("variables", 1, "height_kjmol")``.
+
+    One list for the whole block, so a caller taking these out of a record
+    takes out the settings themselves rather than whatever contains them,
+    and a caller naming them in a report names the one that is wrong.
+    """
+    if not isinstance(spec, dict):
+        return []
+    found: list[tuple[Any, ...]] = []
+    accepted = _accepted_in(spec, block)
+    found.extend((key,) for key in _unknown_in(spec, accepted))
+    if block == "metadynamics":
+        found.extend((key,) for key in _given_twice_to_a_pair(spec))
+    entries = (spec.get("variables") or None) if block == "metadynamics" else None
+    for index, entry in enumerate(entries if isinstance(entries, list) else []):
+        found.extend(
+            ("variables", index, *path)
+            for path in settings_no_method_has(
+                entry, "variable" if index == 0 else "later_variable"))
+    for name, inside in (("walls", WALL_KEYS), ("funnel", FUNNEL_KEYS)):
+        given = spec.get(name)
+        if isinstance(given, dict):
+            found.extend((name, key) for key in _unknown_in(given, inside))
+    return found
+
+
+def _unknown_in(spec: dict[str, Any], accepted: "frozenset[str]") -> list[Any]:
+    """The keys of `spec` the list does not hold, in a settled order.
+
+    Sorted by how they read, because a record can hold a key that is not a
+    string -- YAML reads `1:` as an integer -- and sorting a mixture of
+    those raises where the config was meant to be refused.
+    """
+    return sorted((key for key in spec if key not in accepted), key=str)
+
+
+def check_biasing_keys(spec: Any, block: str) -> None:
+    """Refuse a setting a biasing block does not have.
+
+    `height: 2.0` was accepted, ignored, and then written into
+    `simulation_parameters.json`, `resolved_config.yml` and the report as
+    though it had been used, while PLUMED was given the default 1.2. A paper
+    written from that report states numbers no run ever simulated. The
+    umbrella block has refused this since its own typo was found
+    (:func:`fastmdxplora.simulation.umbrella.check_umbrella_keys`); these two
+    did not.
+    """
+    from fastmdxplora.config.loader import ConfigError, _suggest
+
+    if not isinstance(spec, dict):
+        return
+    accepted = _accepted_in(spec, block)
+    unknown = _unknown_in(spec, accepted)
+    meant = _MEANT_INSTEAD.get(
+        "steered" if block == "steered" else "metadynamics", {})
+    if unknown:
+        two = block == "metadynamics" and bool(spec.get("variables"))
+
+        def how(key: Any) -> str:
+            if key == "funnel" and block in ("variable", "later_variable"):
+                return (" (a funnel is built around one ligand coordinate "
+                        "and the axis it leaves along; it is not combined "
+                        "with a second biased variable)")
+            if block == "later_variable" and key in _DEPOSITION_KEYS:
+                return (" (one deposition is written for both variables, "
+                        "from the first)")
+            if two and key == "funnel":
+                return (" (a funnel is built around one ligand coordinate "
+                        "and the axis it leaves along; it is not combined "
+                        "with a second biased variable)")
+            if two and key in ("sigma", "walls", "unbounded"):
+                return " (each variable keeps its own, inside its entry)"
+            if key in meant:
+                return f" (did you mean '{meant[key]}'?)"
+            if key == "kappa" and block != "steered":
+                return (" (it belongs inside 'walls', or inside 'funnel', "
+                        "which has one of its own)")
+            if key in _BELONGS_INSIDE and block != "steered":
+                return f" (it belongs inside '{_BELONGS_INSIDE[key]}')"
+            return _suggest(str(key), set(accepted))
+
+        named = ", ".join(f"'{key}'" + how(key) for key in unknown)
+        known = [k for k in _BIASING_READING_ORDER if k in accepted]
+        where = ("a variable of a two-variable metadynamics block"
+                 if block in ("variable", "later_variable")
+                 else f"the {block} block")
+        raise ConfigError(
+            f"Unknown setting{'s' if len(unknown) > 1 else ''} in {where}: "
+            f"{named}. Nothing would use it, and it would be recorded as "
+            "though something had. Accepted: "
+            + ", ".join(known + sorted(set(accepted) - set(known))) + ".",
+            code="simulation.cv.unknown")
+    twice = _given_twice_to_a_pair(spec) if block == "metadynamics" else []
+    if twice:
+        raise ConfigError(
+            "The metadynamics block gives "
+            + ", ".join(f"'{key}'" for key in twice)
+            + (" at the top level and in its first variable as well; one "
+               "deposition is written for both variables, from the first, "
+               "so the one at the top would be read and never used. Give "
+               "it in one place."),
+            code="config.option.conflicting",
+            options=list(twice), context="simulation.metadynamics")
+    entries = (spec.get("variables") or None) if block == "metadynamics" else None
+    for index, entry in enumerate(entries if isinstance(entries, list) else []):
+        # An entry names one variable, the width of its own hills and its
+        # own bounds; the deposition is the block's, read from the first.
+        check_biasing_keys(entry, "variable" if index == 0 else "later_variable")
+    # And the bounds, whose settings are read only inside them.
+    for name, inside in (("walls", WALL_KEYS), ("funnel", FUNNEL_KEYS)):
+        given = spec.get(name)
+        if given is None:
+            continue
+        if not isinstance(given, dict):
+            raise ConfigError(
+                f"The '{name}' block holds its own settings "
+                f"({', '.join(sorted(inside))}), and this one is "
+                f"{type(given).__name__}. A wall is given as "
+                "`walls: {upper: <value>}`, not as a bare value.",
+                code="config.option.wrong_type", option=name,
+                expected_type="mapping", found_type=type(given).__name__)
+        strange = _unknown_in(given, inside)
+        if strange:
+            raise ConfigError(
+                f"Unknown setting{'s' if len(strange) > 1 else ''} in the "
+                f"{name} block: "
+                + ", ".join(f"'{key}'" + _suggest(str(key), set(inside))
+                            for key in strange)
+                + ". Nothing would use it, and it would be recorded as "
+                "though something had. Accepted: " + ", ".join(sorted(inside))
+                + ".",
+                code="simulation.cv.unknown")
 
 
 #: Variables that take exactly one selection, and what they call it. Where

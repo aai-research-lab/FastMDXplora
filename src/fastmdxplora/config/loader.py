@@ -1030,7 +1030,8 @@ def read_as_the_analyses_that_ran(data: dict[str, Any], study: str | Path | None
 
 def validate_config(data: dict[str, Any], *, require_systems: bool = False,
                     as_record: bool = False, study: str | Path | None = None,
-                    carried_on: bool = False, phases: list[str] | None = None) -> None:
+                    carried_on: bool = False, phases: list[str] | None = None,
+                    being_built: bool = False) -> None:
     """Strictly validate a parsed config dict against the schema.
 
     Parameters
@@ -1041,6 +1042,12 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
         If True, the config must define a non-empty ``systems`` list.
         The full pipeline (CLI / BatchExplorer) sets this; unit tests that
         validate fragments leave it False.
+    being_built : bool, default False
+        A config opened to be edited rather than run: the Config Builder
+        holds a block a field at a time, so a setting that a study must
+        have before it starts (a metadynamics `sigma`) is not asked for
+        yet. Everything else is checked as always, a misspelt setting
+        included.
     as_record : bool, default False
         The config is a study's record, read to report or analyse what ran
         rather than to run it: a choice refused since (an integrator with no
@@ -1194,6 +1201,8 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
         from fastmdxplora.simulation.umbrella import check_umbrella_keys
 
         check_umbrella_keys(simulation["umbrella"])
+    if not as_record:
+        _check_biasing_blocks_everywhere(data, for_a_run=not being_built)
 
     # analysis include/exclude mutual exclusion (nested)
     if as_record:
@@ -1380,6 +1389,78 @@ def _check_phase_values(phase: str, block: dict[str, Any], *, context: str) -> N
         from fastmdxplora.simulation.umbrella import check_umbrella_keys
 
         check_umbrella_keys(block["umbrella"])
+
+
+def _check_biasing_blocks_everywhere(data: dict[str, Any], *,
+                                     for_a_run: bool = True) -> None:
+    """Every simulation block the study holds: its own, each system's, and
+    each swept value's, so no entrance accepts what another refuses."""
+    blocks = [data.get("simulation")]
+    for entry in data.get("systems") or []:
+        if isinstance(entry, dict):
+            blocks.append(entry.get("simulation"))
+    sweep = data.get("sweep")
+    if isinstance(sweep, dict):
+        # An axis is `phase.option`, so a swept biasing block arrives as the
+        # option's value rather than inside a simulation block.
+        for axis, given in sweep.items():
+            phase, _, option = str(axis).partition(".")
+            if phase != "simulation" or option not in ("metadynamics", "steered"):
+                continue
+            for one in (given if isinstance(given, list) else [given]):
+                if isinstance(one, dict):
+                    blocks.append({option: one})
+    for block in blocks:
+        if isinstance(block, dict):
+            _check_biasing_blocks(block, for_a_run=for_a_run)
+
+
+def _check_biasing_blocks(simulation: dict[str, Any], *,
+                          for_a_run: bool = True) -> None:
+    """Hold `metadynamics` and `steered` to their own settings, and ask for
+    the hill width while the file is being read.
+
+    Both are checked wherever the umbrella block is: the study's own
+    simulation block and each system's, through every entrance, so a dry run
+    refuses what a run would.
+    """
+    from fastmdxplora.simulation.metadynamics import check_biasing_keys
+
+    for name in ("metadynamics", "steered"):
+        block = simulation.get(name)
+        if not isinstance(block, dict):
+            continue
+        check_biasing_keys(block, name)
+        if name == "metadynamics" and for_a_run:
+            # A block being built up in the Config Builder has no hill width
+            # yet, and a config opened for editing is not a study about to
+            # run: the width is asked for where the study would start.
+            _check_the_hills_have_a_width(block)
+
+
+def _check_the_hills_have_a_width(block: dict[str, Any]) -> None:
+    """A metadynamics block with no `sigma` stopped only after setup had run,
+    where the umbrella's own mistakes are found before anything does."""
+    entries = block.get("variables")
+    where = (entries if isinstance(entries, list) and entries
+             else [] if "variables" in block else [block])
+    for entry in where:
+        if isinstance(entry, dict) and entry.get("sigma") is None:
+            named = str(entry.get("collective_variable") or "").strip()
+            raise ConfigError(
+                "Metadynamics needs a `sigma`: the width of the hills, in the "
+                "units of the variable being biased"
+                + (f" ({named})" if named else "")
+                + ". It should be roughly the size of the fluctuations in "
+                "that variable within a single state: around 0.05 nm for a "
+                "distance or an RMSD, 0.35 rad for a torsion, 0.1 rad for an "
+                "angle, 0.02 nm for a radius of gyration, a few hundredths "
+                "for Q, which runs from 0 to 1, and a fraction of a contact "
+                "for a coordination number, which counts them. There is no "
+                "default that is right for an arbitrary coordinate, and a "
+                "wrong one either smears the surface flat or takes forever "
+                "to fill.",
+                code="simulation.cv.missing_companion")
 
 
 def _check_system_entries(entries: list[Any]) -> None:

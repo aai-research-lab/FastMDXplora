@@ -1776,8 +1776,11 @@ class TestASettingThatDoesNotExist:
         """
         from fastmdxplora.simulation.umbrella import check_umbrella_keys
 
+        # `switch_distance_nm` was on this list and is not a setting of any
+        # biased block: it is a setup setting, and the funnel's own
+        # turn-on distance is read inside `funnel`, where the docs put it.
         for real in ("selection", "site_selection", "bilayer_selection",
-                     "axis_selection", "ligand_resname", "switch_distance_nm",
+                     "axis_selection", "ligand_resname",
                      "selection_a", "selection_b"):
             check_umbrella_keys(self._block(**{real: "x"}))
 
