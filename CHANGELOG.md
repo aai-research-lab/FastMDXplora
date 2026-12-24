@@ -1035,6 +1035,21 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   the net charge each file states are counted, with the ions that balance it, and a
   ligand named for no residue of the structure is said so. The Agent's plan names a
   list of ligand files by their names, not as Python writes the list.
+- A residue the chain carries on past on both sides that no force field here
+  describes and that PDBFixer cannot replace (a chromophore, a modified residue
+  the file declares nothing about) is refused by name, with the ways on and
+  what each needs. It was removed, and the study simulated a protein with a
+  hole in its chain. A glycan, however many sugars it holds, and a covalent
+  ligand hanging off a side chain are removed and reported as before, and so is
+  anything `heterogens: auto` has already decided on.
+- Replacing a modification that carries a charge or a cofactor (a phosphate, a
+  carbamate, pyridoxal phosphate) is refused where the study has not said what
+  to do: `setup.replace_nonstandard_residues` decides it either way, and the
+  record then carries the answer. A selenomethionine and an oxidised cysteine
+  are replaced with a warning, as before.
+- `setup.replace_nonstandard_residues: false` is refused where the removal
+  would then take the residue anyway and leave a hole in the chain; it is kept
+  only beside `setup.keep_heterogens: true`.
 
 ## [2.6.1] - 2026-11-16
 

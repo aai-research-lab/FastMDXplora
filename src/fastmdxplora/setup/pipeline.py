@@ -1021,6 +1021,9 @@ def _repair_arguments(params: dict, input_pdb) -> dict[str, Any]:
         "reinstated": tuple(params.get("_reinstated_heterogens", ())),
         "explained": tuple(params.get("_explained_heterogens", ())),
         "replace_nonstandard": bool(params["replace_nonstandard_residues"]),
+        # Whether the study decided it, or a default did: what a modified
+        # residue carries is not a default's to drop.
+        "replace_stated": bool(params.get("_replace_nonstandard_stated")),
         "build_missing_termini": bool(params.get("build_missing_termini", False)),
         "mutations": tuple(params.get("mutations") or ()),
         "mutation_chain": params.get("mutation_chain"),
@@ -1636,6 +1639,12 @@ def _run(
     setup_dir = output_dir
 
     params: dict[str, Any] = {**DEFAULTS, **options}
+    # Whether the study decided what to do with a modified residue, or a
+    # default did. Set here, before `_auto_ligands` repairs the structure for
+    # a ligand's pKa: that repair asks the same question, and reading it
+    # later made the two repairs differ, so the second did not reuse the
+    # first.
+    params["_replace_nonstandard_stated"] = "replace_nonstandard_residues" in options
     audit = _RECORDER.get()
 
     # One ligand, either spelling. The collective-variable blocks call this

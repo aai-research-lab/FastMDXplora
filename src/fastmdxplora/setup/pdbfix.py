@@ -98,9 +98,163 @@ def _protect_capping_groups(topology):
     return _guard()
 
 
-#: Atoms closer than this (nm) are bonded: a peptide bond is 0.133, the bond
-#: between nucleotides 0.16.
+#: Heavy atoms closer than this (nm) are bonded: a peptide bond is 0.133, a
+#: carbon-carbon bond 0.154, the phosphodiester bond between nucleotides 0.16,
+#: a carbon-sulfur bond 0.182. Two residues merely beside each other are
+#: further apart than this.
 _LINKED_NM = 0.2
+
+
+#: Modifications that carry a charge or a cofactor, whose loss changes the
+#: system rather than tidying it: replacing one is refused unless the study
+#: says to. The others (a selenomethionine, an oxidised cysteine) are
+#: replaced with a warning.
+#: Only the ones PDBFixer does replace (`_WHAT_A_REPLACEMENT_LOSES`): a name
+#: it holds no substitution for is never replaced, so there is nothing to ask.
+CHANGES_THE_CHEMISTRY = frozenset({"SEP", "TPO", "PTR", "TYS", "KCX", "LLP", "CGU"})
+
+
+def _bonded_into_a_chain(fixer, *, both_sides: bool = False,
+                         pairs: bool = False) -> set:
+    """The residues bonded to the one before or after them, by identity.
+
+    Part of a chain is bonded to a neighbour; a free amino acid bound as a
+    ligand is not. ``both_sides`` asks for a residue bonded on either side;
+    ``pairs`` gives the bonded pairs themselves (:func:`_runs_of_the_chain`).
+    """
+    from openmm import unit
+
+    at = fixer.positions.value_in_unit(unit.nanometer) \
+        if hasattr(fixer.positions, "value_in_unit") else fixer.positions
+
+    def linked(before, after) -> bool:
+        """Any two heavy atoms of theirs within a bond's length.
+
+        Not the backbone by its atom names: a chromophore's bond to the chain
+        is N1 to C3 (1EMA), and asking for C and N left it unbonded and so
+        removed. A free amino acid or a glycan is still several Angstroms
+        from the residue beside it.
+        """
+        for a in before.atoms():
+            if getattr(a.element, "symbol", "") == "H":
+                continue
+            for b in after.atoms():
+                if getattr(b.element, "symbol", "") == "H":
+                    continue
+                apart = sum((float(at[a.index][k]) - float(at[b.index][k])) ** 2
+                            for k in range(3)) ** 0.5
+                if apart < _LINKED_NM:
+                    return True
+        return False
+
+    before_it: set[int] = set()
+    after_it: set[int] = set()
+    joined: set[tuple[int, int]] = set()
+    for chain in fixer.topology.chains():
+        residues = list(chain.residues())
+        for before, after in zip(residues, residues[1:]):
+            if linked(before, after):
+                after_it.add(id(before))
+                before_it.add(id(after))
+                joined.add((id(before), id(after)))
+    if pairs:
+        return joined
+    return before_it & after_it if both_sides else before_it | after_it
+
+
+def _refuse_a_modification_left_as_it_is(found: list, *, keep_heterogens: bool) -> None:
+    """Refuse where the study asked for no replacement and the removal would
+    take the residue anyway: it is kept only where the heterogens are."""
+    if not found or keep_heterogens:
+        return
+    named = _and_said([f"{residue.name} {':'.join(_numbered(residue))}"
+                       for residue in found])
+    raise StudyError(
+        f"{named} is bonded into a chain, and "
+        "`setup.replace_nonstandard_residues: false` says not to put the "
+        "standard residue in its place. Nothing then keeps it: the heterogens "
+        "are removed, and the chain is simulated with a hole where it was."
+        "\n\nTo simulate it as the structure holds it, add "
+        "`setup.keep_heterogens: true` (which keeps every other non-polymer "
+        "component of the file as well) and a force field that describes it; "
+        "of those shipped with OpenMM only `setup.force_field: "
+        "[charmm36_2024.xml, charmm36_2024/water.xml]` holds a phosphoserine, "
+        "a phosphothreonine or a phosphotyrosine, and PDBFixer fetches the "
+        "hydrogens of such a residue from the Chemical Component Dictionary "
+        "(a structure that carries its own, given as `setup.fixed_pdb`, is "
+        "prepared without either). To simulate the standard residue instead, "
+        "leave "
+        "`setup.replace_nonstandard_residues` at true.",
+        code="setup.structure.modification_not_replaced",
+        residues=[f"{r.name} {':'.join(_numbered(r))}" for r in found])
+
+
+def _runs_of_the_chain(fixer) -> dict[int, tuple[bool, bool]]:
+    """For each residue, whether the polymer carries on to its left and to
+    its right, through whatever is bonded in between.
+
+    A chromophore sits between two amino acids: polymer both ways. A glycan
+    is a run of sugars bonded to one another with the protein at one end
+    only, however many of them there are, and removing it is the ordinary
+    choice the heterogen classifier has already made and reported.
+    """
+    standard = _standard_residue_names() | CAPPING_GROUPS
+    bonded = _bonded_into_a_chain(fixer, pairs=True)
+    found: dict[int, tuple[bool, bool]] = {}
+    for chain in fixer.topology.chains():
+        residues = list(chain.residues())
+        # The runs of residues bonded one to the next, in order.
+        run: list = []
+        for residue in residues + [None]:
+            if run and residue is not None and (id(run[-1]), id(residue)) in bonded:
+                run.append(residue)
+                continue
+            for member in run:
+                if (member.name or "").strip().upper() in standard:
+                    continue
+                at = run.index(member)
+                found[id(member)] = (
+                    any((r.name or "").strip().upper() in standard for r in run[:at]),
+                    any((r.name or "").strip().upper() in standard for r in run[at + 1:]))
+            run = [residue] if residue is not None else []
+    return found
+
+
+def _unreplaceable_in_the_chain(fixer, modified: list, sparing: frozenset[str],
+                                explained: tuple[str, ...] = ()) -> list[str]:
+    """Residues bonded into a chain that are neither standard nor replaceable.
+
+    A chromophore, a methylated lysine a file declares nothing about: PDBFixer
+    has no template for them and no substitution to make, so the removal took
+    them and left a hole in the chain with nothing said. Named, so the run is
+    refused rather than quietly simulating a shorter protein.
+    """
+    # What the removal itself keeps: PDBFixer's own lists where they can be
+    # read (`N` and `UNK` among them, which a low-resolution model is full
+    # of), and this module's names, which are wider.
+    standard = _standard_residue_names() | CAPPING_GROUPS | _UNREMARKABLE_RESIDUES
+    standard |= {"N", "UNK", "HOH"}
+    try:
+        from pdbfixer import pdbfixer as _pf
+
+        standard |= {str(name).upper() for name in
+                     (*_pf.proteinResidues, *_pf.dnaResidues, *_pf.rnaResidues)}
+    except ImportError:  # pragma: no cover - the repair needs it in any case
+        pass
+    replaced = {id(residue) for residue in modified}
+    runs = _runs_of_the_chain(fixer)
+    # Components the classifier has already decided on and reported (a
+    # glycan, an additive): its answer stands.
+    decided = {str(name).strip().upper() for name in explained}
+    found = []
+    for residue in fixer.topology.residues():
+        name = (residue.name or "").strip().upper()
+        if not all(runs.get(id(residue), (False, False))) or id(residue) in replaced:
+            continue
+        if name in standard or name in sparing or name in decided:
+            continue
+        found.append(f"{residue.name} {':'.join(_numbered(residue))}")
+    return found
 
 
 def _modified_in_the_chain(fixer) -> list:
@@ -114,32 +268,12 @@ def _modified_in_the_chain(fixer) -> list:
     or after it, so a free amino acid bound as a ligand is still a heterogen.
     """
     fixer.findNonstandardResidues()
-    found = [residue for residue, _standard in getattr(fixer, "nonstandardResidues", []) or []]
+    found = [residue for residue, standard in getattr(fixer, "nonstandardResidues", []) or []
+             if str(standard).strip().upper() != (residue.name or "").strip().upper()]
     if not found:
         return []
-    from openmm import unit
-
-    at = fixer.positions.value_in_unit(unit.nanometer) \
-        if hasattr(fixer.positions, "value_in_unit") else fixer.positions
-
-    def linked(before, after) -> bool:
-        for end, start in (("C", "N"), ("O3'", "P")):
-            pairs = [(a.index, b.index) for a in before.atoms() if a.name == end
-                     for b in after.atoms() if b.name == start]
-            for i, j in pairs:
-                apart = sum((float(at[i][k]) - float(at[j][k])) ** 2 for k in range(3)) ** 0.5
-                if apart < _LINKED_NM:
-                    return True
-        return False
-
-    neighbours: set[int] = set()
-    for chain in fixer.topology.chains():
-        residues = list(chain.residues())
-        for before, after in zip(residues, residues[1:]):
-            if linked(before, after):
-                neighbours.add(id(before))
-                neighbours.add(id(after))
-    return [residue for residue in found if id(residue) in neighbours]
+    bonded = _bonded_into_a_chain(fixer)
+    return [residue for residue in found if id(residue) in bonded]
 
 
 def _remove_heterogens(fixer, *, keep_water: bool, sparing: frozenset[str],
@@ -277,7 +411,7 @@ def _standard_residue_names() -> frozenset[str]:
         "TRP TYR VAL HID HIE HIP HSD HSE HSP CYX ASH GLH LYN"
     ).split()
     nucleic = (
-        "A C G U T DA DC DG DT DU RA RC RG RU "
+        "A C G U T I DA DC DG DT DU DI RA RC RG RU "
         "A3 A5 C3 C5 G3 G5 U3 U5 DA3 DA5 DC3 DC5 DG3 DG5 DT3 DT5"
     ).split()
     return frozenset(amino + nucleic)
@@ -704,6 +838,85 @@ _D_RESIDUES = frozenset({"DAL", "DAR", "DAS", "DCY", "DGL", "DGN", "DHI", "DIL",
                          "DTY", "DVA"})
 
 
+def _refuse_what_cannot_be_replaced(found: list[str], *, keep_water: bool) -> None:
+    """Refuse a chain holding a residue that can be neither kept nor replaced."""
+    if not found:
+        return
+    raise StudyError(
+        f"{_and_said(found)} {'is' if len(found) == 1 else 'are'} bonded into a "
+        "chain, and no force field here describes "
+        f"{'it' if len(found) == 1 else 'them'}, nor does PDBFixer hold a "
+        "standard residue to put in "
+        f"{'its' if len(found) == 1 else 'their'} place. Removing "
+        f"{'it' if len(found) == 1 else 'them'} would leave a hole in the chain "
+        "and simulate a protein the structure does not hold.\n\n"
+        "Either take the residue out of the structure yourself and say so in "
+        "the paper, or keep it (`setup.keep_heterogens: true`"
+        + (", `setup.keep_water: true`" if keep_water else "")
+        + ") with a force field that has parameters for it, named as its own "
+        "files (`setup.force_field`). A structure that already carries its "
+        "own hydrogens, given as `setup.fixed_pdb`, is prepared as it stands, "
+        "without PDBFixer.",
+        code="setup.structure.residue_unreplaceable", residues=list(found))
+
+
+def _replaceable(fixer) -> list:
+    """Every residue PDBFixer would put a standard one in place of."""
+    fixer.findNonstandardResidues()
+    return [residue for residue, standard in getattr(fixer, "nonstandardResidues", []) or []
+            if str(standard).strip().upper() != (residue.name or "").strip().upper()]
+
+
+def _refuse_a_modification_the_study_did_not_choose(modified: list, *,
+                                                    stated: bool) -> None:
+    """Refuse to replace a modification that carries the chemistry.
+
+    A phosphoserine simulated as a serine is a different molecule with a
+    different charge, and that is usually what the study is about. The
+    replacement is the right default for a selenomethionine and the wrong
+    one here, so it is a question rather than a warning: the study says
+    `setup.replace_nonstandard_residues` either way, and the record then
+    carries the answer.
+    """
+    if stated:
+        return
+    carrying = []
+    for residue in modified:
+        name = (residue.name or "").strip().upper()
+        if name not in CHANGES_THE_CHEMISTRY or name not in _WHAT_A_REPLACEMENT_LOSES:
+            continue
+        standard = _WHAT_A_REPLACEMENT_LOSES[name][0]
+        carrying.append(f"{residue.name} {':'.join(_numbered(residue))} "
+                        f"({_replacement_said(name, standard)})")
+    if not carrying:
+        return
+    raise StudyError(
+        f"{_and_said(carrying)} would be replaced by the standard residue, and "
+        "what it carries is usually the point of the study, so this is not "
+        "decided by a default.\n\n"
+        "Say `setup.replace_nonstandard_residues: true` to simulate the "
+        "standard residue, which is what every preparation tool does.\n\n"
+        "To simulate the residue as the structure holds it, say "
+        "`setup.replace_nonstandard_residues: false` with "
+        "`setup.keep_heterogens: true` (which keeps every other non-polymer "
+        "component of the file as well) and a force field that describes it. "
+        "Of the force fields shipped with OpenMM only "
+        "`setup.force_field: [charmm36_2024.xml, charmm36_2024/water.xml]` "
+        "holds SEP, TPO and PTR, and the hydrogens in your file decide "
+        "whether the phosphate is singly or doubly charged; the others here "
+        "have parameters for none of these residues, and you would have to "
+        "supply them. Hydrogens are the other half: PDBFixer adds them from "
+        "the Chemical Component Dictionary, which it fetches. A structure "
+        "that already carries its own hydrogens, given as "
+        "`setup.fixed_pdb`, is prepared without PDBFixer and so without "
+        "that fetch.",
+        code="setup.structure.modification_replaced", residues=list(carrying))
+
+
+def _and_said(items: list[str]) -> str:
+    return " and ".join([", ".join(items[:-1]), items[-1]]) if len(items) > 1 else items[0]
+
+
 def _replacement_said(name: str, standard: str) -> str:
     """What is lost where ``name`` is simulated as ``standard``.
 
@@ -767,6 +980,7 @@ def fix_pdb_with_pdbfixer(
     reinstated: tuple[str, ...] = (),
     explained: tuple[str, ...] = (),
     replace_nonstandard: bool = True,
+    replace_stated: bool = True,
     residue_states: dict[str, str] | None = None,
     complex_pdb: str | None = None,
     seed: int | None = None,
@@ -784,6 +998,10 @@ def fix_pdb_with_pdbfixer(
         Input PDB file path.
     output_pdb : path-like
         Where to write the fixed PDB. Parent directories are created.
+    replace_stated : bool, default True
+        Whether the study said what to do about modified residues. False, a
+        modification that carries a charge or a cofactor is refused rather
+        than replaced by a default (:func:`_refuse_a_modification_the_study_did_not_choose`).
     built : dict, optional
         Filled with what was absent and is built (:func:`_what_is_built`).
     ph : float, default 7.0
@@ -889,10 +1107,24 @@ def fix_pdb_with_pdbfixer(
                       {"chain": chain_id, "applied": applied})
 
     around = frozenset(str(name).upper() for name in reinstated)
-    modified: list = []
+    # Before anything is removed: these are the residues of the chains, and
+    # the removal is what used to take them.
+    in_the_chain = _modified_in_the_chain(fixer)
+    modified: list = in_the_chain if replace_nonstandard else []
+    # Asked of every residue that would be replaced: the chains' always, and
+    # a free one (a phosphoserine as a ligand) where the heterogens are kept
+    # and it is not removed first.
+    if replace_nonstandard:
+        _refuse_a_modification_the_study_did_not_choose(
+            _replaceable(fixer) if keep_heterogens else in_the_chain,
+            stated=replace_stated)
+    if not replace_nonstandard:
+        _refuse_a_modification_left_as_it_is(in_the_chain,
+                                             keep_heterogens=keep_heterogens)
     if not keep_heterogens:
-        modified = _modified_in_the_chain(fixer) if replace_nonstandard else []
-        # Kept, nothing is removed, and the chains keep what they held.
+        _refuse_what_cannot_be_replaced(
+            _unreplaceable_in_the_chain(fixer, modified, around, explained),
+            keep_water=keep_water)
         removed = _heterogen_residue_counts(fixer.topology, modified)
         with _protect_capping_groups(fixer.topology) as caps:
             _remove_heterogens(fixer, keep_water=keep_water, sparing=around,
