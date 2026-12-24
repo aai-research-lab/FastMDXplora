@@ -951,6 +951,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   nothing, and what to check, as the command line does. It asked three times
   and said "The reply was not a YAML mapping." A server that sends its reply
   whole, not as a stream, is read.
+- `--rerun-window` checks that the study's shared system is the one asked for
+  before it moves a window aside, and that the windows kept ran at the
+  temperature the Config now gives.
+- An umbrella study's free energy is computed at the temperature its windows
+  ran at. One given in the system's own `simulation` block was not read, and
+  the windows were recombined at 300 K.
 
 ## [2.6.1] - 2026-11-16
 

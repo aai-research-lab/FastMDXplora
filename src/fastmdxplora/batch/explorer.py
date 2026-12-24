@@ -1959,18 +1959,23 @@ def _what_it_was_prepared_for(shared: Path) -> dict[str, Any] | None:
     """What a shared system was prepared from: its `prepared_for.json`, or,
     for one prepared before that was written, its own setup record. None
     where neither can be read."""
-    try:
-        found = json.loads((shared / "prepared_for.json").read_text(encoding="utf-8"))
-        if isinstance(found, dict):
-            return found
-    except (OSError, ValueError):
-        pass
-    try:
-        setup = json.loads((shared / "setup" / "setup_parameters.json")
-                           .read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(setup, dict) or not isinstance(setup.get("parameters"), dict):
+    def read(name: str) -> dict[str, Any] | None:
+        try:
+            held = json.loads((shared / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return held if isinstance(held, dict) else None
+
+    found, setup = read("prepared_for.json"), read("setup/setup_parameters.json")
+    if setup is not None and not isinstance(setup.get("parameters"), dict):
+        setup = None
+    if found is not None:
+        asked = found.get("setup")
+        if setup is not None and isinstance(asked, dict) and asked.get("temperature_K") is None:
+            # As the study wrote it, unset; setup recorded what it used.
+            found["setup"] = {**asked, "temperature_K": setup["parameters"].get("temperature_K")}
+        return found
+    if setup is None:
         return None
     given = setup.get("input") or {}
     return {"system": given.get("system"), "setup": setup["parameters"],
@@ -2018,6 +2023,9 @@ def _what_differs(found: dict[str, Any], wanted: dict[str, Any]) -> list[str]:
     else:
         stated, held = {**SETUP.defaults(), **stated}, {**SETUP.defaults(), **held}
         keys = set(stated) | set(held)
+    if stated.get("temperature_K") is None or held.get("temperature_K") is None:
+        # Left to the run's own, and by one side not said which that was.
+        keys.discard("temperature_K")
     changed = sorted(key for key in keys
                      if key not in held or key not in stated
                      or not _same_setting(held[key], stated[key]))
@@ -2401,6 +2409,12 @@ class BatchExplorer:
                 f"them: {'; '.join(differ)}. Name them with --rerun-window too, "
                 "or restore the settings they ran with.",
                 code="config.option.conflicting")
+        from fastmdxplora.config.before_run import phases_planned
+
+        if (self._one_preparation_for_every_window(phases_planned(self._raw or {}))
+                and _a_prepared_system_is_there(self.output_dir / "shared_setup" / "setup")):
+            # Asked after the window had moved, the study was left without it.
+            self._refuse_another_shared_system()
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         aside = self.output_dir / "superseded"
         for index in self.rerun_windows:
@@ -3373,28 +3387,9 @@ class BatchExplorer:
         wanted = self._what_the_windows_share_is_for()
         record = shared / "prepared_for.json"
         if _a_prepared_system_is_there(prepared):
-            found = _what_it_was_prepared_for(shared)
-            changed = None if found is None else _what_differs(found, wanted)
             # With --force-overwrite, set aside by now (`_make_way_for_every_run`).
-            if found is None:
-                # An older shared system with neither record was reused with
-                # a warning, whatever it had been prepared from.
-                raise StudyError(
-                    f"The shared system in {shared} records neither what it was "
-                    "prepared from (prepared_for.json) nor its setup "
-                    "(setup/setup_parameters.json), so whether it is the system "
-                    "this study asks for cannot be checked. Re-run with "
-                    "--force-overwrite to prepare it again.",
-                    code="setup.prepared.unverifiable", path=str(shared))
-            elif changed:
-                raise StudyError(
-                    f"The shared system in {shared} was prepared with different "
-                    f"settings from this study's ({', '.join(changed)}), so every "
-                    "window would simulate a system other than the one asked for. "
-                    "Re-run with --force-overwrite to prepare it again, or restore the settings "
-                    "it was prepared with.",
-                    code="setup.prepared.mismatch", changed=changed)
-            elif found.get("read_from") == "setup record":
+            found = self._refuse_another_shared_system()
+            if found.get("read_from") == "setup record":
                 logger.info(
                     "The shared system in %s was prepared before what it was "
                     "prepared from was recorded; its setup record agrees with "
@@ -3612,7 +3607,7 @@ class BatchExplorer:
             ligand_resname=str(window.get("ligand_resname")
                                or window.get("ligand_name") or ""),
             site_selection=str(window.get("site_selection") or ""),
-            temperature_K=float(simulation.get("temperature_K", 300.0)),
+            temperature_K=plan.windows[0].temperature_K,
             random_seed=int(simulation.get("random_seed") or 0),
             # Measured here, off the trajectory the seeder has already
             # opened. The pull is the one continuous path from the site to
@@ -3687,7 +3682,15 @@ class BatchExplorer:
         from fastmdxplora.simulation.umbrella import windows_run_otherwise
 
         differ = windows_run_otherwise(directories, plan)
+        temperatures = sorted({w.temperature_K for w in plan.windows})
         try:
+            if len(temperatures) > 1:
+                raise _WindowsRanOtherwise(
+                    "The windows are not all at one temperature ("
+                    + ", ".join(f"{t:g} K" for t in temperatures) + "), and a free "
+                    "energy is recombined at one. Give them one "
+                    "`simulation.temperature_K` and run those at another again "
+                    "with --rerun-window.")
             if differ:
                 raise _WindowsRanOtherwise(
                     "The windows did not all run with the settings the config "
@@ -3710,9 +3713,9 @@ class BatchExplorer:
             payload = {"pmf": None, "refused": str(exc),
                        "plan": plan.as_record()}
         else:
-            temperature = float(
-                ((self._raw or {}).get("simulation") or {})
-                .get("temperature_K", 300.0))
+            # Each window's own: read from the study's block alone, one that
+            # its system's block set was missed, and 300 K used for it.
+            temperature = plan.windows[0].temperature_K
             # The binding free energy rides along on the recombination's own
             # resamples. Without this it is the one headline number the study
             # produces with no statistical uncertainty at all -- only a
@@ -4117,12 +4120,47 @@ class BatchExplorer:
         that reusing it is a checked claim. Its existence was the whole
         check, so a study re-run with pH 5.0 simulated every window in the pH
         7.4 system it had prepared before, while its resolved config said 5.0."""
-        wanted = {"system": str(self.run_specs[0].system),
-                  "setup": json.loads(next(iter(self._setup_blocks())))}
+        from fastmdxplora.orchestrator import _fill_setup_temperature
+
+        setup = json.loads(next(iter(self._setup_blocks())))
+        # Unset, the starting velocities' temperature is the run's: compared
+        # as None, a study's own system was refused as another's.
+        _fill_setup_temperature({
+            "setup": setup, "simulation": self.run_specs[0].options.get("simulation") or {}})
+        wanted = {"system": str(self.run_specs[0].system), "setup": setup}
         # The structure's bytes too, where it is a file: the path alone
         # passed a structure edited in place.
         digest = _file_digest(self.run_specs[0].system)
         return {**wanted, **({"structure_sha256": digest} if digest is not None else {})}
+
+    def _refuse_another_shared_system(self) -> dict[str, Any]:
+        """Refuse the shared system that is there where it is another than
+        this study's; what it was prepared for, where it is this study's."""
+        shared = self.output_dir / "shared_setup"
+        found = _what_it_was_prepared_for(shared)
+        if found is None:
+            # An older shared system with neither record was reused with
+            # a warning, whatever it had been prepared from.
+            raise StudyError(
+                f"The shared system in {shared} records neither what it was "
+                "prepared from (prepared_for.json) nor its setup "
+                "(setup/setup_parameters.json), so whether it is the system "
+                "this study asks for cannot be checked. Re-run with "
+                "--force-overwrite to prepare it again.",
+                code="setup.prepared.unverifiable", path=str(shared))
+        changed = _what_differs(found, self._what_the_windows_share_is_for())
+        if changed:
+            raise StudyError(
+                f"The shared system in {shared} was prepared with different "
+                f"settings from this study's ({', '.join(changed)}), so every "
+                "window would simulate a system other than the one asked for. "
+                + ("Restore the settings it was prepared with, or run the whole study "
+                   "again: --force-overwrite in place of --rerun-window."
+                   if self.rerun_windows else
+                   "Re-run with --force-overwrite to prepare it again, or restore the "
+                   "settings it was prepared with."),
+                code="setup.prepared.mismatch", changed=changed)
+        return found
 
     def _shared_system_differs(self) -> bool:
         """Whether the shared system there is another than this study's, or

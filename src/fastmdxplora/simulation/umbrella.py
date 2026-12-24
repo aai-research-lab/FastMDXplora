@@ -401,6 +401,8 @@ class Window:
     index: int
     centre: float
     force_constant: float
+    #: What the config runs it at, where the plan is read from one.
+    temperature_K: float | None = None
 
     def plumed_lines(self, cv_lines: list[str], *,
                      colvar: str = "COLVAR", restart: bool = False,
@@ -891,7 +893,12 @@ def plan_from_expanded(config: dict[str, Any]) -> UmbrellaPlan | None:
 
     Returns ``None`` where this is not an umbrella study.
     """
+    from fastmdxplora.config.schema import SIMULATION
+
     systems = config.get("systems") or []
+    # The study's own, which each window's block is laid over: one that comes
+    # from the person's defaults is there alone.
+    study_s = (config.get("simulation") or {}).get("temperature_K")
     windows = []
     variable = ""
     fraction = 0.2
@@ -916,6 +923,8 @@ def plan_from_expanded(config: dict[str, Any]) -> UmbrellaPlan | None:
             index=int(block.get("index", len(windows))),
             centre=float(block["centre"]),
             force_constant=float(block["force_constant"]),
+            temperature_K=float(entry["simulation"].get("temperature_K") or study_s
+                                or SIMULATION.get("temperature_K").default),
         ))
     if len(windows) < 2:
         return None
@@ -1015,8 +1024,8 @@ def windows_run_otherwise(directories: "dict[int, Any]",
     centre and force constant the plan gives it. A window that ran with
     another, because the config was edited after it ran, would be unbiased
     by the wrong spring and the free energy shifted by the difference, with
-    nothing on the curve to show it. A window that recorded nothing is not
-    judged.
+    nothing on the curve to show it. One that ran at another temperature
+    sampled another ensemble. A window that recorded nothing is not judged.
     """
     return [said for _, said in windows_off_the_plan(directories, plan)]
 
@@ -1049,7 +1058,27 @@ def windows_off_the_plan(directories: "dict[int, Any]",
                 f"window {index} ran at {centre:g}{at} with {force:g} "
                 f"{spring_unit(plan.collective_variable)}, and the config gives "
                 f"it {window.centre:g}{at} with {window.force_constant:g}"))
+            continue
+        ran_at = _temperature_it_ran_at(directory)
+        if (ran_at is not None and window.temperature_K is not None
+                and not math.isclose(ran_at, window.temperature_K, rel_tol=1e-9)):
+            differ.append((int(index),
+                f"window {index} ran at {ran_at:g} K, and the config gives it "
+                f"{window.temperature_K:g} K"))
     return differ
+
+
+def _temperature_it_ran_at(directory: Any) -> float | None:
+    """The temperature a window's simulation recorded, None where it did not."""
+    import json
+    from pathlib import Path
+
+    try:
+        record = json.loads((Path(directory) / "simulation" / "simulation_parameters.json")
+                            .read_text(encoding="utf-8"))
+        return float(record["parameters"]["temperature_K"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 #: The unit each variable is measured in: lengths in nm, angles in rad, and

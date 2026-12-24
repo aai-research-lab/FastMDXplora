@@ -1169,6 +1169,9 @@ def test_a_shared_system_is_still_held_to_what_the_study_asks():
     assert differs({"ligand_resname": "BEN"}, {**record, "ligand_name": "BEN",
                                                 "ligand_resname": "BEN"}) == []
     assert differs({"ligand_name": "BEN"}, record) == ["ligand_name"]
+    # The starting velocities' temperature, compared where both say one.
+    assert differs({"temperature_K": 300}, {"temperature_K": 310}) == ["temperature_K"]
+    assert differs({}, {"temperature_K": 310}) == differs({"temperature_K": 310}, {}) == []
     # Its setup record, where it holds nothing else: every setting as used.
     used = {**record, "temperature_K": 310, "ph": 5.0}
     assert differs(used, {"ph": 5}, read_from="setup record") == []
@@ -1358,6 +1361,56 @@ def test_a_dry_run_of_windows_named_is_not_refused_for_what_they_hold(windows):
 
     assert main(["explore", "-c", "s.yml", "--output", "study", "--rerun-window", "0",
                  "--dry-run"]) == 0
+
+
+@pytest.mark.parametrize("side", ["neither", "unset", "stated"])
+def test_a_window_runs_again_in_the_system_its_study_prepared(windows, side):
+    """`setup.temperature_K` left unset is the run's. One of the study and its
+    shared system's record gave the value and the other None, and the study's
+    own system was refused as another's, the window already moved."""
+    import json
+
+    for window in (windows.study / "runs").glob("window*"):
+        (window / "simulation" / "COLVAR").write_text("#! FIELDS time cv\n", encoding="utf-8")
+    record = windows.study / "shared_setup" / "prepared_for.json"
+    held = json.loads(record.read_text("utf-8"))
+    if side != "neither":
+        held["setup"]["temperature_K"] = None if side == "unset" else 310.0
+        record.write_text(json.dumps(held), encoding="utf-8")
+    before = (windows.study / "shared_setup" / "setup" / "setup_parameters.json").read_bytes()
+    windows.run("--rerun-window", "1", config=WINDOWS)
+    assert len(list((windows.study / "superseded").iterdir())) == 1
+    assert (windows.study / "runs" / "window-01" / "simulation"
+            / "simulation_parameters.json").is_file()
+    assert (windows.study / "shared_setup" / "setup"
+            / "setup_parameters.json").read_bytes() == before
+
+
+def test_a_shared_system_of_other_settings_is_refused_before_a_window_moves(windows):
+    for window in (windows.study / "runs").glob("window*"):
+        (window / "simulation" / "COLVAR").write_text("#! FIELDS time cv\n", encoding="utf-8")
+    with pytest.raises((SystemExit, AssertionError)):
+        windows.run("--rerun-window", "1", config=WINDOWS + "setup: {ph: 5.0}\n")
+    assert not (windows.study / "superseded").exists()
+    assert (windows.study / "runs" / "window-01" / "simulation" / "COLVAR").is_file()
+
+
+def test_a_window_is_not_run_again_at_another_temperature_than_those_kept(windows):
+    """Its own at 320 K beside neighbours at 310 K, in one free energy."""
+    import json
+
+    for window in (windows.study / "runs").glob("window*"):
+        at = window / "simulation"
+        (at / "COLVAR").write_text("#! FIELDS time cv\n", encoding="utf-8")
+        held = json.loads((at / "simulation_parameters.json").read_text("utf-8"))
+        block = held["parameters"]["umbrella"]
+        (at / "umbrella_window.json").write_text(json.dumps(block), encoding="utf-8")
+    with pytest.raises(AssertionError) as refused:
+        windows.run("--rerun-window", "1",
+                    config=WINDOWS.replace("duration_ns: 1", "duration_ns: 1\n  temperature_K: 320"))
+    assert "window 0 ran at 310 K, and the config gives it 320 K" in " ".join(
+        str(refused.value).split())
+    assert not (windows.study / "superseded").exists()
 
 
 @pytest.mark.parametrize("again", ["--force-overwrite", "--rerun"])

@@ -207,3 +207,32 @@ def test_a_study_of_one_system_has_no_windows(tmp_path) -> None:
     with pytest.raises(StudyError, match="has none"):
         FastMDXplora(system=str(tmp_path / "x.pdb"),
                      output_dir=str(tmp_path / "out")).explore(rerun_windows=[1])
+
+
+@pytest.mark.parametrize("given", ["system", "study", "defaults"])
+def test_the_free_energy_is_at_the_temperature_its_windows_ran_at(tmp_path, monkeypatch, given):
+    """Read from the study's block alone, a system's own 330 K was missed and
+    300 K used; from a person's defaults, it is in the study's block alone."""
+    ran: list[int] = []
+    monkeypatch.setattr(explorer_module, "_execute_run", _stand_in(ran))
+    monkeypatch.setattr(BatchExplorer, "_maybe_build_comparison", lambda self: None)
+    config = _config(tmp_path, [2000] * 5)
+    text = config.read_text("utf-8")
+    if given == "system":
+        text = text.replace("181L\n", "181L\n    simulation: {temperature_K: 330}\n")
+    elif given == "study":
+        text = text.replace("simulation:\n", "simulation:\n  temperature_K: 330\n")
+    else:
+        # As the command line lays them in, once the windows are expanded.
+        from fastmdxplora.simulation import umbrella
+
+        expand = umbrella.expand_umbrella
+
+        def with_the_default(raw):
+            out = expand(raw)
+            return {**out, "simulation": {**out["simulation"], "temperature_K": 330}}
+
+        monkeypatch.setattr(umbrella, "expand_umbrella", with_the_default)
+    config.write_text(text, encoding="utf-8")
+    BatchExplorer(config=config, output_dir=str(tmp_path / "out")).run()
+    assert json.loads((tmp_path / "out" / "pmf.json").read_text("utf-8"))["temperature_K"] == 330
