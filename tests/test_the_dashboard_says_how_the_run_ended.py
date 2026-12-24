@@ -443,6 +443,134 @@ def test_a_stop_beside_the_writing_of_the_page_is_not_the_run_s(study, monkeypat
     assert [run.status for run in runs] == ["ok", "skipped"]
 
 
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+@pytest.mark.parametrize("at", ["as its work is done", "as it is said complete", "as it is marked"])
+def test_a_stop_as_the_last_phase_ends_leaves_a_whole_study(study, monkeypatch, name, at) -> None:
+    """It ended as "stopped before it finished", with no Manifest though the
+    last line named it, and its page said "Running"."""
+    import signal
+
+    from fastmdxplora.orchestrator import FastMDXplora
+    from fastmdxplora.utils.presenter import SessionPresenter
+
+    sent = []
+
+    def stop(phase):
+        if phase == "report" and not sent:
+            sent.append(phase)
+            signal.raise_signal(getattr(signal, name))
+
+    if at == "as its work is done":
+        going, provenance = [], FastMDXplora._phase_provenance
+        run = FastMDXplora._run_phase
+        monkeypatch.setattr(FastMDXplora, "_run_phase",
+                            lambda self, phase, given: (going.append(phase), run(self, phase, given))[1])
+        monkeypatch.setattr(FastMDXplora, "_phase_provenance",
+                            staticmethod(lambda: (stop(going[-1]), provenance())[1]))
+    elif at == "as it is said complete":
+        ended = SessionPresenter.phase_end
+        monkeypatch.setattr(SessionPresenter, "phase_end", lambda self, phase, **given: (
+            stop(phase), ended(self, phase, **given))[1])
+    else:
+        marked = FastMDXplora._mark_dashboard_phase_end
+        monkeypatch.setattr(FastMDXplora, "_mark_dashboard_phase_end", staticmethod(
+            lambda writer, phase, *given: (stop(phase), marked(writer, phase, *given))[1]))
+    [run_] = study()
+    assert sent
+    assert run_.status == "ok"
+    recorded = json.loads((study.root / "manifest.json").read_text(encoding="utf-8"))["phases"]
+    assert [(one["name"], one["status"]) for one in recorded] == [
+        (one, "ok") for one in ("setup", "simulation", "analysis", "report")]
+    [page] = _pages(study.root)
+    assert not GOING.search(page), GOING.search(page)
+
+
+@pytest.mark.parametrize("carried_on", [False, True])
+def test_a_study_killed_before_its_manifest_names_every_phase_once_resumed(
+        study, carried_on) -> None:
+    """Its Manifest listed the analysis and the report alone, and its page
+    said that setup and simulation were not run."""
+    from fastmdxplora.orchestrator import FastMDXplora
+
+    study()
+    root = study.root
+    was = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    (root / "manifest.json").unlink()
+    (root / "setup" / "system.xml").touch()
+    if carried_on:
+        # Killed in its first piece, which wrote no record; the next one did.
+        piece = root / "segment-001" / "simulation"
+        piece.mkdir(parents=True)
+        (root / "simulation" / "simulation_parameters.json").rename(
+            piece / "simulation_parameters.json")
+    again = FastMDXplora(system=was["system"], output_dir=str(root),
+                         options={"report": {"pdf": False, "slides": False}})
+    again.explore(include_phase=["analysis", "report"], force=True)
+    recorded = json.loads((root / "manifest.json").read_text(encoding="utf-8"))["phases"]
+    assert [(one["name"], one["status"]) for one in recorded] == [
+        (one, "ok") for one in ("setup", "simulation", "analysis", "report")]
+    # Neither when they ran nor what version ran them is known, or made up,
+    # then or when the Manifest is written again.
+    again.explore(include_phase=["report"], force=True)
+    for one in json.loads((root / "manifest.json").read_text(encoding="utf-8"))["phases"][:2]:
+        assert one["started_at"] == "" and "produced_by" not in one, one
+        assert "when it ran is not recorded" in one["message"]
+    page = (root / "report" / "dashboard.html").read_text(encoding="utf-8")
+    assert "not run in this workflow" not in page
+
+
+def test_a_simulation_never_finished_is_not_said_done(study) -> None:
+    from fastmdxplora.orchestrator import FastMDXplora
+    from fastmdxplora.report.context import load_phase_context
+
+    study()
+    root = study.root
+    (root / "manifest.json").unlink()
+    (root / "setup" / "system.xml").touch()
+    (root / "simulation" / "simulation_parameters.json").unlink()
+    (root / "simulation" / "simulation.log").touch()
+    again = FastMDXplora(system="1UBQ", output_dir=str(root),
+                         options={"report": {"pdf": False, "slides": False}})
+    again.explore(include_phase=["analysis", "report"], force=True)
+    recorded = json.loads((root / "manifest.json").read_text(encoding="utf-8"))["phases"]
+    assert [one["name"] for one in recorded] == ["setup", "analysis", "report"]
+    # Its frames are this study's all the same, and its page does not say they are not.
+    assert load_phase_context(root).simulation_present
+
+
+@pytest.mark.parametrize("wrong", ["failed", "stopped", "linked", "no system"])
+def test_a_phase_that_failed_or_was_stopped_is_not_said_done(study, wrong) -> None:
+    """Each writes its record too. Said done, `fastmdx resume` of a study
+    stopped in production had nothing to do."""
+    from fastmdxplora.orchestrator import _done_and_not_said
+
+    study()
+    root = study.root
+    (root / "setup" / "system.xml").touch()
+    assert [one.name for one in _done_and_not_said(root, set())] == ["setup", "simulation"]
+    prepared = root / "setup" / "setup_parameters.json"
+    simulated = root / "simulation" / "simulation_parameters.json"
+
+    def noted(path, note, **more):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        path.write_text(json.dumps({**record, "notes": [note], **more}), encoding="utf-8")
+
+    if wrong == "failed":
+        noted(prepared, "preparation failed: no parameters for residue 3")
+        noted(simulated, "Simulation failed: UnstableRun: NaN", duration_ns_actual=None)
+    elif wrong == "stopped":
+        noted(prepared, "preparation failed: stopped")
+        noted(simulated, "Simulation failed: RunStopped: stopped when asked")
+    elif wrong == "linked":
+        for name in ("setup", "simulation"):
+            (root / name).rename(root.parent / name)
+            (root / name).symlink_to(root.parent / name, target_is_directory=True)
+    else:
+        (root / "setup" / "system.xml").unlink()
+        noted(simulated, "", duration_ns_actual=None)
+    assert _done_and_not_said(root, set()) == []
+
+
 def test_a_report_alone_that_failed_is_not_said_stopped(study, monkeypatch) -> None:
     import importlib
 

@@ -1123,6 +1123,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   5, "temperature_K": 310}}).simulate()` ran the default 2 ns at 300 K. **This
   changes what such a script runs**; a study made without `options`, or run with
   `explore()`, runs as before.
+- A study killed before it wrote its Manifest, then resumed, names its setup and
+  simulation there, and its report's page no longer says that they were not run. When
+  they ran is not recorded, and is said so.
+- A stop asked for between "report complete" and the last records of a study is
+  acted on once they are written; it left the finished study with no Manifest and
+  its page saying "Running".
 
 ## [2.6.1] - 2026-11-16
 

@@ -240,6 +240,55 @@ def _phases_recorded_in(root: Path) -> list[PhaseResult]:
             out.append(PhaseResult(**fields))
     return out
 
+
+def _done_and_not_said(root: Path, named: "set[str]") -> list[PhaseResult]:
+    """The setup and the simulation that are done in a study whose Manifest
+    names neither them nor why: their run was killed before it wrote one, or
+    each was run alone from Python. Resumed, the study's Manifest listed the
+    analysis and the report only, and its report's page said that nothing was
+    prepared or simulated. When they ran is not recorded, so it is not said.
+
+    A phase that failed or was stopped writes its record too, and is not done:
+    said so, `fastmdx resume` found nothing left to carry on."""
+    from fastmdxplora import record_access as _records
+    from fastmdxplora.refusals import OutsideWorkspace
+
+    def ended_well(path: Path) -> dict[str, Any] | None:
+        folder = path.parent
+        while folder != root:
+            if folder.is_symlink():
+                return None
+            folder = folder.parent
+        try:
+            record = json.loads(_records.read_own_text(path, encoding="utf-8"))
+        except (OSError, ValueError, OutsideWorkspace):
+            return None
+        if not isinstance(record, dict) or any(
+                str(note).startswith(("preparation failed", "Simulation failed"))
+                for note in record.get("notes") or ()):
+            return None
+        return record
+
+    out = []
+    if ("setup" not in named and (root / "setup" / "system.xml").is_file()
+            and ended_well(root / "setup" / "setup_parameters.json") is not None):
+        out.append(PhaseResult(
+            name="setup", status="ok", output_dir=root / "setup",
+            message="Recorded in setup/setup_parameters.json; when it ran is not recorded."))
+    if "simulation" not in named and (root / "simulation").is_dir():
+        # The first piece killed before its record and carried on: whole once
+        # the last piece is.
+        pieces = sorted(one for one in root.glob("segment-*") if one.is_dir())
+        last = (pieces[-1] / "simulation" if pieces else root / "simulation")
+        record = ended_well(last / "simulation_parameters.json") or {}
+        if isinstance(record.get("duration_ns_actual"), (int, float)):
+            out.append(PhaseResult(
+                name="simulation", status="ok", output_dir=root / "simulation",
+                message=(f"Recorded in {last.relative_to(root).as_posix()}/"
+                         "simulation_parameters.json; when it ran is not recorded.")))
+    return out
+
+
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
@@ -479,6 +528,8 @@ class FastMDXplora:
         # config as a whole rather than a phase. The batch layer passes them
         # down from the config; a direct `system=` study has none.
         self.study_options: dict[str, Any] = dict(study_options or {})
+        # Called as the last phase's work is done, before anything says so.
+        self._once_done: Callable[[], None] | None = None
         self.verbose: bool = bool(verbose)
 
         # Per-phase output subdirectories (created lazily by each phase)
@@ -731,24 +782,44 @@ class FastMDXplora:
         # something has walked away -- on a cluster, gone home. Said here
         # they are still choices.
         self._say_what_is_worth_knowing(merged_options)
-        for phase in plan:
-            self._mark_dashboard_phase_start(
-                dashboard_writer, phase, merged_options.get(phase, {})
-            )
-            self._presenter.phase_start(phase)
-            result = self._run_phase(phase, merged_options.get(phase, {}))
-            self.results.append(result)
-            self._presenter.phase_end(phase, **_how_it_ended(result))
-            self._mark_dashboard_phase_end(dashboard_writer, phase, result,
-                                           merged_options.get(phase, {}))
-            if result.status == "error":
-                logger.error("Phase '%s' failed: %s", phase, result.message)
-                break
+        from contextlib import ExitStack
 
         from fastmdxplora.simulation.runner import writing_how_it_ended
 
-        # A stop from here is of nothing left to run: once this is written.
-        with writing_how_it_ended(its_run_is_over=self._is_a_run_whole):
+        with ExitStack() as ending:
+            def over() -> None:
+                """A stop from here is of nothing left to run: once how it
+                ended is written. From the last phase's own end, or the one
+                that failed: heard between "report complete" and the
+                Manifest, a stop left the finished run with none."""
+                nonlocal its_end
+                if not its_end:
+                    ending.enter_context(
+                        writing_how_it_ended(its_run_is_over=self._is_a_run_whole))
+                    its_end = True
+
+            its_end = False
+            for phase in plan:
+                self._mark_dashboard_phase_start(
+                    dashboard_writer, phase, merged_options.get(phase, {})
+                )
+                self._presenter.phase_start(phase)
+                last = phase == plan[-1]
+                self._once_done = over if last else None
+                try:
+                    result = self._run_phase(phase, merged_options.get(phase, {}))
+                finally:
+                    self._once_done = None
+                if last or result.status == "error":
+                    over()
+                self.results.append(result)
+                self._presenter.phase_end(phase, **_how_it_ended(result))
+                self._mark_dashboard_phase_end(dashboard_writer, phase, result,
+                                               merged_options.get(phase, {}))
+                if result.status == "error":
+                    logger.error("Phase '%s' failed: %s", phase, result.message)
+                    break
+            over()
             if dashboard_writer is not None:
                 failed = next((item for item in self.results if item.status == "error"), None)
                 # A stop is not a failure: the page says where it stopped and
@@ -1510,6 +1581,8 @@ class FastMDXplora:
                     output_dir=phase_dir,
                     **kwargs,
                 )
+            if self._once_done is not None:
+                self._once_done()
             finished = datetime.now(timezone.utc).isoformat()
             return PhaseResult(
                 name=phase,
@@ -1646,6 +1719,10 @@ class FastMDXplora:
         previous_phases = previous.get("phases", [])
         if not isinstance(previous_phases, list):
             previous_phases = []
+        named = {str(record.get("name")) for record in previous_phases
+                 if isinstance(record, dict)} | {result.name for result in self.results}
+        unsaid = _done_and_not_said(Path(self.output_dir), named)
+        previous_phases = [*(one.to_dict() for one in unsaid), *previous_phases]
         for record in previous_phases:
             if not isinstance(record, dict) or not record.get("name"):
                 continue
@@ -1664,7 +1741,7 @@ class FastMDXplora:
         previous_version = previous.get("version")
         if previous_version:
             for record in phase_records.values():
-                if not isinstance(record.get("produced_by"), dict):
+                if not isinstance(record.get("produced_by"), dict) and record.get("started_at") != "":
                     record["produced_by"] = {"version": str(previous_version),
                                              "inferred": True}
         current_phases = [result.to_dict() for result in self.results]
@@ -1673,6 +1750,8 @@ class FastMDXplora:
             if name not in phase_records:
                 phase_order.append(name)
             phase_records[name] = record
+        if unsaid:
+            phase_order.sort(key=lambda name: PHASES.index(name) if name in PHASES else len(PHASES))
 
         previous_options = previous.get("options", {})
         options = dict(previous_options) if isinstance(previous_options, dict) else {}
