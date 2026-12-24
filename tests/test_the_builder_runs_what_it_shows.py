@@ -513,7 +513,10 @@ class TestInTheBuilder:
     @pytest.mark.parametrize("scheme", ["light", "dark"])
     def test_the_verdict_and_the_empty_boxes_are_read_whole(
             self, browser, home_gui, width, scheme) -> None:
-        _, _, url = home_gui
+        _, studies, url = home_gui
+        # A file, not an identifier: what is worth knowing is said once the
+        # structure is read, and RCSB may not answer.
+        (studies / "small.pdb").write_text(_peptide(), encoding="utf-8")
         page = _builder(browser, url, width, scheme, system=None)
 
         def cut() -> list:
@@ -539,7 +542,7 @@ class TestInTheBuilder:
             s.values.simulation = Object.assign({}, s.values.simulation,
                 {timestep_fs: 4, constraints: 'None'});
         }""")
-        _system(page, "1L2Y")
+        _system(page, "small.pdb")
         _type(page, "#set-simulation-duration_ns", "0.002")
         page.wait_for_function("() => document.getElementById('run-status')"
                                ".textContent.includes('worth knowing')")
