@@ -290,8 +290,10 @@ and `--umbrella` on `simulate`); a Config is the readable place for one.
 `explore`, or `--plumed-script PATH` on `simulate`, sets
 `plumed: {enabled: true, script: …}`.
 
-Every key each block takes is in
-[Studies beyond a box of water](studies.md).
+Every key each block takes, with its units and what it must be, is in
+[What each biased block takes](studies.md#what-each-biased-block-takes). A
+name the block does not have, and a value nothing can use, are both refused
+when the config file is read.
 
 ### Restraints
 

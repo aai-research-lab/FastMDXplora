@@ -706,6 +706,13 @@ def _settings_listed(params: dict[str, Any], project_root: Path,
             # A stopping rule is the study's and never a run's setting, so a
             # run records none: "stop_when: None" stood beside "Stopped early".
             continue
+        if key in ("metadynamics", "steered", "plumed", "umbrella") \
+                and isinstance(value, dict):
+            # What a reading of the record kept is the pipeline's own, like
+            # every other name beginning with an underscore: not a setting
+            # the person gave, and not printed as one.
+            value = {name: held for name, held in value.items()
+                     if not str(name).startswith("_")}
         said = _code_text(_from_the_study(value, project_root))
         if key == "random_seed" and value is None and drawn is not None:
             lines.append(f"- **{_md_text(key)}**: `{_code_text(drawn)}`, drawn for this study")
@@ -715,17 +722,27 @@ def _settings_listed(params: dict[str, Any], project_root: Path,
             lines.append(f"- **{_md_text(key)}**: `{worked_out}`, worked out by {by}")
             continue
         if key in ("metadynamics", "steered", "umbrella") and isinstance(value, dict):
+            read_as = _values_read_as_the_run_read_them(value, str(key))
             not_used = _settings_no_run_used(value, str(key))
-            if not_used:
-                lines.append(
-                    f"- **{_md_text(key)}**: `{said}`, of which "
-                    + ", ".join(f"`{_code_text(name)}`" for name in not_used)
-                    + (" was recorded and used by no run"
-                       if len(not_used) == 1 else
-                       " were recorded and used by no run")
-                    + ": a release that accepted the setting wrote it into "
-                      "the record as though something had read it."
-                    + _what_the_run_used_instead(value, not_used, str(key)))
+            if read_as or not_used:
+                aside = []
+                if not_used:
+                    aside.append(
+                        ", ".join(f"`{_code_text(name)}`" for name in not_used)
+                        + (" was recorded and used by no run"
+                           if len(not_used) == 1 else
+                           " were recorded and used by no run")
+                        + ": a release that accepted the setting wrote it "
+                          "into the record as though something had read it."
+                        + _what_the_run_used_instead(value, not_used,
+                                                     str(key)))
+                if read_as:
+                    aside.append(
+                        ", ".join(read_as)
+                        + ". A number of steps is whole, and the run used "
+                          "the whole number.")
+                lines.append(f"- **{_md_text(key)}**: `{said}`, of which "
+                             + " ".join(aside))
                 continue
         if key == "precision" and _no_precision_on(platform_used):
             lines.append(f"- **{_md_text(key)}**: `{said}`, not applied: the "
@@ -733,6 +750,36 @@ def _settings_listed(params: dict[str, Any], project_root: Path,
             continue
         lines.append(f"- **{_md_text(key)}**: `{said}`")
     return lines
+
+
+def _values_read_as_the_run_read_them(block: dict[str, Any],
+                                      name: str) -> list[str]:
+    """Recorded values the run read differently: `pace_steps: 2.7` laid
+    hills every 2 steps, and the record kept 2.7."""
+    from fastmdxplora.config.recorded import _said_path
+    from fastmdxplora.simulation.metadynamics import (
+        values_no_run_can_use,
+        what_the_run_made_of_it,
+    )
+
+    if name == "umbrella":
+        return []
+    said = []
+    try:
+        paths = values_no_run_can_use(block, name)
+    except Exception:  # a block read from a record, shaped any way
+        return []
+    for path in paths:
+        here: Any = block
+        for step in path[:-1]:
+            here = here[step] if isinstance(here, (dict, list)) else {}
+        held = here.get(path[-1]) if isinstance(here, dict) else None
+        ran = what_the_run_made_of_it(path[-1], held)
+        if ran is not None:
+            name_said = _said_path(path).lstrip(".")
+            said.append(f"`{_code_text(name_said)}`: {_code_text(held)} "
+                        f"was recorded and {_code_text(ran)} ran")
+    return said
 
 
 def _settings_no_run_used(block: dict[str, Any], name: str) -> list[str]:
@@ -812,7 +859,9 @@ def _what_the_run_used_instead(block: dict[str, Any], not_used: list[str],
             used = block.get(real)
         if used is None:
             continue
-        said.append(f"`{_code_text(real)}`: {_code_text(used)}")
+        one = f"`{_code_text(real)}`: {_code_text(used)}"
+        if one not in said:
+            said.append(one)
     if not said:
         return ""
     return " The run used " + ", ".join(said) + "."

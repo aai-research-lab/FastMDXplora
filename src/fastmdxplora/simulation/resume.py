@@ -1144,6 +1144,9 @@ def _read_config(path: Path) -> tuple[dict[str, Any] | None, str | None]:
         return None, "it is not a mapping of settings"
     # A setting an older release accepted, recorded and never used is taken
     # out here too: the study is carried on as it ran, which is without it.
+    # Read, not run: this counts what a piece simulated, so a value this
+    # release refuses is taken out here as it is for a report. The reader
+    # that carries the study on refuses it instead.
     from fastmdxplora.config.recorded import drop_what_no_run_used
 
     drop_what_no_run_used(config, path.parent)
@@ -3685,16 +3688,21 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
 
     from fastmdxplora import FastMDXplora
     from fastmdxplora.analysis.joining import survey_segments
+    from fastmdxplora.config.loader import ConfigError
 
     resolved = root / "resolved_config.yml"
     try:
         config = _as_its_phases_ran(
             _as_a_record(yaml.safe_load(resolved.read_text(encoding="utf-8")) or {}), root)
         # A setting an older release accepted, recorded and never used: the
-        # study is carried on as it ran, which is without it.
+        # study is carried on as it ran, which is without it. A value this
+        # release refuses stops the resume instead, since carrying on
+        # without it would simulate something else.
         from fastmdxplora.config.recorded import drop_what_no_run_used
 
-        drop_what_no_run_used(config, root)
+        drop_what_no_run_used(config, root, carrying_on=True)
+    except ConfigError as exc:
+        return {**base, "ok": False, "did": RESUMED_NOTHING, "error": str(exc)}
     except (OSError, yaml.YAMLError) as exc:
         return {**base, "ok": False, "did": RESUMED_NOTHING,
                 "error": f"The study's config could not be read: {exc}"}
@@ -4239,7 +4247,7 @@ def resume_batch(root: str | Path) -> dict[str, Any]:
 
         # What an older release recorded and no run used, a study of several
         # as one of one: refused, its runs still to come were never run.
-        drop_what_no_run_used(config, root)
+        drop_what_no_run_used(config, root, carrying_on=True)
         batch = BatchExplorer(config_data=config, output_dir=str(root), resume=True)
         from fastmdxplora.simulation.stopping import carried_on_marked
 

@@ -366,6 +366,13 @@ _IN_A_VARIABLE: frozenset[str] = COLLECTIVE_VARIABLE_KEYS | frozenset({
     "sigma", "walls", "unbounded",
 })
 
+#: What a hand-written PLUMED block takes: whether it is on, and the input
+#: itself or a path to it. The names the runner writes into its own copy of
+#: this block are not here: it builds that copy itself and never reads one
+#: from a config, so a person writing `reanchor` here would be setting the
+#: runner's own working state.
+PLUMED_KEYS: frozenset[str] = frozenset({"enabled", "script"})
+
 #: Names people write for a setting that exists under another: a mistake the
 #: edit distance does not catch, and one a run used to accept and ignore.
 _MEANT_INSTEAD: dict[str, dict[str, str]] = {
@@ -402,6 +409,288 @@ _BELONGS_INSIDE: dict[str, str] = {
 }
 
 
+#: What each setting of a biased block must be, where its value decides what
+#: the run does rather than only how it is read: the kind of number, the
+#: bound, and what the wrong side of the bound would do. PLUMED or Python
+#: used to stop at production's start with their own words ("could not
+#: convert string to float: 'abc'") naming no setting, or, for a negative
+#: height, not stop at all: hills of -2.2 kJ/mol were laid, digging the bias
+#: in where the system already was, and the run blew up.
+_WHAT_A_VALUE_MUST_BE: dict[str, tuple[str, str, float, str]] = {
+    "sigma": ("number", "above", 0.0,
+              "the width of the hills, so a width of zero or less is no hill"),
+    "height_kjmol": ("number", "above", 0.0,
+                     "how much each hill adds: a hill that subtracts digs the "
+                     "bias into the state the system is already in, and a "
+                     "height of zero lays no bias at all (for an unbiased "
+                     "control, leave the block out)"),
+    "pace_steps": ("whole number", "at least", 1.0,
+                   "how many steps apart the hills are laid"),
+    "bias_factor": ("number", "above", 1.0,
+                    "the well-tempered factor: the hills shrink as "
+                    "exp(-V/kT'), with T' = (factor - 1) T, so near 1 they "
+                    "vanish and there is no bias, and below 1 they would "
+                    "grow"),
+    "force_constant": ("number", "above", 0.0,
+                       "how firmly the spring holds, so zero or less is no "
+                       "spring"),
+    "steps": ("whole number", "at least", 1.0,
+              "how many steps the anchor travels over"),
+    "to": ("number", "", 0.0, "where the anchor is pulled to"),
+    "from": ("number", "", 0.0, "where the anchor starts"),
+    "cylinder_radius_nm": ("number", "above", 0.0,
+                           "the radius of the funnel's cylinder"),
+    "switch_distance_nm": ("number", "above", 0.0,
+                           "where the funnel's cone becomes its cylinder"),
+    "alpha_rad": ("number", "above", 0.0,
+                  "the cone's half-angle, in radians"),
+    "kappa": ("number", "above", 0.0,
+              "how firmly the wall pushes back"),
+    "upper": ("number", "", 0.0, "where the upper wall stands"),
+    "lower": ("number", "", 0.0, "where the lower wall stands"),
+    "unbounded": ("true or false", "", 0.0,
+                  "whether to run without a wall or a funnel"),
+    # What each variable's own definition takes. `float()` on text was what
+    # used to refuse these, at production's start.
+    "q_cutoff": ("number", "above", 0.0,
+                 "how close two atoms count as in contact, in nm"),
+    "q_beta": ("number", "above", 0.0,
+               "how sharply Q's switching function turns over"),
+    "q_lambda": ("number", "above", 0.0,
+                 "how much a native contact may stretch and still count"),
+    "q_min_seq_separation": ("whole number", "at least", 0.0,
+                             "how many residues apart two residues must be to "
+                             "count as a contact"),
+    "coordination_r0": ("number", "above", 0.0,
+                        "the distance a coordination number counts within, "
+                        "in nm"),
+}
+
+
+def values_no_run_can_use(spec: Any, block: str) -> list[tuple[Any, ...]]:
+    """Where a block holds a value this release refuses, each as the path to
+    it, for a record being read back. Said rather than raised, so a study
+    that already ran is read, reported on and analysed."""
+    from fastmdxplora.config.loader import ConfigError
+
+    if not isinstance(spec, dict):
+        return []
+    found: list[tuple[Any, ...]] = []
+    for key in spec:
+        try:
+            check_biasing_values({key: spec[key]}, block)
+        except ConfigError:
+            found.append((key,))
+        except Exception:  # a record, shaped any way
+            return []
+    entries = (spec.get("variables") or None) if block == "metadynamics" else None
+    for index, entry in enumerate(entries if isinstance(entries, list) else []):
+        found.extend(("variables", index, *path)
+                     for path in values_no_run_can_use(entry, "variable"))
+    for name in ("walls", "funnel"):
+        given = spec.get(name)
+        if isinstance(given, dict):
+            found.extend((name, *path)
+                         for path in values_no_run_can_use(given, name))
+    return found
+
+
+def what_the_run_made_of_it(key: Any, value: Any) -> Any:  # noqa: D401
+    """What a run did with a value this release refuses, or None where it
+    did nothing with it. `pace_steps: 2.7` laid hills every 2 steps."""
+    rule = _WHAT_A_VALUE_MUST_BE.get(key) if isinstance(key, str) else None
+    if rule is None or rule[0] != "whole number":
+        return None
+    number = _as_a_number(value)
+    if number is None or not math.isfinite(number) or number < rule[2]:
+        return None
+    if isinstance(value, str) and not _reads_as_an_int(value):
+        # `int("5e5")` is what the run does, and it raises there: no run
+        # ever read this as a number of steps.
+        return None
+    return int(number)
+
+
+def _what_it_is(does: str) -> str:
+    """What a setting is, without what the wrong side of its bound would do:
+    a width of "abc" is not a width of zero or less."""
+    for joint in (", so ", ": at ", ": PLUMED", ", and "):
+        if joint in does:
+            return does.split(joint)[0]
+    return does
+
+
+def _as_a_number(value: Any) -> float | None:
+    """`value` as a number, where the run would read one. YAML gives `1e4`
+    and `1.0e4` as text, and the planner's own `float()` reads them, so a
+    study that ran is not refused here for how its number is written."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return None
+
+
+def _reads_as_an_int(value: str) -> bool:
+    try:
+        int(value)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+#: What a reading of a record keeps of a run under, in the block itself.
+#: Named here so the key check lets it through; `config.recorded` writes it.
+_AS_RECORDED = "_as_recorded"
+
+#: Settings the planner reads as "not given" when they are empty: a wall
+#: with only an upper bound, a pull whose start is measured in the
+#: structure, a hill width that has its own refusal. Everything else is read
+#: with `float(...)`, which an empty value stops.
+_EMPTY_IS_NOT_SET: frozenset[str] = frozenset({
+    "upper", "lower", "unbounded", "from",
+})
+
+
+def check_biasing_values(spec: Any, block: str, *, where: str = "") -> None:
+    """Refuse a value that would stop the run at production's start, or not
+    stop it at all. Checked beside the names, while the file is read."""
+    from fastmdxplora.config.loader import ConfigError
+
+    if not isinstance(spec, dict):
+        return
+    for key, value in spec.items():
+        rule = _WHAT_A_VALUE_MUST_BE.get(key) if isinstance(key, str) else None
+        if rule is None:
+            continue
+        if value is None:
+            # A pull supplies its own `sigma`, but `setdefault` does not
+            # replace one given as empty, so only metadynamics reads an
+            # empty width as none given (and asks for it by name).
+            empty_is_fine = _EMPTY_IS_NOT_SET | (
+                {"sigma"} if block in ("metadynamics", "variable",
+                                       "later_variable") else set())
+            if key in empty_is_fine:
+                # Read as not given, and the planner has an answer for that:
+                # a wall with one bound, a start measured in the structure.
+                continue
+            if key == "to":
+                raise ConfigError(
+                    f"'{where}to' is empty, and a pull needs the value of "
+                    "the collective variable to pull towards. Without it "
+                    "there is no destination and nothing to steer.",
+                    code="config.option.missing_companion",
+                    option=f"{where}to")
+            raise ConfigError(
+                f"'{where}{key}' is empty. Leave it out to take the "
+                f"method's own value, or give one: it is {rule[3]}.",
+                code="config.option.wrong_type", option=f"{where}{key}",
+                expected_type=rule[0], found_type="null")
+        kind, side, bound, does = rule
+        named = f"{where}{key}"
+        if kind == "true or false":
+            if not isinstance(value, bool):
+                quoted = (" Quoted, it is text, and any text is true, so "
+                          "`false` in quotes would turn it on."
+                          if isinstance(value, str) else "")
+                raise ConfigError(
+                    f"'{named}' is true or false, written without quotes, "
+                    f"and this one is {value!r}.{quoted} It is {does}.",
+                    code="config.option.wrong_type", option=named,
+                    expected_type="boolean",
+                    found_type=type(value).__name__)
+            continue
+        number = _as_a_number(value)
+        if number is None:
+            raise ConfigError(
+                f"'{named}' is a {kind}, and this one is {value!r}. It is "
+                f"{_what_it_is(does)}. Write it as a number: the run used to stop only "
+                "once it came to write the PLUMED input, and said so in "
+                "words that named no setting.",
+                code="config.option.wrong_type", option=named,
+                expected_type=kind, found_type=type(value).__name__)
+        if not math.isfinite(number):
+            raise ConfigError(
+                f"'{named}' is {value!r}, which is not a number the run can "
+                f"use: it is {does}.",
+                code="config.option.out_of_range", option=named, given=value)
+        if kind == "whole number" and isinstance(value, str) and not _reads_as_an_int(value):
+            # `int("5e5")` is what the run does, and it fails there.
+            raise ConfigError(
+                f"'{named}' is written as {value!r}: write it in full, "
+                f"{int(number)}. It is {does}.",
+                code="config.option.wrong_type", option=named,
+                expected_type="whole number", found_type="string")
+        value = number
+        if kind == "whole number" and float(value) != int(value):
+            raise ConfigError(
+                f"'{named}' is a number of steps, and {value!r} is not whole: "
+                f"{int(value)} would run and {value!r} would be recorded. It "
+                f"is {does}.",
+                code="config.option.wrong_type", option=named,
+                expected_type="whole number",
+                found_type=type(value).__name__)
+        if not side:
+            continue
+        past = value <= bound if side == "above" else value < bound
+        if past:
+            raise ConfigError(
+                f"'{named}' is {value!r}, and it must be {side} "
+                f"{bound:g}: it is {does}.",
+                code="config.option.out_of_range", option=named, given=value)
+
+
+def _check_a_hand_written_script(spec: dict[str, Any], where: str) -> None:
+    """A `plumed` block that says it is on and gives nothing to run.
+
+    `enabled: true` with no `script`, and `enabled: 'no'` (text, which is
+    true), both ran an unbiased study and recorded a biased one.
+    """
+    from fastmdxplora.config.loader import ConfigError
+
+    enabled = spec.get("enabled")
+    if enabled is not None and not isinstance(enabled, bool):
+        raise ConfigError(
+            f"'{where}enabled' is true or false, and this one is "
+            f"{enabled!r}. Quoted, it is text, and any text is true: the run "
+            "would be biased by whatever `script` holds, or by nothing.",
+            code="config.option.wrong_type", option=f"{where}enabled",
+            expected_type="boolean", found_type=type(enabled).__name__)
+    script = spec.get("script")
+    if script is not None and not isinstance(script, str):
+        raise ConfigError(
+            f"'{where}script' is the PLUMED input itself or the path of a "
+            f".dat file, and this one is {type(script).__name__}.",
+            code="config.option.wrong_type", option=f"{where}script",
+            expected_type="string", found_type=type(script).__name__)
+    if script is not None and not str(script).strip():
+        raise ConfigError(
+            f"'{where}script' is empty, so there is nothing for PLUMED to "
+            "run.",
+            code="config.option.missing_companion", option=f"{where}script")
+    if enabled and script is None:
+        raise ConfigError(
+            f"'{where}enabled' is true and no `script` is given, so the run "
+            "would be unbiased and recorded as biased. Give the PLUMED input "
+            "as `script`, or the path of a .dat file.",
+            code="config.option.missing_companion", option=f"{where}script")
+    if script is not None and enabled is None:
+        # `enabled: false` beside a script is a choice, and a block being
+        # written in the Builder is turned on by its first text: only a
+        # block that says nothing either way is refused.
+        raise ConfigError(
+            f"'{where}script' is given and '{where}enabled' is not said, so "
+            "the script would not be run and the record would hold it as "
+            "though it had been. Say `enabled: true` to run it, or "
+            "`enabled: false` to keep it and not run it.",
+            code="config.option.missing_companion", option=f"{where}enabled")
+
+
 def _accepted_in(spec: dict[str, Any], block: str) -> frozenset[str]:
     """What this block takes, which depends on what it is: a two-variable
     block carries the deposition and its variables, and nothing else."""
@@ -412,6 +701,8 @@ def _accepted_in(spec: dict[str, Any], block: str) -> frozenset[str]:
         return frozenset(_IN_A_VARIABLE | _DEPOSITION_KEYS)
     if block == "later_variable":
         return _IN_A_VARIABLE
+    if block == "plumed":
+        return PLUMED_KEYS
     if block == "metadynamics":
         # Two variables under one deposition: the variables carry their own
         # widths and bounds, and what is left at this level is the hills.
@@ -448,6 +739,8 @@ def settings_no_method_has(spec: Any, block: str) -> list[tuple[Any, ...]]:
     found: list[tuple[Any, ...]] = []
     accepted = _accepted_in(spec, block)
     found.extend((key,) for key in _unknown_in(spec, accepted))
+    if block == "plumed":
+        return found
     if block == "metadynamics":
         found.extend((key,) for key in _given_twice_to_a_pair(spec))
     entries = (spec.get("variables") or None) if block == "metadynamics" else None
@@ -468,12 +761,17 @@ def _unknown_in(spec: dict[str, Any], accepted: "frozenset[str]") -> list[Any]:
 
     Sorted by how they read, because a record can hold a key that is not a
     string -- YAML reads `1:` as an integer -- and sorting a mixture of
-    those raises where the config was meant to be refused.
+    those raises where the config was meant to be refused. A name beginning
+    with an underscore is the pipeline's own, as it is everywhere else in a
+    record (`_ligand_protonation`, `_repair_built`): what a run wrote about
+    itself, not a setting a person gave.
     """
-    return sorted((key for key in spec if key not in accepted), key=str)
+    return sorted((key for key in spec
+                   if key not in accepted and key != _AS_RECORDED),
+                  key=str)
 
 
-def check_biasing_keys(spec: Any, block: str) -> None:
+def check_biasing_keys(spec: Any, block: str, *, where: str | None = None) -> None:
     """Refuse a setting a biasing block does not have.
 
     `height: 2.0` was accepted, ignored, and then written into
@@ -488,10 +786,15 @@ def check_biasing_keys(spec: Any, block: str) -> None:
 
     if not isinstance(spec, dict):
         return
+    said = where if where is not None else (
+        f"{block}." if block in ("metadynamics", "steered", "plumed") else "")
     accepted = _accepted_in(spec, block)
     unknown = _unknown_in(spec, accepted)
     meant = _MEANT_INSTEAD.get(
         "steered" if block == "steered" else "metadynamics", {})
+    if block == "plumed":
+        meant = {"input": "script", "file": "script", "dat": "script",
+                 "path": "script", "on": "enabled"}
     if unknown:
         two = block == "metadynamics" and bool(spec.get("variables"))
 
@@ -520,15 +823,18 @@ def check_biasing_keys(spec: Any, block: str) -> None:
 
         named = ", ".join(f"'{key}'" + how(key) for key in unknown)
         known = [k for k in _BIASING_READING_ORDER if k in accepted]
-        where = ("a variable of a two-variable metadynamics block"
-                 if block in ("variable", "later_variable")
-                 else f"the {block} block")
+        in_what = ("a variable of a two-variable metadynamics block"
+                   if block in ("variable", "later_variable")
+                   else f"the {block} block")
         raise ConfigError(
-            f"Unknown setting{'s' if len(unknown) > 1 else ''} in {where}: "
+            f"Unknown setting{'s' if len(unknown) > 1 else ''} in {in_what}: "
             f"{named}. Nothing would use it, and it would be recorded as "
             "though something had. Accepted: "
             + ", ".join(known + sorted(set(accepted) - set(known))) + ".",
             code="simulation.cv.unknown")
+    if block == "plumed":
+        _check_a_hand_written_script(spec, said)
+        return
     twice = _given_twice_to_a_pair(spec) if block == "metadynamics" else []
     if twice:
         raise ConfigError(
@@ -540,11 +846,13 @@ def check_biasing_keys(spec: Any, block: str) -> None:
                "it in one place."),
             code="config.option.conflicting",
             options=list(twice), context="simulation.metadynamics")
+    check_biasing_values(spec, block, where=said)
     entries = (spec.get("variables") or None) if block == "metadynamics" else None
     for index, entry in enumerate(entries if isinstance(entries, list) else []):
         # An entry names one variable, the width of its own hills and its
         # own bounds; the deposition is the block's, read from the first.
-        check_biasing_keys(entry, "variable" if index == 0 else "later_variable")
+        check_biasing_keys(entry, "variable" if index == 0 else "later_variable",
+                           where=f"{said}variables[{index}].")
     # And the bounds, whose settings are read only inside them.
     for name, inside in (("walls", WALL_KEYS), ("funnel", FUNNEL_KEYS)):
         given = spec.get(name)
@@ -558,6 +866,7 @@ def check_biasing_keys(spec: Any, block: str) -> None:
                 "`walls: {upper: <value>}`, not as a bare value.",
                 code="config.option.wrong_type", option=name,
                 expected_type="mapping", found_type=type(given).__name__)
+        check_biasing_values(given, name, where=f"{said}{name}.")
         strange = _unknown_in(given, inside)
         if strange:
             raise ConfigError(
@@ -569,6 +878,38 @@ def check_biasing_keys(spec: Any, block: str) -> None:
                 "though something had. Accepted: " + ", ".join(sorted(inside))
                 + ".",
                 code="simulation.cv.unknown")
+        if name == "walls" and given.get("upper") is None and given.get("lower") is None:
+            raise ConfigError(
+                f"A '{said}walls' block needs an `upper`, a `lower`, or "
+                "both. One with neither is a wall nowhere.",
+                code="config.option.missing_companion",
+                option=f"{said}walls")
+        if name == "walls" and str(spec.get("collective_variable", "")).lower() \
+                not in PERIODIC_RANGES:
+            # A torsion's walls may wrap: `lower: 2.5, upper: -2.5` holds it
+            # near trans, and PLUMED measures the distance to each wall
+            # round the circle.
+            low, high = given.get("lower"), given.get("upper")
+            pair = (_as_a_number(low), _as_a_number(high))
+            if None not in pair and pair[0] >= pair[1]:
+                raise ConfigError(
+                    f"'{said}walls.lower' is {low!r} and "
+                    f"'{said}walls.upper' is {high!r}, so the walls leave no "
+                    "room between them and the bias has nowhere to go.",
+                    code="config.option.conflicting",
+                    options=[f"{said}walls.lower", f"{said}walls.upper"])
+        if name == "funnel":
+            angle = _as_a_number(given.get("alpha_rad"))
+            if angle is not None and angle >= math.pi / 2:
+                raise ConfigError(
+                    f"'{said}funnel.alpha_rad' is {given['alpha_rad']!r}, and "
+                    "a cone's half-angle is below pi/2 (1.5708): at pi/2 the "
+                    "cone is a half-space and bounds nothing. It is in "
+                    "radians, so a value above that is usually degrees "
+                    "(0.55 rad is 31.5 degrees).",
+                    code="config.option.out_of_range",
+                    option=f"{said}funnel.alpha_rad",
+                    given=given["alpha_rad"])
 
 
 #: Variables that take exactly one selection, and what they call it. Where
