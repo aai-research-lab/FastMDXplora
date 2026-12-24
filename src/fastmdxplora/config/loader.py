@@ -1398,13 +1398,15 @@ def _check_phase_values(phase: str, block: dict[str, Any], *, context: str) -> N
 def _check_biasing_blocks_everywhere(data: dict[str, Any], *,
                                      for_a_run: bool = True, swept: bool = True) -> None:
     """Every simulation block the study holds: its own, each system's, and
-    each swept value's, so no entrance accepts what another refuses. Not the
+    each swept value's, so no entrance accepts what another refuses. Each is
+    named where it is, so a study of several systems says which one. Not the
     ``swept`` values of a study that has run, analysed, reported or carried
     on: its runs' folders are named for them as they were given."""
-    blocks = [data.get("simulation")]
-    for entry in data.get("systems") or []:
+    blocks: list[tuple[str, Any]] = [("", data.get("simulation"))]
+    for index, entry in enumerate(data.get("systems") or []):
         if isinstance(entry, dict):
-            blocks.append(entry.get("simulation"))
+            named = entry.get("id") or index
+            blocks.append((f"systems[{named}].", entry.get("simulation")))
     sweep = data.get("sweep") if swept else None
     if isinstance(sweep, dict):
         # An axis is `phase.option`, so a swept biasing block arrives as the
@@ -1413,16 +1415,19 @@ def _check_biasing_blocks_everywhere(data: dict[str, Any], *,
             phase, _, option = str(axis).partition(".")
             if phase != "simulation" or option not in ("metadynamics", "steered"):
                 continue
-            for one in (given if isinstance(given, list) else [given]):
+            for position, one in enumerate(
+                    given if isinstance(given, list) else [given]):
                 if isinstance(one, dict):
-                    blocks.append({option: one})
-    for block in blocks:
+                    # The axis already names the block (`simulation.
+                    # metadynamics`), so the path does not name it twice.
+                    blocks.append((f"sweep[{axis}][{position}]", {option: one}))
+    for where, block in blocks:
         if isinstance(block, dict):
-            _check_biasing_blocks(block, for_a_run=for_a_run)
+            _check_biasing_blocks(block, for_a_run=for_a_run, where=where)
 
 
 def _check_biasing_blocks(simulation: dict[str, Any], *,
-                          for_a_run: bool = True) -> None:
+                          for_a_run: bool = True, where: str = "") -> None:
     """Hold `metadynamics` and `steered` to their own settings, and ask for
     the hill width while the file is being read.
 
@@ -1432,11 +1437,13 @@ def _check_biasing_blocks(simulation: dict[str, Any], *,
     """
     from fastmdxplora.simulation.metadynamics import check_biasing_keys
 
-    for name in ("metadynamics", "steered"):
+    for name in ("metadynamics", "steered", "plumed"):
         block = simulation.get(name)
         if not isinstance(block, dict):
             continue
-        check_biasing_keys(block, name)
+        check_biasing_keys(
+            block, name,
+            where=f"{where}." if where.endswith("]") else f"{where}{name}.")
         if name == "metadynamics" and for_a_run:
             # A block being built up in the Config Builder has no hill width
             # yet, and a config opened for editing is not a study about to
@@ -1447,6 +1454,10 @@ def _check_biasing_blocks(simulation: dict[str, Any], *,
 def _check_the_hills_have_a_width(block: dict[str, Any]) -> None:
     """A metadynamics block with no `sigma` stopped only after setup had run,
     where the umbrella's own mistakes are found before anything does."""
+    if not [key for key in block if not str(key).startswith("_")]:
+        # Nothing left but what a reading of a record kept: no hills, and
+        # nothing here for a run to lay them with.
+        return
     entries = block.get("variables")
     where = (entries if isinstance(entries, list) and entries
              else [] if "variables" in block else [block])

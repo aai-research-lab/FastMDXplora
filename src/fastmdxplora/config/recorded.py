@@ -345,7 +345,8 @@ def read_the_study_it_records(config: Any, *, source: str | Path | None,
                               "record of: %s", trajectory)
 
 
-def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any] | None:
+def study_config(study: Path, phases: list[str] | None = None, *,
+                 carrying_on: bool | None = None) -> dict[str, Any] | None:
     """The config a study recorded, to run ``phases`` of it again where it
     is; None where it recorded none.
 
@@ -391,7 +392,14 @@ def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any]
         from fastmdxplora.config.loader import read_as_the_analyses_that_ran
 
         read_as_the_analyses_that_ran(config, study)
-    drop_what_no_run_used(config, study)
+    # Running the simulation again is carrying the study on, so a value this
+    # release refuses is refused rather than taken out: a study whose record
+    # holds one would otherwise run on with the method's own value in its
+    # place. Reading it for a report or an analysis takes it out.
+    drop_what_no_run_used(
+        config, study,
+        carrying_on=(phases is None or "simulation" in phases)
+        if carrying_on is None else carrying_on)
     simulation = config.get("simulation")
     if phases is not None and "simulation" not in phases and isinstance(simulation, dict):
         config["simulation"] = {key: value for key, value in simulation.items()
@@ -442,7 +450,8 @@ def phases_of_the_study(study: Path, plan: "list[str] | None") -> tuple[Any, Any
                                [*kept, *(plan or [])])
 
 
-def drop_what_no_run_used(config: dict[str, Any], study: Path) -> bool:
+def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
+                          carrying_on: bool = False) -> bool:
     """Take out of a record every biasing setting the method does not have.
 
     A release before 2.6.2 accepted `height` for `height_kjmol`, wrote it
@@ -453,13 +462,26 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path) -> bool:
     own, or being written out again as though it meant something. Each is
     taken out where it sits -- a typo inside `walls` takes the typo, not the
     wall -- with a line in the study's log saying so. True where any was.
+
+    ``carrying_on`` is for a study that will run further rather than be read:
+    a value this release refuses is then refused rather than taken out,
+    because leaving it out would carry the study on with the method's
+    default in its place. An unbiased control with `height_kjmol: 0` would
+    come back biased, and its record would no longer say so.
     """
-    from fastmdxplora.simulation.metadynamics import settings_no_method_has
+    from fastmdxplora.simulation.metadynamics import (
+        settings_no_method_has,
+        values_no_run_can_use,
+        what_the_run_made_of_it,
+    )
     from fastmdxplora.simulation.umbrella import settings_umbrella_does_not_have
 
     dropped: list[str] = []
+    settled: list[str] = []
+    refused: list[str] = []
+    cleared: list[str] = []
     for where, simulation in _every_simulation_block(config):
-        for name in ("metadynamics", "steered", "umbrella"):
+        for name in ("metadynamics", "steered", "umbrella", "plumed"):
             block = simulation.get(name)
             if not isinstance(block, dict):
                 continue
@@ -469,8 +491,85 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path) -> bool:
             for path in paths:
                 if _taken_out(block, path):
                     dropped.append(where + name + _said_path(path))
+            # A value this release refuses, in a study that ran with it: the
+            # record is read as the run read it, so the study can still be
+            # reported on, analysed and carried on.
+            if name == "umbrella":
+                continue
+            kept = block.get(AS_RECORDED)
+            whole = not [key for key in block if key != AS_RECORDED]
+            # A record is a file people edit, so what is kept is read as it
+            # is found, not as it ought to be.
+            for said_before, held_before in (kept or {}).items() \
+                    if isinstance(kept, dict) else []:
+                if whole:
+                    # The block as a whole is what this release does not
+                    # read, so no one setting in it is named as the fault.
+                    if carrying_on:
+                        _refuse_to_carry_it_on(
+                            f"{where}{name}", dict(kept), study, kept=True,
+                            block_itself=True)
+                    break
+                # Read once already, and kept: carrying the study on is
+                # still carrying it on without the value it used, unless the
+                # block now holds a value this release accepts in its place.
+                if carrying_on and _still_refused(block, said_before, held_before,
+                                                  name):
+                    _refuse_to_carry_it_on(f"{where}{name}.{said_before}",
+                                           held_before, study, kept=True)
+            for path in values_no_run_can_use(block, name):
+                held = _held_at(block, path)
+                if held is _NOTHING:
+                    continue
+                ran = what_the_run_made_of_it(path[-1], held)
+                said = where + name + _said_path(path)
+                if ran is not None:
+                    _put_back(block, path, ran)
+                    settled.append(f"{said} ({held!r}, which ran as {ran})")
+                    continue
+                if carrying_on:
+                    _refuse_to_carry_it_on(said, held, study)
+                if _taken_out(block, path):
+                    # Kept where it was recorded, under the pipeline's own
+                    # name for what a run wrote about itself: a command that
+                    # only reads a study writes the config it read back as
+                    # the record, and the value the run used would be gone
+                    # from the only copy of it.
+                    _kept_in(block, _said_path(path).lstrip("."), held)
+                    refused.append(f"{said} ({held!r})")
+            # A rule that two settings break together (walls with no room
+            # between them, a script nothing turns on), which the check
+            # above cannot see one setting at a time.
+            cleared.extend(_cleared_of_what_is_refused(
+                simulation, name, where, study, carrying_on=carrying_on))
+    if settled:
+        from fastmdxplora.utils.logging import get_logger
+
+        get_logger("config").warning(
+            "The record %s holds %s, which the run read as a whole number of "
+            "steps. It is read the same way here.",
+            Path(study) / RECORDED, ", ".join(sorted(settled)))
+    if refused:
+        from fastmdxplora.utils.logging import get_logger
+
+        many = len(refused) > 1
+        get_logger("config").warning(
+            "The record %s holds %s, %s this release refuses: the run used "
+            "%s, and a run again would use the method's own default instead. "
+            "What this study found does not change.",
+            Path(study) / RECORDED, ", ".join(sorted(refused)),
+            "values" if many else "a value", "them" if many else "it")
+    if cleared:
+        from fastmdxplora.utils.logging import get_logger
+
+        get_logger("config").warning(
+            "The record %s holds %s, which this release does not read as a "
+            "study to run: %s left out of what is run again. What this study "
+            "found does not change.",
+            Path(study) / RECORDED, ", ".join(sorted(cleared)),
+            "they are" if len(cleared) > 1 else "it is")
     if not dropped:
-        return False
+        return bool(settled or refused or cleared)
     from fastmdxplora.utils.logging import get_logger
 
     many = len(dropped) > 1
@@ -501,6 +600,195 @@ def _every_simulation_block(config: dict[str, Any]):
         if isinstance(entry, dict) and isinstance(entry.get("simulation"), dict):
             named = entry.get("id") or index
             yield f"systems[{named}].simulation.", entry["simulation"]
+
+
+#: Where a value this release refuses is kept in a record it has read, so
+#: the record still says what the run used.
+AS_RECORDED = "_as_recorded"
+
+
+def _still_refused(block: dict[str, Any], said: str, held: Any,
+                   name: str) -> bool:
+    """Whether a value kept from a reading still stands in the way.
+
+    Where the block now holds a value this release accepts under the same
+    name, the kept one is history: the study was corrected, and carrying it
+    on runs what the block says.
+    """
+    from fastmdxplora.config.loader import ConfigError
+    from fastmdxplora.simulation.metadynamics import check_biasing_values
+
+    key = said.rsplit(".", 1)[-1]
+    here: Any = block
+    for step in said.split(".")[:-1]:
+        here = here.get(step) if isinstance(here, dict) else None
+    now = here.get(key) if isinstance(here, dict) else None
+    if now is None:
+        return True
+    try:
+        check_biasing_values({key: now}, name)
+    except ConfigError:
+        return True
+    except Exception:
+        return True
+    return False
+
+
+def _refuse_to_carry_it_on(said: str, held: Any, study: Path, *,
+                           kept: bool = False,
+                           block_itself: bool = False) -> None:
+    from fastmdxplora.config.loader import ConfigError
+
+    if block_itself:
+        raise ConfigError(
+            f"The record of this study holds a {said.rsplit('.', 1)[-1]} "
+            f"block this release does not read: {held!r}. The run used it, "
+            "so carrying the study on without it would simulate something "
+            f"else. Write a block this release reads in {study / RECORDED} "
+            f"and take `{AS_RECORDED}` out of it, or run the study again in "
+            "a new folder.",
+            code="config.option.not_permitted", option=said, given=held)
+    raise ConfigError(
+        f"The record of this study holds {said}: {held!r}, which this "
+        "release refuses. The run used it, so carrying the study on without "
+        "it would simulate something else: the method's own value would "
+        "stand in its place and the record would not say so. Put a value "
+        f"this release accepts in {study / RECORDED}"
+        + (f" and take the setting out of `{AS_RECORDED}`, where a reading "
+           "of this study kept what the run used; " if kept else "; ")
+        + "or take the block out to run unbiased, or run the study again in "
+        "a new folder.",
+        code="config.option.not_permitted", option=said, given=held)
+
+
+def _cleared_of_what_is_refused(simulation: dict[str, Any], name: str,
+                                where: str, study: Path, *,
+                                carrying_on: bool) -> list[str]:
+    """Settings taken out until the block is one this release reads.
+
+    A rule that two settings break together names them in its refusal, and
+    the refusal is what says which to take out. Where a block cannot be
+    cleared, the block itself goes: a study is read whatever its record
+    holds.
+    """
+    from fastmdxplora.config.loader import ConfigError
+    from fastmdxplora.simulation.metadynamics import check_biasing_keys
+
+    block = simulation.get(name)
+    if not isinstance(block, dict) or name == "umbrella":
+        # An umbrella block is checked inside `expand_umbrella`, while the
+        # config file is read and before anything can be taken out of it, so
+        # it is not cleared here.
+        return []
+
+    from fastmdxplora.config.loader import _check_the_hills_have_a_width
+
+    def read_it() -> None:
+        if not [key for key in block if key != AS_RECORDED]:
+            return  # nothing left but what a reading kept
+        check_biasing_keys(block, name, where="")
+        if name == "metadynamics":
+            # What a study must have before it starts. A record that holds
+            # no hill width is of a study that never laid a hill.
+            _check_the_hills_have_a_width(block)
+
+
+    taken: list[str] = []
+    for _ in range(8):
+        try:
+            read_it()
+            return taken
+        except ConfigError as refusal:
+            if carrying_on:
+                raise ConfigError(
+                    f"{refusal} The record of this study holds that, and the "
+                    "run used it: carrying the study on without it would "
+                    f"simulate something else. Correct {study / RECORDED}, "
+                    "or run the study again in a new folder.",
+                    code=refusal.code, **refusal.refusal.details) from refusal
+            named = refusal.refusal.details.get("options") or [
+                refusal.refusal.details.get("option")]
+            gone = False
+            for option in named:
+                held = _removed_by_its_name(block, str(option or ""))
+                if held is not _NOTHING:
+                    taken.append(f"{where}{name}.{option} ({held!r})")
+                    _kept_in(block, str(option), held)
+                    gone = True
+                    # A bound block left empty by its own settings going is
+                    # no block: it is not listed again on its own.
+                    parent, _, _ = str(option).rpartition(".")
+                    if parent and isinstance(block.get(parent), dict) \
+                            and not block[parent]:
+                        del block[parent]
+            if not gone:
+                break
+        except Exception:
+            break
+    # Nothing named, or naming it did not settle it: the block is not one
+    # this release can read, and the study is read without it.
+    # The block kept where it stands, with nothing left for a run to use:
+    # the record still says what the study was asked to do, and a command
+    # that would simulate more of it refuses on what is here.
+    held = {key: value for key, value in block.items() if key != AS_RECORDED}
+    kept = block.get(AS_RECORDED)
+    block.clear()
+    block[AS_RECORDED] = {**held, **(kept if isinstance(kept, dict) else {})}
+    taken.append(f"{where}{name} ({held!r})")
+    return taken
+
+
+def _removed_by_its_name(block: dict[str, Any], option: str) -> Any:
+    """The setting an option names (`walls.lower`, `variables[1].sigma`)
+    taken out of the block, or `_NOTHING` where it holds no such setting."""
+    import re
+
+    steps: list[Any] = []
+    for piece in option.split("."):
+        head, *indexes = re.split(r"\[(\d+)\]", piece)
+        if head:
+            steps.append(head)
+        steps.extend(int(index) for index in indexes if index.isdigit())
+    if not steps:
+        return _NOTHING
+    held = _held_at(block, tuple(steps))
+    if held is _NOTHING:
+        return _NOTHING
+    return held if _taken_out(block, tuple(steps)) else _NOTHING
+
+
+def _kept_in(block: dict[str, Any], said: str, held: Any) -> None:
+    """What a reading took out, kept where the record can still say it. An
+    entry already there is what an earlier reading kept, and stays: it is
+    the value a run used, and this one is a later edit."""
+    keeping = block.get(AS_RECORDED)
+    if not isinstance(keeping, dict):
+        keeping = {}
+        block[AS_RECORDED] = keeping
+    keeping.setdefault(said, held)
+
+
+_NOTHING = object()
+
+
+def _held_at(block: dict[str, Any], path: tuple[Any, ...]) -> Any:
+    """What sits at `path`, or `_NOTHING` where nothing does."""
+    here: Any = block
+    for step in path:
+        if isinstance(here, dict) and step in here:
+            here = here[step]
+        elif isinstance(here, list) and isinstance(step, int) and step < len(here):
+            here = here[step]
+        else:
+            return _NOTHING
+    return here
+
+
+def _put_back(block: dict[str, Any], path: tuple[Any, ...], value: Any) -> None:
+    here: Any = block
+    for step in path[:-1]:
+        here = here[step]
+    here[path[-1]] = value
 
 
 def _taken_out(block: dict[str, Any], path: tuple[Any, ...]) -> bool:

@@ -587,8 +587,7 @@ def test_a_key_that_is_not_a_word_in_an_umbrella_block():
         check_umbrella_keys({"collective_variable": "distance", 1: 2})
 
 
-HILLS = {"collective_variable": "phi_psi", "residue_index": 1, "sigma": [0.35, 0.35],
-         "height": 2.0}
+HILLS = {**TORSION, "height": 2.0}
 
 
 def test_a_study_of_several_recorded_with_one_is_carried_on(tmp_path, monkeypatch):

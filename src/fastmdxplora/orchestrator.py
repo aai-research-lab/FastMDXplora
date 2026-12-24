@@ -901,11 +901,16 @@ class FastMDXplora:
             from fastmdxplora.config import load_config_file
 
             config = load_config_file(self._config_path)
+            from fastmdxplora.config.before_run import phases_planned
             from fastmdxplora.config.recorded import RECORDED, drop_what_no_run_used
 
-            # A study's own record, given back as a Config.
+            # A study's own record, given back as a Config: run again, as the
+            # command line runs it.
             if Path(self._config_path).name == RECORDED and drop_what_no_run_used(
-                    config, Path(self._config_path).parent):
+                    config, Path(self._config_path).parent,
+                    carrying_on="simulation" in phases_planned(
+                        {"include_phase": include} if include is not None else
+                        {"exclude_phase": exclude} if exclude is not None else config)):
                 self._config_data = config
         continued = study_to_continue(config)
         if continued is not None:

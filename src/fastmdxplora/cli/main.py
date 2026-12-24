@@ -1836,7 +1836,11 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
         if Path(args.config).name == RECORDED_CONFIG:
             from fastmdxplora.config.recorded import drop_what_no_run_used
 
-            drop_what_no_run_used(config, Path(args.config).parent)
+            # Running the record again is carrying the study on, not reading
+            # it: a value this release refuses is refused here as the resume
+            # refuses it, rather than taken out and the default used.
+            drop_what_no_run_used(config, Path(args.config).parent,
+                                  carrying_on=True)
         its_output = config.get("output")
     else:
         recorded = _the_study_s_config(args)
@@ -2013,11 +2017,17 @@ def _the_study_s_config(args: argparse.Namespace) -> dict[str, Any] | None:
 
     study = Path(output).expanduser()
     if (study / RECORDED).is_file():
-        config = study_config(study, getattr(args, "include", None))
-        if config is not None:
-            from fastmdxplora.config import ConfigError
-            from fastmdxplora.config.loader import validate_config
+        from fastmdxplora.config import ConfigError
+        from fastmdxplora.config.loader import validate_config
 
+        try:
+            config = study_config(study, getattr(args, "include", None))
+        except ConfigError as exc:
+            raise ConfigError(
+                f"the settings {study / RECORDED} recorded cannot be run "
+                f"again as they are: {exc}",
+                code=exc.code, **exc.refusal.details) from exc
+        if config is not None:
             # Said as the record's, not as something typed: a record an
             # older release wrote, or one edited by hand, is fixed there.
             try:

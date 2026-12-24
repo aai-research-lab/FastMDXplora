@@ -339,6 +339,52 @@ analysis phase corrects the ones a weighted average is meaningful for and
 labels the rest: see
 [Averages on a biased run](analyses.md#averages-on-a-biased-run).
 
+### What each biased block takes
+
+Every setting below is checked when the config file is read, so a misspelt
+name and a value nothing can use are both refused before a study starts
+rather than when PLUMED input is written.
+
+`simulation.metadynamics`, for one variable:
+
+| setting | what it is | bounds |
+|---|---|---|
+| `collective_variable` | the coordinate biased, one of the nine above | one of them |
+| the variable's selections | `selection`, `selection_a`/`selection_b`, `site_selection`, `bilayer_selection`, `ligand_resname`, `axis_selection`, and `select_atoms` for any of them | |
+| `sigma` | hill width, in the variable's own units | above 0 |
+| `height_kjmol` | what each hill adds, kJ/mol (default 1.2) | above 0 |
+| `pace_steps` | steps between hills (default 500) | a whole number, 1 or more |
+| `bias_factor` | the well-tempered factor (default 10) | above 1 |
+| `walls`, `funnel` | bounds on where the bias may go, below | |
+| `unbounded` | run a ligand coordinate with neither, said so | true or false |
+| `q_cutoff`, `q_beta`, `q_lambda`, `q_min_seq_separation` | what Q counts as a contact | above 0; the separation a whole number |
+| `coordination_r0` | the distance a coordination number counts within, nm | above 0 |
+
+For two variables, the block takes `variables` (exactly two entries, each
+shaped like a one-variable block, each with its own `sigma` and its own
+`walls`) and the deposition settings, which are written once for both and
+read from the first entry; giving a deposition setting at the top level and
+in the first entry as well is refused rather than resolved silently.
+
+`walls` takes `upper`, `lower` (at least one of them) and `kappa` (how firmly
+it pushes back, kJ/mol/nm² or kJ/mol/rad², default 1000, above 0). On a
+periodic variable the pair may wrap, so `lower: 2.5, upper: -2.5` bounds a
+torsion to the trans region. `funnel` takes `axis_selection` (needed),
+`alpha_rad` (the cone's half-angle in radians, default 0.55, below pi/2),
+`switch_distance_nm` (where the cone becomes a cylinder, default 1.5),
+`cylinder_radius_nm` (default 0.1) and its own `kappa` (default 15000).
+
+`simulation.steered` takes the same variable and selections, `to` (needed),
+`from` (measured in the prepared structure where it is left out),
+`force_constant` (kJ/mol per unit squared, default 2000, above 0) and `steps`
+(a whole number, default 500000). A pull lays no hills, so the deposition
+settings, `walls` and `funnel` are not settings of a pull.
+
+`simulation.plumed` takes `enabled` and `script`, and nothing else: the
+script is the PLUMED input itself or the path of a `.dat` file. A script with
+no `enabled` either way is refused, since it would be carried in the record
+and never run; `enabled: false` beside one keeps it without running it.
+
 ### What PLUMED is still needed for
 
 This covers well-tempered metadynamics on one or two of the nine variables,
