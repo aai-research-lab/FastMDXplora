@@ -261,6 +261,47 @@ def _refuse_analyses_with_nothing_to_read(config: dict[str, Any]) -> None:
                 options=["analysis.include", "simulation.save_selection"])
 
 
+def refuse_another_s_trajectory(config: dict[str, Any], *,
+                                phases: list[str] | None = None) -> None:
+    """Refuse a study that simulates and names another trajectory to analyse.
+
+    It simulated, then said of its own run what it had measured in the
+    other's frames. Not judged where a sweep varies the trajectory, nor of a
+    study that only equilibrates, which has no frames of its own."""
+    from fastmdxplora.config.loader import over
+    from fastmdxplora.config.recorded import _is_now, the_study_that_ran
+
+    planned = phases_planned(config) if phases is None else phases
+    if not {"simulation", "analysis"} <= set(planned):
+        return
+    if "analysis.trajectory" in {str(axis) for axis in config.get("sweep") or {}}:
+        return
+
+    def settings(entry: Any, phase: str) -> dict[str, Any]:
+        found = [holder.get(phase) if isinstance(holder, dict) else None
+                 for holder in (config, entry)]
+        return over(phase, *(one if isinstance(one, dict) else {} for one in found))
+
+    entries = config.get("systems")
+    for entry in entries if isinstance(entries, list) and entries else [{}]:
+        named = settings(entry, "analysis").get("trajectory")
+        simulation = settings(entry, "simulation")
+        lengths = [simulation.get(key) for key in ("production_steps", "duration_ns")]
+        if 0 in lengths and not any(lengths):
+            continue
+        home = the_study_that_ran(named)
+        if home is not None and _is_now(home, config.get("output")):
+            continue  # What it will simulate, by its name.
+        if named:
+            raise ConfigError(
+                f"This study simulates, and `analysis.trajectory` names another trajectory "
+                f"to analyse, {named}. Take `analysis.trajectory` and `analysis.topology` "
+                "out to analyse what the study simulates, or leave the simulation out "
+                "(`include_phase: [analysis, report]`) to analyse that file.",
+                code="config.option.conflicting",
+                options=["analysis.trajectory", "include_phase"])
+
+
 def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None) -> None:
     """Raise, as a Config error, what can be found wrong before anything is
     built: a system setup will read and cannot, an analysis named that would
@@ -278,6 +319,7 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None)
         if refusal is not None:
             raise refusal
 
+    refuse_another_s_trajectory(config)
     _refuse_analyses_with_nothing_to_read(config)
 
     found = selections_in(config)

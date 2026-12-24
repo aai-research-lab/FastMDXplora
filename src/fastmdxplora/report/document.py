@@ -371,7 +371,30 @@ def _summary_section(phase_context: PhaseContext, project_root: Path) -> str:
             "This report summarizes the FastMDXplora outputs recorded for "
             "this workflow.")
 
+    elsewhere = _made_from_elsewhere(project_root)
+    if elsewhere:
+        said.append(elsewhere)
+
     return "## Summary\n\n" + " ".join(said)
+
+
+def _made_from_elsewhere(project_root: Path) -> str:
+    """That the analyses are of another trajectory than the one the study
+    simulated, where they are: a report read as this study's own had another
+    run's numbers under this one's settings."""
+    import shlex
+
+    from fastmdxplora.analysis.analyze import frames_from_elsewhere, frames_not_told
+
+    unsure = frames_not_told(project_root)
+    if unsure:
+        return (f"**It cannot be told whether the analyses are of the trajectory this study "
+                f"simulated:** they were made from `{unsure}`, and the file there now is not what "
+                "this study simulated. To make them from this study's own: "
+                f"`fastmdx analyze --output {shlex.quote(str(project_root))} --rerun`.")
+    read = frames_from_elsewhere(project_root)
+    return (f"**The analyses are not of the trajectory this study simulated:** they were made "
+            f"from `{read}`." if read else "")
 
 
 def _recorded_means(project_root: Path) -> dict[str, dict[str, Any]]:
@@ -818,6 +841,10 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
         # What is then not known of every mean below.
         lines.append(_md_with_code(analysis_manifest["image_check_left_out"]))
         lines.append("")
+
+    elsewhere = _made_from_elsewhere(project_root)
+    if elsewhere:
+        lines.extend([elsewhere, ""])
 
     # The corrected averages come before the analyses they correct. A reader
     # who meets the RMSD heading first has already read the raw number by the

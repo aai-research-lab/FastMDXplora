@@ -529,7 +529,12 @@ def _in_the_study_now(root: Path, named: str, output: Any) -> Path:
     homes = [root]
     if output:
         ran_in = Path(os.path.abspath(Path(str(output)).expanduser()))
-        homes += [ran_in, ran_in.resolve()]
+        if Path(str(output)).expanduser().is_absolute() or ran_in != Path.cwd():
+            homes += [ran_in, ran_in.resolve()]
+    from fastmdxplora.config.recorded import is_its_own, the_study_that_ran
+
+    if is_its_own(place, root, output) is not False:
+        homes.append(the_study_that_ran(place))
     for path in (place, place.resolve()):
         for home in homes:
             if path.is_relative_to(home):

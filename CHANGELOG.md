@@ -997,6 +997,23 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   in the Methods. It was a note that named the replacement alone. Where a
   chain's declared sequence does not match the residues modelled in it, so that
   nothing unresolved can be built there, the Methods says so.
+- **A study run again from its record, or copied, is analysed from its own
+  frames.** `resolved_config.yml` named the study's own trajectory by its
+  absolute path. Fed back as it says to be, it simulated a new study and then
+  analysed the first one's trajectory, so the reproduction agreed to every
+  digit; a copy whose report was written again was analysed from the
+  original's; neither said so. The record no longer names the study's own
+  trajectory or topology. In records already written, 2.6.1's included, a
+  path that is the production of the folder the study ran in is read as its
+  own, wherever the study is now. An analysis made from another study's
+  frames is said at the top of its report, once written again; where an older
+  record cannot tell (another trajectory is now in a folder of the study's
+  name), the report says that, and an analysis reads the study's own.
+- A study that simulates and names another trajectory to analyse
+  (`analysis.trajectory`) is refused; it analysed the other one with no word.
+  To analyse a file, leave the simulation out. A finished study analysed
+  again from another trajectory (`fastmdx analyze --rerun --trajectory`) says
+  so in its log and its report.
 
 ## [2.6.1] - 2026-11-16
 

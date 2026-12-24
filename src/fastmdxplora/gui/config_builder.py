@@ -944,12 +944,14 @@ def load_config_into_state(path: str) -> dict[str, Any]:
         return checked
 
     data = yaml.safe_load(Path(path).expanduser().read_text(encoding="utf-8"))
-    return state_from_config(data, checked)
+    return state_from_config(data, checked, source=path)
 
 
 def state_from_config(
     data: dict[str, Any],
     checked: dict[str, Any] | None = None,
+    *,
+    source: Any = None,
 ) -> dict[str, Any]:
     """The same mapping, for a config that is not on disk.
 
@@ -964,6 +966,11 @@ def state_from_config(
     from fastmdxplora.config.loader import canonical_phase_keys
 
     data = _lists_as_lists(canonical_phase_keys(dict(data)))
+    from fastmdxplora.config.recorded import leave_what_it_will_simulate
+
+    # The record of a study that ran opens as that study, not as an analysis
+    # of its trajectory.
+    leave_what_it_will_simulate(data, source=source)
     if checked is None:
         # Checked on a copy, as a file's is: the validator expands an
         # umbrella block into a run per window in place, and the form was

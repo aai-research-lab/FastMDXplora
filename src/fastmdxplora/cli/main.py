@@ -1828,6 +1828,7 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     recorded = None
     if getattr(args, "config", None):
         config = load_config_file(args.config)
+        its_output = config.get("output")
     else:
         recorded = _the_study_s_config(args)
         config = recorded or {}
@@ -1905,6 +1906,14 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     if args.exclude:
         config["exclude_phase"] = args.exclude
         config.pop("include_phase", None)
+    if getattr(args, "config", None):
+        from fastmdxplora.config.recorded import (
+            leave_what_it_will_simulate,
+            read_the_study_it_records,
+        )
+
+        leave_what_it_will_simulate(config, source=args.config, output=its_output)
+        read_the_study_it_records(config, source=args.config)
     # An analysis of a trajectory from elsewhere names its topology, which
     # is the system; asked for it as well, the command was refused.
     topology = (config.get("analysis") or {}).get("topology")
@@ -2475,8 +2484,22 @@ def _cmd_explore(args: argparse.Namespace) -> int:
             # ended well and its rule's round did not.
             print(ended.said)
             print(ended.carry_on)
+    else:
+        _say_runs_read_from_elsewhere(fmdx.output_dir)
     _finish_dashboard_for_command(session, args, rc)
     return rc
+
+
+def _say_runs_read_from_elsewhere(study: Path) -> None:
+    """The runs of a study of several analysed from another trajectory than
+    their own, which each said in its own log only."""
+    from fastmdxplora.analysis.analyze import frames_from_elsewhere
+
+    runs = [run.name for run in sorted((Path(study) / "runs").glob("*"))
+            if frames_from_elsewhere(run)]
+    if runs:
+        print(f"Not analysed from their own trajectories: {', '.join(runs)}. "
+              "Each run's log says which was read, and how to go back.")
 
 
 def _explore_with_a_budget(args: argparse.Namespace, config: dict[str, Any], budget: float,

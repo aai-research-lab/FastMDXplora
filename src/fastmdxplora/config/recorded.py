@@ -33,11 +33,148 @@ def phase_settings(source: Path, phase: str, *, study: Path | None = None) -> di
         Path(source).parent if Path(source).name == RECORDED else None))
     settings = dict(phase_options(data).get(phase, {}))
     if study is not None:
-        leave_the_study_s_own_files(settings, data.get("output"), study)
+        leave_the_study_s_own_files(settings, data.get("output"), study,
+                                    said=phase == "analysis")
     return settings
 
 
-def leave_the_study_s_own_files(settings: dict[str, Any], recorded_at: Any, study: Path) -> None:
+#: The folders of a study that hold its own frames: those it simulated, and
+#: those of all its pieces joined.
+_ITS_FRAMES = ("simulation", "joined")
+_ITS_TOPOLOGIES = ("topology.pdb", "trajectory_topology.pdb")
+
+
+def the_study_that_ran(trajectory: Any) -> Path | None:
+    """The folder of the study whose own production ``trajectory`` is, by
+    its place in it; None for any other file."""
+    import os
+
+    if not isinstance(trajectory, (str, Path)) or not str(trajectory):
+        return None
+    path = Path(os.path.abspath(Path(trajectory).expanduser()))
+    if path.name != "production.dcd" or path.parent.name not in _ITS_FRAMES:
+        return None
+    return path.parent.parent
+
+
+def may_be(folder: Path, said: Any) -> bool | None:
+    """Whether ``said``, a folder as a record gives it, is ``folder``. None
+    where it may be: one recorded as it was typed, `runs/a` or `.`, was read
+    from a folder the record does not name, so any that ends so may be it."""
+    import os
+
+    if not said:
+        return False
+    try:
+        typed = Path(os.path.normpath(Path(str(said)).expanduser()))
+        if typed.is_absolute():
+            return typed == folder or typed.resolve() == folder.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    parts = [part for part in typed.parts if part != ".."]
+    return None if not parts or list(folder.parts[-len(parts):]) == parts else False
+
+
+def where_it_ran(study: Path, phases: tuple[str, ...] = ("simulation", "analysis")) -> list[str]:
+    """The folders the study was in as it ran ``phases``, by its Manifest,
+    which a copy carries whatever its config has said since."""
+    import json
+
+    from fastmdxplora import record_access
+
+    path = Path(study) / "manifest.json"
+    try:
+        if not record_access.can_read(path):
+            return []
+        ran = json.loads(record_access.read_text(path, encoding="utf-8")).get("phases")
+        return [str(Path(str(one["output_dir"])).parent) for one in ran
+                if one.get("name") in phases and one.get("output_dir")
+                and one.get("status") != "skipped"]
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return []
+
+
+def _analysis_said(study: Path) -> dict[str, Any]:
+    """The study's analysis manifest, or nothing."""
+    import json
+
+    from fastmdxplora import record_access
+
+    try:
+        said = json.loads(record_access.read_text(
+            Path(study) / "analysis" / "analysis_manifest.json", encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+def _another_is_there(trajectory: Path, study: Path) -> bool:
+    """Whether a file is at ``trajectory`` that differs from what the study
+    ran, where the study holds that."""
+    import filecmp
+
+    try:
+        own = [one for folder in _ITS_FRAMES
+               if (one := study / folder / "production.dcd").is_file()]
+        return bool(own) and trajectory.is_file() and not any(
+            filecmp.cmp(one, trajectory, shallow=False) for one in own)
+    except OSError:
+        return False
+
+
+def _typed_apart(trajectory: Any, study: Path) -> bool:
+    """Whether the study's analysis was given its folder and ``trajectory``
+    both as typed from one folder, and the second is not in the first."""
+    import os
+
+    last = where_it_ran(study, ("analysis",))[-1:]
+    path = Path(str(trajectory)).expanduser()
+    if not last or path.is_absolute() or Path(last[0]).is_absolute():
+        return False
+    read = _analysis_said(study).get("trajectory_read_at")
+    if isinstance(read, str) and Path(read).is_absolute() and (
+            Path(read).parts[-len(path.parts):] == path.parts):
+        # From where it was read, the folder both were typed in.
+        typed_in = Path(*Path(read).parts[:-len(path.parts)])
+        return os.path.normpath(typed_in / last[0]) != str(Path(read).parent.parent)
+    return os.path.normpath(path.parent.parent) != os.path.normpath(last[0])
+
+
+def is_its_own(trajectory: Any, study: Path, recorded_at: Any = None,
+               phases: tuple[str, ...] = ("simulation", "analysis")) -> bool | None:
+    """Whether ``trajectory`` is the frames ``study`` itself ran: in the
+    study, or where the study was as it ran, of which it is a copy or from
+    which it was moved. A study that ran none has none of its own.
+
+    None where it cannot be told: a folder of the study's name, as typed to
+    an earlier version, holds another trajectory now. It is another study's,
+    or the study's first folder, run again since."""
+    study = Path(study).absolute()
+    home = the_study_that_ran(trajectory)
+    if home is None:
+        return False
+    if home == study or home.resolve() == study.resolve():
+        return True
+    if not any((study / folder).is_dir() for folder in _ITS_FRAMES):
+        return False
+    analysed_in = _analysis_said(study).get("analysed_in")
+    if analysed_in:
+        # Said since 2.6.2, whole: where the study was, and nowhere else.
+        return may_be(home, Path(str(analysed_in)).parent) is True
+    ran_in = where_it_ran(study, phases)
+    maybe = [may_be(home, said) for said in (recorded_at, *ran_in)]
+    if not ran_in:
+        maybe.append(None)  # Ended before its Manifest said where.
+    if True in maybe:
+        return True
+    if None not in maybe or _typed_apart(trajectory, study):
+        return False
+    there = home / Path(trajectory).parent.name / "production.dcd"
+    return None if _another_is_there(there, study) else True
+
+
+def leave_the_study_s_own_files(settings: dict[str, Any], recorded_at: Any, study: Path, *,
+                                said: bool = True) -> None:
     """Drop a recorded trajectory or topology that was the study's own.
 
     The record names the study's own files by the path the study had then,
@@ -46,12 +183,28 @@ def leave_the_study_s_own_files(settings: dict[str, Any], recorded_at: Any, stud
     analyse its first piece, not its joined trajectory. Left out, the
     analysis finds the study's own frames where they are now. A trajectory
     from outside the study, which an analysis of an existing trajectory
-    names, is kept.
+    names, is kept. Where it cannot be told which it was, ``said`` says that
+    the study's own is read: not where nothing is analysed.
     """
     study = Path(study)
     homes = [study.resolve()]
     if recorded_at:
-        homes.append(Path(str(recorded_at)).expanduser().resolve())
+        was = Path(str(recorded_at)).expanduser()
+        if was.is_absolute() or was.resolve() != Path.cwd().resolve():
+            homes.append(was.resolve())
+    own = is_its_own(settings.get("trajectory"), study, recorded_at)
+    if own is None and said:
+        from fastmdxplora.utils.logging import get_logger
+
+        get_logger("config").warning(
+            "Reading this study's own trajectory. Its record, from an earlier version, names "
+            "%s, which is not what this study simulated. To analyse that one, name it with "
+            "--trajectory.", settings["trajectory"])
+    if own is not False:
+        # Where it was, though the record gives that as it was typed.
+        homes.append(the_study_that_ran(settings["trajectory"]).resolve())
+    if _found_as_typed(settings, recorded_at, study, homes):
+        return
     for key in ("trajectory", "topology"):
         named = settings.get(key)
         if not named:
@@ -61,6 +214,132 @@ def leave_the_study_s_own_files(settings: dict[str, Any], recorded_at: Any, stud
             path = study / path
         if any(path.resolve().is_relative_to(home) for home in homes):
             settings.pop(key)
+
+
+def _found_as_typed(settings: dict[str, Any], recorded_at: Any, study: Path,
+                    homes: list[Path]) -> bool:
+    """Put where it is now a trajectory from outside the study that was
+    typed relative to another folder, which its record gives, with the
+    topology beside it; whether one was. Read from the study, it was taken
+    for a file of the study, and dropped."""
+    from fastmdxplora.simulation.resume import _its_topology_now, _another_trajectory_named
+
+    named = settings.get("trajectory")
+    if not isinstance(named, str) or not named or Path(named).expanduser().is_absolute():
+        return False
+    found = _another_trajectory_named(study)
+    if found is None or any(Path(found).resolve().is_relative_to(home) for home in homes):
+        return False
+    topology = _its_topology_now(study, {"analysis": dict(settings), "output": recorded_at},
+                                 found).get("topology")
+    settings["trajectory"] = found
+    if topology:
+        settings["topology"] = topology
+    elif settings.get("topology") and not Path(str(settings["topology"])).is_absolute():
+        settings.pop("topology")
+    return True
+
+
+def _is_a_record(source: Path) -> bool:
+    """Whether the config at ``source`` was written by a study, of itself."""
+    try:
+        with open(source, encoding="utf-8") as text:
+            return text.readline().startswith("# FastMDXplora resolved configuration")
+    except (OSError, ValueError):
+        return False
+
+
+def leave_what_it_will_simulate(config: Any, *, source: str | Path | None = None,
+                                output: Any = None, phases: list[str] | None = None) -> bool:
+    """Drop from a config that simulates the trajectory of the run it is the
+    record of, so that the new study analyses its own; whether one was.
+
+    A study's record names its own frames by where they were, and says to be
+    fed back to reproduce the study: the new study simulated, and then
+    analysed the first one's frames. They are the record's own where they are
+    the production of the folder it gives as its ``output``; where it gives
+    that as typed, only in a file (``source``) that a study wrote. ``output``
+    is what the file gave, where another has been put in its place since, and
+    ``phases`` those that will run. Files a person names are not touched."""
+    from fastmdxplora.config.before_run import phases_planned
+
+    if not isinstance(config, dict):
+        return False
+    if not {"simulation", "analysis"} <= set(phases_planned(config) if phases is None else phases):
+        return False
+    said = output if output is not None else config.get("output")
+    file = Path(source).expanduser().absolute() if source is not None else None
+    record = file is not None and _is_a_record(file)
+    entries = config.get("systems")
+    dropped = False
+    for holder in (config, *(entries if isinstance(entries, list) else ())):
+        block = holder.get("analysis") if isinstance(holder, dict) else None
+        if not isinstance(block, dict):
+            continue
+        topology = block.get("topology")
+        beside = (Path(str(topology)).with_name("production.dcd") if topology
+                  and Path(str(topology)).name in _ITS_TOPOLOGIES else None)
+        # The topology is the record's too where the trajectory was taken out.
+        named = block.get("trajectory") or beside
+        home = the_study_that_ran(named)
+        if home is None:
+            continue
+        if record and any((file.parent / one).is_dir() for one in _ITS_FRAMES):
+            own = is_its_own(named, file.parent, said) is not False
+        else:
+            maybe = may_be(home, said)
+            own = maybe is True or (maybe is None and record) or _is_now(home, said)
+        if not own:
+            continue
+        left = {"trajectory", *(["topology"] if topology and Path(str(topology)).expanduser()
+                                .absolute().is_relative_to(home) else [])}
+        holder["analysis"] = {key: value for key, value in block.items() if key not in left}
+        dropped = True
+    if dropped:
+        from fastmdxplora.utils.logging import get_logger
+
+        get_logger("config").info(
+            "The config names the trajectory of the run it is the record of. This study "
+            "analyses what it simulates itself.")
+    return dropped
+
+
+def _is_now(home: Path, said: Any) -> bool:
+    """Whether ``said``, read from the current folder, is ``home``."""
+    try:
+        return bool(said) and Path(str(said)).expanduser().resolve() == home.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def read_the_study_it_records(config: Any, *, source: str | Path | None,
+                              phases: list[str] | None = None) -> None:
+    """Name, in a config that analyses and does not simulate, the frames of
+    the study whose record it is, where it names none and its own output has
+    none: `analyze --config study/resolved_config.yml --output new`. The
+    record does not name them, as they are where it is."""
+    from fastmdxplora.analysis.analyze import own_frames
+    from fastmdxplora.config.before_run import phases_planned
+
+    if not isinstance(config, dict) or source is None:
+        return
+    planned = phases_planned(config) if phases is None else phases
+    block = config.get("analysis") or {}
+    file = Path(source).expanduser().absolute()
+    if ("analysis" not in planned or "simulation" in planned or not isinstance(block, dict)
+            or block.get("trajectory") or not config.get("output") or not _is_a_record(file)):
+        return
+    trajectory, topology = own_frames(file.parent)
+    output = Path(str(config["output"])).expanduser()
+    if not trajectory.is_file() or output.resolve() == file.parent.resolve() \
+            or own_frames(output)[0].is_file():
+        return
+    config["analysis"] = {**block, "trajectory": str(trajectory),
+                          **({} if block.get("topology") else {"topology": str(topology)})}
+    from fastmdxplora.utils.logging import get_logger
+
+    get_logger("config").info("Analysing the trajectory of the study the config is the "
+                              "record of: %s", trajectory)
 
 
 def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any] | None:
@@ -100,7 +379,8 @@ def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any]
     analysis = config.get("analysis")
     if isinstance(analysis, dict):
         analysis = dict(analysis)
-        leave_the_study_s_own_files(analysis, recorded_at, study)
+        leave_the_study_s_own_files(analysis, recorded_at, study,
+                                    said=phases is None or "analysis" in phases)
         config["analysis"] = analysis
         # Both lists, read as the analyses that ran, said in this study's
         # log: the record's ``output`` was dropped above, so the check of

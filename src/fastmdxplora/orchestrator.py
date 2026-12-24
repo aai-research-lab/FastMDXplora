@@ -378,6 +378,7 @@ class FastMDXplora:
         self._config_path: str | None = (
             str(config) if config is not None else None
         )
+        self._expanded_from_a_validated_study = bool(_expanded_from_a_validated_study)
         # The `id` the study gave this system, which the batch layer knows
         # and its resolved config is written with. Without it every run's
         # resolved_config.yml said `id: s1`, whatever the study called it.
@@ -677,6 +678,11 @@ class FastMDXplora:
 
             refuse_while_part_cleared(Path(self.output_dir), plan)
             self._refuse_with_nothing_to_analyse(plan, options)
+            if not self._expanded_from_a_validated_study:
+                from fastmdxplora.config.before_run import refuse_another_s_trajectory
+
+                refuse_another_s_trajectory(
+                    {**self._merge_options(options), "output": str(self.output_dir)}, phases=plan)
             self._refuse_to_overwrite(plan, force=force)
             if force:
                 from fastmdxplora.simulation.resume import _still_running
@@ -851,6 +857,25 @@ class FastMDXplora:
         continued = study_to_continue(config)
         if continued is not None:
             return self._continue_study(continued, config, dry_run=dry_run)
+
+        # The record of a study, fed back, names that study's trajectory: this
+        # one analyses its own. Any other beside a simulation is refused.
+        from fastmdxplora.config.before_run import phases_planned, refuse_another_s_trajectory
+        from fastmdxplora.config.recorded import (
+            leave_what_it_will_simulate,
+            read_the_study_it_records,
+        )
+
+        planned = phases_planned(
+            {"include_phase": include} if include is not None else
+            {"exclude_phase": exclude} if exclude is not None else config)
+        config = dict(config)
+        before = config.get("analysis")
+        dropped = leave_what_it_will_simulate(config, source=self._config_path, phases=planned)
+        read_the_study_it_records(config, source=self._config_path, phases=planned)
+        if dropped or config.get("analysis") is not before:
+            self._config_data = config
+        refuse_another_s_trajectory(config, phases=planned)
 
         batch = BatchExplorer(
             config=self._config_path,

@@ -43,6 +43,7 @@ def test_an_analysis_with_nothing_to_read_is_refused(config) -> None:
     _config({"resume_from": "a.chk", "production_steps": 0}),
     {**_config({"production_steps": 0}),
      "analysis": {"include": ["water_sites"], "trajectory": "a.dcd"}},
+    {**_config({"duration_ns": 0}), "analysis": {"trajectory": "a.dcd"}},
     _config(include=["water_sites"], include_phase=["analysis"]),
     # Water kept: every atom, or by words this does not judge.
     _config({"save_selection": None}, include=["water_sites"]),

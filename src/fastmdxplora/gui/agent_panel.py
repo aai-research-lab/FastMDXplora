@@ -1451,6 +1451,9 @@ def _config_the_run_used(root: Any) -> str:
         if not isinstance(config, dict):
             continue
         if decided:
+            from fastmdxplora.config.recorded import leave_what_it_will_simulate
+
+            leave_what_it_will_simulate(config, source=path)
             config = _what_was_decided(config)
         body = yaml.safe_dump(config, sort_keys=False, default_flow_style=False).strip()
         # A config that runs to pages is not something to paste into every

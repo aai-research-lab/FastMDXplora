@@ -271,6 +271,38 @@ _PHASE_RECORDS = {
 }
 
 
+def _leave_its_own_trajectory(block: dict[str, Any], out: Path, *,
+                              analysed: dict[str, Any]) -> None:
+    """Leave unset, in the record of the study at ``out``, the trajectory and
+    topology that are what it analyses with none named: its own.
+
+    Named by where they were, they were read there from every copy of the
+    record: a study run again from it, or a copy of the study, analysed this
+    one's frames. Where they were is in the analysis's own manifest."""
+    import os
+
+    from fastmdxplora.analysis.analyze import own_frames
+    from fastmdxplora.config.recorded import _ITS_TOPOLOGIES, is_its_own, the_study_that_ran
+
+    named = block.get("trajectory")
+    if not named or isinstance(named, (list, tuple)):
+        return
+    read = Path(os.path.abspath(Path(str(named)).expanduser())).resolve()
+    if read != own_frames(out)[0].resolve():
+        home = the_study_that_ran(named)
+        if (home is None or home.resolve() == Path(out).resolve()
+                or named != analysed.get("trajectory") or is_its_own(named, out) is not True):
+            # Another file, or the first piece of a study joined since. One
+            # the study has not analysed yet was named by the person, and of
+            # one that cannot be told the name is all there is to go by.
+            return
+    block["trajectory"] = None
+    topology = block.get("topology")
+    if topology and Path(str(topology)).name in _ITS_TOPOLOGIES \
+            and the_study_that_ran(Path(str(topology)).with_name("production.dcd")) is not None:
+        block["topology"] = None
+
+
 def _recorded_resolutions(run_dir: Path) -> dict[str, dict[str, Any]]:
     """Per phase, the settings that phase recorded having worked out.
 
@@ -579,6 +611,8 @@ def resolved_config_text(
             if phase == "simulation":
                 _drop_counts_of_another_length(block, found)
             block.update(found)
+            if phase == "analysis":
+                _leave_its_own_trajectory(block, out, analysed=recorded.get(phase) or {})
             doc[phase] = block
     else:
         for phase, block in options.items():

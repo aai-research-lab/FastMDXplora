@@ -147,6 +147,9 @@ def _config_from(ctx: Context, given: str) -> tuple[dict[str, Any], Path | None]
         raise ToolError(f"That is not YAML a config can be read from: {exc}") from None
     if not isinstance(config, dict) or not config:
         raise ToolError("A config is a mapping of settings, as written to a file.")
+    from fastmdxplora.config.recorded import leave_what_it_will_simulate
+
+    leave_what_it_will_simulate(config, source=file)
     return config, file
 
 

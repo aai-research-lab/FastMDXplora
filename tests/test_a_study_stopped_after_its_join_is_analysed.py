@@ -396,7 +396,10 @@ def test_its_join_analysed_again_by_hand_owes_nothing(extended, monkeypatch, cap
     assert "so saved in previous/report" in printed
     config = _config(study)
     assert config["output"] == str(study)
-    assert config["analysis"]["trajectory"] == str(study / "joined" / "production.dcd")
+    # Its own trajectory, which the record does not name.
+    assert config["analysis"].get("trajectory") is None
+    read = json.loads((study / "analysis" / "analysis_manifest.json").read_text())
+    assert Path(read["trajectory_read_at"]) == (study / "joined" / "production.dcd").resolve()
     # Its report written again as the line says, it is finished: the marker
     # left, every resume joined and analysed it again.
     assert main(["report", "--output", study.name]) == 0

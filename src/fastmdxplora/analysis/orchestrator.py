@@ -977,6 +977,9 @@ class AnalysisOrchestrator:
                 os.path.abspath(str(self._trajectory_input))
                 if isinstance(self._trajectory_input, (str, Path)) else None
             ),
+            # And where the study was: its own frames are known by it from
+            # another's, in a copy too.
+            "analysed_in": os.path.abspath(self.output_dir),
             "topology_input": (
                 str(self._topology_input) if self._topology_input else None
             ),
