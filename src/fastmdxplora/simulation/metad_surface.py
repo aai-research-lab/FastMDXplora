@@ -54,7 +54,9 @@ the reweighting all go through it.
 
 from __future__ import annotations
 
+import json
 import math
+import re
 import warnings
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -922,6 +924,71 @@ def recrossings(values: np.ndarray, *, low: float, high: float) -> int:
             crossings += 1
         side = here
     return crossings
+
+
+def hills_deposited(simulation_dir: str | Path) -> int | None:
+    """How many hills the production beside this deposited: those due by its
+    last checkpoint's step and the pace in its PLUMED script, or those
+    written, where they are more; None where either is not there.
+
+    One due at the last step itself is not counted: PLUMED deposits it only
+    where the forces are asked for once more after that step."""
+    from fastmdxplora.simulation.runner import read_checkpoint_sidecar
+
+    folder = Path(simulation_dir)
+    side = read_checkpoint_sidecar(folder / "checkpoint.chk") or {}
+    try:
+        said = re.search(r"\bMETAD\b.*\bPACE=(\d+)",
+                         (folder / "plumed.dat").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if said is None or not int(said.group(1)) or side.get("stage") != "production":
+        return None
+    due = max(0, int(side.get("step") or 0) - 1) // int(said.group(1))
+    try:
+        return max(due, len(read_hills(folder / "HILLS")))
+    except (OSError, ValueError):
+        return due
+
+
+def _hills_summed(record: dict[str, Any]) -> int | None:
+    """The hills a surface's record was made from; None where it is not said."""
+    counted = (record.get("evidence") or {}).get("hills")
+    if counted is None and "holds no hills" in str(record.get("refused") or ""):
+        return 0
+    return int(counted) if isinstance(counted, (int, float)) else None
+
+
+def hills_left_out(path: str | Path) -> str | None:
+    """What to say of a surface (`metadynamics_surface.json`) made without
+    some of its run's hills; None where it holds them all, or it cannot be
+    told. Until 2.6.2 the surface was summed while PLUMED still held the
+    last ones: they are in `HILLS`, beside it, and not in the surface."""
+    path = Path(path)
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        summed = _hills_summed(record)
+    except (OSError, ValueError, AttributeError, TypeError, OverflowError):
+        return None
+    if summed is None:
+        return None
+    try:
+        written = len(read_hills(path.with_name("HILLS")))
+    except (OSError, ValueError):
+        written = 0
+    all_of_them = ("In `simulation/`, `plumed sum_hills --hills HILLS` makes the surface from "
+                   "all of them (`fes.dat`).")
+    if written > summed == 0:
+        return (f"No surface was made: it was summed before PLUMED had written any of the "
+                f"{written:,} hills now in HILLS. {all_of_them}")
+    if written > summed:
+        return (f"This surface was made from {summed:,} of the {written:,} hills in HILLS: it was "
+                f"summed before PLUMED had written the last of them. {all_of_them}")
+    lost = record.get("hills_lost")
+    if isinstance(lost, int) and lost > 0:
+        return (f"This surface was made from {summed:,} of the {summed + lost:,} hills deposited: "
+                "the run ended before PLUMED had written the others.")
+    return None
 
 
 def compute_surface(

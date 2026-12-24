@@ -3949,54 +3949,7 @@ def _say_what_the_bias_gave(root: Path, config: dict[str, Any]) -> None:
     if any(block.get(key) and not (root / "simulation" / name).is_file()
            for key, name in record.items()):
         ran = _settings_it_ran_with(root, "simulation") or {}
-        settings = {**block, **ran}
-        write_what_the_bias_gave(root / "simulation", settings, None)
-        _say_hills_lost(root, settings)
-
-
-def _say_hills_lost(root: Path, settings: dict[str, Any]) -> None:
-    """Say, in the log and in the surface's record, the hills a killed run
-    deposited and had not written yet: its surface is without them."""
-    import json
-    import re
-
-    from fastmdxplora.simulation.metad_surface import read_hills
-    from fastmdxplora.simulation.runner import read_checkpoint_sidecar
-
-    record = root / "simulation" / "metadynamics_surface.json"
-    if not settings.get("metadynamics") or not record.is_file():
-        return
-    try:
-        script = (root / "simulation" / "plumed.dat").read_text(encoding="utf-8")
-    except (OSError, ValueError):
-        return
-    said = re.search(r"\bPACE=(\d+)", script)
-    if said is None or int(said.group(1)) <= 0:
-        return
-    pace = int(said.group(1))
-    steps = int((read_checkpoint_sidecar(root / "simulation" / "checkpoint.chk")
-                 or {}).get("step") or 0)
-    try:
-        surface = json.loads(record.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    try:
-        found = len(read_hills(root / "simulation" / "HILLS"))
-    except (OSError, ValueError):
-        found = 0
-    lost = steps // pace - found
-    if lost <= 0:
-        return
-    from fastmdxplora.utils.logging import get_logger
-
-    get_logger("simulation").warning(
-        "The run was killed before PLUMED had written its last %d of %d hills, so its free "
-        "energy surface is made without them.", lost, steps // pace)
-    if not found:
-        # Its record said that the run had deposited nothing.
-        surface["refused"] = (f"The run was killed before PLUMED had written any of its {lost} "
-                              "hills, so there is none to build a surface from.")
-    _write_atomically(record, json.dumps({**surface, "hills_lost": lost}, indent=2))
+        write_what_the_bias_gave(root / "simulation", {**block, **ran}, None)
 
 
 def _production_now(root: Path, answer: dict[str, Any]) -> dict[str, Any]:
