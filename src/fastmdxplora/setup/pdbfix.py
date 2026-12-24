@@ -545,6 +545,39 @@ def _apply_residue_states(fixer: Any, states: dict[tuple[str, str, str], str]) -
     return applied
 
 
+def _numbered(residue: Any) -> tuple[str, str]:
+    """A residue's chain and number, insertion code included."""
+    return (str(getattr(getattr(residue, "chain", None), "id", "")).strip(),
+            f"{getattr(residue, 'id', '')}{getattr(residue, 'insertionCode', '') or ''}".strip())
+
+
+def _scheduled(fixer: Any) -> int:
+    """How many whole residues PDBFixer is to build."""
+    return sum(len(names) for names in (getattr(fixer, "missingResidues", None) or {}).values())
+
+
+def _what_is_built(fixer: Any, replaced: "list[tuple[tuple[str, str], str]]",
+                   remade: "set[tuple[str, str]]", ends: int) -> dict[str, Any]:
+    """What the repair is about to build, for the record: heavy atoms absent
+    from residues that are there, whole residues absent from a chain, those at
+    chain ends left unbuilt (``ends``), and the modified residues replaced.
+    The atoms a replaced or mutated residue (``remade``) is given are not
+    missing from the structure, and are not counted. The Methods said that
+    missing heavy atoms were built of every structure, one with none missing
+    included."""
+    lacking: dict[tuple[Any, str, str], int] = {}
+    for part in (fixer.missingAtoms, fixer.missingTerminals):
+        for residue, atoms in part.items():
+            where = _numbered(residue)
+            if where not in remade:
+                # Two chains can share a name, or have none.
+                key = (getattr(getattr(residue, "chain", None), "index", None), *where)
+                lacking[key] = lacking.get(key, 0) + len(atoms)
+    return {"heavy_atoms": sum(lacking.values()), "in_residues": len(lacking),
+            "residues": _scheduled(fixer), "ends_not_built": int(ends),
+            "replaced": [said for _where, said in replaced]}
+
+
 def fix_pdb_with_pdbfixer(
     input_pdb: str,
     output_pdb: str,
@@ -562,6 +595,7 @@ def fix_pdb_with_pdbfixer(
     complex_pdb: str | None = None,
     seed: int | None = None,
     audit=None,
+    built: dict[str, Any] | None = None,
 ) -> list[str]:
     """Strict PDBFixer wrapper: raises on failure.
 
@@ -574,6 +608,8 @@ def fix_pdb_with_pdbfixer(
         Input PDB file path.
     output_pdb : path-like
         Where to write the fixed PDB. Parent directories are created.
+    built : dict, optional
+        Filled with what was absent and is built (:func:`_what_is_built`).
     ph : float, default 7.0
         pH for hydrogen placement. Determines protonation state of
         titratable residues (Asp, Glu, His, Lys, etc.) via PDBFixer's
@@ -645,6 +681,7 @@ def fix_pdb_with_pdbfixer(
     # against the deposited numbering and removeHeterogens can renumber
     # nothing but findMissingResidues can rebuild into the gap a mutation
     # was meant to sit in.
+    mutated: set[tuple[str, str]] = set()
     if mutations:
         chain_id = mutation_chain
         if chain_id is None:
@@ -662,6 +699,7 @@ def fix_pdb_with_pdbfixer(
             _check_mutation_matches(
                 fixer.topology, chain_id, original, number, str(text))
             applied.append(f"{original}-{number}-{replacement}")
+            mutated.add((str(chain_id).strip(), str(number).strip()))
 
         logger.info(
             "Mutating chain %s: %s. The replacement side chain is placed "
@@ -716,8 +754,10 @@ def fix_pdb_with_pdbfixer(
     # inserted into its gap. That failure is silent, and a quietly wrong
     # structure is worse than a loud crash.
     _drop_untemplated_gaps(fixer)
+    wanted = _scheduled(fixer)
     _drop_terminal_extensions(fixer, build_termini=build_missing_termini,
                               ignoring=around)
+    ends = wanted - _scheduled(fixer)
     observe_fixer(audit, "missing_residue_schedule", fixer,
                   lambda: {
                       "scheduled": [
@@ -735,6 +775,7 @@ def fix_pdb_with_pdbfixer(
     # single modified cysteine becomes unusable. PDBFixer substitutes the
     # standard equivalent, which is the ordinary preparation choice and what
     # every comparable tool does.
+    replaced: list[tuple[tuple[str, str], str]] = []
     if replace_nonstandard:
         fixer.findNonstandardResidues()
         substitutions = [(residue, standard) for residue, standard
@@ -742,6 +783,9 @@ def fix_pdb_with_pdbfixer(
                          if residue.name.upper() not in around]
         fixer.nonstandardResidues = substitutions
         if substitutions:
+            replaced = [(_numbered(residue),
+                         f"{residue.name} {':'.join(_numbered(residue))} to {standard}")
+                        for residue, standard in substitutions]
             described = ", ".join(
                 f"{residue.name}{getattr(residue, 'id', '')}->{standard}"
                 for residue, standard in substitutions
@@ -777,6 +821,9 @@ def fix_pdb_with_pdbfixer(
                           for residue, atoms in fixer.missingTerminals.items()
                       ],
                   })
+    if built is not None:
+        built.update(_what_is_built(
+            fixer, replaced, mutated | {where for where, _said in replaced}, ends))
     fixer.addMissingAtoms(seed=seed)
     observe_fixer(audit, "add_missing_atoms", fixer)
     if complex_pdb is not None:

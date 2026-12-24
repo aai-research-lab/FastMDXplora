@@ -1093,9 +1093,10 @@ def _repaired_complex(params: dict, input_pdb, setup_dir):
     repaired.parent.mkdir(parents=True, exist_ok=True)
     try:
         settings = dict(arguments)
+        built: dict[str, Any] = {}
         set_by_hand = fix_pdb_with_pdbfixer(
             settings.pop("input_pdb"), str(prepared), complex_pdb=str(repaired),
-            audit=_RECORDER.get(),
+            audit=_RECORDER.get(), built=built,
             **settings)
     except StudyError:
         raise
@@ -1108,7 +1109,8 @@ def _repaired_complex(params: dict, input_pdb, setup_dir):
         params["_repaired"] = {"complex": input_pdb, "arguments": None}
         return input_pdb
     params["_repaired"] = {"complex": repaired, "arguments": arguments,
-                           "prepared": str(prepared), "set_by_hand": set_by_hand}
+                           "prepared": str(prepared), "set_by_hand": set_by_hand,
+                           "built": built}
     return repaired
 
 
@@ -1988,12 +1990,17 @@ def _run(
                     and Path(done.get("prepared", "")).is_file()):
                 # Repaired already, for a ligand's pKa, with these settings.
                 set_by_hand = done["set_by_hand"]
+                built = done.get("built") or {}
                 logger.info("prepared.pdb is the repair made for the ligands' "
                             "pKa, with the ligands taken out.")
             else:
                 settings = dict(arguments)
+                built = {}
                 set_by_hand = fix_pdb_with_pdbfixer(
-                    settings.pop("input_pdb"), str(prepared_pdb), audit=audit, **settings)
+                    settings.pop("input_pdb"), str(prepared_pdb), audit=audit,
+                    built=built, **settings)
+            if built:
+                params["_repair_built"] = dict(built)
             artifacts.append("prepared.pdb")
             if set_by_hand:
                 # In the record's notes and on screen: a state chosen by hand
@@ -2169,7 +2176,8 @@ def _run(
                     resolved=(produced or {}).get("resolved"),
                     membrane=_with_opm_s_thickness(
                         (produced or {}).get("membrane"), opm),
-                    ligand_poses=(produced or {}).get("ligand_poses"))
+                    ligand_poses=(produced or {}).get("ligand_poses"),
+                    metal_sites=(produced or {}).get("metal_sites"))
     artifacts.append("setup_parameters.json")
 
     if presenter:
@@ -2240,6 +2248,7 @@ def _write_manifest(
     resolved: dict[str, Any] | None = None,
     membrane: dict[str, Any] | None = None,
     ligand_poses: list[dict[str, Any]] | None = None,
+    metal_sites: dict[str, Any] | None = None,
 ) -> None:
     """Write ``setup_parameters.json`` with the full provenance record.
 
@@ -2369,6 +2378,10 @@ def _write_manifest(
         # where there was none). `validation.ligand_mapping` checks a study
         # against it. Absent without ligands.
         **({"ligand_poses": list(ligand_poses)} if ligand_poses else {}),
+        # Metals held in a protein site by non-bonded terms alone: what the
+        # log advised, and the crystal waters at each that preparation
+        # removed. Absent without such a metal.
+        **({"metal_sites": dict(metal_sites)} if metal_sites else {}),
         # Settings this phase decided, under their config names, for
         # `resolved_config.yml` to carry. The force field resolution above
         # answers the same question in its own shape and stays where it is;

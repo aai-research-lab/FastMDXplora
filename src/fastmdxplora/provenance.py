@@ -30,6 +30,7 @@ honest rather than decorative.
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -264,6 +265,72 @@ def _entry_named_in(head: bytes) -> dict[str, str]:
             if len(parts) == 2 and parts[1].strip():
                 return {"entry": parts[1].strip().strip("'\"").upper()}
     return {}
+
+
+def header_says(path: Path | str, simulated: Path | str | None = None) -> dict[str, Any]:
+    """What a PDB file's header says it holds: the molecules of the chains
+    the file still has, each with its organism, and the resolution. Of the
+    chains in ``simulated`` alone where that is given: a study of one chain
+    keeps the whole file. The file's own word, as :func:`_entry_named_in` is;
+    {} where it says nothing."""
+    from fastmdxplora import record_access
+
+    compound: list[str] = []
+    source: list[str] = []
+    resolution: float | None = None
+    chains: set[str] = set()
+    try:
+        with record_access.open_text(Path(path), encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("COMPND"):
+                    compound.append(line[10:80].strip())
+                elif line.startswith("SOURCE"):
+                    source.append(line[10:80].strip())
+                elif line.startswith("REMARK   2 RESOLUTION.") and resolution is None:
+                    try:
+                        resolution = float(line[23:30])
+                    except ValueError:
+                        pass
+                elif line.startswith("ATOM"):
+                    chains.add(line[21:22].strip())
+                elif line.startswith("ENDMDL"):
+                    break
+        if simulated is not None and record_access.is_file(Path(simulated)):
+            with record_access.open_text(Path(simulated), encoding="utf-8",
+                                         errors="replace") as handle:
+                chains &= {line[21:22].strip() for line in handle
+                           if line.startswith("ATOM")}
+    except OSError:
+        return {}
+
+    def fields(lines: list[str]) -> dict[str, dict[str, str]]:
+        found: dict[str, dict[str, str]] = {}
+        entry: dict[str, str] = {}
+        for part in " ".join(lines).split(";"):
+            key, colon, value = part.partition(":")
+            if not colon:
+                continue
+            key, value = key.strip().upper(), " ".join(value.split())
+            if key == "MOL_ID":
+                entry = found.setdefault(value, {})
+            else:
+                entry[key] = value
+        return found
+
+    organisms = fields(source)
+    molecules = []
+    for number, entry in fields(compound).items():
+        listed = {c.strip() for c in entry.get("CHAIN", "").split(",")}
+        if entry.get("MOLECULE") and listed & chains:
+            organism = organisms.get(number, {}).get("ORGANISM_SCIENTIFIC", "")
+            molecules.append({"name": entry["MOLECULE"],
+                              # A binomial alone is recased: "HIV-1" and a
+                              # strain's name are left as they are.
+                              "organism": (organism.capitalize()
+                                           if re.fullmatch(r"[A-Z]+ [A-Z]+", organism)
+                                           else organism)})
+    return {**({"molecules": molecules} if molecules else {}),
+            **({"resolution_A": resolution} if resolution else {})}
 
 
 def described_structure(record: dict[str, Any] | None) -> str | None:

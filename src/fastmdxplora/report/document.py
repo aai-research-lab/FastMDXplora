@@ -67,8 +67,13 @@ def _md_with_code(value: object, *, limit: int = 1000) -> str:
     import re
 
     parts = re.split(r"(`[^`]+`)", _one_line(value, limit=limit))
+    def text(part: str) -> str:
+        # `_md_text` strips, and the words ran into the code beside them.
+        before, after = part[:len(part) - len(part.lstrip())], part[len(part.rstrip()):]
+        return before + _md_text(part) + after if part.strip() else part
+
     return "".join(f"`{_code_text(part[1:-1])}`" if part.startswith("`") and part.endswith("`")
-                   and len(part) > 1 else _md_text(part) for part in parts)
+                   and len(part) > 1 else text(part) for part in parts)
 
 
 def _link_target(path: str) -> str:
@@ -513,6 +518,17 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
     if prose:
         lines.append(prose)
         lines.append("")
+        # Advice, so not in the paragraphs a methods section copies.
+        check = [(setup.get("metal_sites") or {}).get("said")] \
+            if isinstance(setup.get("metal_sites"), dict) else []
+        poses = setup.get("ligand_poses")
+        check += [f"{pose.get('name')}: {pose['warning']}."
+                  for pose in (poses if isinstance(poses, list) else [])
+                  if isinstance(pose, dict) and pose.get("warning")]
+        check = [_md_with_code(said, limit=2000) for said in check if isinstance(said, str)]
+        if check:
+            lines.extend(["### To check in this study", "",
+                          *([check[0]] if len(check) == 1 else [f"- {c}" for c in check]), ""])
         decided = _decisions_said(project_root)
         if decided:
             lines.append("### Why these settings")
@@ -547,7 +563,10 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
                 "setup pipeline with the following parameters:"
             )
         lines.append("")
-        lines.extend(_settings_listed(setup_params, project_root))
+        lines.extend(_settings_listed(setup_params, project_root, _setup_settled(setup), by="setup"))
+        kept = _inputs_kept(project_root, prepared_in, setup)
+        if kept:
+            lines.extend(["", kept])
     else:
         lines.append("")
         if phase_context.setup_present:
@@ -581,8 +600,14 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
                 f"before, to {length_said(extended[0])} of production in all; each "
                 "piece's own record is in its `segment-NNN/simulation` folder.")
         lines.append("")
-        lines.extend(_settings_listed(_resolve_derived(dict(sim_params), record=sim),
-                                      project_root))
+        lines.extend(_settings_listed(
+            _resolve_derived(dict(sim_params), record=sim), project_root,
+            # The pressures are `_resolve_derived`'s to say: where nothing held
+            # one, the record's value was used by no stage.
+            {name: value for name, value in sim["resolved"].items()
+             if not name.startswith("pressure")}
+            if isinstance(sim.get("resolved"), dict) else None,
+            platform_used=sim.get("platform_used")))
     else:
         lines.append("")
         if phase_context.simulation_present:
@@ -601,7 +626,25 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
     return "\n".join(lines)
 
 
-def _settings_listed(params: dict[str, Any], project_root: Path) -> list[str]:
+def _setup_settled(setup: dict[str, Any]) -> dict[str, Any]:
+    """The settings setup worked out where the study left them unset, under
+    the names the study uses: the list of every setting used gave the force
+    field files, the cutoff and the ligand's charge as `None`."""
+    settled = dict(setup.get("resolved") or {}) if isinstance(setup.get("resolved"), dict) else {}
+    if not (setup.get("parameters") or {}).get("ligand"):
+        # Part of the force field's choice, used by no study without a ligand.
+        settled.pop("ligand_forcefield", None)
+    poses = setup.get("ligand_poses")
+    charges = [p.get("net_charge") for p in poses if isinstance(p, dict)] \
+        if isinstance(poses, list) else []
+    if charges and all(isinstance(c, int) for c in charges):
+        settled.setdefault("ligand_net_charge", charges[0] if len(charges) == 1 else charges)
+    return settled
+
+
+def _settings_listed(params: dict[str, Any], project_root: Path,
+                     settled: dict[str, Any] | None = None,
+                     platform_used: Any = None, by: str = "the simulation") -> list[str]:
     """A phase's settings, one line each, as the person set them.
 
     The record also keeps what the phase worked out for itself under names
@@ -610,7 +653,8 @@ def _settings_listed(params: dict[str, Any], project_root: Path) -> list[str]:
     ran in, the person's home folder among it, into every report and every
     copy of it shared. They are left out; the seed a phase drew is said on
     its setting, since it is what repeats the run. A file inside the study
-    is named from the study's folder.
+    is named from the study's folder. ``settled`` holds what the phase
+    worked out for a setting left unset, and is given in its place, said.
     """
     drawn = params.get("_random_seed")
     lines = []
@@ -623,8 +667,59 @@ def _settings_listed(params: dict[str, Any], project_root: Path) -> list[str]:
         if key == "random_seed" and value is None and drawn is not None:
             lines.append(f"- **{_md_text(key)}**: `{_code_text(drawn)}`, drawn for this study")
             continue
+        if value is None and (settled or {}).get(key) is not None:
+            worked_out = _code_text(_from_the_study(settled[key], project_root))
+            lines.append(f"- **{_md_text(key)}**: `{worked_out}`, worked out by {by}")
+            continue
+        if key == "precision" and _no_precision_on(platform_used):
+            lines.append(f"- **{_md_text(key)}**: `{said}`, not applied: the "
+                         f"{_md_text(platform_used)} platform has no such setting")
+            continue
         lines.append(f"- **{_md_text(key)}**: `{said}`")
     return lines
+
+
+def _no_precision_on(platform_used: Any) -> bool:
+    from fastmdxplora.simulation.runner import PRECISION_PLATFORMS
+
+    return bool(platform_used) and str(platform_used).lower() not in {
+        name.lower() for name in PRECISION_PLATFORMS} | {"auto"}
+
+
+def _inputs_kept(project_root: Path, prepared_in: Path, setup: dict[str, Any]) -> str:
+    """Which files of the study hold what it was prepared from: they were in
+    the folder, and the report named only the path they came from."""
+    from fastmdxplora import record_access
+
+    try:
+        root, folder = project_root.resolve(), prepared_in.resolve()
+    except (OSError, ValueError):
+        return ""
+    if not folder.is_relative_to(root):
+        return ""  # another study's, named above
+    here = []
+    if record_access.is_file(prepared_in / "input.pdb"):
+        here.append(("the input structure", prepared_in / "input.pdb"))
+    if (setup.get("parameters") or {}).get("fixed_pdb") \
+            and record_access.is_file(prepared_in / "prepared.pdb"):
+        here.append(("the prepared structure supplied", prepared_in / "prepared.pdb"))
+    poses = setup.get("ligand_poses")
+    seen = set()
+    for pose in poses if isinstance(poses, list) else []:
+        name = pose.get("file") if isinstance(pose, dict) else None
+        if (isinstance(name, str) and name and name not in seen
+                and "\0" not in name and not Path(name).is_absolute()
+                and (folder / name).resolve().is_relative_to(root)
+                and record_access.is_file(prepared_in / name)):
+            seen.add(name)
+            here.append((f"the ligand file of {pose.get('name')}", prepared_in / str(name)))
+    if not here:
+        return ""
+    listed = [f"{what} (`{_code_text(_from_the_study(str(path), project_root))}`)"
+              for what, path in here]
+    return ("The inputs are kept with the study: "
+            + (", ".join(listed[:-1]) + " and " + listed[-1] if len(listed) > 1 else listed[0])
+            + ".")
 
 
 def _from_the_study(value: Any, project_root: Path) -> Any:

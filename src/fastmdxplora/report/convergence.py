@@ -537,7 +537,13 @@ def assess_run(
             )
 
     temperature = assessments.get("temperature")
-    if temperature is not None and target_temperature_K:
+    if temperature is not None and target_temperature_K and temperature.n_frames < 2:
+        # One reading fluctuates by several kelvin in a small system and is
+        # not a mean: it failed a run of one saved row as badly thermostatted.
+        verdicts["temperature"] = (None, f"one temperature was recorded, "
+                                   f"{temperature.mean:.1f} K against a target of "
+                                   f"{target_temperature_K:.1f} K, and one is not a mean")
+    elif temperature is not None and target_temperature_K:
         away = abs(temperature.mean - target_temperature_K)
         # Said as the mean temperature, so the Report traces it to its
         # record; one no record holds is said so.

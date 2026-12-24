@@ -957,6 +957,24 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - An umbrella study's free energy is computed at the temperature its windows
   ran at. One given in the system's own `simulation` block was not read, and
   the windows were recombined at 300 K.
+- A figure gives no error where the report gives none. A mean withheld for too
+  few independent samples kept its computed error in its record, and the figure
+  drew the band and "93.13 ± 0.14" beside a report that said no error is given.
+  A mean still drifting is said so, not said to have too few samples.
+- The report says a ligand's net charge, how its partial charges were made and
+  where it started, from what setup now records (`net_charge` and
+  `partial_charges` in `ligand_poses`). Only the log said them.
+- The report says that a metal in a protein site is held by charge and
+  Lennard-Jones terms alone, gives the log's advice to check it, and counts the
+  crystal waters at the metal that were not kept (two at trypsin's calcium in
+  3PTB). What setup keeps and removes has not changed.
+- "Missing heavy atoms were built" was said of every structure. The report says
+  what was built, what was left unbuilt at chain ends and which residues were
+  replaced; of an older study, that any missing atoms were built.
+- One saved temperature is not judged as a mean. The list of every setting used
+  gives what setup worked out in place of `None`, and says where a precision
+  was asked for on a platform that has none. The report names the inputs the
+  study keeps, and what the structure's header says it is.
 
 ## [2.6.1] - 2026-11-16
 

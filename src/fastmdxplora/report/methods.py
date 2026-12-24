@@ -659,6 +659,167 @@ def _heterogens_said(decisions: list[dict[str, Any]]) -> str:
             + " Each decision, with its reason, is recorded in `setup_parameters.json`.")
 
 
+def _header_said(project_root: Any) -> str:
+    """What the structure is, by the header of the file setup kept: a report
+    named the file and its digest and never the molecule."""
+    from fastmdxplora.provenance import header_says
+    from fastmdxplora.simulation.pipeline import setup_records_of
+
+    try:
+        folder = setup_records_of(project_root)
+        found = (header_says(folder / "input.pdb", folder / "prepared.pdb")
+                 if folder is not None else {})
+    except Exception:  # noqa: BLE001 - the Methods stand without it
+        return ""
+    molecules = found.get("molecules") or []
+    if not molecules:
+        return ""
+    # The header's own capitals: "HIV-1 PROTEASE" in small letters is wrong.
+    # As code, since a nucleic acid's name is full of asterisks.
+    named = ["`" + m["name"].replace("`", "'") + "`" + (f" from {m['organism']}" if m.get("organism") else "")
+             for m in molecules[:4]]
+    more = len(molecules) - len(named)
+    if more:
+        named.append(f"{_count_said(more)} more")
+    resolution = found.get("resolution_A")
+    return (f"The structure's header names the chain{'s' if len(molecules) > 1 else ''} "
+            f"used here {_and(named)}"
+            + (f", at {resolution:.2f} \u00c5 resolution" if resolution else "") + ".")
+
+
+def _said_or(otherwise: Any, sentence: Any, *arguments: Any) -> Any:
+    """``sentence(*arguments)``, or ``otherwise`` where the record it reads is
+    not in the form setup writes: a report is written of a damaged record
+    without what the damage hides."""
+    try:
+        return sentence(*arguments)
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError):
+        return otherwise
+
+
+def _repair_said(built: Any, ph: Any) -> str:
+    """What PDBFixer built, from setup's record of it; a study from before
+    that record says only that anything missing was."""
+    if not isinstance(built, dict) or "heavy_atoms" not in built:
+        return ("Any missing heavy atoms were built and hydrogens added with "
+                f"PDBFixer at pH {ph}.")
+    atoms, where, whole = (int(built.get(key) or 0)
+                           for key in ("heavy_atoms", "in_residues", "residues"))
+    parts = []
+    if whole:
+        parts.append(f"{_count_said(whole)} residue{'s' if whole != 1 else ''} absent "
+                     "from the coordinates")
+    if atoms:
+        parts.append(f"{_count_said(atoms)} heavy atom{'s' if atoms != 1 else ''} missing "
+                     f"from {_count_said(where)} residue{'s' if where != 1 else ''}")
+    left = int(built.get("ends_not_built") or 0)
+    # Not first in a sentence: a count over ten is a figure.
+    ends = (f" At chain ends, {_count_said(left)} residue{'s' if left != 1 else ''} of the "
+            f"sequence absent from the coordinates {'were' if left != 1 else 'was'} "
+            "not built." if left else "")
+    replaced = [str(r) for r in built.get("replaced") or []]
+    text = (f"Modified residues were replaced by their standard equivalents "
+            f"({', '.join(replaced)}). " if replaced else "")
+    if not parts:
+        return text + ("No heavy atoms were missing from the protein residues present; "
+                       f"hydrogens were added with PDBFixer at pH {ph}.{ends}")
+    return text + (f"PDBFixer built {' and '.join(parts)}, and added hydrogens at "
+                   f"pH {ph}.{ends}")
+
+
+def _charge_said(charge: int) -> str:
+    return f"{charge:+d}" if charge else "0"
+
+
+def _ligand_charges_said(poses: Any, names: list[str], stated: Any
+                         ) -> tuple[dict[str, str], str]:
+    """Each ligand's net charge, and how the partial charges were made, from
+    the record of each ligand placed; the charge the study stated where the
+    record is from before it was kept there."""
+    poses = [p for p in poses if isinstance(p, dict)] if isinstance(poses, list) else []
+    net: dict[str, list[int]] = {}
+    for pose in poses:
+        charge = pose.get("net_charge")
+        if isinstance(charge, int) and not isinstance(charge, bool):
+            found = net.setdefault(str(pose.get("name")).strip().upper(), [])
+            if charge not in found:
+                found.append(charge)
+    if not net:
+        names = [name.strip().upper() for name in names]
+        # One charge stated for copies of one ligand is each copy's.
+        listed = stated if isinstance(stated, (list, tuple)) else \
+            [stated] * (len(names) if len(set(names)) == 1 else 1)
+        if len(listed) == len(names):
+            for name, charge in zip(names, listed):
+                if isinstance(charge, int) and not isinstance(charge, bool) \
+                        and charge not in net.setdefault(name, []):
+                    net[name].append(charge)
+    said = {name: " and ".join(_charge_said(c) for c in charges)
+            for name, charges in net.items() if charges}
+    made: dict[str, list[str]] = {}
+    for pose in poses:
+        charges = pose.get("partial_charges") or {}
+        method, by = charges.get("method"), charges.get("by")
+        text = ("the partial charges given in the supplied file"
+                if method == "given in the file"
+                else f"{method} partial charges" + (f" computed by {by}" if by else "")
+                if method else "")
+        if str(pose.get("name")) not in made.setdefault(text, []):
+            made[text].append(str(pose.get("name")))
+    if len(made) == 1:
+        return said, next(iter(made))
+    # Made differently, or not known of one: each said with its ligand.
+    return said, " and ".join(f"{text} for {_and(who)}" for text, who in made.items() if text)
+
+
+def _ligand_poses_said(poses: Any) -> list[str]:
+    """Where each ligand started, from the record of its placement."""
+    placed: dict[tuple[str, str], list[str]] = {}
+    for pose in poses if isinstance(poses, list) else []:
+        if not isinstance(pose, dict) or not pose.get("pose"):
+            continue
+        name = str(pose.get("name") or "the ligand")
+        if pose["pose"] == "structure":
+            residue = pose.get("residue") if isinstance(pose.get("residue"), dict) else {}
+            where = "".join((str(residue.get("chain") or ""), ":" if residue.get("chain") else "",
+                             str(residue.get("resseq") if residue.get("resseq") is not None
+                                 else "")))
+            placed.setdefault((name, "structure"), []).append(where)
+        else:
+            away = pose.get("from_the_structure_s_residue_nm")
+            placed.setdefault((name, "file"), []).append(
+                f"{float(away):.2f} nm from the centre of the structure's own {name}"
+                if isinstance(away, (int, float)) else "")
+    said = []
+    for (name, source), where in placed.items():
+        where = [w for w in where if w]
+        if source == "structure":
+            said.append(f"{name} started where the structure places it"
+                        + (f" (residue{'s' if len(where) > 1 else ''} {_and(where)}, by its "
+                           "heavy atoms)" if where else "") + ".")
+        else:
+            said.append(f"{name} started at the coordinates of its supplied file"
+                        + (f", {_and(where)}" if where else "") + ".")
+    return said
+
+
+def _metal_sites_said(sites: Any) -> str:
+    """How the metals in protein sites were held, and the crystal water at
+    them that was removed."""
+    if not isinstance(sites, dict):
+        return ""
+    text = ("Metal ions in protein sites were described by charge and Lennard-Jones "
+            "terms alone, with no bonds to the residues that coordinate them.")
+    waters = [w for w in sites.get("crystal_waters_removed") or [] if isinstance(w, dict)]
+    if waters:
+        from fastmdxplora.setup.heterogens import COORDINATION_CUTOFF_A
+
+        listed = _and([f"{_count_said(int(w['waters']))} at {w['metal']}" for w in waters])
+        text += (f" Crystallographic water within {COORDINATION_CUTOFF_A:g} \u00c5 of a metal "
+                 f"in the structure was not kept ({listed}).")
+    return text
+
+
 def _ligand_protonation_said(records: list[Any]) -> list[str]:
     """How each ligand component's protonation was decided, from setup's
     record of each copy (:func:`fastmdxplora.setup.pipeline._auto_ligands`)."""
@@ -831,6 +992,9 @@ def methods_paragraphs(
         preparation = [
             f"Starting coordinates were taken from {origin}."
         ]
+        header = _header_said(project_root)
+        if header:
+            preparation.append(header)
         digest = structure.get("sha256")
         if digest:
             preparation.append(
@@ -871,6 +1035,8 @@ def methods_paragraphs(
                            f"of residue{'s' if len(listed) > 1 else ''} {named} "
                            f"{'were' if len(listed) > 1 else 'was'} set by hand "
                            "(chain:residue number in the input structure).")
+            repaired = _said_or(_repair_said(None, ph), _repair_said,
+                                _get(setup, "_repair_built"), ph)
             kept = (" Hydrogens present in the input structure were retained "
                     "except in residues that were mutated, replaced by a "
                     "standard equivalent or set by hand, so any other residue "
@@ -880,8 +1046,7 @@ def methods_paragraphs(
                     "present)."
                     if _get(setup, "_input_hydrogens") else "")
             preparation.append(
-                f"Missing heavy atoms were built and hydrogens added with "
-                f"PDBFixer at pH {ph}.{by_hand}{kept} "
+                f"{repaired}{by_hand}{kept} "
                 + ("The other protein protonation states were" if by_hand or kept
                    else "Protein protonation states were")
                 + " assigned from fixed per-residue thresholds rather than "
@@ -948,6 +1113,10 @@ def methods_paragraphs(
                    + (", crystallographic water retained on request" if water_kept else "")
                    if heterogens == "drop" else "retained") + ".")
 
+        metals = _said_or("", _metal_sites_said, _get(setup, "metal_sites"))
+        if metals:
+            preparation.append(metals)
+
         resolved = setup.get("resolved_forcefield")
         resolved = resolved if isinstance(resolved, dict) else {}
         # The XML files are what was actually used; the name is FastMDXplora's label for
@@ -989,7 +1158,6 @@ def methods_paragraphs(
                     "release (toppar_c36_aug15), without the CHARMM36m protein "
                     "parameters.")
         if parameterised and ligand_name and ligand_ff:
-            charge = _get(setup, "ligand_net_charge")
             several = (isinstance(ligand_name, (list, tuple))
                        and len(set(map(str, ligand_name))) > 1)
             if isinstance(ligand_name, (list, tuple)):
@@ -998,14 +1166,26 @@ def methods_paragraphs(
                 ligand_said = (" and ".join([", ".join(names[:-1]), names[-1]])
                                if len(names) > 1 else names[0])
             else:
+                names = [str(ligand_name)]
                 ligand_said = str(ligand_name)
+            net, how = _said_or(
+                ({}, ""), _ligand_charges_said, _get(setup, "ligand_poses"),
+                [str(n) for n in ligand_name] if isinstance(ligand_name, (list, tuple))
+                else names, _get(setup, "ligand_net_charge"))
+            if several and net:
+                ligand_said = _and([f"{n} (net charge {net[n.upper()]})" if n.upper() in net else n
+                                    for n in names])
             parameterisation.append(
                 f"The ligand{'s' if several else ''} {ligand_said} "
                 f"{'were' if several else 'was'} parameterized with {ligand_ff}"
-                + (f" at a net charge of {charge:+d}" if isinstance(charge, int) and charge
-                   else " at a net charge of 0" if isinstance(charge, int) else "")
+                + (f" at a net charge of {net[names[0].upper()]}"
+                   if not several and names[0].upper() in net
+                   else "")
+                + (f", with {how}" if how else "")
                 + "."
             )
+            parameterisation.extend(
+                _said_or([], _ligand_poses_said, _get(setup, "ligand_poses")))
             protonation = _get(setup, "_ligand_protonation")
             # Found in the structure by setup (decided "simulate"), so its
             # pKa was computed in the complex, by a version that may not have
