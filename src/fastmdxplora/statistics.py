@@ -163,6 +163,25 @@ DRIFT_FRAMES = 6
 #: not fit the segments' errors).
 MEAN_RULES = 5
 
+#: What every error read from one run leaves out, said beside such errors.
+#:
+#: The inefficiency is summed until the first pair of lags that is not
+#: positive, so a motion the run repeats only a few times is lost in the
+#: noise of the correlation and the error read past it is too small. On
+#: synthetic runs of 2,000 frames whose fast noise has an inefficiency of 10
+#: frames, with a fifth of the variance in one slower mode, the 95% interval
+#: of the errors given holds the truth in 93% where that mode's correlation
+#: time is a hundredth of the run, 90% at a fiftieth, 80% at a twentieth and
+#: 61% at a tenth; a state the run did not visit, and a relaxation as long
+#: as the run, look equilibrated whatever their size. No check on one
+#: run shows either (``preregistration/stopping-calibration.md``, the fourth
+#: remedy, registered, counted and not adopted), so what the error is is
+#: said instead.
+WITHIN_ONE_RUN = ("Each error is one within its run: it sees the motions the run repeats many "
+                  "times over, little of any slower than a fiftieth of it, and nothing "
+                  "of a state the run did not visit. Runs from different starts show "
+                  "those.")
+
 #: A series whose averaged frames trend by this many times the trend's own
 #: error is still drifting, however small the trend is against the frames'
 #: spread. The spread's test (:data:`DRIFT_IN_SPREAD`) does not tighten as a

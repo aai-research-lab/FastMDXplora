@@ -27,6 +27,37 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- An interaction's occupancy is given an error from 10 formations seen, not
+  2: how long a contact stays, and stays away, is known only from the times
+  it did. Counted over the registered set of 24,000 synthetic contacts, the
+  errors this takes away (a contact seen to form 2 to 9 times) held the true
+  occupancy in 74% of runs where they claim 95%, and in the thinnest kind
+  counted, a contact present half the time and forming five times, in 34% of
+  99. The errors that remain hold it in 93%, from 89%. A contact seen to form
+  5 times is still well sampled and still gives its fraction, without an
+  error.
+
+- Every place that prints an error read from one run says what such an error
+  is: it sees the motions the run repeats many times over, little of any
+  slower than a fiftieth of it, and nothing of a state the run did not
+  visit; runs from different starts show those. It is said in the report,
+  its slides and Methods, the GUI's report page, record answer and
+  dashboard, the comparison of runs and the guidance AI apps read, wherever
+  an error is shown. The correlation time is summed until the series first
+  appears to forget itself, so a motion the run repeats only a few times is
+  lost in the noise of that sum and the error read past it is too small:
+  with a fifth of the variance in one slower mode, under fast noise of
+  inefficiency 10 frames, the 95% interval of the errors given holds the
+  truth in 90% where that mode's correlation time is a fiftieth of the run,
+  80% at a twentieth and 61% at a tenth. A check that reads a run's four
+  slowest motions was registered, counted on both sets and **not adopted**:
+  it made errors that miss the truth fewer, but it took the error of a start
+  ten spreads away relaxing over a tenth of the run, as an RMSD often does,
+  in 56.5% of runs, where 96% of those errors were fair
+  (`preregistration/stopping-calibration.md`, the fourth remedy, with the
+  counts and the decision). So no mean, no mean's error and no verdict on a
+  mean changes, and `MEAN_RULES` stays 5.
+
 - The GUI answers only the launch whose key it was given. Each launch makes
   a key and prints its address once with it (`/?key=...`); `fastmdx gui`
   opens that address. The first request trades the key for a cookie named

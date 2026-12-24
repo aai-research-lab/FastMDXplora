@@ -82,6 +82,10 @@ own API key. What it writes is judged by the same validator.
 - "Not determined" means the software withheld a mean and says why (too
   few independent samples, or a correlation time it could not resolve,
   for example). Say so, with its reason; do not estimate one.
+- An error from one run is one within that run. It sees the motions the run
+  repeats many times over, little of any slower than a fiftieth of it, and
+  nothing of a state the run did not visit. Do not call it the error of the
+  quantity; replicas from different starts test that.
 - In `compare_studies`, a difference is "resolved" only where it exceeds
   twice its combined standard error. A difference that is not resolved is
   not evidence of a change.

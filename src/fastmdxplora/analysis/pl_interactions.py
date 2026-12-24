@@ -433,23 +433,40 @@ class ProteinLigandInteractions(Analysis):
         # Thinly observed contacts are drawn hollow. An occupancy resting on
         # one observation should not look like one resting on four hundred,
         # and a footnote is easier to miss than a difference in the bar.
+        #
+        # A bar with no error bar is plotted paler for the same reason: a
+        # missing error bar reads as a small one, and the errors withheld
+        # here are not small. A contact seen to form 5 to 9 times is well
+        # sampled, so its bar is filled rather than hatched, and pale,
+        # because its error is withheld. A hatched bar never has one, so it
+        # is pale too, and the notes under the figure count the two apart.
         for position, row in zip(positions, top.itertuples()):
             well = bool(row.well_sampled)
+            error = row.standard_error
+            given = error is not None and not (isinstance(error, float) and np.isnan(error))
             ax.barh(position, row.occupancy,
                     color=colour("SERIES") if well else "none",
-                    edgecolor=colour("SERIES"), hatch=None if well else "///")
-            error = row.standard_error
-            if error is not None and not (isinstance(error, float) and np.isnan(error)):
+                    edgecolor=colour("SERIES"), hatch=None if well else "///",
+                    alpha=1.0 if given else 0.5)
+            if given:
                 ax.errorbar(row.occupancy, position, xerr=error,
                             color=colour("ACCENT"), capsize=3, fmt="none")
 
         ax.set_yticks(positions)
         ax.set_yticklabels(labels, fontsize=8)
         ax.set_xlim(0, 1)
-        thin = int((~top["well_sampled"].astype(bool)).sum())
-        if thin:
+        from fastmdxplora.analysis.interaction_summary import bar_notes
+
+        hatched = ~top["well_sampled"].astype(bool)
+        bare = top["standard_error"].isna()
+        notes = bar_notes(int(hatched.sum()), int(bare.sum()),
+                          int((hatched & bare).sum()))
+        if notes:
+            import textwrap
+
+            # Wrapped, so a note does not run past the axes onto a bar.
             ax.text(0.98, 0.02,
-                    f"{thin} hatched: fewer than five separate observations",
+                    "\n".join(textwrap.fill(note, 72) for note in notes),
                     transform=ax.transAxes, ha="right", va="bottom",
                     fontsize=8, color=colour("ANNOTATION"))
 

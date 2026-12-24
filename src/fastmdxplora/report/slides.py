@@ -531,6 +531,10 @@ def _findings_bullets(project_root: Path) -> list[str]:
             f"{record['observable']}: {value}"
             f"  [{independent_samples_said(record['effective_samples'])}]{note}{image}")
 
+    if any(record.get("determined") for record in assessed["observables"].values()):
+        from fastmdxplora.statistics import WITHIN_ONE_RUN
+
+        bullets += ["", WITHIN_ONE_RUN]
     for finding in (assessed.get("findings") or [])[:3]:
         bullets.append("")
         bullets.append(str(finding))

@@ -604,6 +604,7 @@ def _so_far(base: Path, runs: list[dict[str, Any]], completed: list[dict[str, An
     lines.append("| run | " + " | ".join(head) + " |")
     lines.append("|---|" + "---|" * len(head))
     qualified = False
+    an_error = False
     noted: list[str] = []
     for run in completed:
         cells = [str((run.get("values") or {}).get(axis, "")) for axis in axes]
@@ -613,9 +614,10 @@ def _so_far(base: Path, runs: list[dict[str, Any]], completed: list[dict[str, An
                 cells.append("")
                 continue
             error = record.get("standard_error")
-            cell = (with_its_error(record["mean"], error)
-                    if isinstance(error, (int, float)) and not isinstance(error, bool)
+            has_error = isinstance(error, (int, float)) and not isinstance(error, bool)
+            cell = (with_its_error(record["mean"], error) if has_error
                     else _format_metric_value(record["mean"]))
+            an_error = an_error or (has_error and "\u00b1" in cell)
             # Withheld as every page reads it (`statistics.withheld_reason`).
             if withheld_reason(record):
                 cell += " \\*"
@@ -627,7 +629,14 @@ def _so_far(base: Path, runs: list[dict[str, Any]], completed: list[dict[str, An
                 noted.append(f"{run['run_id']}, {named[measure]}: {short}.")
             cells.append(cell)
         lines.append(f"| {run['run_id']} | " + " | ".join(cells) + " |")
-    lines += ["", "Each mean is over the frames after equilibration, with its standard error."]
+    from fastmdxplora.statistics import WITHIN_ONE_RUN
+
+    said = "Each mean is over the frames after equilibration, with its standard error."
+    # The sentence only where a mean in the table carries one, set as the
+    # cells were built rather than read back out of them.
+    if an_error:
+        said += " " + WITHIN_ONE_RUN
+    lines += ["", said]
     if qualified:
         lines += ["", "\\* Not determined: the analysis found the series too short, or "
                   "with too few independent samples, for its mean to be determined."]

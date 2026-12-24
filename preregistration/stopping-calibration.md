@@ -823,3 +823,171 @@ than its first fifth keeps part of it in the check and may be withheld for it.
 Of the 1500 runs of the first paragraph that are given an error, 52% hold the
 truth in the 95% interval without the rule and 58% with it. The error of one
 run stays one within that run, and the package is to say so in those words.
+
+### The ten runs of V5r, read first
+
+**Read 2026-12-23**, after the section above was on GitHub, with
+`v5r_slow_check.py` and version 2.6.1. **Not stopped**, and no evidence for
+the rule. Of the 13 errors given (RMSD in 5 runs, Rg in 8) it withholds 9.
+Their average square is 20.9 and that of the 4 it keeps 19.8: on these runs
+the errors it keeps are as wrong as those it withholds, so it did not tell
+them apart. It gives fewer.
+
+### Result on the registered set
+
+**Counted 2026-12-23** with the rule in the package, before the held-out set
+was read. Every study is in
+[`stopping-calibration-slow-registered.json`](stopping-calibration-slow-registered.json)
+and, without the rule on the same seeds, in
+[`stopping-calibration-slow-baseline-registered.json`](stopping-calibration-slow-baseline-registered.json).
+Every claim holds.
+
+What does not hold, first:
+
+- **Where a run relaxes slowly or never leaves one state, every error still
+  given is wrong**: 0 of 381 slow transients of one run, 0 of 56 of three
+  replicas, and 0 of 22 and 0 of 15 two-state studies hold the truth within
+  two errors. The rule makes such errors fewer, not right.
+- **In the case it was made for the gain is small**: `fast_and_slow_one_run`
+  holds the truth within two errors in 74.8%, from 73.0%, and ends determined
+  as often.
+- The precision of `transient_three_replicas` misses its floor with the rule
+  or without it (92.7% against 92.8%). It decides nothing, as registered.
+
+| Case | Determined, without | With | Within 1 / 2 errors, without | With | Floors, with | Holds | Outside 2 errors, without | With |
+|---|---|---|---|---|---|---|---|---|
+| `fast_one_run` | 1000 of 1000 (100.0%) | 1000 of 1000 (100.0%) | 65.0% / 93.0% | 65.1% / 93.0% | 62.4%, 92.8% | yes | 70 | 70 |
+| `fast_three_replicas` | 988 of 1000 (98.8%) | 987 of 1000 (98.7%) | 72.0% / 95.4% | 71.8% / 95.5% | 62.3%, 92.8% | yes | 45 | 44 |
+| `slow_one_run` | 459 of 500 (91.8%) | 456 of 500 (91.2%) | 68.0% / 92.6% | 68.4% / 92.5% | 59.6%, 91.5% | yes | 34 | 34 |
+| `slow_three_replicas` | 273 of 500 (54.6%) | 271 of 500 (54.2%) | 67.8% / 93.0% | 67.5% / 93.0% | 57.0%, 90.4% | yes | 19 | 19 |
+| `transient_three_replicas` | 980 of 1000 (98.0%) | 973 of 1000 (97.3%) | 66.9% / 92.7% | 66.5% / 92.7% | 62.3%, 92.8% | no | 72 | 71 |
+| `two_states_one_start` | 31 of 500 (6.2%) | 22 of 500 (4.4%) | 0.0% / 0.0% | 0.0% / 0.0% | 28.6%, 77.7% | no | 31 | 22 |
+| `two_states_drawn_starts` | 31 of 500 (6.2%) | 15 of 500 (3.0%) | 0.0% / 0.0% | 0.0% / 0.0% | 20.2%, 73.9% | no | 31 | 15 |
+| `slow_transient_one_run` | 997 of 1000 (99.7%) | 381 of 1000 (38.1%) | 0.3% / 1.5% | 0.0% / 0.0% | 58.7%, 91.2% | no | 982 | 381 |
+| `slow_transient_three_replicas` | 945 of 1000 (94.5%) | 56 of 1000 (5.6%) | 0.3% / 1.6% | 0.0% / 0.0% | 43.4%, 84.3% | no | 930 | 56 |
+| `fast_and_slow_one_run` | 488 of 500 (97.6%) | 488 of 500 (97.6%) | 42.2% / 73.0% | 44.1% / 74.8% | 59.8%, 91.7% | no | 132 | 123 |
+
+- Claim 3: 381 studies of the slow transient are determined with the truth
+  outside two errors, from 982.
+- Claim 4: the check withholds 75, 8 and 4 fast series and 84, 4 and 2 slow of
+  500 at 50, 100 and 250 times the inefficiency, from 73, 7 and 3 and 80, 4
+  and 2. `slow_three_replicas` ends determined in 2 studies fewer.
+- Claim 5: 74.8% within two errors, over the 68.9% asked.
+- Claim 6: the 51 corpus cases give the verdicts they gave.
+- Claim 7: with 20 or 50 formations expected, an error is given from 10 in
+  93.3% to 100% of runs, and 90.8% to 93.7% of those hold the truth.
+
+### Result on the held-out set
+
+**Counted 2026-12-23**, after every claim held above. Every study is in
+[`stopping-calibration-slow-heldout.json`](stopping-calibration-slow-heldout.json)
+and
+[`stopping-calibration-slow-baseline-heldout.json`](stopping-calibration-slow-baseline-heldout.json).
+**Every claim holds again, so by the registration both are adopted.** On the
+ten real runs of V5r the rule did not tell wrong errors from right ones: by the
+registration it is adopted for giving fewer wrong errors, not for making those
+given right. (**Superseded for the check alone by the decision of 2026-12-24,
+below**, which overrules that adoption and gives its reasons; the formations
+stand.)
+
+What does not hold, first: every error still given is wrong for 404 slow
+transients of one run, 51 of three replicas, and 22 and 6 two-state studies; and
+the new case holds the truth within two errors in 74.8%, from 70.7%.
+
+| Case | Determined, without | With | Within 1 / 2 errors, without | With | Floors, with | Holds | Outside 2 errors, without | With |
+|---|---|---|---|---|---|---|---|---|
+| `fast_one_run` | 999 of 1000 (99.9%) | 998 of 1000 (99.8%) | 65.4% / 93.5% | 65.6% / 93.7% | 62.4%, 92.8% | yes | 65 | 63 |
+| `fast_three_replicas` | 992 of 1000 (99.2%) | 994 of 1000 (99.4%) | 68.6% / 95.2% | 69.0% / 95.2% | 62.4%, 92.8% | yes | 48 | 48 |
+| `slow_one_run` | 468 of 500 (93.6%) | 468 of 500 (93.6%) | 67.9% / 91.9% | 67.9% / 92.3% | 59.7%, 91.6% | yes | 38 | 36 |
+| `slow_three_replicas` | 265 of 500 (53.0%) | 263 of 500 (52.6%) | 68.3% / 92.8% | 68.8% / 93.2% | 56.8%, 90.3% | yes | 19 | 18 |
+| `transient_three_replicas` | 981 of 1000 (98.1%) | 979 of 1000 (97.9%) | 67.2% / 93.0% | 68.1% / 93.9% | 62.3%, 92.8% | yes | 69 | 60 |
+| `two_states_one_start` | 27 of 500 (5.4%) | 22 of 500 (4.4%) | 0.0% / 0.0% | 0.0% / 0.0% | 28.6%, 77.7% | no | 27 | 22 |
+| `two_states_drawn_starts` | 16 of 500 (3.2%) | 6 of 500 (1.2%) | 0.0% / 0.0% | 0.0% / 0.0% | too few to judge | no | 16 | 6 |
+| `slow_transient_one_run` | 993 of 1000 (99.3%) | 404 of 1000 (40.4%) | 0.8% / 2.3% | 0.0% / 0.0% | 59.0%, 91.3% | no | 970 | 404 |
+| `slow_transient_three_replicas` | 955 of 1000 (95.5%) | 51 of 1000 (5.1%) | 0.4% / 1.7% | 0.0% / 0.0% | 42.2%, 83.8% | no | 939 | 51 |
+| `fast_and_slow_one_run` | 492 of 500 (98.4%) | 481 of 500 (96.2%) | 44.9% / 70.7% | 48.4% / 74.8% | 59.8%, 91.6% | no | 144 | 121 |
+
+- Claim 3: 404 studies outside two errors, from 970.
+- Claim 4: 67, 12 and 3 fast series and 71, 12 and 4 slow, from 62, 10 and 1
+  and 66, 11 and 3. `slow_three_replicas` ends determined in 2 studies fewer.
+- Claim 5: 74.8% within two errors, over the 66.6% asked.
+- Claim 7: given from 10 in 92.6% to 100% of runs, and 91.6% to 94.6% of those
+  hold the truth.
+
+### Found after the counts: what a long equilibration costs
+
+Not registered, and no claim is judged by it. A run whose equilibration
+reaches past its first fifth keeps the rest of it in the check. On 400
+series of each kind (2000 frames, noise of inefficiency 10, a start `A`
+spreads away relaxing with a time constant of `T` of the run), the share given
+an error without the rule, and withheld by it:
+
+| A | T | Given without | Held the truth in 95% | Withheld by the rule | Of those, would have held |
+|---|---|---|---|---|---|
+| 3 | 6% | 99.5% | 94% | 0.5% | all |
+| 3 | 10% | 98.8% | 93% | 3.2% | 92% |
+| 3 | 15% | 95.5% | 84% | 23.2% | 90% |
+| 10 | 6% | 99.2% | 94% | 1.0% | 75% |
+| 10 | 10% | 97.8% | 93% | 56.5% | 96% |
+| 10 | 15% | 97.0% | 76% | 97.0% | 76% |
+| 30 | 6% | 98.8% | 92% | 21.5% | 92% |
+| 30 | 10% | 98.8% | 88% | 98.8% | 88% |
+| 30 | 15% | 93.8% | 63% | 93.8% | 63% |
+
+At 1% and 3% of the run it withholds at most 1%. An RMSD starts at 0, often ten
+spreads or more from its equilibrium value, so a run about ten times its
+relaxation time can lose an error that was fair. At `A` = 10 and `T` = 10% the
+errors still given hold the truth in 88%, from 93%. The message says
+that a long equilibration can be the cause, and the remedy is a longer run: in a
+separate count of 150 runs each, of 20 relaxation times (4000 frames), 146 and
+142 of those starting 10 and 30 spreads away were given an error. The rule was
+not changed for this: another would be another registration.
+
+### The counted studies
+
+Every study of the four counts is in four files handed over beside this one,
+not in the repository, because they are 1.4 MB together:
+
+| File | SHA-256 |
+|---|---|
+| `stopping-calibration-slow-registered.json` | `0ee504c653f3f4a7ad8fb550c2dd9e0bd37d1238f6f744b4e50d8c1611713f97` |
+| `stopping-calibration-slow-baseline-registered.json` | `333419f70752aeec83d2162f1eff1435ed992445a52e42e4899db0216f6b21ce` |
+| `stopping-calibration-slow-heldout.json` | `474fe30fa537c0cc8d8eaf926b38a5448c6012c5a2ca782cfc933aaff56b8245` |
+| `stopping-calibration-slow-baseline-heldout.json` | `052c3ff2c31e7ccc9b93f44e0327a83d6959c2b521ab96cb752342f0502683d6` |
+
+The tables above are read from them, and the `--occupancies` counts from the
+same run of `fastmdxplora.validation.stopping_calibration`.
+
+### Decided 2026-12-24: the formations are adopted, the check is not
+
+By the registration both are adopted. The check is not, for the reason below.
+
+**Adopted: an occupancy's error from 10 formations seen** (claim 7, which held
+on both sets), and, with it, a sentence beside every error read from one run
+saying what such an error does not see. The sentence is the package's words
+for the paragraph above, "What it does not do", and it is given in the report,
+the convergence section, the slides, the GUI, the comparison of runs and the
+guidance the AI apps read.
+
+**Not adopted: the check for slow motions** (`SLOW_MOTION_LIMIT` 3.32, the
+four slowest cosine waves). Its claims held, so by the registration it would
+have been adopted. This departs from the registration, for a cost found after
+the counts and not registered: it withholds fair errors of long
+equilibrations. In the table above, a start ten spreads away relaxing over a
+tenth of the run loses its error in 56.5% of runs, and 96% of those errors
+would have held the truth. An RMSD starts at 0, usually many spreads from its
+equilibrium value, so a run only about ten times its equilibration time falls
+in that row; where the equilibration is 1% or 3% of the run, the check
+withholds at most 1%.
+
+What is given up by it: with the check, slow transients of one run given an
+error that misses the truth fall from 982 to 381 of 1000 on the registered set
+and from 970 to 404 on the held-out set, and of three replicas from 930 to 56
+and from 939 to 51. Without it they stay as they were.
+V5r's ten real runs do not decide between the two: the average square was 19.8
+over the 4 errors the check left and 20.9 over the 9 it withheld.
+
+No mean and no mean's error changes, and `MEAN_RULES` stays 5; occupancies
+seen to form fewer than 10 times lose their error. Whether a run's start was
+an equilibration or a slow motion is still to be told apart, by a check with a
+registration of its own, written before anything is counted for it.

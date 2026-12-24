@@ -1875,7 +1875,8 @@ def _estimator_sentences(means: dict[str, dict[str, Any]]) -> list[str]:
     """
     from fastmdxplora.statistics import (EQUILIBRATION_TOLERANCE,
                                          MINIMUM_EFFECTIVE_SAMPLES, RESOLVED_SAMPLES,
-                                         UNCORRELATED_INEFFICIENCY, WHOLE_RUN_UNLESS_GAIN)
+                                         UNCORRELATED_INEFFICIENCY, WHOLE_RUN_UNLESS_GAIN,
+                                         WITHIN_ONE_RUN)
 
     names = sorted(means)
     said = ((f"Each per-frame quantity ({_listed(names)})" if len(names) > 1
@@ -1883,11 +1884,14 @@ def _estimator_sentences(means: dict[str, dict[str, Any]]) -> list[str]:
             + " was averaged over the frames after an equilibration period detected "
             "automatically")
     if not all("degrees_of_freedom" in record for record in means.values()):
+        # The sentence on what such an error is holds for these too: it is
+        # about reading an error from one run, not about which release read it.
         return [said + " (Chodera, J. Chem. Theory Comput. 2016, 12, 1799), with a "
                 "standard error from the statistical inefficiency of the frames kept. "
                 "These means were recorded by an earlier release than the estimator "
                 "the current documentation describes, whose details differ; analysing "
-                "the study again records them by the current one."]
+                "the study again records them by the current one.",
+                WITHIN_ONE_RUN]
     gain = {2.0: "doubled", 3.0: "tripled"}.get(
         float(WHOLE_RUN_UNLESS_GAIN), f"multiplied by {WHOLE_RUN_UNLESS_GAIN:g}")
     return [
@@ -1909,6 +1913,7 @@ def _estimator_sentences(means: dict[str, dict[str, Any]]) -> list[str]:
         f"sample mean, is under {UNCORRELATED_INEFFICIENCY:g} are exempt from the "
         "second condition; their error is still computed with the corrected "
         "inefficiency.",
+        WITHIN_ONE_RUN,
     ]
 
 

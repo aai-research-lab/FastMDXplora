@@ -126,7 +126,7 @@ def test_an_occupancy_s_error_follows_the_exemption_constant(monkeypatch):
 
     # Correlated a little (1.5 frames to each sample) and short against 25
     # of them: exempt at 2, held to the 25 at 1.2.
-    seen = Occupancy("hbond", 1, 2, frames_present=10, frames_total=20, episodes=4,
+    seen = Occupancy("hbond", 1, 2, frames_present=10, frames_total=20, episodes=10,
                      inefficiency=1.5)
     assert np.isfinite(seen.uncertainty)
     monkeypatch.setattr(statistics, "UNCORRELATED_INEFFICIENCY", 1.2)

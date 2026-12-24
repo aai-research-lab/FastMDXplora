@@ -278,7 +278,7 @@ class _Counted(str):
         return counted
 
 
-def _means(base: Path) -> list[str]:
+def _means(base: Path, determined: "list[bool] | None" = None) -> list[str]:
     """Each mean the analyses recorded, as the Analysis page gives it
     (`analysis_overview.overview_of`): its name as the page says it, the
     mean to the place its error allows where it is determined, and else the
@@ -308,6 +308,9 @@ def _means(base: Path) -> list[str]:
                 label = f"{row['title']}, {label[:1].lower()}{label[1:]}"
             said = str(quantity.get("said") or "")
             why = _first_clause(quantity.get("why"))
+            if determined is not None:
+                determined.append(bool(quantity.get("value") is not None
+                                       and quantity.get("determined")))
             if quantity.get("value") is None:
                 if why.startswith("no mean"):
                     lines.append(f"{label}: {why}.")
@@ -333,11 +336,12 @@ def _means(base: Path) -> list[str]:
                          "to judge it by this version's)")
             lines.append(f"{label}: {said}{noted}.")
     if not any(row.get("analysis") == "thermodynamics" for row in rows):
-        lines += _thermodynamic_means(base)
+        lines += _thermodynamic_means(base, determined)
     return lines
 
 
-def _thermodynamic_means(base: Path) -> list[str]:
+def _thermodynamic_means(base: Path,
+                         determined: "list[bool] | None" = None) -> list[str]:
     """The production's thermodynamic means as the Overview gives them, for
     a study with no thermodynamics analysis: the summary named none while
     the Overview and the report gave each."""
@@ -354,6 +358,8 @@ def _thermodynamic_means(base: Path) -> list[str]:
         if not isinstance(said, dict) or not said.get("said"):
             continue
         noted = noted_beside(said.get("noted"))
+        if determined is not None:
+            determined.append(bool(said.get("determined")))
         if said.get("determined"):
             samples = said.get("samples")
             more = f", {samples:.0f} independent samples" if isinstance(samples, (int, float)) else ""
@@ -422,10 +428,18 @@ def _found(base: Path) -> str:
     head = " ".join(piece for piece in (study, _supports(base)) if piece)
     if head:
         parts.append(head)
-    means = _means(base)
+    determined: list[bool] = []
+    means = _means(base, determined)
     if means:
+        from fastmdxplora.statistics import WITHIN_ONE_RUN
+
+        # Only where one of them has an error: a page of withheld means has
+        # nothing for the sentence to be about. Taken from the records as
+        # the lines were built, not read back out of their wording.
+        any_error = any(determined)
         parts.append("What each analysis gives (each error a standard error):\n"
-                     + "\n".join(f"- {line}" for line in means))
+                     + "\n".join(f"- {line}" for line in means)
+                     + (f"\n\n{WITHIN_ONE_RUN}" if any_error else ""))
     else:
         parts.append("No analysis has recorded a mean yet.")
     checks = _checks(base)

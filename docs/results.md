@@ -105,6 +105,27 @@ A correlated run is taken to resolve it once it holds 25 independent samples
 by its own count: shorter than that, the estimate reads low, from a third of
 the truth at five times the inefficiency to nine tenths at 25.
 
+**An error from one run is one within that run.** The correlation time is summed
+until the series first appears to forget itself, so a motion the run repeats
+only a few times is lost in the noise of that sum and the error read past it is
+too small. On synthetic runs of 2,000 frames whose fast noise has a statistical
+inefficiency of 10 frames, with a fifth of the variance in one slower mode, the
+95% interval of the errors given holds the truth in:
+
+| That mode's correlation time | a 100th of the run | a 50th | a 20th | a 10th | a 5th |
+|---|---|---|---|---|---|
+| Errors given | 98% | 97% | 84% | 79% | 81% |
+| Of those, 95% interval holds | 93% | 90% | 80% | 61% | 49% |
+
+A state the run did not visit, and a relaxation as long as the run, look like an
+equilibrated run whatever their size, and no check on one run shows them. One
+that reads a run's four slowest motions was registered and counted. It made
+errors that miss the truth fewer, and it is not adopted, because it also takes
+fair errors from long equilibrations, as an RMSD often shows
+(`preregistration/stopping-calibration.md`, the fourth remedy, with the counts
+and the decision). So the error is given and what it leaves out is said: runs
+from different starts are what test the rest.
+
 **A range instead of a number**, where the run recorded enough to bound a
 quantity but not to pin it.
 

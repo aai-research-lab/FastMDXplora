@@ -1520,6 +1520,13 @@ def _convergence_section(project_root: Path) -> str:
     lines.append(_what_was_worked_out(worked_out, any(
         record.get("recorded") for record in assessed["observables"].values())))
     lines.append("")
+    # Beside every error here: what an error read from one run does not see.
+    # The Methods say it too, of the estimator; each section is read on its
+    # own (the slides and `fastmdx methods` print one without the other).
+    if any(record.get("determined") for record in assessed["observables"].values()):
+        from fastmdxplora.statistics import WITHIN_ONE_RUN
+
+        lines += [WITHIN_ONE_RUN, ""]
     # Beside the verdicts: on three or four segments, how large a drift
     # could go unseen.
     if assessed.get("drift_unseen"):

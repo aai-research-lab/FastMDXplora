@@ -149,14 +149,22 @@ So each interaction is reported with:
   frames, with `g` the statistical inefficiency of the present-or-absent
   series: consecutive frames are correlated, and using the frame count alone
   gives a number several times too small. Left empty where the contact formed
-  fewer than twice, or where a correlated presence (`g` of 2 or more) holds
+  fewer than 10 times, or where a correlated presence (`g` of 2 or more) holds
   fewer than 25 independent samples
-- **well sampled**: whether it rests on enough independent observation to
-  average
+- **well sampled**: whether it formed at least 5 times, enough to read the
+  fraction. An error asks for 10, so a contact formed 5 to 9 times is well
+  sampled and has no error
 
-The figure plots thinly observed contacts as hollow markers rather than footnoting them,
-because an occupancy resting on one observation should not look like one
-resting on four hundred.
+The figure plots thinly observed contacts as hollow markers rather than
+footnoting them, because an occupancy resting on one observation should not look
+like one resting on four hundred. A bar whose error is withheld is pale for the
+same reason, in the written figure and in the GUI: a missing error bar reads
+as a small one, and these are not small. A contact formed 5 to 9 times is well
+sampled, so its bar is filled rather than hatched, and pale, because its error
+is withheld. A thinly observed bar usually has no error either, so it is pale
+too, and the notes under the figure count the two apart. The figure in the
+GUI marks a thinly observed bar with a dashed outline rather than hatching,
+and says so.
 
 ## Binding modes and transitions
 

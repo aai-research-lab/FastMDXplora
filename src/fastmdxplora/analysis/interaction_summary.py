@@ -42,6 +42,34 @@ __all__ = ["Occupancy", "occupancies", "residue_occupancies",
 #: the proportion is useful.
 _ENOUGH_OBSERVATIONS = 5
 
+#: The formations a contact must be seen to make before its fraction is given
+#: an error (its counts: ``preregistration/stopping-calibration.md``, the fourth remedy).
+FORMATIONS_FOR_AN_ERROR = 10
+
+
+def bar_notes(hatched: int, pale: int, both: int, *, mark: str = "hatched") -> list[str]:
+    """What the interaction figure says under itself, for both the written
+    figure and the browser's.
+
+    ``hatched`` bars were seen fewer than five times, ``pale`` ones carry no
+    error bar, and ``both`` are in each count. The second note says how many
+    more there are rather than how many there are: read as two counts a
+    reader adds them, and five bars described twice became ten. A record an
+    earlier release wrote can hold an error for a hatched bar, so the
+    overlap is counted rather than assumed. ``mark`` is what the figure does
+    to a thinly observed bar: the written figure hatches it, the browser's
+    draws it as a dashed outline."""
+    more = max(0, int(pale) - int(both))
+    notes = []
+    if hatched:
+        notes.append(f"{hatched} {mark}: fewer than five separate observations")
+    if more:
+        notes.append(f"{more}{' more' if hatched else ''} pale: formed fewer than "
+                     f"{FORMATIONS_FOR_AN_ERROR} times, or too few independent samples")
+    if pale:
+        notes.append("A pale bar has no error bar: its error is withheld, not small.")
+    return notes
+
 
 @dataclass(frozen=True)
 class Occupancy:
@@ -88,9 +116,10 @@ class Occupancy:
         times the spread of the fraction over independent replicas, where
         this gives 0.86 to 1.0 of it where the correlation is resolved.
 
-        NaN where the contact formed fewer than twice, or where the
-        inefficiency was not computed: a contact seen to form once carries
-        no fluctuation to estimate a correlation time from. NaN too where the
+        NaN where the contact was seen to form fewer than
+        :data:`FORMATIONS_FOR_AN_ERROR` times, or where the inefficiency was
+        not computed: how long a contact stays, and stays away, is known
+        only from the times it did. NaN too where the
         frames hold fewer than 25 independent samples by their own estimate
         while the presence is correlated (``g`` of 2 or more), the rule every
         mean's error is held to (`statistics.summarise`): the inefficiency
@@ -99,7 +128,7 @@ class Occupancy:
         """
         from fastmdxplora.statistics import RESOLVED_SAMPLES, UNCORRELATED_INEFFICIENCY
 
-        if self.episodes < 2 or not np.isfinite(self.inefficiency):
+        if self.episodes < FORMATIONS_FOR_AN_ERROR or not np.isfinite(self.inefficiency):
             return float("nan")
         if (self.inefficiency >= UNCORRELATED_INEFFICIENCY
                 and self.frames_total / self.inefficiency < RESOLVED_SAMPLES):
@@ -163,7 +192,7 @@ def occupancies(contacts: Any, n_frames: int) -> list[Occupancy]:
             # Only where it will be used, so a table of thousands of
             # one-off contacts does not pay for correlations it discards.
             inefficiency=(statistical_inefficiency(present.astype(float))
-                          if episodes >= 2 else float("nan")),
+                          if episodes >= FORMATIONS_FOR_AN_ERROR else float("nan")),
         ))
     found.sort(key=lambda o: (-o.frames_present, o.kind))
     return found

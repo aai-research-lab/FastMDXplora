@@ -1060,6 +1060,13 @@
         shape["stroke-width"] = 1.2;
         shape["stroke-dasharray"] = "3 2";
       }
+      if (b.pale) {
+        /* Its error is withheld, not small: a full bar beside one with an
+         * error bar reads as the more certain of the two. A hatched bar is
+         * pale too, as it is in the written figure. */
+        shape["fill-opacity"] = 0.5;
+        shape["stroke-opacity"] = 0.5;
+      }
       var bar = el("rect", shape, f.svg);
       bar.dataset.index = String(i);
       if (b.error != null && isFinite(b.error) && b.error > 0) {

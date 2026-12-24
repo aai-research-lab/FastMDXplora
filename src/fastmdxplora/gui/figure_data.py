@@ -857,13 +857,23 @@ def _interactions(root: Path) -> dict[str, Any] | None:
         if episodes is not None:
             said.append(f"formed {episodes:.0f} " + ("time" if episodes == 1 else "times"))
         bars.append({"label": label, "value": occupancy, "error": error,
-                     "hollow": not well, "entity": entity, "said": said})
+                     # Pale where the error is withheld, as the written
+                     # figure draws it: a missing error bar reads as a small
+                     # one, and these are withheld, not small.
+                     "hollow": not well, "pale": error is None,
+                     "entity": entity, "said": said})
     thin = sum(1 for b in bars if b["hollow"])
+    bare = sum(1 for b in bars if b["pale"])
+    both = sum(1 for b in bars if b["hollow"] and b["pale"])
     notes = []
     if not bars:
         notes.append("No interactions found.")
-    if thin:
-        notes.append(f"{thin} hollow: fewer than five separate observations.")
+    if thin or bare:
+        from fastmdxplora.analysis.interaction_summary import bar_notes
+
+        # The same words as the written figure, from one place.
+        notes += [note if note.endswith(".") else note + "." for note in
+                  bar_notes(thin, bare, both, mark="dashed")]
     if len(rows) > MOST_BARS:
         notes.append(f"The {MOST_BARS} present most often of {len(rows)}.")
     return {"kind": "hbars", "title": "Protein-ligand interactions by type",

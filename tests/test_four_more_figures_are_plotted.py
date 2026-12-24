@@ -146,11 +146,16 @@ def test_the_interactions_are_atom_pairs_the_thin_ones_hollow(study) -> None:
                       "hydrophobic  TRP215 CZ2–C4"]
     first, second, thin = got["bars"]
     assert (first["value"], first["error"], first["hollow"]) == (0.95, 0.03, False)
-    assert second["error"] is None and thin["hollow"]
+    assert second["error"] is None and second["pale"] and thin["hollow"]
     assert first["said"] == ["hydrogen_bond  ASP189 OD1–N1",
                              "present in 95% of frames (38 of 40)", "± 0.03",
                              "formed 7 times"]
-    assert got["note"] == "1 hollow: fewer than five separate observations."
+    # The hatched bar carries an error, written by an earlier release under
+    # the rule of 2 formations, so the two counts do not overlap here.
+    assert got["note"] == (
+        "1 dashed: fewer than five separate observations. "
+        "1 more pale: formed fewer than 10 times, or too few independent samples. "
+        "A pale bar has no error bar: its error is withheld, not small.")
 
 
 def test_a_figure_without_its_numbers_keeps_its_picture(tmp_path) -> None:
@@ -250,7 +255,8 @@ def test_each_is_plotted_on_the_analysis_page(tmp_path) -> None:
     # A run under a nanosecond is read in picoseconds, as its axis is.
     assert "I₁" in tip and "I₃ 300.0 amu nm²" in tip and " ps · frame " in tip
     assert said.startswith("hydrogen_bond  ASP189 OD1–N1") and "95% of frames" in said
-    assert note == "1 hollow: fewer than five separate observations."
+    assert note.startswith("1 dashed: fewer than five separate observations.")
+    assert "its error is withheld, not small" in note
 
 
 def test_a_mean_not_determined_has_no_error_bar(tmp_path) -> None:

@@ -37,7 +37,7 @@ import numpy as np
 from fastmdxplora.analysis.plotting import new_figure, save_figure
 from fastmdxplora.utils.logging import get_logger
 from fastmdxplora.batch.aggregate import SEED_AXES, member_directory, read_member_findings
-from fastmdxplora.statistics import with_its_error
+from fastmdxplora.statistics import WITHIN_ONE_RUN, with_its_error
 from fastmdxplora.analysis.plotting import closes_what_it_opens as _closes_what_it_opens
 
 logger = get_logger("compare")
@@ -695,6 +695,7 @@ def _write_markdown(
     lines.append("| " + " | ".join(header) + " |")
     lines.append("|" + "|".join(["---"] * len(header)) + "|")
     whole = False
+    an_error = False
     # The marked means: withheld by their runs' analyses, or by this version.
     qualified: set[bool] = set()
     noted: list[str] = []
@@ -710,6 +711,7 @@ def _write_markdown(
                 cells.append("")
                 continue
             cell = with_its_error(mean["mean"], mean["error"])
+            an_error = an_error or "\u00b1" in cell
             if not mean["recorded"]:
                 cell += " (all frames)"
                 whole = True
@@ -728,7 +730,10 @@ def _write_markdown(
     lines.append("Each mean is over the frames after equilibration, with its standard "
                  "error, as its run's analysis recorded it."
                  + (" Where a run recorded none, the mean of every frame is given and "
-                    "marked (all frames)." if whole else ""))
+                    "marked (all frames)." if whole else "")
+                 # The sentence only where a cell of the table carries an
+                 # error, set as the cells were built.
+                 + (" " + WITHIN_ONE_RUN if an_error else ""))
     if qualified:
         from fastmdxplora.statistics import MINIMUM_EFFECTIVE_SAMPLES
 

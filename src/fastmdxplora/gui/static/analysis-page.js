@@ -347,6 +347,9 @@
     if (theme !== null) html += "</tbody>";
     Array.prototype.slice.call(table.tBodies).forEach(function (old) { old.remove(); });
     table.insertAdjacentHTML("beforeend", html);
+    // What an error read from one run does not see: said where one is shown.
+    var withinRun = byId("analysis-results-within-run");
+    if (withinRun) withinRun.hidden = !determined;
     var failed = rows.filter(function (row) { return row.status === "failed"; }).length;
     var said = [];
     said.push(determined + " determined");

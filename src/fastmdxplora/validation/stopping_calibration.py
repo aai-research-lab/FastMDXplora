@@ -80,6 +80,35 @@ class Correlated:
 
 
 @dataclass(frozen=True)
+class FastAndSlow:
+    """The sum of two stationary AR(1) series about a known mean: a fast one
+    and a slow one holding ``slow_share`` of the variance."""
+
+    mean: float
+    sigma: float
+    phi: float
+    slow_phi: float
+    slow_share: float
+
+    @property
+    def truth(self) -> float:
+        return self.mean
+
+    def _parts(self) -> tuple[Correlated, Correlated]:
+        return (Correlated(0.0, self.sigma * math.sqrt(1.0 - self.slow_share), self.phi),
+                Correlated(0.0, self.sigma * math.sqrt(self.slow_share), self.slow_phi))
+
+    def start(self, rng: np.random.Generator) -> dict[str, Any]:
+        fast, slow = self._parts()
+        return {"fast": fast.start(rng), "slow": slow.start(rng)}
+
+    def more(self, rng: np.random.Generator, state: dict[str, Any], n: int) -> np.ndarray:
+        fast, slow = self._parts()
+        quick = fast.more(rng, state["fast"], n)
+        return self.mean + quick + slow.more(rng, state["slow"], n)
+
+
+@dataclass(frozen=True)
 class TwoStates:
     """A series that switches between two states, each held for a mean of
     `dwell_frames` frames, with AR(1) noise within a state. The two are
@@ -161,6 +190,11 @@ CASES: tuple[Case, ...] = (
     Case("slow_transient_three_replicas",
          Correlated(**_FAST, offset=0.15, relax_frames=3000.0), 3, 0.01, 2.0, 100.0, 1000,
          "the fast case starting 3 sigma away, relaxing over 30 ns, three replicas"),
+    # Registered 12-23 with the fourth remedy: what its check was for. The
+    # check was not adopted; the case stays, as what one run cannot see.
+    Case("fast_and_slow_one_run",
+         FastAndSlow(1.0, 0.05, 0.95, math.exp(-1.0 / 400.0), 0.2), 1, 0.01, 5.0, 200.0, 500,
+         "a fifth of the variance correlated over 4 ns, under the fast noise, one run"),
 )
 
 
@@ -305,6 +339,70 @@ def withholding(*, count: int = CHECK_COUNT, start: int = 0) -> list[dict[str, A
             })
     return rows
 
+
+# ---------------------------------------------------------------------------
+# The error of an occupancy: a contact that forms and breaks
+# ---------------------------------------------------------------------------
+
+OCCUPANCY_FRAMES = 2000
+OCCUPANCY_PERCENT = (20, 50, 90)
+OCCUPANCY_FORMATIONS = (5, 10, 20, 50)
+OCCUPANCY_COUNT = 2000
+
+
+def _contact(percent: int, formations: int, index: int) -> np.ndarray:
+    """Whether a contact is present in each frame, present `percent` of the
+    time and expected to form `formations` times."""
+    rng = np.random.default_rng(np.random.SeedSequence([200, index, formations, percent]))
+    share = percent / 100.0
+    held = {True: OCCUPANCY_FRAMES * share / formations,
+            False: OCCUPANCY_FRAMES * (1.0 - share) / formations}
+    present = np.empty(OCCUPANCY_FRAMES, dtype=bool)
+    state, at = bool(rng.random() < share), 0
+    while at < OCCUPANCY_FRAMES:
+        stay = int(rng.geometric(1.0 / held[state]))
+        present[at:at + stay] = state
+        state, at = not state, at + stay
+    return present
+
+
+def occupancy_errors(*, count: int = OCCUPANCY_COUNT, start: int = 0) -> list[dict[str, Any]]:
+    """For each kind of contact, how often its occupancy is given an error
+    and how often that error times 1.96 holds the truth, from the formations
+    asked for now and from 2, as before."""
+    from fastmdxplora.analysis import interaction_summary as summary
+    from fastmdxplora.statistics import statistical_inefficiency
+
+    rows = []
+    asked = summary.FORMATIONS_FOR_AN_ERROR
+    for percent in OCCUPANCY_PERCENT:
+        for formations in OCCUPANCY_FORMATIONS:
+            held: dict[int, list[bool]] = {2: [], asked: []}
+            for index in range(start, start + count):
+                present = _contact(percent, formations, index)
+                seen = summary._episodes(present)
+                if seen < 2:
+                    continue
+                inefficiency = statistical_inefficiency(present.astype(float))
+                for least in held:
+                    if seen < least:
+                        continue
+                    # Read as one seen often enough: the count is judged here.
+                    found = summary.Occupancy(
+                        "contact", 0, 1, int(present.sum()), OCCUPANCY_FRAMES,
+                        max(seen, asked), inefficiency)
+                    if found.uncertainty > 0.0:
+                        held[least].append(abs(found.fraction - percent / 100.0)
+                                           <= 1.96 * found.uncertainty)
+            rows.append({
+                "percent": percent, "formations": formations, "counted": count,
+                **{f"from_{least}": {
+                    "given": round(len(kept) / count, 4),
+                    "holds": round(float(np.mean(kept)), 4) if kept else None}
+                   for least, kept in held.items()}})
+    return rows
+
+
 # ---------------------------------------------------------------------------
 # What the counts say
 # ---------------------------------------------------------------------------
@@ -392,6 +490,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Studies per case; the registered number by default.")
     parser.add_argument("--check-only", action="store_true",
                         help="Count only how often a mean is withheld for its correlation.")
+    parser.add_argument("--occupancies", action="store_true",
+                        help="Count only the errors of occupancies.")
     return parser
 
 
@@ -403,6 +503,20 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No such case: {', '.join(unknown)}. The cases are: "
               f"{', '.join(c.name for c in CASES)}.", file=sys.stderr)
         return 2
+    if args.occupancies:
+        rows = occupancy_errors(start=args.start)
+        for row in rows:
+            print(f"  present {row['percent']}%, {row['formations']} formations expected: "
+                  + "; ".join(f"from {key[5:]}, {row[key]['given']:.1%} given, "
+                              f"{row[key]['holds']} of them hold the truth"
+                              for key in row if key.startswith("from_")))
+        Path(args.out).write_text(json.dumps({"start": args.start, "occupancies": rows},
+                                             indent=1), encoding="utf-8")
+        return 0
+    return _count(args, chosen)
+
+
+def _count(args: argparse.Namespace, chosen: list[str]) -> int:
     # The check under the rule is counted once: with every case, or alone.
     check = withholding(start=args.start) if (args.check_only or not chosen) else []
     if check:
