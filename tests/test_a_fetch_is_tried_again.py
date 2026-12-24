@@ -93,6 +93,7 @@ def test_a_request_that_drops_each_time_says_so(server, tmp_path, failure) -> No
     assert "no route to the internet" not in said
     assert f"curl -O {PDB}" in said
     assert raised.value.code == "environment.service.unreachable"
+    assert raised.value.refusal.details["url"] == PDB
     assert raised.value.__cause__ is failure
     assert not dest.exists()
 
@@ -111,6 +112,7 @@ def test_a_service_failing_each_time_says_how_to_go_on(server, tmp_path) -> None
     assert server["calls"] == [PDB] * 3
     assert "in 3 tries" in str(raised.value)
     assert f"curl -O {PDB}" in str(raised.value)
+    assert raised.value.refusal.details["url"] == PDB
 
 
 NO_ROUTE = {
@@ -131,6 +133,7 @@ def test_no_route_out_is_not_asked_again(server, tmp_path, failure) -> None:
     assert server["calls"] == [PDB]
     assert server["waits"] == []
     assert "no route to the internet" in str(raised.value)
+    assert raised.value.refusal.details["url"] == PDB
 
 
 def test_a_refusal_is_not_asked_again(server, tmp_path) -> None:
@@ -141,6 +144,25 @@ def test_a_refusal_is_not_asked_again(server, tmp_path) -> None:
     assert server["waits"] == []
     assert "RCSB refused" in str(raised.value)
     assert "tries" not in str(raised.value)
+    # A site's proxy answers so, and waiting does not change it.
+    assert "proxy" in str(raised.value) and f"curl -O {PDB}" in str(raised.value)
+    assert raised.value.refusal.details["url"] == PDB
+
+
+def test_an_mmcif_refused_is_said_as_the_pdb_is(server, tmp_path) -> None:
+    server["failures"] = [_http(404), _http(403)]
+    with pytest.raises(StudyError) as raised:
+        _fetch_pdb_from_rcsb("6B73", tmp_path / "input.pdb")
+    assert f"curl -O {CIF}" in str(raised.value)
+    assert raised.value.refusal.details["url"] == CIF
+
+
+def test_an_entry_that_does_not_exist_is_not_offered_as_a_file(server, tmp_path) -> None:
+    server["failures"] = [_http(404), _http(404)]
+    with pytest.raises(StudyError) as raised:
+        _fetch_pdb_from_rcsb("6B73", tmp_path / "input.pdb")
+    assert "curl" not in str(raised.value)
+    assert "url" not in raised.value.refusal.details
 
 
 def test_an_entry_with_no_pdb_file_goes_to_its_mmcif_once(server, tmp_path,
@@ -162,6 +184,7 @@ def test_an_mmcif_that_drops_each_time_names_it(server, tmp_path) -> None:
     assert server["calls"] == [PDB] + [CIF] * 3
     assert "in 3 tries" in str(raised.value)
     assert f"curl -O {CIF}" in str(raised.value)
+    assert raised.value.refusal.details["url"] == CIF
     assert not (tmp_path / "input.cif").exists()
 
 

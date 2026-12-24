@@ -256,7 +256,19 @@ def _not_fetched(pdb_id: str, url: str, exc: BaseException) -> str:
                 "Where the machine has no route to the internet -- a cluster "
                 "compute node, commonly -- fetch the structure somewhere that "
                 "does and pass the file:\n\n")
-    return (said + f"    curl -O {url}\n\n"
+    return said + _as_a_file(url)
+
+
+def _refused(url: str, exc: BaseException) -> str:
+    """What a study is told where the answer was a refusal: a site's proxy
+    gives one (403) for an address it does not let out."""
+    return (f"RCSB refused {url}: {exc}.\n\nA proxy on the way out can answer so in its "
+            "place. Fetch the structure on a machine that reaches RCSB and pass the "
+            f"file:\n\n{_as_a_file(url)}")
+
+
+def _as_a_file(url: str) -> str:
+    return (f"    curl -O {url}\n\n"
             "then name it in place of the identifier. The path is read from "
             "where fastmdx was run.")
 
@@ -276,9 +288,9 @@ def _fetch_pdb_from_rcsb(pdb_id: str, dest: Path) -> Path:
         if exc.code != 404:
             if _passes(exc):
                 raise StudyError(_not_fetched(pdb_id, url, exc),
-                                 code="environment.service.unreachable") from exc
-            raise StudyError(f"RCSB refused {url}: {exc}.",
-                             code="environment.service.unreachable") from exc
+                                 code="environment.service.unreachable", url=url) from exc
+            raise StudyError(_refused(url, exc),
+                             code="environment.service.unreachable", url=url) from exc
         # Entries too large for the PDB format are deposited as mmCIF only.
         cif_url = f"https://files.rcsb.org/download/{pdb_id.upper()}.cif"
         logger.info("RCSB has no PDB-format file for %s; fetching %s", pdb_id.upper(), cif_url)
@@ -290,16 +302,19 @@ def _fetch_pdb_from_rcsb(pdb_id: str, dest: Path) -> Path:
         except urllib.error.HTTPError as cif_exc:
             if _passes(cif_exc):
                 raise StudyError(_not_fetched(pdb_id, cif_url, cif_exc),
-                                 code="environment.service.unreachable") from cif_exc
+                                 code="environment.service.unreachable", url=cif_url) from cif_exc
+            if cif_exc.code != 404:
+                raise StudyError(_refused(cif_url, cif_exc),
+                                 code="environment.service.unreachable", url=cif_url) from cif_exc
             raise StudyError(f"Could not fetch {pdb_id.upper()} from RCSB as PDB or mmCIF: "
                              f"{cif_exc}.", code="environment.service.unreachable") from cif_exc
         except (OSError, http.client.HTTPException) as cif_exc:
             raise StudyError(_not_fetched(pdb_id, cif_url, cif_exc),
-                             code="environment.service.unreachable") from cif_exc
+                             code="environment.service.unreachable", url=cif_url) from cif_exc
         _write_mmcif_as_pdb(cif, dest)
     except (OSError, http.client.HTTPException) as exc:
         raise StudyError(_not_fetched(pdb_id, url, exc),
-                         code="environment.service.unreachable") from exc
+                         code="environment.service.unreachable", url=url) from exc
     return dest
 
 

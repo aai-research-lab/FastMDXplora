@@ -880,8 +880,10 @@ def _build_parser() -> argparse.ArgumentParser:
             "Examples:\n"
             "  fastmdx explore -system protein.pdb\n"
             "  fastmdx xplore --system 1L2Y --simulate-duration-ns 50.0\n"
-            "  fastmdx setup -system protein.pdb --ph 6.5\n"
-            "  fastmdx simulate --duration-ns 100.0 --platform CUDA\n"
+            "\n"
+            "One study, a phase at a time, in one folder:\n"
+            "  fastmdx setup -system protein.pdb --ph 6.5 --output run_001\n"
+            "  fastmdx simulate --output run_001 --duration-ns 100.0\n"
             "  fastmdx analyze --output run_001 --analyses rmsd rmsf rg\n"
             "  fastmdx report --output run_001 --no-slides\n"
             "\n"
@@ -1656,6 +1658,78 @@ def _no_systems_in(config: dict[str, Any], path: Any) -> str:
             f"  systems:\n    - system: {given}\n")
 
 
+#: What each phase run alone reads of its study, and what wrote it.
+_PHASE_READS = {
+    "simulate": ("the system the study's setup prepared", "`fastmdx setup`"),
+    "analyze": ("the study's trajectory", "`fastmdx simulate`"),
+    "report": ("the study's analyses", "`fastmdx analyze`"),
+}
+
+
+def _nothing_to_run_on(args: argparse.Namespace) -> str:
+    """What to say to a command given no structure and no study, by the
+    command typed: `fastmdx simulate` was told that explore requires a
+    system, and not that its study is named with --output."""
+    command = getattr(args, "command", None) or "explore"
+    folder = getattr(args, "output_dir", None)
+    empty = ("" if not folder else
+             f" The folder {folder} holds no study that names its structure."
+             if Path(folder).expanduser().is_dir() else f" There is no folder {folder}.")
+    if command in _PHASE_READS:
+        other = (" A trajectory of your own is given with --trajectory and --topology."
+                 if command == "analyze" else "")
+        reads, wrote = _PHASE_READS[command]
+        return (f"fastmdx {command}: no study to {command}.{empty} This reads {reads}: "
+                f"give --output the folder {wrote} or `fastmdx explore` wrote it "
+                f"in.{other}")
+    if command == "setup":
+        return ("fastmdx setup: no structure to set up. Pass -s/--system with a "
+                "structure file or a PDB ID, or a --config file with a `systems:` list.")
+    return (f"fastmdx: {command} requires a system.{empty} Pass -s/--system PATH, a "
+            "--config file with a `systems:` list, --output naming a study "
+            "to run phases of again, or `simulation.resume_from` naming a "
+            "study to carry on from.")
+
+
+def _flags_meant(parser: argparse.ArgumentParser, command: str | None,
+                 extra: list[str]) -> str:
+    """What the flags a command does not know are called where they are
+    known. A phase's flags carry its name on `explore` and none on the
+    phase's own command, so one learned on either is refused on the other."""
+    commands = next(action.choices for action in parser._actions
+                    if isinstance(action, argparse._SubParsersAction))
+    known = {name: set(sub._option_string_actions) for name, sub in commands.items()}
+    if command not in known:
+        return ""
+    said = []
+    for given in extra:
+        flag = given.split("=", 1)[0]
+        if not flag.startswith("--"):
+            continue
+        bare = flag[2:]
+        if command in _PHASE_SPEC:
+            phase = next((phase for phase in _PHASE_SPEC if bare.startswith(f"{phase}-")), None)
+            if phase is None:
+                # Another phase's own flag, as `--ph` given to simulate.
+                others = [f"`fastmdx {phase}`" for phase in _PHASE_SPEC
+                          if f"--{phase}-{bare}" in known["explore"]]
+                if others:
+                    said.append(f"{flag} is a flag of {' and '.join(others)}.")
+                continue
+            own = f"--{bare[len(phase) + 1:]}"
+            if flag not in known["explore"] or own not in known[phase]:
+                continue
+            said.append(f"{flag} is explore's name for it; `fastmdx {phase}` calls it {own}."
+                        if phase == command else
+                        f"{flag} is a setting of {phase}: `fastmdx {phase}` calls it {own}.")
+        else:
+            meant = [f"--{phase}-{bare}" for phase in _PHASE_SPEC
+                     if f"--{phase}-{bare}" in known[command]]
+            if meant:
+                said.append(f"On `fastmdx {command}`, {flag} is {' or '.join(meant)}.")
+    return "".join(f"\n{line}" for line in dict.fromkeys(said))
+
+
 def _sweep_from_flags(given: list[str]) -> dict[str, list[Any]]:
     """`--sweep AXIS=VALUES`, once per axis, as the config's `sweep` block.
 
@@ -2270,13 +2344,7 @@ def _cmd_explore(args: argparse.Namespace) -> int:
             print(_no_systems_in(config, getattr(args, "config", None)),
                   file=sys.stderr)
             return 2
-        print(
-            "fastmdx: explore requires a system — pass -s/--system PATH, a "
-            "--config file with a `systems:` list, --output naming a study "
-            "to run phases of again, or `simulation.resume_from` naming a "
-            "study to carry on from.",
-            file=sys.stderr,
-        )
+        print(_nothing_to_run_on(args), file=sys.stderr)
         return 2
 
     # What can be found wrong without building anything, refused before
@@ -4632,7 +4700,10 @@ def _main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     parser = _build_parser()
-    args = parser.parse_args(raw_argv)
+    args, extra = parser.parse_known_args(raw_argv)
+    if extra:
+        parser.error(f"unrecognized arguments: {' '.join(extra)}"
+                     + _flags_meant(parser, args.command, extra))
 
     # Short-circuit cheap flags first so a missing chemistry backend never
     # *blocks* `--cite`, `--version`, or `--help`. These flags are how

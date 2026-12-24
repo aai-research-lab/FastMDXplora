@@ -266,8 +266,9 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
         # a checkpoint: "Stopped here in NVT equilibration, as asked." is
         # followed by "It had not reached production, so it wrote no
         # checkpoint", and the Problems list said it again in the fix.
-        return _resume(found.code, why, where, [root] if root else [], root, price=price,
-                       reason=found.message)
+        remedy = _resume(found.code, why, where, [root] if root else [], root, price=price,
+                         reason=found.message)
+        return _or_from_files(remedy, [found])
     if found.code.startswith("analysis.sampling.") and root is not None:
         asked = _longer(found.code, why, where, root, price=price)
         if asked is not None:
@@ -845,6 +846,7 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
     planned = {str(p.get("run_id")): p for p in batch.get("planned") or []
                if isinstance(p, dict)}
     stopped: list[tuple[str, Path, str]] = []
+    not_fetched: list[Any] = []
     unstarted: list[tuple[str, Path]] = []
     ended: list[tuple[str, Path]] = []
     windows: dict[int, tuple[str, Path, dict[str, Any] | None]] = {}
@@ -885,6 +887,7 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
             # Stopped with no refusal of its own (no phase recorded it: a
             # broken pool's survivor, a run stopped at once): a stop, never
             # "a refusal that has not been given a code yet".
+            not_fetched.append(refusal)
             stopped.append((run_id, folder, code if _retryable(refusal) else STOPPED_REFUSAL))
             continue
         if index is not None:
@@ -929,7 +932,7 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
                          [folder for _, folder, _ in stopped] + [f for _, f in ended]
                          + [f for _, f in unstarted], root,
                          unstarted=len(unstarted))
-        remedies.insert(0, _covering(remedy, names))
+        remedies.insert(0, _covering(_or_from_files(remedy, not_fetched), names))
     if any(refusal is not None for _, _, refusal in windows.values()):
         remedies.append(_failed_windows(root, batch, windows))
     try:
@@ -1049,6 +1052,28 @@ def windows_again(study: str | Path, windows: Any, *,
 
 def _counted(n: int, noun: str) -> str:
     return f"{n} {noun}{'' if n == 1 else 's'}"
+
+
+def _or_from_files(remedy: Remedy, refusals: list[Any]) -> Remedy:
+    """The remedy, saying too that a structure RCSB could not be asked for
+    can be given as a file: on a closed cluster RCSB never answers, however
+    long it is waited for."""
+    urls = []
+    for refusal in refusals:
+        found = _as_refusal(refusal)
+        url = str(found.details.get("url") or "")
+        if (found.code == "environment.service.unreachable"
+                and url.startswith("https://files.rcsb.org/download/") and url not in urls):
+            urls.append(url)
+    if not urls:
+        return remedy
+    said = urls if len(urls) < 4 else [*urls[:3], f"{len(urls) - 3} more"]
+    listed = " and ".join(filter(None, [", ".join(said[:-1]), said[-1]]))
+    return replace(remedy, fix=(
+        f"{remedy.fix} Where this machine cannot reach RCSB, download {listed} on one that "
+        "can, and run the study in a new folder with "
+        + ("the file in place of its identifier." if len(urls) == 1 else
+           "the files in place of their identifiers.")))
 
 
 def _resume(code: str, why: str, where: str, folders: list[Path],

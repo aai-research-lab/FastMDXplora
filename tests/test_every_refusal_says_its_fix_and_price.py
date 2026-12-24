@@ -184,6 +184,39 @@ class TestWhatTheRegistryLetsBeSaid:
         assert remedy.price.production_ns == pytest.approx(0.5)
         assert remedy.price.equilibration_ns == pytest.approx(0.2)
 
+    def test_a_structure_rcsb_could_not_be_asked_for_can_be_given_as_a_file(self, tmp_path):
+        refusal = {"code": "environment.service.unreachable", "message": "Could not fetch.",
+                   "retryable": True}
+        url = "https://files.rcsb.org/download/1L2Y.pdb"
+        fix = remedy_for({**refusal, "details": {"url": url}}, study=tmp_path).fix
+        assert fix.startswith("Once the service answers again, carry it on.")
+        assert f"download {url} on one that can" in fix
+        assert fix.endswith("in a new folder with the file in place of its identifier.")
+        # Another service, and an entry RCSB does not have, are only that.
+        for details in ({"url": "https://example.org/a"}, {}):
+            assert "download" not in remedy_for({**refusal, "details": details}).fix
+
+    def test_so_can_those_of_a_study_of_several(self, tmp_path):
+        urls = [f"https://files.rcsb.org/download/{name}.pdb"
+                for name in ("1L2Y", "1UBQ", "2JOF", "1VII", "1CRN")]
+
+        def fix(count):
+            root = tmp_path / f"of-{count}"
+            _batch(root, [_run(root, f"s{n}", "error", refusal={
+                "code": "environment.service.unreachable", "message": "No.",
+                "retryable": True, "details": {"url": url}})
+                for n, url in enumerate(urls[:count])])
+            (remedy,) = remedies_of(root)
+            return remedy.fix
+
+        two = fix(2)
+        assert f"download {urls[0]} and {urls[1]} on one that can" in two
+        assert two.endswith("with the files in place of their identifiers.")
+        five = fix(5)
+        urls[:3] = urls[:1] * 3
+        assert fix(3).count("https://") == 1
+        assert five.count("https://") == 3 and "and 2 more on one that can" in five
+
     def test_a_mean_short_of_samples_is_extended_by_what_it_asked(self, tmp_path):
         root = tmp_path / "study"
         _config(root)
