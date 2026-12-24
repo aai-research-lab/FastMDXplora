@@ -899,7 +899,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   phase at a time in one folder, and follow from one another.
 - Where RCSB cannot be reached, the fix says to download the file elsewhere
   and give it as the system, not only to wait, for one system or several. So
-  does a refusal (403), which a site's proxy gives in RCSB's place.
+  does a refusal (403), which a site's proxy gives in RCSB's place; what
+  the proxy itself answers (a refusal, a password asked for, a site it could
+  not reach) is said as that.
+- "What would fix it" under a platform that is not there gives the step ("Ask
+  for CPU, or `auto` for the fastest."), not "Take the step the refusal
+  names."
 - A study saved as `runs/<name>`, as `docs/first_study.md` does, opens as a study
   of its own and is listed on All studies. Its Overview said that a link to a file
   outside the study was not read, of a folder holding no link.

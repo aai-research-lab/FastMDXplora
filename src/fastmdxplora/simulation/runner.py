@@ -559,17 +559,18 @@ def select_platform(
     # Reference is there wherever OpenMM is, and is not a platform to run on.
     usable = [name for name in offered if name != "Reference"]
     if usable:
-        said = (f"OpenMM offers {', '.join(usable)} here. "
-                + ("" if auto else f"Ask for {' or '.join(usable)}, or `auto` for the fastest. "))
+        here = f"OpenMM offers {', '.join(usable)} here."
+        step = "" if auto else f"Ask for {' or '.join(usable)}, or `auto` for the fastest."
         if requested in PRECISION_PLATFORMS:
-            said += f"{requested} needs its driver and an OpenMM build that has it."
+            step += f" {requested} needs its driver and an OpenMM build that has it."
     else:
-        said = ("OpenMM offers none to run on here. Its platforms are in the `lib/plugins` "
-                "folder beside the OpenMM library: set OPENMM_PLUGIN_DIR to it, or install "
-                "OpenMM again.")
+        here = "OpenMM offers none to run on here."
+        step = ("Its platforms are in the `lib/plugins` folder beside the OpenMM library: set "
+                "OPENMM_PLUGIN_DIR to it, or install OpenMM again.")
     raise BackendUnavailable(
-        f"No usable OpenMM platform among {', '.join(candidates)}: {said.strip()}"
-    , code="environment.platform.unavailable", requested=requested, available=usable)
+        f"No usable OpenMM platform among {', '.join(candidates)}: {here} {step}".strip(),
+        code="environment.platform.unavailable", requested=requested, available=usable,
+        **({"step": step} if step else {}))
 
 
 # ---------------------------------------------------------------------------

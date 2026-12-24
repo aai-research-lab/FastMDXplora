@@ -136,6 +136,25 @@ def test_no_route_out_is_not_asked_again(server, tmp_path, failure) -> None:
     assert raised.value.refusal.details["url"] == PDB
 
 
+@pytest.mark.parametrize(("answer", "did", "then"), [
+    ("403 Forbidden", "refused it", "let files.rcsb.org through"),
+    ("407 Proxy Authentication Required", "asks for a name and password", "`https_proxy`"),
+    ("405 Method Not Allowed", "did not let it through", "let files.rcsb.org through"),
+    ("502 Bad Gateway", "could not reach it", "Carry the study on later"),
+])
+def test_what_a_proxy_answers_is_said_as_the_proxy_s(server, tmp_path, answer, did, then) -> None:
+    server["failures"] = [urllib.error.URLError(OSError(f"Tunnel connection failed: {answer}"))]
+    with pytest.raises(StudyError) as raised:
+        _fetch_pdb_from_rcsb("6B73", tmp_path / "input.pdb")
+    said = str(raised.value)
+    assert server["calls"] == [PDB]
+    assert f"the proxy on the way out {did} (Tunnel connection failed: {answer})" in said
+    assert then in said
+    assert "no route" not in said and f"curl -O {PDB}" in said
+    # What to do is the refusal's own step, but where waiting is enough.
+    assert ("step" in raised.value.refusal.details) is (not answer.startswith("5"))
+
+
 def test_a_refusal_is_not_asked_again(server, tmp_path) -> None:
     server["failures"] = [_http(403)]
     with pytest.raises(StudyError) as raised:

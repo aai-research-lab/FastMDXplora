@@ -285,7 +285,7 @@ CODES: tuple[Code, ...] = (
     Code("environment.service.unreachable",
          "An external service did not answer.",
          Kind.ENVIRONMENTAL, Disclosure.NOTHING, retryable=True,
-         detail_keys=("url",)),
+         detail_keys=("url", "step")),
     Code("environment.service.unusable_response",
          "An external service answered with something unreadable.",
          Kind.ENVIRONMENTAL, Disclosure.NOTHING, retryable=True,
@@ -463,7 +463,7 @@ CODES: tuple[Code, ...] = (
     Code("environment.platform.unavailable",
          "The requested compute platform did not load or did not run.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION,
-         detail_keys=("requested", "available")),
+         detail_keys=("requested", "available", "step")),
 
     # -- setup: structure ---------------------------------------------------
     Code("setup.input.unrecognised",

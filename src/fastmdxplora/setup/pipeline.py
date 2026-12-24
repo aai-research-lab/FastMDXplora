@@ -27,6 +27,7 @@ and emits a presenter warning so users see exactly what is missing.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 from contextvars import ContextVar
@@ -237,9 +238,36 @@ def _retrieve(url: str, dest: Path) -> None:
             _sleep(wait)
 
 
+#: What Python says where an HTTPS proxy does not open the way.
+_PROXY_ANSWERED = re.compile(r"Tunnel connection failed: (\d+)")
+
+
+def _step_of(exc: BaseException) -> dict[str, str]:
+    """The step a proxy asks for, as the refusal's own: waiting does not
+    change its answer, and "once the service answers again" was the fix."""
+    proxy = _PROXY_ANSWERED.search(str(exc))
+    if not proxy or proxy.group(1) >= "500":
+        return {}
+    return {"step": "Give the proxy its name and password in its address (`https_proxy`), "
+                    "as your site says." if proxy.group(1) == "407" else
+                    "Ask for the proxy on the way out to let files.rcsb.org through."}
+
+
 def _not_fetched(pdb_id: str, url: str, exc: BaseException) -> str:
     """What a study is told of a fetch that failed, by what failed."""
-    if _passes(exc):
+    proxy = _PROXY_ANSWERED.search(str(exc))
+    if proxy:
+        did, then = {
+            "407": ("asks for a name and password",
+                    "Give them in the proxy's address (`https_proxy`), as your site says"),
+            "403": ("refused it", "Ask for it to let files.rcsb.org through"),
+        }.get(proxy.group(1), ("could not reach it", "Carry the study on later")
+              if proxy.group(1) >= "500" else
+              ("did not let it through", "Ask for it to let files.rcsb.org through"))
+        said = (f"Could not fetch {pdb_id.upper()} from RCSB: the proxy on the way out "
+                f"{did} ({getattr(exc, 'reason', exc)}).\n\n{then}, or fetch the structure on "
+                "a machine that reaches RCSB and pass the file:\n\n")
+    elif _passes(exc):
         said = (f"Could not fetch {pdb_id.upper()} from RCSB in "
                 f"{len(_FETCH_WAITS_S) + 1} tries: {exc}.\n\n"
                 "Each time the connection was dropped or went quiet, or "
@@ -310,11 +338,12 @@ def _fetch_pdb_from_rcsb(pdb_id: str, dest: Path) -> Path:
                              f"{cif_exc}.", code="environment.service.unreachable") from cif_exc
         except (OSError, http.client.HTTPException) as cif_exc:
             raise StudyError(_not_fetched(pdb_id, cif_url, cif_exc),
-                             code="environment.service.unreachable", url=cif_url) from cif_exc
+                             code="environment.service.unreachable", url=cif_url,
+                             **_step_of(cif_exc)) from cif_exc
         _write_mmcif_as_pdb(cif, dest)
     except (OSError, http.client.HTTPException) as exc:
-        raise StudyError(_not_fetched(pdb_id, url, exc),
-                         code="environment.service.unreachable", url=url) from exc
+        raise StudyError(_not_fetched(pdb_id, url, exc), code="environment.service.unreachable",
+                         url=url, **_step_of(exc)) from exc
     return dest
 
 

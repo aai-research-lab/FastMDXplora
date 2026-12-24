@@ -234,7 +234,10 @@ class TestAMissingGPUIsOneLineThatSaysWhatItMeans:
             "or OpenCL, or `auto` for the fastest. CUDA needs its driver and an OpenMM build "
             "that has it.")
         assert refused.value.refusal.details == {"requested": "CUDA",
-                                                 "available": ["CPU", "OpenCL"]}
+                                                 "available": ["CPU", "OpenCL"],
+                                                 "step": (
+            "Ask for CPU or OpenCL, or `auto` for the fastest. CUDA needs its driver and an "
+            "OpenMM build that has it.")}
 
     def test_a_folder_never_read_is_said_to_one_asking_for_cuda_too(self, caplog):
         with caplog.at_level(logging.INFO):

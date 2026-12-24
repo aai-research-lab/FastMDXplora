@@ -367,7 +367,9 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
         elif path:
             fix = f"Correct the file it names, {path}, as the refusal says."
         else:
-            fix = "Take the step the refusal names."
+            # The step itself where the refusal gives it as one: the terminal
+            # and the Overview show only the refusal's first sentence.
+            fix = str(found.details.get("step") or "Take the step the refusal names.")
     else:
         decision = True
         settings = DECIDED_IN.get(found.code, ())
@@ -1061,6 +1063,11 @@ def _or_from_files(remedy: Remedy, refusals: list[Any]) -> Remedy:
     urls = []
     for refusal in refusals:
         found = _as_refusal(refusal)
+        step = found.details.get("step")
+        if found.code == "environment.service.unreachable" and step:
+            # A proxy's refusal, which no waiting changes.
+            remedy = replace(remedy, fix=remedy.fix.replace(
+                "Once the service answers again, carry", f"{step} Then carry", 1))
         url = str(found.details.get("url") or "")
         if (found.code == "environment.service.unreachable"
                 and url.startswith("https://files.rcsb.org/download/") and url not in urls):

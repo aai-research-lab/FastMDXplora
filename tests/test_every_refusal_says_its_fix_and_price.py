@@ -160,6 +160,14 @@ class TestWhatTheRegistryLetsBeSaid:
         assert remedy.permitted is None and remedy.decision
         assert "-1" not in remedy.as_text()
 
+    def test_a_step_is_given_not_pointed_at(self):
+        refusal = {"code": "environment.platform.unavailable",
+                   "message": "No usable platform: CPU is here. Ask for CPU."}
+        remedy = remedy_for({**refusal, "details": {"step": "Ask for CPU."}})
+        assert (remedy.why, remedy.fix) == ("No usable platform: CPU is here.", "Ask for CPU.")
+        # Not guessed from the message where the refusal gives none as such.
+        assert remedy_for(refusal).fix == "Take the step the refusal names."
+
     def test_a_path_to_correct(self):
         remedy = remedy_for({"code": "simulation.resume.unsealed",
                              "message": "The segment did not finish.",
@@ -192,6 +200,10 @@ class TestWhatTheRegistryLetsBeSaid:
         assert fix.startswith("Once the service answers again, carry it on.")
         assert f"download {url} on one that can" in fix
         assert fix.endswith("in a new folder with the file in place of its identifier.")
+        # A proxy that refuses it does so however long it is waited for.
+        fix = remedy_for({**refusal, "details": {"url": url, "step": "Ask for it."}},
+                         study=tmp_path).fix
+        assert fix.startswith("Ask for it. Then carry it on.") and "answers again" not in fix
         # Another service, and an entry RCSB does not have, are only that.
         for details in ({"url": "https://example.org/a"}, {}):
             assert "download" not in remedy_for({**refusal, "details": details}).fix
