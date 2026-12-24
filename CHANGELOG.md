@@ -1023,6 +1023,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A study run one phase at a time (`fastmdx setup`, `simulate`, `analyze`,
   `report`) is recorded in `resolved_config.yml` with every phase it ran. It was
   recorded as its setup alone, and in its bundle as its report alone.
+- The report of a study killed before its first piece ended, then resumed, says
+  the temperature it ran at in its Summary, and judges the mean temperature
+  against it.
 
 ## [2.6.1] - 2026-11-16
 

@@ -177,6 +177,27 @@ def _frames_missing_from(project_root: Path, *, joined: bool) -> int:
         return 0
 
 
+def _simulated_with(project_root: Path) -> dict:
+    """What the study's simulation says of itself: its record, or, where its
+    first piece was killed before writing one and was carried on, the next
+    piece's, which ran at the same settings; without that piece's length,
+    which is not the study's."""
+    record = _load_json_safely(project_root / "simulation" / "simulation_parameters.json")
+    if record:
+        return record
+    for piece in sorted(project_root.glob("segment-*")):
+        if piece.is_symlink():
+            # Out of the study, or another piece again: not what this one says.
+            continue
+        record = _load_json_safely(piece / "simulation" / "simulation_parameters.json")
+        if isinstance(record, dict) and isinstance(record.get("parameters"), dict):
+            lengths = ("duration_ns", "duration_ns_actual", "production_steps")
+            return {**{key: value for key, value in record.items() if key not in lengths},
+                    "parameters": {key: value for key, value in record["parameters"].items()
+                                   if key not in lengths}}
+    return {}
+
+
 def _study_in_one_paragraph(project_root: Path) -> str | None:
     """What was simulated, for how long, and what came of it.
 
@@ -207,8 +228,7 @@ def _study_in_one_paragraph(project_root: Path) -> str | None:
         return merged
 
     setup = flattened(_setup_record(project_root))
-    sim = flattened(_load_json_safely(
-        project_root / "simulation" / "simulation_parameters.json") or {})
+    sim = flattened(_simulated_with(project_root))
 
     said: list[str] = []
 
@@ -1230,8 +1250,7 @@ def _assess_this_run(project_root: Path) -> dict[str, Any] | None:
                                  else thermo[name])
 
     setup = _setup_record(project_root)
-    sim = _load_json_safely(
-        project_root / "simulation" / "simulation_parameters.json") or {}
+    sim = _simulated_with(project_root)
     duration_ns = sim.get("duration_ns_actual")
     if pieces:
         # The length of the series read: its clock runs on through the
