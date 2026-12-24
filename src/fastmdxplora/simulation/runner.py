@@ -29,6 +29,8 @@ import logging
 import math
 import shutil
 import threading as _threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -1716,6 +1718,71 @@ class _StopInTheStudy(_StopInTheRounds):
             _A_STUDY_HEARD_A_STOP = True
             _a_further_stop_ends_the_command()
         return False
+
+
+@contextmanager
+def writing_how_it_ended(*, its_run_is_over: bool = False) -> Iterator[None]:
+    """What a study writes once it has ended (its manifest, its config, its
+    page, its bundle), written whole: a stop landing there is acted on once
+    it is. Obeyed at once, it said a finished run failed, and left its page
+    or its bundle's copy saying "Running".
+
+    Where the study's listener hears it (`_StopInTheStudy`), it is noted and
+    said there, as between runs: no further run starts. In a pool worker its
+    study's process has it. With no listener, a first is held to the end of
+    this and then acted on as it would have been; a second is obeyed at once.
+    ``its_run_is_over``: nothing of the run follows this, so a stop just after
+    it is no stop of the run either (`batch.explorer._execute_run`)."""
+    import signal as _signal
+    import threading
+
+    from fastmdxplora.batch import explorer
+
+    if threading.current_thread() is not threading.main_thread():
+        # No signal is heard here, and the study listening is another's.
+        yield
+        return
+    study = next((one for one in reversed(list(_LISTENING))
+                  if isinstance(one, _StopInTheStudy)), None)
+    in_a_run, its_run = explorer._running_a_run, study is not None and study.in_a_run
+    explorer._running_a_run = False
+    if study is not None:
+        study.in_a_run = False
+    held: list[int] = []
+    before: dict[int, Any] = {}
+
+    def put_back() -> None:
+        while before:
+            number, handler = before.popitem()
+            _signal.signal(number, handler)
+
+    def hold(number: int, _frame: Any) -> None:
+        held.append(number)
+        if len(held) > 1:
+            put_back()
+            held.clear()
+            _signal.raise_signal(number)
+
+    hold.holds_a_stop = True  # type: ignore[attr-defined]
+    if not _IN_A_POOL_WORKER:
+        for number in (_signal.SIGINT, _signal.SIGTERM):
+            handler = _signal.getsignal(number)
+            # Not where a listener hears it, nor one around this holds it.
+            if (handler is not None and handler != _signal.SIG_IGN
+                    and not hasattr(handler, "holds_a_stop")
+                    and getattr(handler, "__self__", None) not in _LISTENING):
+                before[number] = handler
+                _signal.signal(number, hold)
+    try:
+        yield
+    finally:
+        put_back()
+        if not its_run_is_over:
+            explorer._running_a_run = in_a_run
+            if study is not None:
+                study.in_a_run = its_run
+        if held:
+            _signal.raise_signal(held[0])
 
 
 def _the_study_heard(listener: Any) -> None:

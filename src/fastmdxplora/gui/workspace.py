@@ -1119,6 +1119,9 @@ def _state_of(base: Path, batch: Any, manifest: Any) -> str:
         # (`runs_of_a_study` calls one whose process is gone interrupted).
         if any(state == "running" for state in states):
             return "running"
+        # Asked as a run of it had ended, so none of them was cut.
+        if _stopped_between_its_runs(batch):
+            return "stopped"
         return "incomplete"
     phases = manifest.get("phases") if isinstance(manifest, dict) else None
     if not isinstance(phases, list) or not phases:
@@ -1322,6 +1325,16 @@ def _stopped_in(batch: dict[str, Any]) -> bool:
     runs = [run for run in batch.get("runs") or [] if isinstance(run, dict)]
     return (any(run.get("error_type") == "Stopped" for run in runs)
             and not any(run.get("error_type") == "WorkerEnded" for run in runs))
+
+
+def _stopped_between_its_runs(batch: dict[str, Any]) -> bool:
+    """Whether a run of the study was not started because it was asked to
+    stop, as its record of its runs says."""
+    from fastmdxplora.batch.explorer import NOT_STARTED_BY_A_STOP
+
+    return any(isinstance(run, dict) and run.get("status") == "skipped"
+               and str(run.get("message") or "").startswith(NOT_STARTED_BY_A_STOP)
+               for run in batch.get("runs") or [])
 
 
 def _when(base: Path, manifest: Any) -> str:

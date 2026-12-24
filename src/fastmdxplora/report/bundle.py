@@ -26,6 +26,7 @@ from fastmdxplora.replaced import PREVIOUS
 from fastmdxplora.study_files import is_scratch
 from fastmdxplora.utils.logging import get_logger
 import copy
+import os
 import shutil
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -125,6 +126,12 @@ WRITTEN_AS_IT_ENDS = ("resolved_config.yml", "simulation/live_status.json",
                       "stopping.json", "report/dashboard.html", "manifest.json")
 
 
+#: Up to this, a bundle is refreshed in a copy and put in its place, so one
+#: killed meanwhile is left as it was. Past it a copy takes the disk and the
+#: time of the trajectory again, and its end is written in place.
+MOST_COPIED_BYTES = 10**9
+
+
 def refresh_bundle(root: Path) -> None:
     """The bundle of the study at ``root``, where it has one, with what the
     study wrote as it ended as it is now. The rest of it is not written
@@ -132,14 +139,34 @@ def refresh_bundle(root: Path) -> None:
     bundle_path = root / "report" / "project_bundle.zip"
     if not bundle_path.is_file() or bundle_path.is_symlink():
         return
-    if bundle_path.stat().st_nlink > 1:
-        # Another folder's too (`cp -l`): that one's stays as it is.
-        own = bundle_path.with_name(bundle_path.name + ".tmp")
+    # Another folder's too (`cp -l`): that one's stays as it is.
+    shared = bundle_path.stat().st_nlink > 1
+    if shared or bundle_path.stat().st_size <= MOST_COPIED_BYTES:
         try:
-            shutil.copyfile(bundle_path, own)
-            own.replace(bundle_path)
-        finally:
-            own.unlink(missing_ok=True)
+            _refreshed_in_a_copy(root, bundle_path)
+            return
+        except OSError:
+            # No room for a copy: in place, but never a shared one.
+            if shared:
+                raise
+    _refresh(root, bundle_path)
+
+
+def _refreshed_in_a_copy(root: Path, bundle_path: Path) -> None:
+    from fastmdxplora.record_access import _into_place, _temporary_beside
+
+    descriptor, name = _temporary_beside(bundle_path)
+    try:
+        with os.fdopen(descriptor, "wb") as copied, bundle_path.open("rb") as made:
+            shutil.copyfileobj(made, copied, 1 << 20)
+        _refresh(root, Path(name))
+        shutil.copymode(bundle_path, name)
+        _into_place(name, bundle_path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def _refresh(root: Path, bundle_path: Path) -> None:
     with zipfile.ZipFile(bundle_path) as archive:
         held = archive.infolist()
     now = [name for name in WRITTEN_AS_IT_ENDS if (root / name).is_file()]
@@ -170,10 +197,11 @@ def refresh_bundle(root: Path) -> None:
             raise
         return
     # A bundle of an earlier version, which has them among the rest.
-    partial = bundle_path.with_name(bundle_path.name + ".tmp")
+    partial = bundle_path.with_name(bundle_path.name + ".part")
+    partial.unlink(missing_ok=True)
     try:
         with zipfile.ZipFile(bundle_path) as was, zipfile.ZipFile(
-                partial, "w", zipfile.ZIP_DEFLATED) as archive:
+                partial, "x", zipfile.ZIP_DEFLATED) as archive:
             for name, one in {one.filename: one for one in held}.items():
                 if name not in WRITTEN_AS_IT_ENDS:
                     to = copy.copy(one)

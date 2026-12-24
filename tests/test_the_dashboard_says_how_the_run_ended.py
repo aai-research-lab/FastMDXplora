@@ -221,3 +221,246 @@ def test_a_bundle_of_an_earlier_version_is_put_right(study) -> None:
     with zipfile.ZipFile(bundle) as archive:
         assert archive.read("analysis/kept.dat") == b"0.1\n"
     _pages(root)
+
+
+@pytest.fixture
+def stopped_as_it_is_written(monkeypatch):
+    """A stop sent to this process as a page is written again, and as the
+    bundle is refreshed, once each: what was asked in ``sent``."""
+    import signal
+
+    from fastmdxplora.gui import report_dashboard
+    from fastmdxplora.report import bundle
+
+    build, refresh = report_dashboard.build_dashboard, bundle.refresh_bundle
+    real = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
+
+    def stop(number, at):
+        sent = []
+
+        def asked(where):
+            if where == at and not sent:
+                sent.append(where)
+                signal.raise_signal(number)
+
+        def page(**given):
+            from types import SimpleNamespace
+
+            if isinstance(given["orchestrator"], SimpleNamespace):  # not the report phase's
+                asked("page")
+            return build(**given)
+
+        def refreshed(root):
+            asked("bundle")
+            return refresh(root)
+
+        monkeypatch.setattr(report_dashboard, "build_dashboard", page)
+        monkeypatch.setattr(bundle, "refresh_bundle", refreshed)
+        return sent
+
+    yield stop
+    for number, handler in real.items():
+        signal.signal(number, handler)
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+@pytest.mark.parametrize("at", ["page", "bundle"])
+def test_a_stop_as_a_finished_run_s_page_is_written_leaves_the_run_ended(
+        study, stopped_as_it_is_written, capsys, name, at) -> None:
+    """It said the run failed, and its study listed no runs, though its
+    manifest says that every phase of it ended well."""
+    import signal
+
+    sent = stopped_as_it_is_written(getattr(signal, name), at)
+    runs = study(sweep={"simulation.temperature_K": [300, 310]})
+    assert sent
+    # Its study asked to stop: the next run is not started.
+    assert [run.status for run in runs] == ["ok", "skipped"]
+    listed = json.loads((study.root / "batch_manifest.json").read_text(encoding="utf-8"))["runs"]
+    assert [run["status"] for run in listed] == ["ok", "skipped"]
+    # Said stopped, as the command's exit code (130) says it.
+    from fastmdxplora.batch.explorer import ended_by_a_stop_asked
+
+    assert ended_by_a_stop_asked(runs)
+    said = capsys.readouterr().out
+    assert "Batch stopped: 1 ok" in said
+    assert f"Run: fastmdx resume {study.root}" in said
+    from fastmdxplora.gui.workspace import card_of
+
+    assert card_of(study.root)["state"] == "stopped"
+    [page] = _pages(Path(runs[0].output_dir))
+    assert not GOING.search(page), GOING.search(page)
+
+
+def test_a_resume_stopped_so_says_it_was_stopped(study, stopped_as_it_is_written) -> None:
+    """`fastmdx resume` exited 1 for it, beside "Batch stopped"."""
+    import signal
+
+    from fastmdxplora.simulation.resume import resume_study
+
+    stopped_as_it_is_written(signal.SIGTERM, "page")
+    study(sweep={"simulation.temperature_K": [300, 310, 320]})
+    sent = stopped_as_it_is_written(signal.SIGTERM, "page")
+    answer = resume_study(study.root)
+    assert sent
+    assert [run["status"] for run in answer["runs"]] == ["ok", "ok", "skipped"]
+    assert answer.get("stopped") is True
+    answer = resume_study(study.root)
+    assert answer["ok"] and not answer.get("stopped"), answer
+
+
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
+@pytest.mark.parametrize("at", ["page", "bundle"])
+def test_a_stop_with_nothing_listening_is_obeyed_once_the_page_is_written(
+        study, stopped_as_it_is_written, name, at) -> None:
+    import signal
+
+    from fastmdxplora.gui.dashboard_ended import say_how_it_ended
+
+    class Asked(Exception):
+        pass
+
+    def obey(number, _frame):
+        raise Asked(signal.Signals(number).name)
+
+    study()
+    page = study.root / "report" / "dashboard.html"
+    page.write_text(page.read_text(encoding="utf-8").replace("Completed", "Running"),
+                    encoding="utf-8")
+    signal.signal(getattr(signal, name), obey)
+    assert stopped_as_it_is_written(getattr(signal, name), at) == []
+    with pytest.raises(Asked, match=name):
+        say_how_it_ended(study.root)
+    assert signal.getsignal(getattr(signal, name)) is obey
+    [said] = _pages(study.root)
+    assert not GOING.search(said), GOING.search(said)
+
+
+def test_a_second_stop_is_obeyed_at_once() -> None:
+    import signal
+
+    from fastmdxplora.simulation.runner import writing_how_it_ended
+
+    before = signal.getsignal(signal.SIGINT)
+    done = []
+    with pytest.raises(KeyboardInterrupt):
+        with writing_how_it_ended(), writing_how_it_ended():
+            signal.raise_signal(signal.SIGINT)
+            done.append("first")
+            signal.raise_signal(signal.SIGINT)
+            done.append("second")
+    assert done == ["first"]
+    assert signal.getsignal(signal.SIGINT) is before
+
+
+def test_a_bundle_killed_as_it_is_refreshed_is_the_one_before(study, monkeypatch) -> None:
+    """Killed, nothing puts it back: whatever the process was writing, the
+    bundle in the study's folder is whole at every moment."""
+    from fastmdxplora.report.bundle import refresh_bundle
+
+    study()
+    path = study.root / "report" / "project_bundle.zip"
+    before = path.read_bytes()
+    for name in ("resolved_config.yml", "manifest.json"):
+        record = study.root / name
+        record.write_text(record.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    write, seen = zipfile.ZipFile.write, []
+
+    def looked_at(self, name, *given, **more):
+        write(self, name, *given, **more)
+        self.fp.flush()
+        seen.append(path.read_bytes() == before)
+
+    monkeypatch.setattr(zipfile.ZipFile, "write", looked_at)
+    refresh_bundle(study.root)
+    assert seen and all(seen)
+    assert not list(path.parent.glob("project_bundle.zip.*"))
+
+
+def test_a_bundle_with_no_room_for_a_copy_is_refreshed_in_place(study, monkeypatch) -> None:
+    """And nothing is written through a link left where the copy would be."""
+    from fastmdxplora.report import bundle
+
+    study()
+    path = study.root / "report" / "project_bundle.zip"
+    theirs = study.root.parent / "theirs.txt"
+    theirs.write_text("theirs", encoding="utf-8")
+    for name in ("project_bundle.zip.tmp", "project_bundle.zip.part"):
+        path.with_name(name).symlink_to(theirs)
+    record = study.root / "manifest.json"
+    for full in (False, True):
+        record.write_text(record.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        if full:
+            refresh = bundle._refresh
+
+            def no_room(root, where, refresh=refresh):
+                if where != path:
+                    raise OSError(28, "No space left on device")
+                refresh(root, where)
+
+            monkeypatch.setattr(bundle, "_refresh", no_room)
+        bundle.refresh_bundle(study.root)
+        with zipfile.ZipFile(path) as made:
+            assert made.read("manifest.json") == record.read_bytes()
+        assert not path.is_symlink()
+        assert theirs.read_text(encoding="utf-8") == "theirs"
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_stop_beside_the_writing_of_the_page_is_not_the_run_s(study, monkeypatch, before) -> None:
+    """Just before it, as the live record says the end, and just after it."""
+    import signal
+
+    from fastmdxplora.gui.telemetry import TelemetryWriter
+    from fastmdxplora.orchestrator import FastMDXplora
+    from fastmdxplora.utils.presenter import SessionPresenter as Presenter
+
+    sent = []
+
+    def stop():
+        if not sent:
+            sent.append(1)
+            signal.raise_signal(signal.SIGTERM)
+
+    if before:
+        write = TelemetryWriter.write_status
+
+        def writes(self, **given):
+            if given.get("status") == "completed" and "latest_error" in given:
+                stop()
+            return write(self, **given)
+
+        monkeypatch.setattr(TelemetryWriter, "write_status", writes)
+    else:
+        ended = FastMDXplora._write_how_it_ended
+        done = Presenter.done
+        wrote = []
+        monkeypatch.setattr(FastMDXplora, "_write_how_it_ended",
+                            lambda self: (ended(self), wrote.append(1))[0])
+        monkeypatch.setattr(Presenter, "done", lambda self, **given: (wrote and stop(), done(self, **given))[1])
+    runs = study(sweep={"simulation.temperature_K": [300, 310]})
+    assert sent
+    assert [run.status for run in runs] == ["ok", "skipped"]
+
+
+def test_a_report_alone_that_failed_is_not_said_stopped(study, monkeypatch) -> None:
+    import importlib
+
+    study()
+    report = importlib.import_module("fastmdxplora.report.run")
+    build = report.build_bundle
+
+    def cut(**given):
+        build(**given)
+        raise RuntimeError("no room left")
+
+    monkeypatch.setattr(report, "build_bundle", cut)
+    from fastmdxplora.orchestrator import FastMDXplora
+
+    FastMDXplora(system=str(study.root.parent / "p.pdb"), output_dir=study.root,
+                 options={"report": {"title": "A <study> & its report", "pdf": False, "slides": False}}
+                 ).explore(include_phase=["report"], force=True)
+    [page] = _pages(study.root)
+    words = re.sub(r"[\s|]*\|[\s|]*", "|", re.sub(r"<[^>]+>", "|", page))
+    assert "|Failed|" in words
+    assert "Stopped" not in words, words[words.index("Stopped") - 200:][:300]

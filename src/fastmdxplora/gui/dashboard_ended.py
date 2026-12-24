@@ -59,7 +59,7 @@ def _records(root: Path) -> list[Path]:
 
 
 def say_how_it_ended(study: str | Path, was: AsTheyStood | None = None, *,
-                     carried_on: bool = False) -> None:
+                     carried_on: bool = False) -> bool:
     """The page of the study at ``study``, and of each of its runs, written
     again as its records now say it ended.
 
@@ -68,8 +68,17 @@ def say_how_it_ended(study: str | Path, was: AsTheyStood | None = None, *,
     leaves its pages alone. ``carried_on``: whatever was written since, the
     page last too: it was written while the study was still being carried on.
     Quietly: a page not written again is no reason to fail a study that has
-    ended."""
-    for one in _it_and_its_runs(Path(study)) if was is not None else [Path(study)]:
+    ended. Whether any was, and its bundle with it. A stop meanwhile waits
+    (`runner.writing_how_it_ended`)."""
+    from fastmdxplora.simulation.runner import writing_how_it_ended
+
+    with writing_how_it_ended():
+        return _say_how_it_ended(Path(study), was, carried_on)
+
+
+def _say_how_it_ended(study: Path, was: AsTheyStood | None, carried_on: bool) -> bool:
+    written = False
+    for one in _it_and_its_runs(study) if was is not None else [study]:
         try:
             page = one / _PAGE
             if any(path.is_symlink() for path in (page, page.parent)) or not page.is_file():
@@ -82,8 +91,10 @@ def say_how_it_ended(study: str | Path, was: AsTheyStood | None = None, *,
                                           if path != page) < now[page]:
                     continue
             _write_again(one, page)
+            written = True
         except Exception as exc:  # noqa: BLE001 - a page, never the outcome
             logger.warning("The dashboard of %s was not written as it ended: %s", one.name, exc)
+    return written
 
 
 def _write_again(root: Path, page: Path) -> None:

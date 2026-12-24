@@ -2029,7 +2029,8 @@ def _render_sidebar(
     at = next((k for k, step in enumerate(shown) if step.state in {"current", "failed"}), -1)
     stage = shown[at].label if at >= 0 else ""
     heading = (f"{stage} failed" if run == "failed" and stage else
-               f"{stage} stopped" if run == "stopped" and stage else stage or "Stopped")
+               f"{stage} stopped" if run == "stopped" and stage else
+               stage or ("Failed" if run == "failed" else "Stopped"))
     count = f"Stage {at + 1} of {len(shown)}" if at >= 0 else ""
     said = {"completed": "Completed", "failed": "Failed", "recorded": "Recorded",
             "not run": "Not run"}.get(state, state[:1].upper() + state[1:])

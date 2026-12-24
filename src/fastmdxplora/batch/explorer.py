@@ -416,10 +416,11 @@ def _said_stopped(folder: Path, said: str) -> None:
 
 def ended_by_a_stop_asked(results: Any) -> bool:
     """Whether a study ended because it was asked to stop (Ctrl+C, SIGTERM,
-    the GUI's Stop): a run of it stopped, and none ended in an error of its
+    the GUI's Stop): a run of it stopped, or was not started for it (one
+    asked for as the run before it had ended), and none ended in an error of its
     own (a worker killed, an analysis that failed: that is an error, exit
     1), the same for `fastmdx explore` and `fastmdx resume`."""
-    stopped = [run for run in results if _was_stopped(run)]
+    stopped = [run for run in results if _was_stopped(run) or _not_started_by_a_stop(run)]
     erred = [run for run in results if run.status == "error" and not _was_stopped(run)
              and getattr(run, "error_type", None) not in (
                  STOPPED_ERROR_TYPE, STOPPED_IN_THE_ROUNDS, CUT_IN_THE_ROUNDS)]
@@ -1593,6 +1594,7 @@ def _execute_run(
                 # expansion; a run's settings are that study's, not a person's.
                 _expanded_from_a_validated_study=True,
             )
+            fmdx._is_a_run_whole = True
             # A single-system explore() returns a one-element list of
             # RunResult; take its phases and re-stamp the run's identity.
             inner = fmdx.explore(
@@ -2515,11 +2517,15 @@ class BatchExplorer:
                 except StopNow as now:
                     self._stopped_now(now)
                     raise
+                finally:
+                    self._forget_this_process_s_records()
+                    # A run's report is written before its study's rule is
+                    # done with it, and its record put back after a report
+                    # written again. Within the listener: a stop here is of a
+                    # study that has ended.
+                    say_how_it_ended(self.output_dir, was)
         finally:
             self._forget_this_process_s_records()
-            # A run's report is written before its study's rule is done with
-            # it, and its record put back after a report written again.
-            say_how_it_ended(self.output_dir, was)
 
     def _what_follows(self) -> str:
         """What the study does once a stop now was taken where it landed: a
@@ -3061,7 +3067,9 @@ class BatchExplorer:
 
         if round_ended(self.output_dir, resuming=True) is None:
             return False
-        stopped = [result for result in self.results if _was_stopped(result)]
+        # Asked as a run had just ended, a stop holds back the next alone.
+        stopped = ([result for result in self.results if _was_stopped(result)]
+                   or [result for result in self.results if _not_started_by_a_stop(result)])
         round_not_carried_on(self.output_dir, stopped[0].run_id,
                              {"ok": False, "stopped": True})
         before = {result.run_id: result for result in self._as_they_were}
@@ -4378,6 +4386,9 @@ class BatchExplorer:
             listens = getattr(self, "_listens", None)
             if listens is not None:
                 listens.in_a_run = True
+                # Said of a stop as its last run writes its records.
+                listens.stage = ("finishing" if i == n and not (self._raw.get(
+                    "simulation") or {}).get("stop_when") else None)
             from fastmdxplora.simulation import runner as _runner
 
             before = _runner._stops_now
@@ -4868,6 +4879,7 @@ class BatchExplorer:
                     else "Batch failed" if ended is not None and ended.state == "failed"
                     else "Batch failed" if worker_ended
                     else "Batch stopped" if stopped or ended is not None
+                    or (not err and any(map(_not_started_by_a_stop, self.results)))
                     or getattr(self, "_was_stopped_now", False)
                     else "Batch failed" if err
                     else "Batch complete")

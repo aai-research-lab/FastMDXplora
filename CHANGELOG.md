@@ -1014,6 +1014,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   To analyse a file, leave the simulation out. A finished study analysed
   again from another trajectory (`fastmdx analyze --rerun --trajectory`) says
   so in its log and its report.
+- A stop asked as a finished run writes its page and bundle is acted on once they
+  are written. The run was said to have failed, with every phase of it ended well,
+  and its bundle's copy of the page could still say "Running". A bundle of up to
+  1 GB is refreshed in a copy, so a process killed meanwhile leaves the one before.
+- `report/dashboard.html` of a report that failed alone no longer says "Stopped"
+  beside "Failed".
 
 ## [2.6.1] - 2026-11-16
 

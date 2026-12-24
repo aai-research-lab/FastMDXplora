@@ -4177,13 +4177,13 @@ def resume_batch(root: str | Path) -> dict[str, Any]:
            else RESUMED_RUNS)
     from fastmdxplora.batch.explorer import (CUT_IN_THE_ROUNDS, STOPPED_ERROR_TYPE,
                                              STOPPED_IN_THE_ROUNDS, WORKER_ENDED,
-                                             _was_stopped)
+                                             _not_started_by_a_stop, _was_stopped)
 
-    # A run stopped when asked, in the round it carried on or not: a stop
+    # A run stopped when asked, or not started for it, in the round it carried on or not: a stop
     # asked, which the CLI exits 130 for. Not where a worker ended abruptly
     # (killed): no stop was asked, its saved survivor aside, and it exits 1
     # as `fastmdx explore` does (`ended_by_a_stop_asked`).
-    stopped = any(_was_stopped(r) or getattr(r, "error_type", None) == STOPPED_IN_THE_ROUNDS
+    stopped = any(_was_stopped(r) or _not_started_by_a_stop(r) or getattr(r, "error_type", None) == STOPPED_IN_THE_ROUNDS
                   for r in results) and not any(
         getattr(r, "error_type", None) == WORKER_ENDED for r in results)
     # A run ended in an error of its own (its worker killed, say), as

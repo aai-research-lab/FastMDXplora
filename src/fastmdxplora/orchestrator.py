@@ -453,6 +453,9 @@ class FastMDXplora:
 
         # Phase selection (the batch layer passes the config's include/exclude)
         self._config_include: list[str] | None = include
+        # This object's one `explore()` is the whole of a run of a study
+        # (`batch.explorer._execute_run`): nothing of the run follows it.
+        self._is_a_run_whole = False
         self._config_exclude: list[str] | None = exclude
 
         from fastmdxplora.naming import default_output_name, system_of
@@ -778,36 +781,27 @@ class FastMDXplora:
                 logger.error("Phase '%s' failed: %s", phase, result.message)
                 break
 
-        if dashboard_writer is not None:
-            failed = next((item for item in self.results if item.status == "error"), None)
-            # A stop is not a failure: the page says where it stopped and
-            # offers to carry it on, as the study's records do.
-            ended = ("stopped" if _was_a_stop(failed) else "failed") if failed else "completed"
-            dashboard_writer.write_status(
-                status=ended,
-                latest_error=failed.message if failed else None,
-            )
-            dashboard_writer.event(
-                {"stopped": "FastMDXplora exploration stopped",
-                 "failed": "FastMDXplora exploration failed"}.get(
-                    ended, "FastMDXplora exploration completed"),
-                level="error" if ended == "failed" else "info",
-            )
+        from fastmdxplora.simulation.runner import writing_how_it_ended
 
-        self._write_manifest()
-        self._write_resolved_config()
-        # Only now can the bundle hold them. It is built during the report
-        # phase, and these two are written once every phase has finished, so
-        # the archive went out with the outputs and without the record of what
-        # produced them or the file that reproduces it -- a recipient got 13 MB
-        # of results and no way to trace them. The bundle is refreshed rather
-        # than rebuilt: everything else in it is already correct.
-        self._add_run_record_to_bundle()
-        # And the dashboard, which said the run was going: it is written in
-        # the report phase, and how the run ended is known only now.
-        from fastmdxplora.gui.dashboard_ended import say_how_it_ended
+        # A stop from here is of nothing left to run: once this is written.
+        with writing_how_it_ended(its_run_is_over=self._is_a_run_whole):
+            if dashboard_writer is not None:
+                failed = next((item for item in self.results if item.status == "error"), None)
+                # A stop is not a failure: the page says where it stopped and
+                # offers to carry it on, as the study's records do.
+                ended = ("stopped" if _was_a_stop(failed) else "failed") if failed else "completed"
+                dashboard_writer.write_status(
+                    status=ended,
+                    latest_error=failed.message if failed else None,
+                )
+                dashboard_writer.event(
+                    {"stopped": "FastMDXplora exploration stopped",
+                     "failed": "FastMDXplora exploration failed"}.get(
+                        ended, "FastMDXplora exploration completed"),
+                    level="error" if ended == "failed" else "info",
+                )
 
-        say_how_it_ended(self.output_dir)
+            self._write_how_it_ended()
         self._presenter.done()
 
         # Wrap the phase results into a single RunResult (a study of one).
@@ -819,6 +813,22 @@ class FastMDXplora:
             output_dir=self.output_dir,
             phases=list(self.results),
         )]
+
+    def _write_how_it_ended(self) -> None:
+        self._write_manifest()
+        self._write_resolved_config()
+        # Only now can the bundle hold them. It is built during the report
+        # phase, and these two are written once every phase has finished, so
+        # the archive went out with the outputs and without the record of what
+        # produced them or the file that reproduces it -- a recipient got 13 MB
+        # of results and no way to trace them. The bundle is refreshed rather
+        # than rebuilt: everything else in it is already correct.
+        # With them the dashboard, which said the run was going: it is
+        # written in the report phase, and how the run ended is known only now.
+        from fastmdxplora.gui.dashboard_ended import say_how_it_ended
+
+        if not say_how_it_ended(self.output_dir):
+            self._add_run_record_to_bundle()
 
     def _print_dry_run_single(self, plan: list[str]) -> None:
         """Print the plan for a single study without running it."""
