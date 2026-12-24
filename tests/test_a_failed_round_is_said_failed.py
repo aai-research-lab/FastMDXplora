@@ -2985,7 +2985,7 @@ def test_a_third_stop_as_a_serial_study_finishes_ends_it(tmp_path):
     assert (tmp_path / "absorbed-1").exists(), logged[-2000:]
     assert ran.returncode == 130, (ran.returncode, printed[-2000:], logged[-2000:])
     # Said as the study goes on, where "the study ends at once" was all.
-    assert "Stopped at once: the run ends where `fastmdx resume` carries it on" in logged
+    assert "Stopped at once: the run has ended, and" in logged
     assert "Stopping now: the study ends at once" in logged, logged[-2000:]
     assert json.loads(printed.splitlines()[-1]) == {"stopped now": "StopNow"}
     study = tmp_path / "study-0"

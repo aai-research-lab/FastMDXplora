@@ -933,7 +933,9 @@ def cv_lines(plan: "MetadynamicsPlan",
                 "ligand_rmsd is computed against a reference structure, and "
                 "none was given."
             , code="simulation.reference.unusable")
-        lines.append(f"{cv}: RMSD REFERENCE={reference_pdb} TYPE=OPTIMAL")
+        # In braces where a space would end the word, for PLUMED.
+        named = f"{{{reference_pdb}}}" if " " in str(reference_pdb) else reference_pdb
+        lines.append(f"{cv}: RMSD REFERENCE={named} TYPE=OPTIMAL")
     elif variable == "ligand_distance":
         lines.append(f"{label('lig')}: COM "
                      f"ATOMS={_plumed_list(plan.atoms['ligand'])}")

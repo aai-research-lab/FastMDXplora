@@ -794,7 +794,8 @@ fastmdx resume runs/study
 | Every phase of its plan recorded as done, and no extension since | Nothing |
 | All of production, and not its analyses or report | The analyses and the report, over the whole trajectory |
 | Part of production | The rest of it, from the last sealed checkpoint, then the join and the analyses, as [extending a study](#long-runs-and-segments) does; a segment that stopped before its first checkpoint is set aside (`segment-001-stopped-before-its-checkpoint`, its frames saved) and run again from the piece before it, for the length it was asked to run; an extension stopped past its checkpoint runs the rest of what it was asked, past the plan too |
-| No production yet, or none as far as its first checkpoint | The whole study again: nothing it wrote can be continued from |
+| Part of a metadynamics, steered or hand-written PLUMED production | Nothing: it is refused, with the command that runs it again from its start and saves what is there in `previous/` (of a run of several, the folder to move out first). No checkpoint holds the state of its bias |
+| No production yet, or none as far as its first checkpoint | The whole study again: nothing it wrote can be continued from. One of the biased productions above that wrote frames is refused, not run over |
 
 **A study of several runs is carried on run by run.** A sweep, several systems
 or an umbrella study's windows: each run that started is carried on as above,

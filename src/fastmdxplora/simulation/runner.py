@@ -1278,7 +1278,7 @@ def _a_stop_now_absorbed(before: int, what: str = "the run", *,
     for listener in under_way:
         listener.now_under_way = False
     if under_way:
-        _say_stop(f"Stopped at once: {what} ends where `fastmdx resume` carries it on, and "
+        _say_stop(f"Stopped at once: {what} has ended, and "
                   f"{next_}. A further stop ends it at once.")
 
 
@@ -1343,10 +1343,12 @@ class _StopRequests:
     the old behaviour.
     """
 
-    def __init__(self, folder: Any = None) -> None:
+    def __init__(self, folder: Any = None, *, in_pieces: bool = True) -> None:
         #: The study whose production this is, so a stop asked without a
         #: signal reaches this one (`stop_what_listens_here`).
         self.folder = folder
+        #: Whether the run may be carried on (`resume.segmentability`).
+        self.in_pieces = in_pieces
         self.signal: int | None = None
         #: Asked without a signal, by the GUI in this process.
         self.asked_here = False
@@ -1416,11 +1418,12 @@ class _StopRequests:
             return
         if heard == "first":
             self.signal = number
-            _say_stop(
-                f"{self.name} received: production will stop at the next frame, where it "
-                f"can be carried on, if that can be reached within {stop_grace_seconds():.0f} "
-                f"s. {stop_now_said(number)}")
+            _say_stop(f"{self.name} received: {_stops_at(self)} {stop_now_said(number)}")
             return
+        if not self.in_pieces:
+            _say_stop(f"Stopping now: the run ends at once. {_NOT_IN_PIECES}")
+            self._restore()
+            _stop_now(number)
         _say_stop(f"Stopping now: the run ends at once; `fastmdx resume "
                   f"{_the_study_of(self.folder)}` carries it on from its last checkpoint.")
         self._restore()
@@ -1825,6 +1828,19 @@ def a_stop_asked_in_the_rounds() -> bool:
 _LISTENING: list[Any] = []
 
 
+#: Said of a stopped metadynamics, steered or scripted production.
+_NOT_IN_PIECES = ("It cannot be carried on: no checkpoint holds the state of its bias. "
+                  "What it wrote is there.")
+
+
+def _stops_at(stop: "_StopRequests") -> str:
+    """Where a production asked to stop will, and whether it goes on."""
+    within = f"if that can be reached within {stop_grace_seconds():.0f} s."
+    if getattr(stop, "in_pieces", True):
+        return f"production will stop at the next frame, where it can be carried on, {within}"
+    return f"production will stop at the next frame, {within} {_NOT_IN_PIECES}"
+
+
 def _asked_here(stop: "_StopRequests") -> str:
     import signal as _signal
 
@@ -1833,9 +1849,9 @@ def _asked_here(stop: "_StopRequests") -> str:
     stop.signal = _signal.SIGTERM
     stop.asked_here = True
     _a_stop_asked_here()
-    _say_stop(
-        "Stop asked from the GUI: production will stop at the next frame, where it "
-        f"can be carried on, if that can be reached within {stop_grace_seconds():.0f} s.")
+    _say_stop(f"Stop asked from the GUI: {_stops_at(stop)}")
+    if not getattr(stop, "in_pieces", True):
+        return f"Stopping: production ends at its next frame. {_NOT_IN_PIECES}"
     return ("Stopping: production ends at its next frame with a checkpoint there, "
             "and `fastmdx resume` carries it on.")
 
@@ -1954,6 +1970,8 @@ def _end_the_stopped_run(simulation: Any, stop: _StopRequests, *,
                 "last interval checkpoint stands; `fastmdx resume "
                 f"{where}` carries the run on from it, running again the steps "
                 "after it.")
+    if not whole and not getattr(stop, "in_pieces", True):
+        said = _NOT_IN_PIECES
     from fastmdxplora.simulation.sampling_ask import length_said
 
     error = StudyError(
@@ -3113,6 +3131,12 @@ def run_simulation(
     ...     duration_ns=10.0,
     ... )
     """
+    from fastmdxplora.simulation.resume import segmentability
+
+    # As given: each bias is turned into a PLUMED script below.
+    in_pieces = segmentability({"simulation": {
+        "metadynamics": metadynamics, "steered": steered, "umbrella": umbrella,
+        "plumed": None if umbrella else plumed}}).allowed
     omm = _import_openmm()
     unit = omm["unit"]
 
@@ -4230,7 +4254,7 @@ def run_simulation(
                 telemetry.event("Production skipped (0 steps)")
         # A stop asked for now ends production on a frame, with a
         # checkpoint there (see `_StopRequests`).
-        with _StopRequests(folder=output_dir.parent) as stop:
+        with _StopRequests(folder=output_dir.parent, in_pieces=in_pieces) as stop:
             if telemetry is not None:
                 current_step = _run_md_stage_with_live_metrics(
                     omm,

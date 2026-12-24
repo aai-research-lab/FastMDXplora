@@ -1522,7 +1522,8 @@ class FastMDXplora:
             # and it read Running until a day of silence. It is the same
             # stop, recorded as one, so `fastmdx resume` carries it on.
             error = (stopped.as_error() if isinstance(stopped, RunStopped)
-                     else _stopped_by_ctrl_c(phase, stopped))
+                     else _stopped_by_ctrl_c(
+                         phase, stopped, kwargs if phase == "simulation" else None))
             return PhaseResult(
                 name=phase,
                 status="error",
@@ -1984,10 +1985,12 @@ def record_is_from_elsewhere(record: dict) -> bool:
     return False
 
 
-def _stopped_by_ctrl_c(phase: str, stopped: BaseException | None = None) -> StudyError:
+def _stopped_by_ctrl_c(phase: str, stopped: BaseException | None = None,
+                       simulation: Any = None) -> StudyError:
     """A phase ended by Ctrl+C, or by the signals of a stop now
     (`runner.StopNow`: a second SIGTERM was recorded as Ctrl+C, and a Ctrl-C
-    then a SIGTERM by the last alone), as the retryable stop it is."""
+    then a SIGTERM by the last alone), as the retryable stop it is. A
+    ``simulation`` that may not be run in pieces is not said carried on."""
     import signal
 
     from fastmdxplora.simulation.runner import STOPPED_CODE, StopNow
@@ -2005,9 +2008,13 @@ def _stopped_by_ctrl_c(phase: str, stopped: BaseException | None = None) -> Stud
 
     # A budget's setup stage: a resume ran setup alone and read it finished.
     again = run_again_before_its_price()
+    from fastmdxplora.simulation.resume import segmentability
+
+    goes_on = ("; `fastmdx resume` carries it on" if segmentability(
+        {"simulation": simulation if isinstance(simulation, dict) else {}}).allowed else "")
     return StudyError(
-        f"The run was stopped by {said} in its {phase} phase, before it finished; "
-        f"{again or '`fastmdx resume` carries it on'}.",
+        f"The run was stopped by {said} in its {phase} phase, before it finished"
+        f"{f'; {again}' if again else goes_on}.",
         code=STOPPED_CODE, signal=name, checkpoint_on_frame=False,
         **({"run_again": again, "run_again_argv": run_again_argv(),
             "run_again_cwd": run_again_cwd()} if again else {}))

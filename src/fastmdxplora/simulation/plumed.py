@@ -79,10 +79,13 @@ def adjust_plumed_output_paths(script: str, output_dir: Path) -> str:
     lines = []
     for line in script.splitlines():
         if "FILE=" in line:
-            match = re.search(r"FILE=(\S+)", line)
+            match = re.search(r"FILE=(\{[^}]*\}|\S+)", line)
             if match:
-                filename = Path(match.group(1)).name
+                filename = Path(match.group(1).strip("{}")).name
                 new_path = (output_dir / filename).as_posix()
+                if re.search(r"\s", new_path):
+                    # A word ends at a space, for PLUMED, but in braces.
+                    new_path = "{" + new_path + "}"
                 line = line.replace(match.group(1), new_path)
         lines.append(line)
     return "\n".join(lines)

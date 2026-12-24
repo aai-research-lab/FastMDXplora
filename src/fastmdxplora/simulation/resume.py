@@ -664,9 +664,49 @@ def _production_whole(root: Path) -> bool:
             and _owed_by_the_last_piece(root) is None)
 
 
+def _cut_and_not_split(root: Path, config: dict[str, Any] | None) -> str | None:
+    """Why a production cut short that may not be run in pieces (its bias is
+    in no checkpoint) is not carried on, and what runs it again without
+    losing what is there; None for any other."""
+    import shlex
+
+    if segmentability(config).allowed:
+        return None
+    plan = extension_of(root)
+    done, planned = plan.production_done_ns, plan.production_planned_ns
+    if done >= planned - 1e-9 and done > 0:
+        return None
+    if done <= 0 and not _production_written(root):
+        return None
+    from fastmdxplora.batch.explorer import campaign_of
+    from fastmdxplora.simulation.sampling_ask import length_said
+
+    root = root.resolve()
+    study = campaign_of(root)
+    if study is not None:
+        again = (f"move {shlex.quote(str(root))} out of the study's folder and "
+                 f"`fastmdx resume {shlex.quote(str(study))}`, which runs it")
+    else:
+        # A structure named as typed is found where the study was started.
+        typed = any(isinstance(entry, dict) and Path(str(entry.get("system") or "")).suffix
+                    and not Path(str(entry["system"])).expanduser().is_absolute()
+                    for entry in (config or {}).get("systems") or [])
+        again = (("in the folder it was started from, " if typed else "")
+                 + f"`fastmdx explore --config {shlex.quote(str(root / 'resolved_config.yml'))} "
+                   f"--output {shlex.quote(str(root))} --rerun`, which saves what is there in "
+                   "previous/")
+    if done <= 0:
+        return ("Its production has written frames, and no checkpoint says how far it ran. "
+                "It is not run over them. To analyse them as they are: `fastmdx analyze "
+                f"--output {shlex.quote(str(root))} --rerun`. To run it again from its start: "
+                f"{again}.")
+    return (f"{length_said(done)} of its {length_said(planned)} of production is written. "
+            f"{str(plan.refusal).rstrip()} To run it again from its start: {again}.")
+
+
 def why_not_carried_on(study: str | Path) -> str | None:
     """Why `fastmdx resume` would refuse this stopped study of one run, or
-    None: for frames lost since it ran, two files its analysis may read,
+    None: for a bias no checkpoint holds, frames lost since it ran, two files its analysis may read,
     dynamics with no thermostat, a piece's folder gone, or its prepared
     system gone or another one now. What offers that command asks first, so
     it is not offered straight after refusing. The study's plan is worked
@@ -676,7 +716,8 @@ def why_not_carried_on(study: str | Path) -> str | None:
     if missing is not None:
         return missing
     config, _why = _read_config(root / "resolved_config.yml")
-    unheld = _ran_with_no_thermostat(config, root) if config else None
+    unheld = ((_cut_and_not_split(root, config) or _ran_with_no_thermostat(config, root))
+              if config else None)
     if unheld is None and (gap := _a_segment_gone(root)) is not None:
         unheld = str(gap["error"])
     if unheld is None and config and _prepared_as_named(config, root) != str(root):
@@ -803,12 +844,14 @@ def continuation_of(parent: str | Path, *, total_ns: float | None = None,
     # The segment runs from it as a Config, at what the study ran at.
     config = _as_its_phases_ran(_as_a_record(config), root)
     verdict = segmentability(config)
-    if not verdict.allowed:
-        return Continuation(**empty, refusal=verdict.reason)
 
     checkpoint = source / "simulation" / "checkpoint.chk"
     empty["checkpoint"] = str(checkpoint)
     _refuse(checkpoint, _sidecar_of(checkpoint))
+    if not verdict.allowed and (
+            not _records.is_file(checkpoint)
+            or (read_checkpoint_sidecar(checkpoint) or {}).get("stage") != "production"):
+        return Continuation(**{**empty, "checkpoint": ""}, refusal=verdict.reason)
     if not _records.is_file(checkpoint):
         where = "the study" if source == root else source.name
         return Continuation(**empty,
@@ -860,6 +903,19 @@ def continuation_of(parent: str | Path, *, total_ns: float | None = None,
         step = max(0, step - nvt - npt)
     done_steps = max(0, step)
     done_ns = done_steps * dt_ns if source == root else production_done_ns(root)
+    if (source == root and sim.get("duration_ns")
+            and done_steps == steps_in(float(sim["duration_ns"]), dt_fs)):
+        # Every step its length asks for. At a timestep that does not divide
+        # a nanosecond (3 fs) the steps come short of the length itself, and
+        # a finished run read as cut.
+        planned_ns = done_ns
+
+    if not verdict.allowed:
+        # With what ran: said as nothing done, a finished metadynamics or
+        # steered production read as not begun, and a resume ran it again
+        # over itself.
+        return Continuation(**{**empty, "production_done_ns": done_ns,
+                               "production_planned_ns": planned_ns}, refusal=verdict.reason)
 
     unheld = _ran_with_no_thermostat(config, root)
     if unheld is not None:
@@ -3406,6 +3462,11 @@ def _resume_study(study: str | Path, *,
     # at its whole length, is put back before anything reads it.
     # Put back once: left there, every later resume wrote it over an edit
     # made to the study's config since.
+    from fastmdxplora.agent.staged import simulation_not_started
+
+    refused = simulation_not_started(root)
+    if refused is not None:
+        return {**base, "ok": False, "did": RESUMED_NOTHING, "error": refused}
     copy = root / "joined" / STUDY_CONFIG_COPY
     try:
         _write_atomically(resolved, _records.read_text(copy, encoding="utf-8"))
@@ -3788,6 +3849,7 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
             return {**base, **answer, "did": RESUMED_ANALYSIS,
                     **({"saved_in_previous": saved} if saved else {}),
                     **_production_now(root, answer)}
+        _say_what_the_bias_gave(root, config)
         whole = dict(config)
         whole["output"] = str(root)
         whole["include_phase"] = ["analysis", "report"]
@@ -3827,9 +3889,10 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
         # Production began and cannot be carried on from what is there: a
         # checkpoint off the frame grid, or one that is not sealed. Saying
         # so, rather than starting again and discarding what was run.
+        cut = _cut_and_not_split(root, config)
         return {**base, "ok": False, "did": RESUMED_NOTHING,
-                "error": f"{done:.3f} ns of production is written but cannot be "
-                         f"continued: {plan.refusal}"}
+                "error": cut or f"{done:.3f} ns of production is written but cannot be "
+                                f"continued: {plan.refusal}"}
     if _extended(root) and _production_written(root):
         # An extended study with no checkpoint left to carry it on: run
         # again from its start, it would overwrite every piece. A first
@@ -3841,6 +3904,9 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
                          "piece, those set aside included; run it again in a "
                          "new folder."}
 
+    cut = _cut_and_not_split(root, config)
+    if cut is not None:
+        return {**base, "ok": False, "did": RESUMED_NOTHING, "error": cut}
     unheld = _ran_with_no_thermostat(config, root)
     if unheld is not None:
         return {**base, "ok": False, "did": RESUMED_NOTHING,
@@ -3871,6 +3937,66 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
             **_production_now(root, {"ok": True}),
             "detail": "Production had not begun, or not as far as its first "
                       "checkpoint; the study was run from its start."}
+
+
+def _say_what_the_bias_gave(root: Path, config: dict[str, Any]) -> None:
+    """The surface or the work of a biased production, written where the run
+    was killed between its last step and them."""
+    from fastmdxplora.simulation.pipeline import write_what_the_bias_gave
+
+    block = config.get("simulation") or {}
+    record = {"metadynamics": "metadynamics_surface.json", "steered": "steered_work.json"}
+    if any(block.get(key) and not (root / "simulation" / name).is_file()
+           for key, name in record.items()):
+        ran = _settings_it_ran_with(root, "simulation") or {}
+        settings = {**block, **ran}
+        write_what_the_bias_gave(root / "simulation", settings, None)
+        _say_hills_lost(root, settings)
+
+
+def _say_hills_lost(root: Path, settings: dict[str, Any]) -> None:
+    """Say, in the log and in the surface's record, the hills a killed run
+    deposited and had not written yet: its surface is without them."""
+    import json
+    import re
+
+    from fastmdxplora.simulation.metad_surface import read_hills
+    from fastmdxplora.simulation.runner import read_checkpoint_sidecar
+
+    record = root / "simulation" / "metadynamics_surface.json"
+    if not settings.get("metadynamics") or not record.is_file():
+        return
+    try:
+        script = (root / "simulation" / "plumed.dat").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return
+    said = re.search(r"\bPACE=(\d+)", script)
+    if said is None or int(said.group(1)) <= 0:
+        return
+    pace = int(said.group(1))
+    steps = int((read_checkpoint_sidecar(root / "simulation" / "checkpoint.chk")
+                 or {}).get("step") or 0)
+    try:
+        surface = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    try:
+        found = len(read_hills(root / "simulation" / "HILLS"))
+    except (OSError, ValueError):
+        found = 0
+    lost = steps // pace - found
+    if lost <= 0:
+        return
+    from fastmdxplora.utils.logging import get_logger
+
+    get_logger("simulation").warning(
+        "The run was killed before PLUMED had written its last %d of %d hills, so its free "
+        "energy surface is made without them.", lost, steps // pace)
+    if not found:
+        # Its record said that the run had deposited nothing.
+        surface["refused"] = (f"The run was killed before PLUMED had written any of its {lost} "
+                              "hills, so there is none to build a surface from.")
+    _write_atomically(record, json.dumps({**surface, "hills_lost": lost}, indent=2))
 
 
 def _production_now(root: Path, answer: dict[str, Any]) -> dict[str, Any]:
@@ -4130,6 +4256,11 @@ def resume_batch(root: str | Path) -> dict[str, Any]:
                 "error": f"{', '.join(going)} of this study "
                          f"{'is' if len(going) == 1 else 'are'} still running. "
                          "Resume it once every run has stopped."}
+    from fastmdxplora.agent.staged import simulation_not_started
+
+    refused_before = simulation_not_started(root)
+    if refused_before is not None:
+        return {**base, "ok": False, "did": RESUMED_NOTHING, "error": refused_before}
     # One stopped as its runs were cleared to be run again, before it is read.
     clear_the_runs(root)
     try:

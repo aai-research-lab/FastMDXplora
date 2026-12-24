@@ -210,7 +210,13 @@ def read_hills(path: str | Path) -> Hills:
     fields: list[str] = []
     kernels: list[str] = []
     rows: list[list[float]] = []
-    for line in Path(path).read_text(encoding="utf-8").splitlines():
+    text = Path(path).read_text(encoding="utf-8")
+    if "#! FIELDS" in text and not text.endswith("\n"):
+        # PLUMED ends every line it writes: the run was killed as it wrote its
+        # last. Read as a hill, a line cut short of a column took that column
+        # from every hill.
+        text = text[:text.rfind("\n") + 1]
+    for line in text.splitlines():
         stripped = line.strip()
         if stripped.startswith("#") and "FIELDS" in stripped:
             after = stripped.split("FIELDS", 1)[1].split()

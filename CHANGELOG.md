@@ -1103,6 +1103,20 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   the Config Builder, or a config opened there for editing, is not asked for
   its hill width; a study about to run is.
 
+- **`fastmdx resume` no longer runs a finished metadynamics or steered
+  production again.** Stopped in its analyses or report, such a study was
+  read as not begun: its trajectory and hills were replaced, and "Production
+  had not begun" said. Its analyses and report are run now, over what is
+  there. One cut short, which no resume can carry on, is left as it is and
+  refused with the command that runs it again and saves it in `previous/`
+  (for a run of several, the folder to move out first). Stopped at its last
+  step, its surface or its work is written too.
+- A finished run whose timestep does not divide a nanosecond (3 fs) is read as
+  finished by `fastmdx resume`; it was a few steps short of its length.
+- A metadynamics or steered study may be written in a folder whose name has a
+  space; PLUMED refused its paths. A hill cut short by a kill is not read.
+- `fastmdx resume` on a study its budget refused said "Nothing to do: the
+  study finished". It says that the simulation was not started, and why.
 
 ## [2.6.1] - 2026-11-16
 
