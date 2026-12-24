@@ -1129,6 +1129,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A stop asked for between "report complete" and the last records of a study is
   acted on once they are written; it left the finished study with no Manifest and
   its page saying "Running".
+- A ligand's file that is not there is refused at the check, in New study, a Config,
+  `--dry-run`, `check_study` and before a run, for the study, a system of its own or a
+  sweep; the check passed it, and setup refused it once the run had begun.
 
 ## [2.6.1] - 2026-11-16
 

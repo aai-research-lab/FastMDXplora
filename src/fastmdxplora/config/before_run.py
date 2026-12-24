@@ -1,11 +1,12 @@
 """What can be refused about a study before anything is built.
 
 The validator judges each setting against the schema; it does not open a
-file or parse a selection. Three things a person writes can be found wrong
+file or parse a selection. Four things a person writes can be found wrong
 without building anything, and were found only when setup or an analysis
 reached them, after the time it took to get there: a system setup cannot
 read (a structure file that is not there, a name that is neither a file nor
-a PDB ID, a sequence this software cannot build), an analysis named that the
+a PDB ID, a sequence this software cannot build), a ligand's file that is
+not there, an analysis named that the
 simulation would leave nothing for, and a selection MDTraj cannot parse.
 
 One check, said the same way by every door a study comes through:
@@ -103,6 +104,73 @@ def _system_refused(system: str, base: Path | None) -> ConfigError | None:
             "for a deposited structure.",
             code="environment.backend.missing", given=system)
     return None
+
+
+def _refuse_a_ligand_file_not_there(config: dict[str, Any], base: Path | None) -> None:
+    """Refuse a study whose setup is given a ligand's file (`setup.ligand`:
+    the study's, a system's own, or a value a sweep gives) that is not there.
+    Read as setup reads it: a relative one from ``base``, the folder the run
+    starts in, and with no base left for setup to say. The check passed it,
+    and the run was refused in setup, its folder begun."""
+    from fastmdxplora.config.loader import over
+
+    def block(holder: Any) -> dict[str, Any]:
+        found = holder.get("setup") if isinstance(holder, dict) else None
+        return found if isinstance(found, dict) else {}
+
+    sweep = config.get("sweep")
+    swept = sweep.get("setup.ligand") if isinstance(sweep, dict) else None
+    for entry in config.get("systems") or []:
+        holder = entry if isinstance(entry, dict) else {"system": entry}
+        if not setup_reads_the_system(config, holder):
+            continue
+        given = [over("setup", block(config), block(holder)).get("ligand")]
+        setting = ("setup.ligand" if not block(holder).get("ligand")
+                   else f"systems[{holder.get('id') or holder.get('system')}].setup.ligand")
+        if swept is not None:
+            given = list(swept) if isinstance(swept, (list, tuple)) else [swept]
+            setting = "sweep.setup.ligand"
+        for value in given:
+            for file in value if isinstance(value, (list, tuple)) else [value]:
+                if file:
+                    _refuse_a_ligand_not_there(str(file), setting, base)
+
+
+def _refuse_a_ligand_not_there(file: str, setting: str, base: Path | None) -> None:
+    from fastmdxplora.setup.ligand import LigandError, detect_ligand_format
+
+    if file.strip().isalnum() and len(file.strip()) <= 3:
+        name = file.strip().upper()
+        raise ConfigError(
+            f"No ligand file at {file!r} ({setting}): {name!r} looks like a residue's name. "
+            "`ligand` takes an SDF or MOL2 file, for chemistry the structure does not carry. "
+            "To simulate a component the structure holds, set `heterogens: auto` and leave "
+            f"`ligand` out; or fetch https://files.rcsb.org/ligands/download/{name}_ideal.sdf, "
+            f"give its path here and `ligand_name: {name}`.",
+            code="environment.path.not_found", given=file, option=setting)
+    several = " Several files are a list." if "," in file else ""
+    try:
+        # Its name first: whether a file of another kind is there is not said.
+        detect_ligand_format(file)
+    except LigandError as exc:
+        raise ConfigError(f"{setting}: {exc}{several}", code="setup.ligand.format_unsupported",
+                          given=file, option=setting) from exc
+    path = Path(file)
+    try:
+        path = path.expanduser()
+    except RuntimeError:  # no such person here (`~someone/a.sdf`)
+        there = False
+    else:
+        if not path.is_absolute() and base is None:
+            return
+        there = (path if base is None else Path(base) / path).is_file()
+    if not there:
+        read_from = ("an absolute path" if path.is_absolute()
+                     else f"read from {base}, the folder the run starts in")
+        raise ConfigError(
+            f"No ligand file at {file!r} ({setting}; {read_from}). Give the path of its SDF "
+            f"or MOL2 file from that folder, or an absolute one.{several}",
+            code="environment.path.not_found", given=file, option=setting)
 
 
 def _option_default(name: str, key: str) -> Any:
@@ -304,8 +372,9 @@ def refuse_another_s_trajectory(config: dict[str, Any], *,
 
 def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None) -> None:
     """Raise, as a Config error, what can be found wrong before anything is
-    built: a system setup will read and cannot, an analysis named that would
-    have nothing to read, and a selection MDTraj cannot parse.
+    built: a system setup will read and cannot, a ligand's file that is not
+    there, an analysis named that would have nothing to read, and a
+    selection MDTraj cannot parse.
 
     ``base`` is the folder a run starts in, which a relative structure path
     is read from; with none, only what needs no folder is checked.
@@ -319,6 +388,7 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None)
         if refusal is not None:
             raise refusal
 
+    _refuse_a_ligand_file_not_there(config, base)
     refuse_another_s_trajectory(config)
     _refuse_analyses_with_nothing_to_read(config)
 
