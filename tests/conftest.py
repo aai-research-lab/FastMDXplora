@@ -63,6 +63,24 @@ def _logging_state_is_restored():
 
 
 @pytest.fixture(autouse=True)
+def _a_stop_is_heard_as_before():
+    """What a stop does is given back after each test: a test that runs a
+    pool worker's start in this process, or the command line to its end,
+    left the next to be ended by its own SIGTERM, or deaf to its Ctrl-C."""
+    import signal
+    import sys
+
+    before = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
+    yield
+    for number, handler in before.items():
+        if handler is not None and signal.getsignal(number) != handler:
+            signal.signal(number, handler)
+    runner = sys.modules.get("fastmdxplora.simulation.runner")
+    if runner is not None:
+        runner._IN_A_POOL_WORKER = False
+
+
+@pytest.fixture(autouse=True)
 def _a_test_closes_the_figures_it_opens():
     """Figures a test opened and left open are closed after it, as
     matplotlib's own suite does. Only the test's own: one left open before
