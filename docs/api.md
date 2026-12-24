@@ -36,7 +36,9 @@ FastMDXplora(
 
 Give **one** of `system`, `config` or `config_data`. Giving both a system and a
 config raises `StudyError(code="config.option.conflicting")`; giving none
-raises `StudyError(code="config.option.missing_companion")`.
+raises `StudyError(code="config.option.missing_companion")`. A config holds all of
+its study's settings, so `options=` or `study_options=` beside one, here or in
+`explore()`, is refused (`config.option.conflicting`): write them in its blocks.
 
 `output_dir` defaults to `fastmdxplora_<system>_study_<UTC timestamp>`, named by the first system in the config.
 
@@ -111,7 +113,7 @@ sequence) and a selection that does not parse.
 study.explore(
     include_phase=None, # list[str] | None
     exclude_phase=None, # list[str] | None
-    options=None,       # dict[str, dict] | None: merged over the constructor's
+    options=None,       # dict[str, dict] | None: over the constructor's (system= only)
     report=True,        # False drops the report phase
     dry_run=False,      # plan only; runs nothing
     force=False,        # run into an output directory that already holds results

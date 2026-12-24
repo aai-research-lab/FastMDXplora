@@ -289,6 +289,30 @@ def _done_and_not_said(root: Path, named: "set[str]") -> list[PhaseResult]:
     return out
 
 
+def _refuse_beside_a_config(given: dict[str, Any] | None, name: str) -> None:
+    """Refuse settings given beside a Config, which is the whole of its study:
+    they were left out without a word, and `options={"simulation":
+    {"temperature_K": 310}}` ran at the file's 300 K."""
+    nothing: tuple[Any, ...] = (None, {}, [], "")
+    if given is None or not isinstance(given, dict):
+        named = [] if given in nothing else [repr(given)]
+    else:
+        named = [f"{block}.{key}" if isinstance(value, dict) else str(block)
+                 for block, value in given.items() if value not in nothing
+                 for key in (value if isinstance(value, dict) else [None])
+                 if not isinstance(value, dict) or value[key] is not None]
+    if not named:
+        return
+    where = ("in the config's own blocks" if name == "options" else "at the config's top level")
+    raise StudyError(
+        f"`{name}` gives {', '.join(named[:6])}{' and more' if len(named) > 6 else ''}, and "
+        "this study is given as a config, which holds all of its settings: nothing would have "
+        f"used it. Take `{name}` out and write it {where} (`load_config_file` in "
+        "fastmdxplora.config reads a file as a dict to change and give as `config_data=`), "
+        f"or give the study as `system=` with its `{name}`.",
+        code="config.option.conflicting", options=[name, "config"])
+
+
 def _reads_from(root: Path, phase: str, given: list[Any]) -> bool:
     """Whether ``phase`` is given a file of what it would set aside."""
     aside = [(root / name).resolve() for name in PHASES[PHASES.index(phase):]]
@@ -389,7 +413,8 @@ class FastMDXplora:
         ``./fastmdxplora_<system>_study_<timestamp>``.
     options : dict[str, dict] | None
         Per-phase keyword arguments, e.g.
-        ``{"simulation": {"duration_ns": 100}}``.
+        ``{"simulation": {"duration_ns": 100}}``. For a study given as
+        ``system``: a config holds its own.
     verbose : bool
         If True, log progress to stdout in addition to the project log file.
     include, exclude : list[str] | None
@@ -446,6 +471,10 @@ class FastMDXplora:
                 "Pass either `system=` (a single study) or a config "
                 "(`config=` / `config_data=`), not both."
             , code="config.option.conflicting")
+
+        if n_config:
+            _refuse_beside_a_config(options, "options")
+            _refuse_beside_a_config(study_options, "study_options")
 
         self._config_path: str | None = (
             str(config) if config is not None else None
@@ -604,7 +633,7 @@ class FastMDXplora:
             Phases to skip. Mutually exclusive with ``include``.
         options : dict, optional
             Per-phase option overrides applied on top of the orchestrator's
-            ``options`` attribute.
+            ``options`` attribute, for a study given as ``system``.
         report : bool, default True
             Convenience flag. If False, skip the report phase even when
             ``include``/``exclude`` would otherwise enable it.
@@ -677,6 +706,18 @@ class FastMDXplora:
         # machinery internally. The user always sees the same FastMDXplora
         # interface; the batch layer is an implementation detail.
         if self._config_path is not None or self._config_data is not None:
+            _refuse_beside_a_config(self.options, "options")
+            _refuse_beside_a_config(self.study_options, "study_options")
+            _refuse_beside_a_config(options, "options")
+            if include is None and exclude is None:
+                # Those the study was made with, as documented, over the file's.
+                include, exclude = self._config_include, self._config_exclude
+            unknown = sorted({str(one) for one in (*(include or ()), *(exclude or ()))}
+                             - set(PHASES))
+            if unknown:
+                # As the file's are: planned as no phase at all, it ran none.
+                raise StudyError(f"Unknown phase(s): {unknown}. Valid: {PHASES}",
+                                 code="config.phase.unknown")
             return self._explore_config(
                 include=include, exclude=exclude, report=report, dry_run=dry_run,
                 force=force, rerun_windows=rerun_windows, keep_previous=keep_previous,
@@ -948,7 +989,13 @@ class FastMDXplora:
                 self._config_data = config
         continued = study_to_continue(config)
         if continued is not None:
-            return self._continue_study(continued, config, dry_run=dry_run)
+            # Phases chosen here are said unused, as those in the file are.
+            chosen = {name: phases for name, phases in (
+                ("include_phase", include), ("exclude_phase", exclude)) if phases is not None}
+            if chosen:
+                config = {k: v for k, v in config.items()
+                          if k not in ("include_phase", "exclude_phase")}
+            return self._continue_study(continued, {**config, **chosen}, dry_run=dry_run)
 
         # The record of a study, fed back, names that study's trajectory: this
         # one analyses its own. Any other beside a simulation is refused.
@@ -2607,6 +2654,10 @@ def _phase_selection(
     rather than picking one. A call that says two things does not say which it meant,
     and a guess here decides whether a simulation runs.
     """
+    # One phase given by its name alone is that phase, not its letters.
+    include_phase, exclude_phase, include, exclude = (
+        [one] if isinstance(one, str) else one
+        for one in (include_phase, exclude_phase, include, exclude))
     for current, earlier, name in ((include_phase, include, "include_phase"),
                                    (exclude_phase, exclude, "exclude_phase")):
         if (current is not None and earlier is not None

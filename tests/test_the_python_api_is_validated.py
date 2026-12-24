@@ -178,3 +178,92 @@ def test_one_phase_of_a_config_is_refused_with_the_call_that_runs_it(tmp_path) -
                          output_dir=str(tmp_path / "study"))
     with pytest.raises(StudyError, match=r"explore\(include_phase=\['analysis'\]\)"):
         study.analyze()
+
+
+# --- Settings given beside a Config -------------------------------------------------
+
+CONFIG = {"systems": [{"id": "a", "system": "1UBQ"}], "simulation": {"temperature_K": 300}}
+
+
+@pytest.mark.parametrize("given", [
+    {"options": {"simulation": {"temperature_K": 310}}},
+    {"study_options": {"agent": "assisted"}}])
+@pytest.mark.parametrize("as_a_file", [True, False])
+def test_settings_beside_a_config_are_refused(tmp_path, given, as_a_file) -> None:
+    # They were dropped without a word, and the study ran at the config's own.
+    import yaml
+
+    from fastmdxplora.refusals import StudyError
+
+    path = tmp_path / "study.yml"
+    path.write_text(yaml.safe_dump(CONFIG), encoding="utf-8")
+    study = {"config": str(path)} if as_a_file else {"config_data": CONFIG}
+    with pytest.raises(StudyError) as caught:
+        FastMDXplora(**study, **given, output_dir=str(tmp_path / "o"))
+    assert refusal_of(caught.value).code == "config.option.conflicting"
+    [name] = given
+    assert f"`{name}` gives " in str(caught.value)
+    assert not (tmp_path / "o").exists()
+
+
+def test_a_phase_that_is_none_is_refused_beside_a_config(tmp_path) -> None:
+    # Planned as no phase, it returned an error with no reason.
+    from fastmdxplora.refusals import StudyError
+
+    with pytest.raises(StudyError, match="simulate"):
+        FastMDXplora(config_data=CONFIG, output_dir=str(tmp_path / "o"),
+                     include_phase=["simulate"]).explore(dry_run=True)
+    with pytest.raises(StudyError, match="study_options"):
+        study = FastMDXplora(config_data=CONFIG, output_dir=str(tmp_path / "o"))
+        study.study_options["budget_hours"] = 1
+        study.explore(dry_run=True)
+    with pytest.raises(StudyError, match="`options` gives"):
+        FastMDXplora(config_data=CONFIG, options=["x"])
+
+
+@pytest.mark.parametrize("where", ["the call", "the study since"])
+def test_and_given_to_explore(tmp_path, where) -> None:
+    from fastmdxplora.refusals import StudyError
+
+    study = FastMDXplora(config_data=CONFIG, output_dir=str(tmp_path / "o"))
+    given = {"simulation": {"temperature_K": 310}}
+    if where == "the study since":
+        study.options["simulation"] = given["simulation"]
+    with pytest.raises(StudyError, match="simulation.temperature_K"):
+        study.explore(dry_run=True, **({"options": given} if where == "the call" else {}))
+
+
+def test_options_that_give_nothing_are_not_refused(tmp_path) -> None:
+    study = FastMDXplora(config_data=CONFIG, output_dir=str(tmp_path / "o"),
+                         options={"simulation": {"temperature_K": None}, "setup": None,
+                                  "analysis": []}, study_options={})
+    [run] = study.explore(dry_run=True, options={})
+    assert run.status == "planned"
+
+
+@pytest.mark.parametrize("given, phases", [
+    ({"include_phase": ["setup"]}, "setup"), ({"include_phase": "setup"}, "setup"),
+    ({"exclude": ["report"]}, "setup → simulation → analysis")])
+def test_phases_chosen_beside_a_config_are_used(tmp_path, capsys, given, phases) -> None:
+    # Documented as the default selection, and every phase ran.
+    study = FastMDXplora(config_data=CONFIG, output_dir=str(tmp_path / "o"), **given)
+    study.explore(dry_run=True)
+    assert f"phases:  {phases}\n" in capsys.readouterr().out
+    study.explore(dry_run=True, include_phase=["simulation"])
+    assert "phases:  simulation\n" in capsys.readouterr().out
+
+
+def test_the_phases_chosen_replace_a_continued_study_s_own(tmp_path, monkeypatch) -> None:
+    # Beside the file's `exclude_phase` they were refused as two choices.
+    (tmp_path / "old").mkdir()
+    (tmp_path / "old" / "manifest.json").write_text("{}", encoding="utf-8")
+    config = {"simulation": {"resume_from": str(tmp_path / "old"), "extra_ns": 1},
+              "exclude_phase": ["report"]}
+    given = []
+    study = FastMDXplora(config_data=config, include_phase=["simulation"])
+    monkeypatch.setattr("fastmdxplora.simulation.resume.study_to_continue",
+                        lambda _config: tmp_path / "old")
+    monkeypatch.setattr(study, "_continue_study",
+                        lambda _study, config, dry_run: given.append(config) or [])
+    study.explore()
+    assert given[0]["include_phase"] == ["simulation"] and "exclude_phase" not in given[0]

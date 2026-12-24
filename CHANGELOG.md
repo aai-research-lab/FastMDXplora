@@ -61,6 +61,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - `analyze()` called on its own from Python with no trajectory to read, or a mistyped
   one, is refused, as `explore()` refuses it. It returned "ok" having read nothing.
   **This stops a script that ran.**
+- `options=` or `study_options=` given beside `config=` or `config_data=`, to
+  `FastMDXplora(...)` or to `explore()`, is refused. It was left out without a word: a
+  study given 310 K there ran at its config's 300 K. **This stops scripts that ran**, none
+  of which used what they gave. `include_phase=` and `exclude_phase=` given to
+  `FastMDXplora(...)` beside a config are used, as documented; every phase of the config
+  ran.
 - The GUI answers only the launch whose key it was given. Each launch makes
   a key and prints its address once with it (`/?key=...`); `fastmdx gui`
   opens that address. The first request trades the key for a cookie named
