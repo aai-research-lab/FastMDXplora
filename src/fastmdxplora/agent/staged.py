@@ -107,7 +107,7 @@ class StagedRun:
         if self.simulated and self.runs > 1:
             return f"ran, {self.runs} runs of up to {self.particles:,} particles"
         if self.simulated:
-            return f"ran, {self.particles:,} particles"
+            return f"ran, {self.particles:,} particles" if self.particles else "ran"
         return "nothing ran"
 
 
@@ -290,7 +290,6 @@ def _run_in_stages(
     import json
     import os
 
-    from fastmdxplora.cost import estimate_runs
     from fastmdxplora.simulation import runner as _signals
 
     out = Path(output_dir)
@@ -306,9 +305,14 @@ def _run_in_stages(
     from fastmdxplora.config import validate_config
     from fastmdxplora.simulation.stopping import rule_in_part
 
-    if (config.get("simulation") or {}).get("stop_when") or rule_in_part(config):
+    if (budget_hours is not None or (config.get("simulation") or {}).get("stop_when")
+            or rule_in_part(config)):
         try:
+            # Nor a config's phases, which each stage replaces: one refused for
+            # them could not be expanded to be priced, and ran as if cheap.
             validate_config(copy.deepcopy(config), require_systems=True)
+            if budget_hours is not None:
+                _expanded(config)
         except Exception as exc:  # noqa: BLE001 - recorded, not swallowed
             staged.refusal = refusal_of(exc)
             return staged
@@ -348,6 +352,11 @@ def _run_in_stages(
             "The study asks for setup alone, so there is nothing after it to price.")
         return staged
 
+    if "simulation" not in after_setup:
+        staged.notes.append("The study asks for no simulation, so there is nothing to price.")
+        staged.particles = particles_after_setup(out)
+        return _the_rest(config, out, staged, runner, given, after_setup, None, raising)
+
     runs, simulate_from = _runs_of(config, out)
     counted = [(name, particles_after_setup(where), steps)
                for name, where, steps in runs]
@@ -368,63 +377,91 @@ def _run_in_stages(
     priced = [(int(particles), steps) for _, particles, steps in counted]
     staged.particles = max(particles for particles, _ in priced)
     staged.runs = len(runs)
-    prepared_first = runs[0][1]
 
-    platform_name, precision = _what_it_will_run_on(config, platform_name, precision)
-    try:
-        estimate = estimate_runs(
-            priced, platform_name=platform_name, precision=precision)
-    except StudyError as exc:
-        refused = refusal_of(exc)
-        if refused.code not in ("environment.calibration.absent",
-                                "environment.calibration.stale"):
-            staged.refusal = refused
+    # Runs on different platforms are priced each on its own.
+    on: dict[tuple[str, str], list[int]] = {}
+    for index, where in enumerate(_what_each_runs_on(config, len(runs), platform_name,
+                                                     precision)):
+        on.setdefault(where, []).append(index)
+    seconds = 0.0
+    for (platform, its_precision), indexes in on.items():
+        estimate = _estimated([priced[index] for index in indexes], runs[indexes[0]][1],
+                              platform, its_precision, measure, staged)
+        if estimate is None:
             return staged
-        # An unmeasured machine, or one measured under other settings: time
-        # the prepared system here, on that platform, and price from that.
-        from fastmdxplora.cost import measure_prepared_system
-        from fastmdxplora.simulation.pipeline import setup_records_of
+        seconds += estimate.seconds
+        staged.notes.append(str(estimate))
+    staged.estimate_seconds = seconds
+    hours = seconds / 3600
 
-        timer = measure or measure_prepared_system
-        try:
-            prepared = (prepared_first
-                        if (prepared_first / "setup_parameters.json").is_file()
-                        else setup_records_of(prepared_first) or prepared_first / "setup")
-            calibration = timer(prepared, platform_name=platform_name, precision=precision)
-        except Exception as why:  # noqa: BLE001 - said, with the first refusal
-            # Nothing measured means no ceiling, and no ceiling is the thing
-            # the budget exists to provide.
-            staged.refusal = Refusal(
-                code=refused.code,
-                message=(f"{refused.message} Timing the prepared system here did not "
-                         f"work either ({why}), so there is still no number."),
-                details=dict(refused.details))
-            return staged
-        staged.notes.append(
-            f"Measured this machine on the prepared system: {calibration.steps:,} steps "
-            f"of {calibration.particles:,} particles in {calibration.seconds:.1f} s on "
-            f"{calibration.machine.get('platform')}.")
-        estimate = estimate_runs(priced,
-                                 platform_name=calibration.machine.get("platform", ""),
-                                 precision=precision, calibration=calibration)
-    staged.estimate_seconds = estimate.seconds
-    staged.notes.append(str(estimate))
-
-    if budget_hours is not None and estimate.hours > budget_hours:
+    if budget_hours is not None and hours > budget_hours:
         staged.refusal = Refusal(
             code="environment.budget.exhausted",
             message=(
-                f"This study is estimated at {estimate.hours:.1f} GPU-hours "
-                f"and the budget is {budget_hours:.1f}. Setup ran and its "
+                f"This study is estimated at {_hours_beside(hours, budget_hours)} GPU-hours "
+                f"and the budget is {budget_hours:g}. Setup ran and its "
                 "output is kept; the simulation did not start. A shorter "
                 "run is usually the answer rather than a larger allowance, "
                 "which is why the number is here."),
-            details={"estimate_hours": estimate.hours,
+            details={"estimate_hours": hours,
                      "budget_hours": budget_hours,
                      "particles": staged.particles,
                      "runs": staged.runs},
         )
         return staged
+
+    return _the_rest(config, out, staged, runner, given, after_setup, simulate_from, raising)
+
+
+def _estimated(priced: list[tuple[int, int]], prepared_first: Path, platform_name: str,
+               precision: str, measure: Any, staged: StagedRun) -> Any:
+    """What these runs, all on one platform, are estimated to take; None
+    where that cannot be told, the refusal then on ``staged``."""
+    from fastmdxplora.cost import estimate_runs
+
+    try:
+        return estimate_runs(priced, platform_name=platform_name, precision=precision)
+    except StudyError as exc:
+        refused = refusal_of(exc)
+        if refused.code not in ("environment.calibration.absent",
+                                "environment.calibration.stale"):
+            staged.refusal = refused
+            return None
+    # An unmeasured machine, or one measured under other settings: time
+    # the prepared system here, on that platform, and price from that.
+    from fastmdxplora.cost import measure_prepared_system
+    from fastmdxplora.simulation.pipeline import setup_records_of
+
+    timer = measure or measure_prepared_system
+    try:
+        prepared = (prepared_first
+                    if (prepared_first / "setup_parameters.json").is_file()
+                    else setup_records_of(prepared_first) or prepared_first / "setup")
+        calibration = timer(prepared, platform_name=platform_name, precision=precision)
+    except Exception as why:  # noqa: BLE001 - said, with the first refusal
+        # Nothing measured means no ceiling, and no ceiling is the thing
+        # the budget exists to provide.
+        staged.refusal = Refusal(
+            code=refused.code,
+            message=(f"{refused.message} Timing the prepared system here did not "
+                     f"work either ({why}), so there is still no number."),
+            details=dict(refused.details))
+        return None
+    staged.notes.append(
+        f"Measured this machine on the prepared system: {calibration.steps:,} steps "
+        f"of {calibration.particles:,} particles in {calibration.seconds:.1f} s on "
+        f"{calibration.machine.get('platform')}.")
+    return estimate_runs(priced, platform_name=calibration.machine.get("platform", ""),
+                         precision=precision, calibration=calibration)
+
+
+def _the_rest(config: dict[str, Any], out: Path, staged: StagedRun, runner: Any,
+              given: dict[str, Any], after_setup: list[str], simulate_from: Path | None,
+              raising: "_ASigtermRaises | None") -> StagedRun:
+    """The second stage: every phase after setup, priced or needing no price."""
+    import os
+
+    from fastmdxplora.simulation import runner as _signals
 
     rest = _with_phases(config, after_setup)
     # `setup_from` is a simulation setting, not a top-level one. Put at the
@@ -460,6 +497,16 @@ def _run_in_stages(
         _record_the_study_s_phases(out, config, after_setup, injected)
     staged.simulated = True
     return staged
+
+
+def _hours_beside(hours: float, budget: float) -> str:
+    """An estimate over a budget, to one decimal or to as many as show it
+    over: 5.04 beside 5, not 5.0."""
+    for places in range(1, 7):
+        said = f"{hours:.{places}f}"
+        if float(said) > budget:
+            return said
+    return f"{hours:g}"
 
 
 def _stopped_when_asked(ran: Any) -> bool:
@@ -657,6 +704,33 @@ def _record_the_study_s_phases(out: Path, config: dict[str, Any],
     return begun
 
 
+def _expanded(config: dict[str, Any]) -> tuple[dict[str, Any], list[Any], bool]:
+    """The config as validated, the runs the batch layer makes of it, and
+    whether they are the windows of an umbrella."""
+    from fastmdxplora.batch.sweep import expand_runs, normalize_sweep, normalize_systems
+    from fastmdxplora.config import phase_options, validate_config
+    from fastmdxplora.simulation.umbrella import plan_from_expanded
+
+    data = copy.deepcopy(config)
+    validate_config(data, require_systems=True)
+    specs = expand_runs(
+        systems=normalize_systems(data["systems"]),
+        sweep=normalize_sweep(data["sweep"]) if data.get("sweep") is not None else None,
+        base_options=phase_options(data))
+    return data, specs, plan_from_expanded(data) is not None
+
+
+def _where_it_starts(simulation: Any, prepared: Path) -> Path:
+    """The prepared system a run simulates: the one its settings name, which
+    an earlier `setup/` in its own folder is not, else ``prepared``."""
+    named = (simulation or {}).get("setup_from") or (simulation or {}).get("prepared_from")
+    if not named:
+        return prepared
+    from fastmdxplora.simulation.pipeline import where_a_prepared_system_sits
+
+    return where_a_prepared_system_sits(Path(named).expanduser())
+
+
 def _runs_of(config: dict[str, Any], out: Path
              ) -> tuple[list[tuple[str, Path, int]], Path | None]:
     """Each run the study makes, as the batch layer expands it: its name,
@@ -669,40 +743,34 @@ def _runs_of(config: dict[str, Any], out: Path
     ``shared_setup/``), found no count, and refused every umbrella study,
     replica sweep and campaign whatever its budget.
     """
-    import copy
-
     from fastmdxplora.cost import total_steps
 
-    single = ([("the study", out, total_steps(config.get("simulation")))], out / "setup")
     try:
-        from fastmdxplora.batch.sweep import expand_runs, normalize_sweep, normalize_systems
-        from fastmdxplora.config import phase_options, validate_config
-        from fastmdxplora.simulation.umbrella import plan_from_expanded
-
-        data = copy.deepcopy(config)
-        validate_config(data, require_systems=True)
-        specs = expand_runs(
-            systems=normalize_systems(data["systems"]),
-            sweep=normalize_sweep(data["sweep"]) if data.get("sweep") is not None else None,
-            base_options=phase_options(data))
-        umbrella = plan_from_expanded(data) is not None
-    except Exception:  # noqa: BLE001 - setup has already said what is wrong with it
-        return single
+        data, specs, umbrella = _expanded(config)
+    except Exception:  # noqa: BLE001 - refused before setup, where there is a budget
+        data, specs, umbrella = config, [], False
     if len(specs) <= 1:
-        return single
+        # The run's own settings, not the study's block: a length given in
+        # its system's block, or by a sweep of one value, was not priced, and
+        # a run of any cost started under any budget.
+        simulation = (specs[0].options if specs else config).get("simulation")
+        return ([("the study", _where_it_starts(simulation, out), total_steps(simulation))],
+                out / "setup")
 
     def steps_of(spec: Any) -> int:
         return total_steps(spec.options.get("simulation"))
 
     if not umbrella:
-        return [(spec.run_id, out / "runs" / spec.run_id, steps_of(spec)) for spec in specs], None
+        return [(spec.run_id,
+                 _where_it_starts(spec.options.get("simulation"), out / "runs" / spec.run_id),
+                 steps_of(spec)) for spec in specs], None
 
     study = data.get("simulation") or {}
     named = study.get("setup_from") or study.get("prepared_from")
     if named:
         from fastmdxplora.simulation.pipeline import where_a_prepared_system_sits
 
-        shared = where_a_prepared_system_sits(Path(named))
+        shared = where_a_prepared_system_sits(Path(named).expanduser())
         simulate_from = None
     else:
         shared = out / "shared_setup" / "setup"
@@ -715,6 +783,26 @@ def _runs_of(config: dict[str, Any], out: Path
         pull = {k: v for k, v in study.items() if k not in ("umbrella", "steered")}
         runs.append(("the pull that seeds the windows", shared, total_steps(pull)))
     return runs, simulate_from
+
+
+def _what_each_runs_on(config: dict[str, Any], count: int, platform_name: str,
+                       precision: str) -> list[tuple[str, str]]:
+    """The platform and precision of each of the ``count`` runs
+    :func:`_runs_of` counts, from wherever each was given them; of the pull
+    that seeds the windows, which is no window, the study's."""
+    try:
+        blocks = [spec.options.get("simulation") for spec in _expanded(config)[1]]
+    except Exception:  # noqa: BLE001 - priced as one run
+        blocks = []
+    blocks += [config.get("simulation")] * (count - len(blocks))
+    found: dict[tuple[str, str], tuple[str, str]] = {}
+    each = []
+    for block in blocks[:count]:
+        named = tuple(str((block or {}).get(key) or "") for key in ("platform", "precision"))
+        if named not in found:
+            found[named] = _what_it_will_run_on({"simulation": block}, platform_name, precision)
+        each.append(found[named])
+    return each
 
 
 def _what_it_will_run_on(config: dict[str, Any], platform_name: str,

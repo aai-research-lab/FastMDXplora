@@ -1050,6 +1050,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - `setup.replace_nonstandard_residues: false` is refused where the removal
   would then take the residue anyway and leave a hole in the chain; it is kept
   only beside `setup.keep_heterogens: true`.
+- **A GPU-hour budget prices each run by its own settings.** Where a study
+  makes one run, a length given in its system's own block, or by a sweep of
+  one value, was not seen: a 19-hour run started under `budget_hours: 0.01`.
+  So did one whose phases were given wrongly, which is now refused before
+  setup. Each run is priced on its own platform and precision, and a study
+  that asks for no simulation is not priced. The refusal says the budget as
+  given; it said 0.0 for 0.01.
 
 ## [2.6.1] - 2026-11-16
 

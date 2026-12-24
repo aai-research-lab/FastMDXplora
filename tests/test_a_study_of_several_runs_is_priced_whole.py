@@ -116,6 +116,90 @@ class TestTheRunsAStudyMakes:
         assert runs == [("the study", tmp_path, 13_000)]
         assert simulate_from == tmp_path / "setup"
 
+    @pytest.mark.parametrize("place", ["system", "sweep"])
+    def test_one_run_is_priced_by_its_own_length(self, batch, tmp_path, place) -> None:
+        """Priced on the study's block, a 19-hour run started under 0.01."""
+        entry = {"id": "pep", "system": str(tmp_path / "peptide.pdb")}
+        config = {"systems": [entry], "simulation": dict(SIMULATION)}
+        if place == "system":
+            entry["simulation"] = {"production_steps": 3_000_000}
+        else:
+            config["sweep"] = {"simulation.production_steps": [3_000_000]}
+        runs, simulate_from = _runs_of(config, tmp_path)
+        assert runs == [("the study", tmp_path, 3_003_000)]
+        assert simulate_from == tmp_path / "setup"
+        staged = run_in_stages(config, tmp_path / "out", budget_hours=0.01,
+                               platform_name="CUDA", precision="mixed")
+        assert staged.refusal.code == "environment.budget.exhausted"
+        assert "the budget is 0.01." in staged.refusal.message
+        assert [c["phases"] for c in batch.calls] == [["setup"]]
+
+    def test_each_run_is_priced_on_its_own_platform(self, batch, tmp_path) -> None:
+        """Two on the CPU under a study's CUDA were priced as on the GPU."""
+        calibrate(particles=30_000, steps=100, seconds=42.0, platform_name="CPU",
+                  precision="mixed")
+        slow = 42.0 / (30_000 * 100)
+        pep = str(tmp_path / "peptide.pdb")
+        config = {"systems": [{"id": "a", "system": pep, "simulation": {"platform": "CPU"}},
+                              {"id": "b", "system": pep}],
+                  "simulation": dict(SIMULATION, platform="CPU")}
+        both = run_in_stages(config, tmp_path / "both", budget_hours=1e-6)
+        assert both.estimate_seconds == pytest.approx(slow * 13_000 * 2 * 36_075)
+        one = {"systems": config["systems"][:1], "simulation": dict(SIMULATION, platform="CUDA")}
+        assert run_in_stages(one, tmp_path / "one", budget_hours=1e-6
+                             ).estimate_seconds == pytest.approx(slow * 13_000 * 36_075)
+
+    def test_what_each_runs_on(self) -> None:
+        from fastmdxplora.agent.staged import _what_each_runs_on
+
+        config = {"systems": [{"id": "a", "system": "x.pdb",
+                               "simulation": {"platform": "CPU", "precision": "single"}},
+                              {"id": "b", "system": "x.pdb"}],
+                  "simulation": {"platform": "CUDA"}}
+        assert _what_each_runs_on(config, 3, "", "") == [
+            ("CPU", "single"), ("CUDA", "mixed"), ("CUDA", "mixed")]
+        assert _what_each_runs_on(config, 2, "OpenCL", "double") == [("OpenCL", "double")] * 2
+
+    @pytest.mark.parametrize("phases", [
+        {"include_phase": ["setup", "simulation"], "exclude_phase": ["report"]},
+        {"include_phase": ["setup", "simulation", "analyse"]}])
+    def test_wrong_phases_are_refused_before_setup(self, batch, tmp_path, phases) -> None:
+        config = {"systems": [{"id": "pep", "system": str(tmp_path / "peptide.pdb"),
+                               "simulation": {"production_steps": 3_000_000}}],
+                  "simulation": dict(SIMULATION), **phases}
+        staged = run_in_stages(config, tmp_path / "out", budget_hours=0.01,
+                               platform_name="CUDA", precision="mixed")
+        assert staged.refusal is not None and not staged.setup_done and not batch.calls
+
+    def test_no_simulation_is_not_priced(self, batch, tmp_path) -> None:
+        config = {"systems": [{"id": "pep", "system": str(tmp_path / "peptide.pdb")}],
+                  "include_phase": ["setup", "report"]}
+        staged = run_in_stages(config, tmp_path / "out", budget_hours=1e-9,
+                               platform_name="CUDA", precision="mixed")
+        assert staged.refusal is None and staged.estimate_seconds is None
+        assert [c["phases"] for c in batch.calls] == [["setup"], ["report"]]
+
+    @pytest.mark.parametrize("typed", ["whole", "from home"])
+    def test_the_system_named_is_priced_not_an_earlier_one(
+            self, tmp_path, monkeypatch, typed) -> None:
+        monkeypatch.setenv("HOME", str(tmp_path))
+        for name in ("named", "out"):
+            (tmp_path / name / "setup").mkdir(parents=True)
+            for file in ("system.xml", "topology.pdb", "state.xml", "setup_parameters.json"):
+                (tmp_path / name / "setup" / file).write_text("{}", encoding="utf-8")
+        config = {"systems": [{"id": "a", "system": "x.pdb"}],
+                  "simulation": dict(SIMULATION, setup_from=(
+                      "~/named" if typed == "from home" else str(tmp_path / "named")))}
+        [(_, where, _)], _ = _runs_of(config, tmp_path / "out")
+        assert where == tmp_path / "named" / "setup"
+
+    @pytest.mark.parametrize("hours, budget, said", [
+        (19.13, 0.01, "19.1"), (5.04, 5, "5.04"), (0.002, 0, "0.002"), (1e-9, 1e-10, "1e-09")])
+    def test_the_estimate_shows_it_is_over(self, hours, budget, said) -> None:
+        from fastmdxplora.agent.staged import _hours_beside
+
+        assert _hours_beside(hours, budget) == said
+
     def test_replicas_are_each_their_own(self, tmp_path) -> None:
         runs, simulate_from = _runs_of(_replicas(tmp_path), tmp_path / "out")
         assert [(name, where.relative_to(tmp_path)) for name, where, _ in runs] == [
