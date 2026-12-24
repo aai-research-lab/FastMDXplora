@@ -84,9 +84,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   way is refused, and `enabled: false` beside one is a choice and kept.
   Reading a record takes such a value out of what would run again and says
   so, and the report names a pace that was recorded as 2.7 and laid hills
-  every 2 steps. Carrying a study on refuses instead: an unbiased control
-  with `height_kjmol: 0` would otherwise come back biased at the method's
-  default with nothing saying so.
+  every 2 steps. Simulating more of the study refuses instead: an unbiased
+  control with `height_kjmol: 0` would otherwise come back biased at the
+  method's default with nothing saying so. One whose production is done is
+  resumed for its analyses and report, and of several runs only those still
+  to simulate are refused.
 
 - A metadynamics or steered setting the block does not have is refused where
   the file is read, as an umbrella setting already was. `height: 2.0` was

@@ -242,11 +242,16 @@ class TestTheParentPassesItOn:
 
         before = signal.getsignal(signal.SIGTERM)
         seen = []
-        worker = threading.Thread(
-            target=lambda: seen.append(_StudyStop(SimpleNamespace()).__enter__()._previous))
+
+        def listens() -> None:
+            with _StudyStop(SimpleNamespace()) as stop:
+                seen.append(dict(stop._previous))
+
+        worker = threading.Thread(target=listens)
         worker.start()
         worker.join()
         assert seen == [{}] and signal.getsignal(signal.SIGTERM) == before
+        assert not any(isinstance(one, _StudyStop) for one in runner._LISTENING)
 
     def test_it_listens_only_while_the_study_runs(self) -> None:
         before = signal.getsignal(signal.SIGTERM)

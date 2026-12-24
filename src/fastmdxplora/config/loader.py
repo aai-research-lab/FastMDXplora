@@ -1413,7 +1413,8 @@ def _check_biasing_blocks_everywhere(data: dict[str, Any], *,
         # option's value rather than inside a simulation block.
         for axis, given in sweep.items():
             phase, _, option = str(axis).partition(".")
-            if phase != "simulation" or option not in ("metadynamics", "steered"):
+            if phase != "simulation" or option not in (
+                    "metadynamics", "steered", "plumed"):
                 continue
             for position, one in enumerate(
                     given if isinstance(given, list) else [given]):
@@ -1423,11 +1424,13 @@ def _check_biasing_blocks_everywhere(data: dict[str, Any], *,
                     blocks.append((f"sweep[{axis}][{position}]", {option: one}))
     for where, block in blocks:
         if isinstance(block, dict):
-            _check_biasing_blocks(block, for_a_run=for_a_run, where=where)
+            _check_biasing_blocks(block, for_a_run=for_a_run, where=where,
+                                  begins=swept and for_a_run)
 
 
 def _check_biasing_blocks(simulation: dict[str, Any], *,
-                          for_a_run: bool = True, where: str = "") -> None:
+                          for_a_run: bool = True, where: str = "",
+                          begins: bool = False) -> None:
     """Hold `metadynamics` and `steered` to their own settings, and ask for
     the hill width while the file is being read.
 
@@ -1435,12 +1438,19 @@ def _check_biasing_blocks(simulation: dict[str, Any], *,
     simulation block and each system's, through every entrance, so a dry run
     refuses what a run would.
     """
+    from fastmdxplora.config.recorded import AS_RECORDED
     from fastmdxplora.simulation.metadynamics import check_biasing_keys
 
     for name in ("metadynamics", "steered", "plumed"):
         block = simulation.get(name)
         if not isinstance(block, dict):
             continue
+        if begins and set(block) == {AS_RECORDED}:
+            raise ConfigError(
+                f"The {name} block holds only `{AS_RECORDED}`, what a reading "
+                "of an older study kept, so the run would be unbiased and "
+                "recorded as biased. Write its settings, or leave it out.",
+                code="config.option.missing_companion", option=f"simulation.{name}")
         check_biasing_keys(
             block, name,
             where=f"{where}." if where.endswith("]") else f"{where}{name}.")

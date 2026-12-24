@@ -703,7 +703,6 @@ def study_cost(config: dict[str, Any], estimate: Any, time: dict[str, Any], *,
     if not _simulates(config):
         return [{"kind": "time", "level": "note",
                  "said": "Nothing is simulated, so no time, trajectory or GPU memory is counted."}]
-    simulation = config.get("simulation") or {}
     particles = int(estimate.particles)
     # Every run the study makes, timed or not, each from its own system and
     # settings: the disk does not wait on the calibration.
