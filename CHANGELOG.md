@@ -906,6 +906,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A run's warnings are listed after its problems and counted apart: with no NVIDIA
   driver a healthy run showed "4 problems", each with "No remedy is recorded.".
   OpenMM's plugins for one platform that did not load are said in one, with why.
+- A run that fails while its Overview is open says why and what would fix it
+  within seconds; it said "Failed" alone for up to half a minute.
+- `docs/first_study.md` names the form's own fields and button, and says that the
+  study takes minutes only with a graphics card.
 
 ## [2.6.1] - 2026-11-16
 

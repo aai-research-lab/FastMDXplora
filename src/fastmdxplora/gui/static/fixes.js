@@ -10,6 +10,9 @@
   "use strict";
 
   var pending = false;
+  var again = false;
+  var stood = null;
+  var owed = 0;
   var askedAt = 0;
   var RECHECK_MS = 15000;
   var lastKey = "";
@@ -248,20 +251,41 @@
   }
 
   function load() {
-    if (pending) return Promise.resolve();
+    // Asked again once this one is answered: it may have read the study
+    // before what it is asked again for.
+    if (pending) { again = true; return Promise.resolve(); }
     pending = true;
+    again = false;
     askedAt = Date.now();
     return fetch("/api/fixes", { cache: "no-store" })
       .then(function (res) { return res.json(); })
       .then(render)
       .catch(function () { render(null); })
-      .then(function () { pending = false; });
+      .then(function () { pending = false; if (again) load(); });
+  }
+
+  /* How the study stands, as the page says it. One that has just failed or
+   * stopped is asked about at once, and with each status after until its
+   * record holds the reason (written as the run ends): the Overview said
+   * "Failed" and nothing else for up to half a minute. */
+  function standing() {
+    var state = window.FastMDXDashboard ? window.FastMDXDashboard.state : {};
+    return [((state.status || {}).status || ""), ((state.appState || {}).status || "")].join(" ");
   }
 
   window.addEventListener("dashboard:run-changed", function () { lastKey = ""; load(); });
   window.addEventListener("dashboard:live-page-opened", load);
   window.addEventListener("dashboard:status-updated", function () {
-    if (Date.now() - askedAt > RECHECK_MS) load();
+    var now = standing();
+    if (now !== stood) {
+      stood = now;
+      owed = /failed|error|stopped|interrupted/.test(now) ? 10 : 0;
+      // Whatever fix is on screen: it may be of what went before.
+      load();
+    } else if (owed && (lastKey === "[]" || !lastKey)) {
+      owed -= 1;
+      load();
+    } else if (Date.now() - askedAt > RECHECK_MS) load();
   });
   document.addEventListener("DOMContentLoaded", load);
 

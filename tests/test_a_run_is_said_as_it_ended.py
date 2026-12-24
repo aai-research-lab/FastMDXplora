@@ -105,6 +105,35 @@ def test_a_stopped_or_failed_study_s_fix_link_leads_to_its_fix(browser, tmp_path
     assert shown
 
 
+def test_a_run_that_fails_while_shown_says_why_within_seconds(browser, tmp_path):  # noqa: F811
+    """The page said "Failed" and nothing else for 15 to 30 s: what would fix
+    it was asked for again only that often, and before the record held it."""
+    import os
+    import time
+
+    from fastmdxplora.orchestrator import RUN_PROCESS_FILE, this_machine
+
+    study = _study(tmp_path / "study", failed="simulation.unstable")
+    failed = (study / "manifest.json").read_text(encoding="utf-8")
+    (study / "manifest.json").unlink()
+    _live(study, status="running", stage="production", current_step=100, total_planned_steps=1000)
+    (study / RUN_PROCESS_FILE).write_text(json.dumps({"pid": os.getpid(), **this_machine()}),
+                                          encoding="utf-8")
+    with _sidebar_of(browser, study) as (facts, page):
+        assert facts["run"] == "running", facts
+        # Asked for as the page opened, and answered with none.
+        page.wait_for_timeout(2500)
+        assert page.evaluate("() => document.documentElement.dataset.fixes") == "none"
+        _live(study, status="failed", stage="production", current_step=100,
+              total_planned_steps=1000, latest_error="It blew up.")
+        page.wait_for_function("() => /failed/i.test(document.querySelector('.sidebar').textContent)")
+        # Its Manifest last, a moment after.
+        (study / "manifest.json").write_text(failed, encoding="utf-8")
+        began = time.monotonic()
+        page.wait_for_function("() => !document.getElementById('fixes-card').hidden", timeout=30000)
+        assert time.monotonic() - began < 7
+
+
 def test_the_fix_link_is_in_view_however_short_the_window(browser, tmp_path):  # noqa: F811
     """In a window short enough for the sidebar to scroll, the link was in a
     card in the sidebar's flow and the pinned foot covered it; it is in the
