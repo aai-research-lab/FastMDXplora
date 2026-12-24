@@ -1129,6 +1129,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   sweep, from Python too; the check passed it, and setup refused it once the run had begun.
 - A study of several runs, or one that sweeps `metadynamics` or `steered`, recorded by an
   earlier release with a setting that no run used, is still resumed, analysed and reported.
+- The cost's ns/day and what is worth knowing, in New study, the check of a Config and
+  `--dry-run`, are of each run as it is given its settings: a system's own block and a
+  sweep's values were not read, and nothing was said of the 5 fs one system gave itself.
+- The comparison report says which settings its runs were not all given alike, with each
+  one's value, where the study does not sweep them: two systems run at 340 and 300 K
+  were set side by side with no word of it. A trend is read and plotted within one
+  system, at one value of every other swept setting; the first system's lowest value was
+  set against the last one's highest.
 
 ## [2.6.1] - 2026-11-16
 

@@ -263,6 +263,32 @@ def normalize_sweep(raw: Any) -> dict[str, list[Any]]:
     return out
 
 
+def runs_as_given(config: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Each run a study makes, by its system's id and the settings it is
+    given, expanded as the batch layer expands them; the study's own blocks
+    as one run where it cannot be expanded (a form half filled)."""
+    import copy
+
+    from fastmdxplora.config import phase_options, validate_config
+
+    try:
+        data = copy.deepcopy(config)
+        validate_config(data, require_systems=True)
+        specs = expand_runs(
+            systems=normalize_systems(data["systems"]),
+            sweep=normalize_sweep(data["sweep"]) if data.get("sweep") is not None else None,
+            base_options=phase_options(data))
+        if specs:
+            return [(str(spec.system_id), spec.options) for spec in specs]
+    except Exception:  # noqa: BLE001 - judged elsewhere; read as it is written here
+        pass
+    systems = [one for one in config.get("systems") or [] if isinstance(one, dict)]
+    first = systems[0] if systems else {}
+    return [(str(first.get("id") or default_system_id(0)),
+             {phase: config[phase] for phase in PHASE_KEYS
+              if isinstance(config.get(phase), dict)})]
+
+
 def expand_runs(
     *,
     systems: list[dict[str, Any]] | None,

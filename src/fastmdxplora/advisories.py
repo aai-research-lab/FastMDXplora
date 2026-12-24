@@ -20,7 +20,8 @@ doubting. Nothing here refuses anything.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, replace
 from typing import Any
 
 #: Metals that sit in a protein site rather than in the solvent. The same list
@@ -75,6 +76,38 @@ def advise(structure: dict[str, Any] | None,
         if said is not None:
             found.append(said)
     return found
+
+
+def advise_study(config: dict[str, Any],
+                 structure: dict[str, Any] | None = None) -> list[Advisory]:
+    """What is worth knowing of every run a study makes, once each: a
+    system's own block and each value of a sweep read as its run is given
+    them. The study's block alone was read, and nothing was said of the 5 fs
+    one system gave itself. What is true of some runs only names them.
+
+    ``structure`` is the first system's; of the others' nothing is said that
+    needs it."""
+    from fastmdxplora.batch.sweep import runs_as_given
+
+    runs = runs_as_given(config)
+    first = runs[0][0]
+    found: dict[tuple[str, str, str], tuple[Advisory, list[str]]] = {}
+    for system, options in runs:
+        settings = {**(options.get("setup") or {}), **(options.get("simulation") or {})}
+        for one in advise(structure if system == first else None, settings):
+            found.setdefault((one.setting, one.summary, one.remedy), (one, []))[1].append(system)
+    every = Counter(system for system, _ in runs)
+    out = []
+    for one, systems in found.values():
+        told = Counter(systems)
+        if told == every:
+            who = ""
+        elif all(told[name] == every[name] for name in told):
+            who = f"{', '.join(told)}: "
+        else:
+            who = f"{len(systems)} of the {len(runs)} runs: "
+        out.append(replace(one, summary=who + one.summary) if who else one)
+    return out
 
 
 def _an_ensemble(structure: dict[str, Any], settings: dict[str, Any]) -> Advisory | None:
