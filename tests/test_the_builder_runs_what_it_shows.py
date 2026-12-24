@@ -346,7 +346,7 @@ class TestRunAsItStands:
         """`runs/smoke`, as the form said it, was written to `runs_smoke`."""
         session, studies, _url = home_gui
         for named, there in (("runs/smoke", "runs/smoke"), ("my study", "my study"),
-                             ("./a b/\u00e9tude", "a b/\u00e9tude"), ("../beside", "beside")):
+                             ("./a b/\u00e9tude", "a b/\u00e9tude")):
             assert session.runtime.folder_asked_for({"output": named}) == (studies / there).resolve()
 
     def test_a_folder_asked_for_still_wins(self, home_gui) -> None:

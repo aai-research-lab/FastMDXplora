@@ -491,39 +491,7 @@ class FastMDXplora:
 
         self._configure_logging()
         self._presenter = self._configure_presenter()
-
-        # Display the opening banner once the session is ready.
-        from fastmdxplora import __version__
-
-        # The settings this run will use, not the ones a command line
-        # mentioned. The banner reconstructed them from sys.argv, so a run
-        # driven by a config file showed the defaults for everything -- the
-        # step counts, the timestep, the temperature -- while using the
-        # config's values. A banner that reports different settings from the
-        # ones in force is worse than no banner.
-        simulation = dict(self.options.get("simulation") or {})
-        # And setup's, which it read only from a config named on the command
-        # line: a study given from Python announced pH 7.4 and the automatic
-        # force field while it prepared at pH 7.0 with CHARMM36.
-        setup = dict(self.options.get("setup") or {})
-        self._presenter.banner(
-            System=self.system,
-            Output=str(self.output_dir),
-            Version=__version__,
-            **{key: str(value) for key, value in simulation.items()
-               if isinstance(value, (int, float, str, bool))},
-            **{f"setup_{key}": str(setup[key])
-               for key in ("ph", "ion_concentration_M", "forcefield")
-               if setup.get(key) is not None},
-            # A list of files is what is simulated, whichever gave it: the
-            # study, the system's own block or a flag.
-            **({"setup_force_field": ", ".join(
-                [files] if isinstance(files, str) else [str(one) for one in files])}
-               if (files := setup.get("force_field")) else {}),
-            # Its options whole: what they leave out is not looked for in
-            # the config file, whose value a flag or a system may have replaced.
-            of_the_run="yes",
-        )
+        self._banner_said: dict[str, dict[str, Any]] | None = None
 
         # The banner already shows system/output to the user; this log
         # is for the file/audit trail and verbose console only.
@@ -651,10 +619,9 @@ class FastMDXplora:
             exclude = self._config_exclude
 
         plan = self._build_plan(include=include, exclude=exclude, want_report=report)
-        if options:
-            # Checked before anything reads them, and before the dry run,
-            # which is how a study is checked without running it.
-            self._merge_options(options)
+        # Checked before anything reads them, and before the dry run, which is
+        # how a study is checked without running it.
+        self._say_the_banner(self._merge_options(options), plan)
         prepared = self._prepared_system_named(options)
         if prepared is not None and "setup" in plan:
             # The simulation reads the named system whatever setup does, so
@@ -1008,6 +975,8 @@ class FastMDXplora:
 
             validate_config({"systems": [{"system": str(self.system)}], phase: dict(settings)},
                             require_systems=True)
+        # Of this phase, with what it is given: nothing else runs in it.
+        self._say_the_banner({phase: settings or {}}, [phase])
         return settings
 
     def compare(self, *, output_dir: str | os.PathLike | None = None) -> Path | None:
@@ -1358,6 +1327,48 @@ class FastMDXplora:
             f"delete this one, or pass --force-overwrite to overwrite it "
             f"(--rerun keeps what it replaces in previous/)."
         , code="environment.path.exists")
+
+    def _say_the_banner(self, options: dict[str, dict[str, Any]], phases: list[str]) -> None:
+        """The opening banner, as a run of ``phases`` begins, once for the same: with
+        the settings that run will use, those given to the call included. Said
+        as the object was made, a call's own (`explore(options=...)`) came
+        after it, and it named pH 7.4 and 300 K of a run at pH 3.5 and 290 K."""
+        said = {phase: dict(options.get(phase) or {}) for phase in phases}
+        if self._banner_said == said:
+            return
+        self._banner_said = said
+        from fastmdxplora import __version__
+
+        # The settings this run will use, not the ones a command line
+        # mentioned. The banner reconstructed them from sys.argv, so a run
+        # driven by a config file showed the defaults for everything -- the
+        # step counts, the timestep, the temperature -- while using the
+        # config's values. A banner that reports different settings from the
+        # ones in force is worse than no banner.
+        simulation = dict(options.get("simulation") or {})
+        # And setup's, which it read only from a config named on the command
+        # line: a study given from Python announced pH 7.4 and the automatic
+        # force field while it prepared at pH 7.0 with CHARMM36.
+        setup = dict(options.get("setup") or {})
+        self._presenter.banner(
+            System=self.system,
+            Output=str(self.output_dir),
+            Version=__version__,
+            **{key: str(value) for key, value in simulation.items()
+               if isinstance(value, (int, float, str, bool))},
+            **{f"setup_{key}": str(setup[key])
+               for key in ("ph", "ion_concentration_M", "forcefield")
+               if setup.get(key) is not None},
+            # A list of files is what is simulated, whichever gave it: the
+            # study, the system's own block or a flag.
+            **({"setup_force_field": ", ".join(
+                [files] if isinstance(files, str) else [str(one) for one in files])}
+               if (files := setup.get("force_field")) else {}),
+            # Its options whole: what they leave out is not looked for in
+            # the config file, whose value a flag or a system may have replaced.
+            of_the_run="yes",
+            phases=",".join(phases),
+        )
 
     def _merge_options(
         self, override: dict[str, dict[str, Any]] | None

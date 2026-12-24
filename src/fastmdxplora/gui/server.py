@@ -2922,8 +2922,12 @@ def make_handler(
                 # this machine and what is worth knowing about the structure.
                 from fastmdxplora.gui.preview import system_preview
 
+                form = payload if isinstance(payload, dict) else {}
+                # As `/api/config` does, and only where it does.
+                yours = _defaults_of_the_form(app_runtime, form, hosting is not None)[0] \
+                    if allow_control else None
                 self._send_json(system_preview(
-                    payload or {}, path_for=_structure_path_rule()))
+                    form, path_for=_structure_path_rule(), defaults=yours))
                 return
             if path == "/api/structure-facts":
                 # What a structure in the form's list of systems holds, for

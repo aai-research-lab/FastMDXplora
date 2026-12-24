@@ -2834,8 +2834,7 @@ class TestStartingAnAnalysisFromThePage:
     def test_results_cannot_land_outside_the_workspace(self, tmp_path) -> None:
         """The GUI writes where it was started, not wherever it is told.
 
-        A name with .. in it is flattened rather than refused, so there is
-        nothing to reject: what matters is where the run actually lands.
+        A name that leads out is refused, with why, and nothing is written.
         """
         import pathlib
 
@@ -2843,9 +2842,8 @@ class TestStartingAnAnalysisFromThePage:
         try:
             started = runtime.launch_from_config(
                 self._analysis_state("../../somewhere_else"))
-            assert started["ok"]
-            landed = pathlib.Path(started["output"])
-            assert landed.is_relative_to(tmp_path), landed
+            assert not started["ok"] and "leads out of" in started["error"]
+            assert not (pathlib.Path(tmp_path).parent.parent / "somewhere_else").exists()
         finally:
             runtime.stop()
 

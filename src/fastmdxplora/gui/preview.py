@@ -26,8 +26,11 @@ PDB_ID = re.compile(r"^[0-9][A-Za-z0-9]{3}$")
 
 
 def system_preview(state: dict[str, Any], *,
-                   path_for: Callable[[Any], str | None] | None = None) -> dict[str, Any]:
-    """The system, the time and the advisories for the builder's form state.
+                   path_for: Callable[[Any], str | None] | None = None,
+                   defaults: Any = None) -> dict[str, Any]:
+    """The system, the time and the advisories for the builder's form state,
+    with your ``defaults`` where the run will take them: without, the box,
+    the length and the disk said were another study's than the plan's.
 
     ``path_for`` is the server's rule for a path a request names (inside the
     workspace, when hosted); ``None`` from it means refused.
@@ -35,7 +38,7 @@ def system_preview(state: dict[str, Any], *,
     from fastmdxplora.gui.config_builder import build_config
 
     try:
-        config = build_config(state)
+        config = build_config(state, defaults=defaults)
     except Exception as exc:  # noqa: BLE001 - said under the form, as the config route says it
         return {"ok": False, "reason": str(exc)}
     return preview_of_config(config, path_for=path_for)
@@ -692,7 +695,10 @@ def _where_written(config: dict[str, Any],
         if allowed is None:
             return None
         given = allowed
-    folder = Path(given).expanduser()
+    try:
+        folder = Path(given).expanduser()
+    except RuntimeError:  # `~name` for an account that is not here
+        return None
     folder = folder if folder.is_absolute() else Path.cwd() / folder
     for here in (folder, *folder.parents):
         if here.is_dir():

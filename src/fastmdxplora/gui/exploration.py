@@ -987,6 +987,12 @@ def _taken_back(config_path: Path | None, folder: Path, made: Path | None) -> No
             return
 
 
+class _LeadsOut(StudyError, RuntimeError):
+    """A results folder's relative name that leads out of the workspace."""
+
+    default_code = "config.option.not_permitted"
+
+
 def _folder_taken_said(output_dir: Path, *, hosted: bool = False) -> str | None:
     """The refusal of a results folder no study can be started in: one that
     holds something, or that cannot be made or written, or whose own
@@ -1024,7 +1030,9 @@ def _folder_taken_said(output_dir: Path, *, hosted: bool = False) -> str | None:
 
 
 def _no_such_home_said(why: Exception) -> str:
-    """`~name/...` for an account that is not here."""
+    """`~name/...` for an account that is not here, or a name that leads out."""
+    if isinstance(why, _LeadsOut):
+        return str(why)
     return f"Output folder cannot be used: {why} Choose a new output folder."
 
 
@@ -1791,8 +1799,18 @@ class DashboardRuntime:
         if candidate.is_absolute():
             return candidate.resolve()
         if ".." in candidate.parts:
-            # Never out of it by a relative name.
-            return (self.exploration_root / _slug(requested)).resolve()
+            root = Path(self.exploration_root).resolve()
+            inside = (root / candidate).resolve()
+            if inside == root:
+                raise _LeadsOut(f"The results folder {requested} is {root} itself, where "
+                                "studies made here are saved. Name a folder in it.")
+            if root not in inside.parents:
+                # Never out of it by a relative name; written to a folder of
+                # another name in it, the form and the command said otherwise.
+                raise _LeadsOut(f"The results folder {requested} leads out of {root}, where "
+                                "studies made here are saved. Name a folder in it, or give "
+                                "the whole path.")
+            return inside
         # As it is given, as the form and the command beside it say it:
         # `runs/smoke` was written to `runs_smoke`, and `my study` to `my_study`.
         return (self.exploration_root / candidate).resolve()

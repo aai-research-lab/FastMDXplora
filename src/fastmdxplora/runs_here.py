@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -80,7 +81,7 @@ def starting_in(*folders: Path) -> Iterator[None]:
         taken: list[tuple[Path, int | None]] = []
         try:
             for root in roots:
-                handle = None if _held_here.get(root) else _lock(root / STARTING_FILE)
+                handle = None if _held_here.get(root) else _lock_soon(root / STARTING_FILE)
                 _held_here[root] = _held_here.get(root, 0) + 1
                 taken.append((root, handle))
             yield
@@ -108,6 +109,20 @@ def start_under_way(*folders: Path) -> str:
             if handle is not None:
                 _unlock(handle)
     return ""
+
+
+def _lock_soon(path: Path) -> int | None:
+    """:func:`_lock`, tried again for a tenth of a second: a page asking
+    whether a start would wait (`start_under_way`) holds it for a moment, and
+    a start pressed then was refused for a study no one was starting."""
+    until = time.monotonic() + 0.1
+    while True:
+        try:
+            return _lock(path)
+        except StartRefused:
+            if time.monotonic() >= until:
+                raise
+            time.sleep(0.01)
 
 
 def _lock(path: Path) -> int | None:

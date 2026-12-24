@@ -537,6 +537,9 @@ class SessionPresenter:
             phase runs more definitely than any flag, and says nothing through
             --include, so it used to fall to the show-everything fallback.
             """
+            if fields.get("phases"):
+                # Said by the run itself: `study.simulate()` from Python.
+                return phase in str(fields["phases"]).split(",")
             only = subcommand_phase()
             if only:
                 return phase == only

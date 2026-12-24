@@ -105,6 +105,8 @@
   function takeSchema(schema) {
     schemaRead = schema;
     state.schema = withDefaultsThere(schema);
+    // Your defaults may be others now, read again after the file was changed.
+    previewKey = "";
     state.defaultsRefused = (schema && schema.defaults_refused) || "";
   }
 
@@ -139,13 +141,30 @@
    * are not the workspace's: each field says the one it is left at. It said
    * "Your default 310 K" of a study the plan and the run gave 350 K. */
   let folderFollowed = "";
+
+  /* The workspace's defaults file refused, where the study would take it. A
+   * results folder that finds another (or none) is judged by that one, which
+   * its own refusal says (`folder_refused`): Run was held for a file the run
+   * does not read. */
+  function defaultsRefusedHere() {
+    return state.start !== "config" && defaultsThere && folderFollowed === folderAsked()
+      ? "" : state.defaultsRefused;
+  }
+
   function followTheFolder(there, folder) {
+    const refused = defaultsRefusedHere();
+    followed(there, folder);
+    if (Boolean(refused) !== Boolean(defaultsRefusedHere())) updateSummary();
+  }
+
+  function followed(there, folder) {
     folderFollowed = folder;
     if (JSON.stringify(there) === JSON.stringify(defaultsThere)) {
       describeOutput();
       return;
     }
     defaultsThere = there;
+    schedulePreview();
     const shown = (schema) => settingsOf(schema).map(([, field]) =>
       JSON.stringify([field.default, field.default_from || ""]));
     const before = shown(state.schema);
@@ -2803,10 +2822,10 @@
       renderNote();
     }
     // Back from a file, or from a form not ready: the check is still to come.
-    else if (!state.built && !state.defaultsRefused) setStatus("checking", "Checking…");
+    else if (!state.built && !defaultsRefusedHere()) setStatus("checking", "Checking…");
     // Downloaded or copied, the Config can run elsewhere; started here it
     // cannot while the folder's defaults are refused.
-    if (can && state.defaultsRefused) {
+    if (can && defaultsRefusedHere()) {
       ["run-start-button", "run-phone-start"].forEach((id) => {
         const button = el(id);
         if (button) button.disabled = true;
@@ -2829,7 +2848,7 @@
     + " in this folder is refused until it is put right (This folder in Settings)";
 
   function checksPass() {
-    if (state.defaultsRefused) return ["refused", REFUSED_HERE];
+    if (defaultsRefusedHere()) return ["refused", REFUSED_HERE];
     const last = startStanding();
     const taken = folderRefused() || (last && last.about === "folder" ? last.words : "");
     // In the order the note under Run says them (`refusalStanding`).
@@ -3095,7 +3114,11 @@
     [...PHASES.map((p) => p.name), RUN_OPTIONS_KEY, EXECUTION_KEY].forEach((phase) => {
       if (PHASES.some((p) => p.name === phase) && !state.phases.has(phase)) return;
       Object.keys(state.values[phase] || {}).forEach((name) => {
-        if (!isChanged(phase, name)) return;
+        // Its default chosen over yours of another spelling (1 bar over your
+        // pressure_atm) is written, and so is a choice.
+        const over = ((state.built && state.built.own_over_yours) || []).includes(
+          `${phase === EXECUTION_KEY ? "execution" : phase}.${name}`);
+        if (!isChanged(phase, name) && !over) return;
         const field = fieldOf(phase, name);
         if (!field || field.role === "provenance") return;
         // Unset, a setting takes what its `unset` says (production "2 ns"):
@@ -3103,7 +3126,7 @@
         const before = field.default === null || field.default === undefined
           ? (field.unset || "") : said(field.default, field.unit);
         const now = said(valueOf(phase, name), field.control === "number" ? field.unit : "");
-        add(field.label || name, before ? `${before} → ${now}` : now, () => revertSetting(phase, name));
+        add(field.label || name, over && !isChanged(phase, name) ? `${now}, over your defaults` : before ? `${before} → ${now}` : now, () => revertSetting(phase, name));
       });
     });
     if (state.analyses.size) {
@@ -3177,6 +3200,7 @@
     const refusedBefore = Boolean(state.built && !state.built.ok);
     state.built = built;
     if (built.defaults_there !== undefined) followTheFolder(built.defaults_there, folder);
+    renderChanged();
     showCode(built);
     renderReviewLive();
     if (built.ok && JSON.stringify(built.not_applicable) !== before
@@ -3263,7 +3287,10 @@
     // What the estimate reads: the structure and setup's settings, and the
     // length and runs for the time. Not the report's title.
     const key = JSON.stringify([body.systems && body.systems[0], body.setup || {},
-      body.simulation || {}, body.sweep, body.include_phase]);
+      body.simulation || {}, body.sweep, body.include_phase,
+      // And your defaults, which are the results folder's: the box and the
+      // frames stayed those of the folder named before.
+      schemaRead && schemaRead.workspace, defaultsThere]);
     if (key === previewKey) return;
     previewKey = key;
     clearTimeout(previewTimer);
@@ -4346,7 +4373,7 @@
       if (typed && typed.isConnected && (!document.activeElement
           || document.activeElement === document.body)) typed.focus({ preventScroll: true });
     };
-    if (!ready() || state.defaultsRefused) {
+    if (!ready() || defaultsRefusedHere()) {
       backToTyping();
       return;
     }
@@ -4660,7 +4687,14 @@
     const absolute = name.startsWith("/") || name.startsWith("~") || /^[A-Za-z]:[\\/]/.test(name);
     const separator = where.includes("\\") ? "\\" : "/";
     const full = absolute ? name : (where ? `${where}${separator}${name}` : name);
-    text(el("run-output-note"), `Results will be saved in ${full}`
+    // `..` leading out is refused by the server, which says why.
+    let depth = 0;
+    const out = !absolute && name.split(/[\\/]/).some((part) => {
+      depth += part === ".." ? -1 : part && part !== "." ? 1 : 0;
+      return depth < 0;
+    });
+    text(el("run-output-note"), out ? "Name a folder in " + where + ", or give the whole path."
+      : `Results will be saved in ${full}`
       + (defaultsThere && defaultsThere.path && folderFollowed === folderAsked() ? `. Your defaults for it: ${defaultsThere.path}` : ""));
   }
 

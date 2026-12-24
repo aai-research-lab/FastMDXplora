@@ -67,6 +67,15 @@ def _yours_for(state: dict[str, Any], defaults: Any) -> dict[str, dict[str, Any]
                                       or simulation.get("prepared_from")))}
 
 
+def _takes_yours(state: dict[str, Any], defaults: Any) -> bool:
+    """Whether a run of this state takes anything of your defaults: a phase's
+    settings, or how its runs are scheduled, which a continuation does not."""
+    simulation = state.get("simulation") if isinstance(state.get("simulation"), dict) else {}
+    return bool(_yours_for(state, defaults) or (
+        (getattr(defaults, "values", None) or {}).get("execution")
+        and not simulation.get("resume_from")))
+
+
 def _coerce(value: Any, field: Any) -> Any:
     """Bring a value in from a form, where everything arrives as text.
 
@@ -220,7 +229,7 @@ def build_config(state: dict[str, Any], *, full: bool = False,
     # names what the run will use; a short one names what was chosen.
     yours: dict[str, dict[str, Any]] = {}
     given_yours: dict[str, Any] = {}
-    if full and _yours_for(state, defaults):
+    if full and _takes_yours(state, defaults):
         from fastmdxplora.config.defaults_file import with_defaults
 
         chosen_only = build_config(state, full=False, defaults=defaults,
@@ -401,8 +410,13 @@ def build_config(state: dict[str, Any], *, full: bool = False,
                 f"{phase}.{key}" for entry in config.get("systems") or ()
                 if isinstance(entry, dict) and isinstance(entry.get(phase), dict)
                 for key in entry[phase]} | swept
+            # Yours too leave FastMDXplora's own of the other spelling out: 1
+            # bar written beside your `pressure_atm: 5` was refused as both.
+            of_yours = {f"{phase}.{name}" for name in yours.get(phase, {})}
             for name, value in defaults_here.items():
                 dotted = f"{phase}.{name}"
+                if dotted not in of_yours and (same_setting(dotted) - {dotted}) & of_yours:
+                    continue
                 # A swept setting, or one whose other spelling is swept, is
                 # the sweep's: a written `pressure_bar` beside a swept
                 # `pressure_atm` was refused as both given.
@@ -414,6 +428,8 @@ def build_config(state: dict[str, Any], *, full: bool = False,
             config[phase] = kept
 
     if given_yours:
+        if isinstance(given_yours.get("execution"), dict):
+            config["execution"] = {**given_yours["execution"], **(config.get("execution") or {})}
         # The systems as your defaults leave them (a default some systems
         # take is in their blocks), and the reasons as the run records them,
         # so a full config that names yours says where they came from.
@@ -422,7 +438,7 @@ def build_config(state: dict[str, Any], *, full: bool = False,
         if isinstance(given_yours.get("decisions"), dict):
             config["decisions"] = given_yours["decisions"]
 
-    if not full and _yours_written and _yours_for(state, defaults):
+    if not full and _yours_written and _takes_yours(state, defaults):
         # Your defaults written in, as the run will be given them: Download
         # config and Copy the command left them to a file that is not taken
         # with the study, and the study ran at 300 K elsewhere.
@@ -509,7 +525,24 @@ def config_yaml(state: dict[str, Any], *, full: bool = False,
         # Which analyses this study leaves nothing for, and why, from its
         # config alone; the preview adds what the structure holds.
         answer["not_applicable"] = not_applicable(config)
+        answer["own_over_yours"] = _own_over_yours(state, defaults)
     return answer
+
+
+def _own_over_yours(state: dict[str, Any], defaults: Any) -> list[str]:
+    """The settings the form gives FastMDXplora's own value, written because
+    yours, under another spelling or beside it, would be taken without it (1
+    bar over your `pressure_atm`): chosen, though each is at its default."""
+    if not _takes_yours(state, defaults):
+        return []
+    from fastmdxplora.config.schema import EXECUTION
+
+    config = build_config(state, defaults=defaults, _yours_written=False)
+    own = {**{phase: _defaults_for(phase) for phase in PHASE_SCHEMAS},
+           "execution": {f.name: f.default for f in EXECUTION.fields}}
+    return [f"{phase}.{name}" for phase, values in own.items()
+            for name, value in (config.get(phase) or {}).items()
+            if name in values and value == values[name]]
 
 
 def refused(exc: BaseException) -> dict[str, Any]:
@@ -698,6 +731,15 @@ def render_config(config: dict[str, Any], *, full: bool = False,
         caused = refused_with(decided, with_yours, defaults)
         if caused is not None:
             return refusal(caused)
+    if decided.get("systems"):
+        # Whole, as the run will judge it: a stopping rule the study cannot
+        # keep passed here, and Run refused it. With your defaults, whose
+        # length may be what the rule's ceiling is over.
+        try:
+            validate_config(copy.deepcopy(with_yours), require_systems=True)
+        except ConfigError as exc:
+            return refusal((refused_with(decided, with_yours, defaults, require_systems=True)
+                            if with_yours is not decided else None) or exc)
     if base is not None and decided.get("systems"):
         from pathlib import Path
 
@@ -837,6 +879,22 @@ def phases_it_runs(data: dict[str, Any], *, in_the_form: bool = False) -> list[s
     return running
 
 
+def _sound_with_yours(config: dict[str, Any], defaults: Any) -> bool:
+    """Whether the run, given your defaults, is sound whole: a stopping rule
+    whose ceiling is over your length and under FastMDXplora's is."""
+    import copy
+
+    if defaults is None:
+        return False
+    from fastmdxplora.config.defaults_file import with_defaults
+
+    try:
+        validate_config(with_defaults(copy.deepcopy(config), defaults)[0], require_systems=True)
+    except ConfigError:
+        return False
+    return True
+
+
 def check_config(data: dict[str, Any], *, to_run: bool = False,
                  defaults: Any = None, base: Any = None) -> dict[str, Any]:
     """The same verdict, for a config that is not on disk.
@@ -861,7 +919,7 @@ def check_config(data: dict[str, Any], *, to_run: bool = False,
     data.update(_lists_as_lists(dict(data)))
     as_given = copy.deepcopy(data)
     try:
-        validate_config(data, require_systems=to_run)
+        validate_config(data, require_systems=to_run and not _sound_with_yours(as_given, defaults))
     except ConfigError as exc:
         said = refused(exc)
         if (said["refusal"].get("code") == "config.option.missing_companion"

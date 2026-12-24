@@ -79,7 +79,8 @@ class TestBanner:
         monkeypatch.setattr(presenter_module.SessionPresenter, "banner",
                             lambda self, **fields: shown.append(fields))
         FastMDXplora(system="1UBQ", output_dir=str(Path(tempfile.mkdtemp()) / "run"),
-                     options={"setup": {"ph": 7.0, "forcefield": "charmm36"}})
+                     options={"setup": {"ph": 7.0, "forcefield": "charmm36"}}
+                     ).explore(dry_run=True)
         [fields] = shown
         p, buf = _presenter()
         banner(p, **fields)

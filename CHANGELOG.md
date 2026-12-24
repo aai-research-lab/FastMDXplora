@@ -1057,6 +1057,24 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   setup. Each run is priced on its own platform and precision, and a study
   that asks for no simulation is not priced. The refusal says the budget as
   given; it said 0.0 for 0.01.
+- "What setup will build" and the cost in New study are of the study with your
+  defaults, as the plan and the run are; they were of FastMDXplora's own padding,
+  length and frames.
+- The banner of a study run from Python says the settings given to
+  `explore(options=...)`, `setup()` and the other calls. It said pH 7.4 and 300 K
+  of a run at others.
+- "Write every setting" over your defaults' `pressure_atm` writes that pressure
+  alone; it was refused as two pressures.
+- Defaults that give only `execution` are written into New study's config, so it
+  runs its runs the same way where that file is not.
+- New study's check refuses a stopping rule that Run refuses, such as one whose
+  ceiling is below the first piece.
+- New study's changes list a value of FastMDXplora's own chosen over yours.
+- A refused defaults file in the workspace no longer holds Run for a results
+  folder that does not take it.
+- A results folder `../x` that leads out of the workspace is refused, with why. It
+  was written to a folder of another name inside it.
+- A study started at the moment a page asks whether one may start is not refused.
 
 ## [2.6.1] - 2026-11-16
 
