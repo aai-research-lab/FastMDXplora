@@ -929,7 +929,8 @@ carried out.
 attach, and a file can tell it what to say, so the prompt is not what decides.
 The software reads your own message: *run it*, *start the study*, *go ahead*
 and the like run at once; after anything else a `run` asks first, and only
-*yes* or *run it* starts it. The question names the version and what it is,
+*yes* or *run it* starts it. *no* or *not now* leaves it; any other message
+leaves it too ("Not run.") and is then sent as you wrote it. The question names the version and what it is,
 with **Run it** and **Not now**:
 
 ```

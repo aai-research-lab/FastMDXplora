@@ -1028,6 +1028,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   against it.
 - A refused setting in New study stays marked where the form is drawn again, as
   when its structure has been read. It kept the words and lost the mark.
+- A message typed to the Agent while it asks "Run it" or "Not now" (or whether to
+  stop a run) is sent. It was taken as no and answered "Not run.", and the Agent
+  never had it.
 
 ## [2.6.1] - 2026-11-16
 

@@ -2812,6 +2812,7 @@
       return { name: f.name, path: f.path, size: f.size, sha256: f.sha256, truncated: !!f.truncated };
     });
     spendChoices();
+    letGo(typed);
     var bubble = say(typed, record);
     var historyText = typed + (record.length ? "\n[attached: " + record.map(function (a) { return a.name; }).join(", ") + "]" : "");
     var heard = { role: "user", text: historyText };
@@ -3418,8 +3419,34 @@
   /* Yes, or the verb being confirmed: "stop it" confirms a stop and not
    * a run, and "run it" a run and not a stop. */
   function saidYes(typed, verb) {
-    return new RegExp("^\\s*(yes|y|yes please|do it|" + verb + " it|confirm)\\s*\\.?\\s*$", "i")
+    return new RegExp("^\\s*(yes|y|yes please|do it|" + verb + " it|confirm)\\s*[.!]?\\s*$", "i")
       .test(typed);
+  }
+
+  /* No, and nothing more. Any other words are no too, and a message of
+   * their own (`letGo`). */
+  function saidNo(typed) {
+    return new RegExp("^\\s*(no|n|nope|no,? thanks|no,? thank you|not now|not yet|cancel|"
+                      + "never ?mind|(do not|don['\u2019]?t)( (run|stop) it)?|leave it|"
+                      + "keep (it )?running)\\s*[.!]?\\s*$", "i").test(typed);
+  }
+
+  /* Asked to run or stop something, the person wrote something else: not
+   * done, said under the question, and their words are then sent as any
+   * message is. Taken as the answer alone, a question asked while "Run it"
+   * and "Not now" stood was answered "Not run." and never sent. */
+  function letGo(typed) {
+    var what = stopPending ? "stop" : runPending || fixPending ? "run" : "";
+    if (!what || saidYes(typed, what) || saidNo(typed)
+        || (what === "run" && /^\s*stop( it)?\s*\.?\s*$/i.test(typed))) return;
+    var said = what === "stop" ? "Not stopped." : "Not run.";
+    var r = reply();
+    whoIs(r, "done");
+    note(r.part("attempts"), said);
+    /* Told to the Agent, which named it, before the words sent now. */
+    history.push({ role: "agent", text: said });
+    transcript.push({ role: "agent", kind: "answer", text: said });
+    stopPending = runPending = fixPending = null;
   }
 
   function act(action, where, box, r, confirmFirst, fix, refused, entry) {
@@ -3707,6 +3734,7 @@
     fixPending = null;
     if (!saidYes(typed, "run")) {
       note(box, "Not run.");
+      history.push({ role: "agent", text: "Not run." });
       transcript.push({ role: "agent", kind: "answer", text: "Not run." });
       persist();
       return;
@@ -3753,6 +3781,7 @@
     stopPending = null;
     if (!yes) {
       note(box, "Not stopped.");
+      history.push({ role: "agent", text: "Not stopped." });
       transcript.push({ role: "agent", kind: "answer", text: "Not stopped." });
       persist();
       return;
