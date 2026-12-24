@@ -42,7 +42,7 @@ import numpy as np
 import pandas as pd
 
 from fastmdxplora.analysis.plotting import colour
-from fastmdxplora.analysis.base import Analysis
+from fastmdxplora.analysis.base import a_setting_that_is, Analysis
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.refusals import StudyError
 
@@ -144,11 +144,31 @@ class WaterSites(Analysis):
         super().__init__(**kwargs)
         self.site_selection = site_selection
         self.ligand_resname = ligand_resname
-        self.cutoff_nm = float(cutoff_nm)
-        self.eps_nm = float(eps_nm)
-        self.minimum_occupancy = float(minimum_occupancy)
-        self.minimum_samples = int(minimum_samples)
-        self.maximum_radius_nm = float(maximum_radius_nm)
+        self.cutoff_nm = a_setting_that_is(
+            cutoff_nm, analysis="water_sites", name="cutoff_nm",
+            kind="how far from the site a water is looked for", unit="nm",
+            usual=0.5, above=0.0, at_most=2.0,
+            at_most_said="A cutoff of 5 is this distance in angstrom, which "
+                         "is 0.5 nm here.")
+        self.eps_nm = a_setting_that_is(
+            eps_nm, analysis="water_sites", name="eps_nm",
+            kind="how close two water positions are to be one site",
+            unit="nm", usual=0.12, above=0.0, at_most=1.0)
+        self.minimum_occupancy = a_setting_that_is(
+            minimum_occupancy, analysis="water_sites",
+            name="minimum_occupancy",
+            kind="a fraction of the frames a site is occupied in",
+            usual=0.5, at_least=0.0, at_most=1.0,
+            at_most_said="It is a fraction, not a percentage.")
+        self.minimum_samples = a_setting_that_is(
+            minimum_samples, analysis="water_sites", name="minimum_samples",
+            kind="how many waters a site is made of", usual=5,
+            at_least=1.0, whole=True)
+        self.maximum_radius_nm = a_setting_that_is(
+            maximum_radius_nm, analysis="water_sites",
+            name="maximum_radius_nm",
+            kind="how wide a site may be", unit="nm", usual=0.25,
+            above=0.0, at_most=2.0)
         self.options.update(
             site_selection=self.site_selection,
             ligand_resname=self.ligand_resname,

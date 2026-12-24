@@ -851,7 +851,9 @@ class AnalysisOrchestrator:
                         f"options[{name!r}] must be a dict, got {type(opts).__name__}"
                     , code="analysis.option.wrong_type")
                 self._reject_unknown_options(name, opts)
-                merged[name].update(opts)
+                merged[name].update(
+                    {key: value for key, value in opts.items()
+                     if not str(key).startswith("_")})
         return merged
 
     @staticmethod
@@ -883,9 +885,13 @@ class AnalysisOrchestrator:
         the user wrote and the software did not apply is worse than a stopped
         run, because it looks like an answer to the question they asked.
         """
+        from fastmdxplora.config.loader import AS_RECORDED_IN_A_BLOCK
+
         analysis_cls = get_analysis_class(name)
         accepted = cls._accepted_options(analysis_cls)
-        unknown = sorted(set(opts) - accepted)
+        # What a reading of a record kept of a run is the pipeline's own,
+        # as every other name beginning with an underscore is.
+        unknown = sorted(set(opts) - accepted - {AS_RECORDED_IN_A_BLOCK})
         if not unknown:
             return
         raise StudyError(

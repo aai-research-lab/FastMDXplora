@@ -53,7 +53,7 @@ import numpy as np
 from scipy.special import expit
 
 from fastmdxplora.analysis.plotting import colour
-from fastmdxplora.analysis.base import Analysis
+from fastmdxplora.analysis.base import a_setting_that_is, Analysis
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.refusals import StudyError
 
@@ -237,10 +237,24 @@ class QValue(Analysis):
                 f"scheme must be one of {self.SCHEMES}, not {scheme!r}."
             , code="analysis.option.not_permitted")
         self.ref: int = int(ref)
-        self.cutoff: float = float(cutoff)
-        self.beta: float = float(beta)
-        self.lambda_factor: float = float(lambda_factor)
-        self.min_seq_separation: int = int(min_seq_separation)
+        self.cutoff: float = a_setting_that_is(
+            cutoff, analysis="qvalue", name="cutoff",
+            kind="how close two atoms count as a native contact", unit="nm",
+            usual=0.45, above=0.0, at_most=2.0,
+            at_most_said="A cutoff of 4.5 is this distance in angstrom, "
+                         "which is 0.45 nm here.")
+        self.beta: float = a_setting_that_is(
+            beta, analysis="qvalue", name="beta",
+            kind="how sharply the switching function turns over",
+            unit="per nm", usual=50, above=0.0)
+        self.lambda_factor: float = a_setting_that_is(
+            lambda_factor, analysis="qvalue", name="lambda_factor",
+            kind="how much a native contact may stretch and still count",
+            usual=1.8, above=0.0)
+        self.min_seq_separation: int = a_setting_that_is(
+            min_seq_separation, analysis="qvalue", name="min_seq_separation",
+            kind="how many residues apart two residues must be",
+            usual=4, at_least=0.0, whole=True)
         self.scheme: str = str(scheme)
         self.options.update(
             ref=self.ref,

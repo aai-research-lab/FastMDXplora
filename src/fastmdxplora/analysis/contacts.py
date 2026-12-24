@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 
 from fastmdxplora.analysis.plotting import colour
-from fastmdxplora.analysis.base import Analysis
+from fastmdxplora.analysis.base import a_setting_that_is, Analysis
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.refusals import StudyError
 
@@ -86,13 +86,21 @@ class Contacts(Analysis):
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        # The numbers first: a ligand's name comes from setup, so a block
+        # refused for the name alone hid a cutoff in the wrong unit until
+        # the analyses ran.
+        self.cutoff = a_setting_that_is(
+            cutoff, analysis="pl_contacts", name="cutoff",
+            kind="how close two atoms count as in contact", unit="nm",
+            usual=0.4, above=0.0, at_most=2.0,
+            at_most_said="A cutoff of 4.0 is this distance in angstrom, "
+                         "which is 0.4 nm here.")
         if not ligand_resname:
             raise StudyError(
                 "Contacts requires `ligand_resname`; it applies only to "
                 "protein-ligand complexes."
             , code="analysis.option.missing_companion")
         self.ligand_resname = str(ligand_resname)
-        self.cutoff = float(cutoff)
         self.protein_selection = str(protein_selection)
         self.periodic: bool = bool(periodic)
         self.options.update(

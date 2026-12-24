@@ -31,6 +31,7 @@ Outputs land in ``<output_dir>/<analysis_name>/``:
 from __future__ import annotations
 
 import json
+import math
 import re
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -53,6 +54,76 @@ from fastmdxplora.utils.logging import get_logger
 from fastmdxplora.refusals import StudyError
 
 logger = get_logger("analysis.base")
+
+
+def a_setting_that_is(value: Any, *, analysis: str, name: str, kind: str,
+                      unit: str = "", usual: Any = None,
+                      above: float | None = None,
+                      at_least: float | None = None,
+                      at_most: float | None = None,
+                      at_most_said: str = "",
+                      whole: bool = False) -> Any:
+    """One analysis setting read as the number it has to be, or refused by
+    name, with its unit and the value people usually give.
+
+    A length in the wrong unit is the mistake this exists for:
+    `sasa.probe_radius: 1.4` is the water probe in angstrom, and in nm it
+    is ten times the molecule it rolls over, so the surface came out at
+    54.8 nm squared against 7.7 and nothing was said.
+    """
+    said = f"{analysis}.{name}"
+    in_unit = f", in {unit}" if unit else ""
+    usually = f" ({usual} is usual)" if usual is not None else ""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise StudyError(
+            f"`{said}` is {kind}{in_unit}{usually}, and this one is "
+            f"{value!r}.",
+            code="analysis.option.wrong_type", analysis=analysis,
+            option=name, expected_type=kind,
+            found_type=type(value).__name__)
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        raise StudyError(
+            f"`{said}` is {kind}{in_unit}{usually}, and this one is "
+            f"{value!r}.",
+            code="analysis.option.wrong_type", analysis=analysis,
+            option=name, expected_type=kind,
+            found_type=type(value).__name__) from None
+    if not math.isfinite(number):
+        raise StudyError(
+            f"`{said}` is {kind}{in_unit}{usually}, and {value!r} is not a "
+            "number it can have.",
+            code="analysis.option.out_of_range", analysis=analysis,
+            option=name, given=str(value))
+    if whole and number != int(number):
+        raise StudyError(
+            f"`{said}` is {kind}{usually}, and {value!r} is not whole.",
+            code="analysis.option.wrong_type", analysis=analysis,
+            option=name, expected_type="whole number",
+            found_type=type(value).__name__)
+    for bound, side in ((above, "above"), (at_least, "at least"),
+                        (at_most, "at most")):
+        if bound is None:
+            continue
+        past = (number <= bound if side == "above"
+                else number < bound if side == "at least"
+                else number > bound)
+        if past:
+            looks_like = ""
+            if unit == "degrees" and 0 < number < 7:
+                # pi is 3.14159: an angle given that small is radians.
+                looks_like = (f" {number:g} looks like radians, which is "
+                              f"{math.degrees(number):.0f} degrees.")
+            raise StudyError(
+                f"`{said}` is {number:g}{in_unit}, and it has to be {side} "
+                f"{bound:g}{usually}."
+                + (f" {at_most_said}" if side == "at most" and at_most_said
+                   else "")
+                + looks_like,
+                code="analysis.option.out_of_range", analysis=analysis,
+                option=name, given=number)
+    return int(number) if whole else number
 
 
 def _unit_in(label: str) -> str:

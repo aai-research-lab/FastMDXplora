@@ -66,9 +66,44 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- `simulation.random_seed: 0` ran differently every time while the record
+  said it would repeat. OpenMM reads 0 as a request to choose a seed rather
+  than as one, so a seed is drawn, recorded and said, as setup's own is: a
+  sweep over `[0, 1, 2]` now runs three studies each of which repeats, and a
+  study killed before its record was written again gives back the seed its
+  run drew rather than the 0 it was asked with. A bilayer's packing under
+  `setup.random_seed: 0` is seeded too, and so are the dynamics that
+  relieve clashes in the repair, which were the parts of a preparation that
+  a seed of 0 left to chance. An umbrella study's first window was seeded
+  with 0 where the study gave no seed at all, so its velocities were drawn
+  afresh while every other window's were seeded; every window now takes a
+  seed counted off the study's, round the range rather than past its end
+  (a seed at the top of it plus an index was past what OpenMM takes, and
+  stopped a study at its second window). A seed is a whole number in
+  OpenMM's range, so a negative one and one past 2147483647 are refused
+  where they used to be passed on.
+  What a constant-pressure run repeats is not settled by any of this: a
+  seed set on the barostat does not reach its own stream, measured, so the
+  barostat is left as OpenMM makes it and nothing claims otherwise.
+
+- An analysis setting is read when the config is read, not when the analysis
+  phase starts after the simulation. `sasa.probe_radius: 1.4` is the water
+  probe in angstrom and in nm it rolls a probe ten times the size of the
+  molecule, giving a mean surface of 54.8 nm squared against 7.7, and
+  nothing was said; `hbonds.distance_cutoff: 3.5` counted 12.3 bonds against
+  1.3; `cluster.n_clusters: abc` stopped a study after its simulation had
+  run. Each is refused by name with its unit and the value people usually
+  give, and every analysis's own reading of its settings (a mode it does not
+  have, a companion it needs) now happens while the config file is read. A
+  setting the run supplies for itself, such as a ligand's residue name, is
+  not asked for there. A record of a study that already ran with such a
+  value is read and reported on; running its analyses again is refused,
+  since they would give numbers under a setting the study never used.
+
 - A biased setting whose value would stop the run, or quietly change what it
   does, is refused where the file is read, and a record of a study that ran
-  with one is read as the run read it rather than refused. `height_kjmol: -2` laid hills of
+  with one is read as the run read it rather than refused.
+  `height_kjmol: -2` laid hills of
   -2.2 kJ/mol, digging the bias into the state the system was already in
   until the run blew up, with the height named nowhere; `bias_factor: 0.5`,
   `pace_steps: 0` and `sigma: abc` stopped where PLUMED was written, in

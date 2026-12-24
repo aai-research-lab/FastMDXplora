@@ -26,7 +26,7 @@ import numpy as np
 import pandas as pd
 
 from fastmdxplora.analysis.plotting import colour
-from fastmdxplora.analysis.base import Analysis
+from fastmdxplora.analysis.base import a_setting_that_is, Analysis
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.refusals import CodedError, StudyError
 
@@ -141,6 +141,14 @@ class ProteinLigandInteractions(Analysis):
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
+        # The numbers first: the ligand's name comes from setup, so a block
+        # refused for the name alone hid a value in the wrong unit.
+        self.minimum_occupancy = a_setting_that_is(
+            minimum_occupancy, analysis="pl_interactions",
+            name="minimum_occupancy",
+            kind="a fraction of the frames an interaction is seen in",
+            usual=0.1, at_least=0.0, at_most=1.0,
+            at_most_said="It is a fraction, not a percentage.")
         if not ligand_resname:
             raise StudyError(
                 "ProteinLigandInteractions requires `ligand_resname`; it "
@@ -159,7 +167,6 @@ class ProteinLigandInteractions(Analysis):
                 f"Valid: {', '.join(self.ALL_KINDS)}"
             , code="analysis.option.not_permitted")
         self.kinds = list(chosen)
-        self.minimum_occupancy = float(minimum_occupancy)
         self.periodic = bool(periodic)
         from fastmdxplora.analysis.interactions import HBOND_CRITERION
 

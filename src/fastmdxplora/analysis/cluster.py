@@ -83,7 +83,7 @@ import pandas as pd
 from sklearn.cluster import DBSCAN, AgglomerativeClustering, KMeans
 
 from fastmdxplora.protein_names import ALPHA_CARBONS
-from fastmdxplora.analysis.base import Analysis, AnalysisResult, superposed
+from fastmdxplora.analysis.base import a_setting_that_is, Analysis, AnalysisResult, superposed
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.analysis.plotting import (
     category_style, close_figures_opened_since, figures_open, match_colorbar_font,
@@ -1253,9 +1253,18 @@ class Cluster(Analysis):
                 f"Valid: {', '.join(VALID_FEATURES)}"
             , code="analysis.option.not_permitted")
         self.features: str = features
-        self.n_clusters: int = int(n_clusters)
-        self.eps: float = float(eps)
-        self.min_samples: int = int(min_samples)
+        self.n_clusters: int = a_setting_that_is(
+            n_clusters, analysis="cluster", name="n_clusters",
+            kind="how many clusters to make", usual=5, at_least=1.0,
+            whole=True)
+        self.eps: float = a_setting_that_is(
+            eps, analysis="cluster", name="eps",
+            kind="how close two frames are to be neighbours", unit="nm",
+            usual=0.2, above=0.0)
+        self.min_samples: int = a_setting_that_is(
+            min_samples, analysis="cluster", name="min_samples",
+            kind="how many neighbours a frame needs to be in a cluster",
+            usual=5, at_least=1.0, whole=True)
         self.linkage: str = str(linkage)
         self.random_state: int = int(random_state)
         self.n_init: int = int(n_init)

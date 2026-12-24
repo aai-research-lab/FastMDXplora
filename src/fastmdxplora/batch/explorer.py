@@ -2066,6 +2066,20 @@ def _what_differs(found: dict[str, Any], wanted: dict[str, Any]) -> list[str]:
     return changed
 
 
+def _the_seeder_s_seed(given: Any) -> int:
+    """The seed the window seeder counts each window's from.
+
+    The study's where it gives one. Where it gives none, or gives 0, the
+    seeder's own base stands: drawing one here would seed the windows from
+    a number no record holds, and the windows would differ every run while
+    the record said the study repeats. What a window's own run draws, it
+    records for itself.
+    """
+    from fastmdxplora.simulation.seeding import WINDOW_SEED_BASE
+
+    return int(given) if given else WINDOW_SEED_BASE
+
+
 class BatchExplorer:
     """Run one or more FastMDXplora studies (systems × sweep).
 
@@ -3615,7 +3629,10 @@ class BatchExplorer:
                                or window.get("ligand_name") or ""),
             site_selection=str(window.get("site_selection") or ""),
             temperature_K=plan.windows[0].temperature_K,
-            random_seed=int(simulation.get("random_seed") or 0),
+            # `or 0` turned an unset seed into 0, which OpenMM reads as a
+            # request to choose one: the first window's velocities were
+            # drawn afresh every time while the rest were seeded.
+            random_seed=_the_seeder_s_seed(simulation.get("random_seed")),
             # Measured here, off the trajectory the seeder has already
             # opened. The pull is the one continuous path from the site to
             # bulk, so it is where the way out is visible -- and reading it

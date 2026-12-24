@@ -35,7 +35,7 @@ import matplotlib.pyplot as plt
 import mdtraj as md
 import numpy as np
 
-from fastmdxplora.analysis.base import Analysis
+from fastmdxplora.analysis.base import a_setting_that_is, Analysis
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.refusals import StudyError
 
@@ -432,6 +432,17 @@ class CoordinationNumber(Analysis):
                 "0.35 nm -- so there is no number to fall back to.",
                 code="analysis.option.missing_companion",
             )
+        if not isinstance(cutoff, str):
+            cutoff = a_setting_that_is(
+                cutoff, analysis="coordination_number", name="cutoff",
+                kind="the radius a neighbour is counted within", unit="nm",
+                # 3 nm is a real request, and the radius is held to half
+                # the cell as well, which is the rule that decides what a
+                # run can count; 3.5 is this radius in angstrom, and in a
+                # box wider than 7 nm the cell rule would not catch it.
+                usual=0.35, above=0.0, at_most=3.0,
+                at_most_said="A cutoff of 3.5 is this radius in angstrom, "
+                             "which is 0.35 nm here.")
         if isinstance(cutoff, str):
             if cutoff.strip().lower() != "rdf":
                 raise StudyError(

@@ -673,6 +673,18 @@ def _add_barostat(omm: dict, system: Any, *, temperature_K: float,
     The surface tension is zero, which is the usual choice: a bilayer at
     equilibrium has none, and imposing one is a modelling decision that should
     be made deliberately rather than inherited from a default.
+
+    The barostat takes no seed here, and is left as OpenMM makes it. A seed
+    set on the force does not reach the barostat's own stream through this
+    path: the force is added to a context that already exists and the
+    context is renewed with ``preserveState=True``. Measured on one CPU
+    thread, three different seeds gave one identical run, and so did no
+    seed at all -- so the volume moves of every run are the same stream,
+    whatever the study asks for, and replicas are less independent than
+    they look. Saving the state, renewing the context without
+    ``preserveState`` and putting the state back makes the seed work.
+    That is a change to how a run is built, with its own question about
+    what else the renewal would lose, so it is said here and not made.
     """
     unit = omm["unit"]
     openmm = omm["openmm"]
@@ -698,6 +710,34 @@ def _add_barostat(omm: dict, system: Any, *, temperature_K: float,
             int(frequency),
         )
     return system.addForce(barostat)
+
+
+#: What OpenMM reads a seed of 0 as: not a seed, but "choose one for me",
+#: per run. A study that asked for 0 got a different run each time and a
+#: record that said it would repeat.
+SEED_MEANING_CHOOSE_ONE = 0
+
+#: The largest seed OpenMM takes.
+_LARGEST_SEED = 2 ** 31 - 1
+
+
+def the_seed_this_run_uses(random_seed: Any) -> tuple[int | None, bool]:
+    """The seed to run with, and whether it was drawn here.
+
+    A seed of 0 is OpenMM's way of saying "choose one", so a study that
+    gave 0 ran differently every time while `resolved_config.yml` and the
+    report said 0 and said a rerun repeats. A seed is drawn and recorded
+    instead, which is what setup does for its own, so a sweep over
+    `[0, 1, 2]` runs and each run's record repeats it.
+    """
+    if random_seed is None:
+        return None, False
+    seed = int(random_seed)
+    if seed != SEED_MEANING_CHOOSE_ONE:
+        return seed, False
+    import secrets
+
+    return secrets.randbelow(_LARGEST_SEED - 1) + 1, True
 
 
 def _remove_force(system: Any, force_index: int) -> None:
@@ -3149,6 +3189,15 @@ def run_simulation(
     # OpenMM-native. A study that gives two that differ is refused before
     # it runs (`config/loader.py` `_check_pressures_agree`); called
     # directly with both, this reads bar. If neither, default to 1 bar.
+    # A seed of 0 is OpenMM's "choose one": drawn here and recorded, so the
+    # study the record describes is the study that ran.
+    random_seed, seed_was_drawn = the_seed_this_run_uses(random_seed)
+    if seed_was_drawn:
+        logger.info(
+            "simulation.random_seed was 0, which OpenMM reads as a request "
+            "to choose a seed rather than as one. %d was drawn and is "
+            "recorded, so this run can be repeated.", random_seed)
+
     if pressure_bar is not None:
         resolved_pressure_bar = float(pressure_bar)
     elif pressure_atm is not None:
@@ -4480,6 +4529,9 @@ def run_simulation(
             # As placed, on frames, which may be later than was asked.
             "checkpoint_interval_steps": int(checkpoint_interval_steps),
             "pressure_bar": resolved_pressure_bar,
+            # The seed this run used, where it drew one for itself: a study
+            # that asked for 0 asked OpenMM to choose, and the record said 0.
+            **({"random_seed": int(random_seed)} if seed_was_drawn else {}),
             # Only where restraints were applied. The schedule has a
             # built-in default that a release could change, and a run that
             # restrained nothing has no schedule to record -- writing one

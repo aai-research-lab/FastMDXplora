@@ -544,8 +544,9 @@ SETUP = PhaseSchema(
               "become ions. With it, preparing the same structure again gives "
               "the same atoms in the same box. Left unset, a seed is drawn "
               "and recorded, so any preparation can be repeated from its "
-              "resolved config. A bilayer's packing is seeded from it too.",
-              example=42),
+              "resolved config. A bilayer's packing is seeded from it too, "
+              "and so are the dynamics that relieve clashes in the repair.",
+              example=42, minimum=0, maximum=2147483647),
         Field("nonbonded_method", str, "PME",
               "Nonbonded method: NoCutoff, CutoffNonPeriodic, "
               "CutoffPeriodic, PME, or Ewald.",
@@ -802,8 +803,11 @@ SIMULATION = PhaseSchema(
               "MC barostat volume-move attempt interval in steps.",
               minimum=1),
         Field("random_seed", int, None,
-              "Integrator random seed for reproducibility. Default: unset.",
-              example=42),
+              "Integrator random seed, for a run that repeats. 0 is not a "
+              "seed: OpenMM reads it as a request to choose one, so a run "
+              "given 0 draws a seed and records it. Default: unset, which "
+              "draws velocities afresh every run.",
+              example=42, minimum=0, maximum=2147483647),
         Field("platform", str, "auto",
               "OpenMM compute platform: auto, CUDA, OpenCL, CPU, or HIP.",
               choices=("auto", "CUDA", "OpenCL", "CPU", "HIP")),

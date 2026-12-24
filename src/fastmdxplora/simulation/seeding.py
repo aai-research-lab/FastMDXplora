@@ -651,6 +651,39 @@ def record_the_preparation(seed: Path, prepared: Path, **detail: Any) -> None:
                                           encoding="utf-8")
 
 
+#: The base a window's velocity seed is counted from where the study gives
+#: none, or gives 0, which OpenMM reads as a request to choose one. Fixed
+#: rather than drawn, so the windows repeat: what differs between runs of a
+#: study is the seed each window's own run draws and records.
+WINDOW_SEED_BASE = 1
+
+#: The largest seed OpenMM takes.
+_LARGEST_SEED = 2 ** 31 - 1
+
+#: How far apart one window's seed is from the next. A prime, so counting
+#: round the range revisits nothing for any study anyone runs.
+WINDOW_SEED_STRIDE = 7919
+
+
+def _the_window_s_seed(base: Any, index: int) -> int:
+    """Window `index`'s own velocity seed, counted from the study's.
+
+    0 is not a seed to OpenMM but a request for one, so a study that gave
+    none, or gave 0, had its first window's velocities drawn afresh every
+    run while every other window's were seeded. And a seed at the top of
+    the range plus an index is past what OpenMM takes, which stopped a
+    study at its second window.
+    """
+    start = int(base) if base else WINDOW_SEED_BASE
+    # Counted a stride apart rather than one apart, so two studies whose
+    # seeds differ by one (a sweep over `[1, 2]`) do not give their windows
+    # the same velocities; round the range rather than past its end, and
+    # never onto 0, so no two windows of one study share a seed and the
+    # largest seed a study may give is still its own first window's.
+    return (start + int(index) * WINDOW_SEED_STRIDE) % _LARGEST_SEED \
+        or _LARGEST_SEED
+
+
 def write_seeds(prepared: Path | str,
                 trajectory: Any,
                 chosen: list[tuple[int, float]],
@@ -728,7 +761,7 @@ def write_seeds(prepared: Path | str,
             context.setPeriodicBoxVectors(
                 *(whole.unitcell_vectors[frame] * unit.nanometer))
         context.setVelocitiesToTemperature(
-            temperature_K * unit.kelvin, random_seed + index)
+            temperature_K * unit.kelvin, _the_window_s_seed(random_seed, index))
 
         state = context.getState(getPositions=True, getVelocities=True,
                                  getEnergy=True, enforcePeriodicBox=False)

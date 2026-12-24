@@ -51,7 +51,7 @@ from sklearn.decomposition import PCA
 from sklearn.manifold import TSNE
 
 from fastmdxplora.protein_names import ALPHA_CARBONS
-from fastmdxplora.analysis.base import Analysis, AnalysisResult, superposed
+from fastmdxplora.analysis.base import a_setting_that_is, Analysis, AnalysisResult, superposed
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.analysis.plotting import (
     close_figures_opened_since, figures_open, match_colorbar_font, new_figure, save_figure)
@@ -150,10 +150,22 @@ class DimRed(Analysis):
                 f"Unknown dimred method(s): {unknown}. Valid: {VALID_METHODS}"
             , code="analysis.option.not_permitted")
         self.methods: list[str] = methods
-        self.n_components: int = int(n_components)
-        self.perplexity: float = float(perplexity)
-        self.n_neighbors: int = int(n_neighbors)
-        self.min_dist: float = float(min_dist)
+        self.n_components: int = a_setting_that_is(
+            n_components, analysis="dimred", name="n_components",
+            kind="how many components to keep", usual=2, at_least=1.0,
+            whole=True)
+        self.perplexity: float = a_setting_that_is(
+            perplexity, analysis="dimred", name="perplexity",
+            kind="how many neighbours t-SNE balances against the rest",
+            usual=30, above=0.0)
+        self.n_neighbors: int = a_setting_that_is(
+            n_neighbors, analysis="dimred", name="n_neighbors",
+            kind="how many neighbours UMAP keeps", usual=15, at_least=2.0,
+            whole=True)
+        self.min_dist: float = a_setting_that_is(
+            min_dist, analysis="dimred", name="min_dist",
+            kind="how close UMAP may pack points", usual=0.1,
+            at_least=0.0, at_most=1.0)
         self.random_state: int = int(random_state)
         self.landscape_bins: int = int(landscape_bins)
         if self.landscape_bins < 2:
