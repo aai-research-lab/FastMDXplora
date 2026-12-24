@@ -81,7 +81,7 @@ class TestAValueOfTheWrongKind:
         {"sigma": "abc"}, {"bias_factor": [10]}, {"height_kjmol": "x"},
     ])
     def test_a_number_that_is_not_one(self, given):
-        with pytest.raises(ConfigError, match="named no setting") as refused:
+        with pytest.raises(ConfigError, match="Write it as a number") as refused:
             validate_config(_study({"metadynamics": {**TORSION, **given}}),
                             require_systems=True)
         assert next(iter(given)) in str(refused.value)
@@ -211,9 +211,9 @@ class TestAStudyThatRanWithOne:
     def test_said_for_what_it_is(self, caplog):
         self._read({**TORSION, "height_kjmol": -2.0})
         said = " ".join(record.getMessage() for record in caplog.records)
-        # Not "no run used it": the run did, which is the point.
-        assert "the run used it" in said
-        assert "no run used" not in said
+        # Not "no run used it", nor that one did: it may not have begun.
+        assert "a value this release refuses" in said
+        assert "run used" not in said
 
     def test_a_number_written_as_text_is_left_alone(self):
         block = self._read({**TORSION, "walls": {"upper": "1e3",
@@ -670,3 +670,76 @@ def test_a_new_study_of_what_a_reading_kept_alone_is_refused(name):
     # Read to be analysed, or opened to be edited, it is not a new one.
     validate_config({**study, "include_phase": ["analysis"]}, require_systems=True)
     validate_config(study, being_built=True)
+
+
+class TestARecordHoldingARefusedValueIsSaidTruly:
+    """The check of a file to run said "Runs." of a study's record holding
+    `height_kjmol: 0`, and the run was refused; the refusal said "The run used
+    it" of a run that had not begun, over a fix that offered the same resume."""
+
+    @pytest.fixture
+    def not_begun(self, tmp_path):
+        import yaml
+
+        from tests.test_a_biased_production_is_not_run_over import _study as ran
+
+        root = ran(tmp_path / "s", "metadynamics", 0, checkpoint=False)
+        (root / "simulation" / "production.dcd").unlink()
+        record = root / "resolved_config.yml"
+        config = yaml.safe_load(record.read_text(encoding="utf-8"))
+        config["simulation"]["metadynamics"]["height_kjmol"] = 0
+        record.write_text(yaml.safe_dump(config), encoding="utf-8")
+        return root
+
+    def test_the_check_of_a_file_to_run_refuses_it(self, not_begun):
+        import yaml
+
+        from fastmdxplora.gui.config_builder import check_config_file
+
+        record = not_begun / "resolved_config.yml"
+        checked = check_config_file(str(record), to_run=True, base=not_begun)
+        assert not checked["ok"] and "height_kjmol: 0" in checked["error"]
+        assert checked["refusal"]["code"] == "config.option.not_permitted"
+        assert checked["path"] == str(record)
+        # Opened to be changed, or run for its analyses alone, it is read.
+        assert check_config_file(str(record))["ok"]
+        config = yaml.safe_load(record.read_text(encoding="utf-8"))
+        record.write_text(yaml.safe_dump(
+            {**config, "include_phase": ["analysis", "report"]}), encoding="utf-8")
+        checked = check_config_file(str(record), to_run=True, base=not_begun)
+        assert checked["ok"], checked
+
+    def test_a_resume_refuses_it_once_and_is_not_offered_again(self, not_begun, caplog):
+        from fastmdxplora.simulation.resume import resume_study, why_not_carried_on
+
+        answer = resume_study(not_begun)
+        assert not answer["ok"] and "height_kjmol: 0" in answer["error"]
+        assert "run used" not in answer["error"].lower()
+        assert why_not_carried_on(not_begun) == answer["error"]
+        assert sum("this release refuses" in one.getMessage()
+                   for one in caplog.records) == 1
+
+    @pytest.mark.parametrize("block", [
+        {"walls": {"lower": 1.5, "upper": 0.5}}, {"sigma": None}])
+    def test_nor_is_a_rule_broken_said_used(self, block):
+        from fastmdxplora.config.recorded import drop_what_no_run_used
+
+        held = {**TORSION, "collective_variable": "distance", **block}
+        with pytest.raises(ConfigError, match="The record of this study says so") as refused:
+            drop_what_no_run_used({"simulation": {"metadynamics": held}},
+                                  pathlib.Path("study"), carrying_on=True)
+        assert "run used" not in str(refused.value)
+
+
+def test_a_pull_with_no_end_is_refused_before_setup():
+    block = {"collective_variable": "distance", "selection_a": "index 0",
+             "selection_b": "index 3"}
+    with pytest.raises(ConfigError, match="needs a `to`"):
+        validate_config(_study({"steered": block}), require_systems=True)
+    validate_config(_study({"steered": {**block, "to": 1.5}}), require_systems=True)
+    validate_config(_study({"steered": block}), being_built=True)
+
+
+def test_a_value_is_said_as_it_was_written():
+    with pytest.raises(ConfigError, match=r"is -2, and it must be above 0\. It is"):
+        validate_config(_study({"metadynamics": {**TORSION, "height_kjmol": -2}}))

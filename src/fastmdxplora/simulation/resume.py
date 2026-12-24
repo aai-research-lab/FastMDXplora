@@ -704,9 +704,41 @@ def _cut_and_not_split(root: Path, config: dict[str, Any] | None) -> str | None:
             f"{str(plan.refusal).rstrip()} To run it again from its start: {again}.")
 
 
+def _simulates_what_is_refused(root: Path, config: dict[str, Any]) -> str | None:
+    """Why no more of this study is simulated for a biased value its record
+    holds and this release refuses, or None. ``config`` is the record as it
+    was written: read already, it is without the value."""
+    import copy
+
+    from fastmdxplora.config.before_run import phases_planned
+    from fastmdxplora.config.loader import ConfigError
+    from fastmdxplora.config.recorded import drop_what_no_run_used
+
+    if "simulation" not in phases_planned(config):
+        return None
+    try:
+        drop_what_no_run_used(copy.deepcopy(config), root, carrying_on=True, quietly=True)
+    except ConfigError as exc:
+        return str(exc)
+    return None
+
+
+def _as_it_was_written(root: Path) -> dict[str, Any]:
+    """The study's record with nothing taken out; empty where it does not read."""
+    import yaml
+
+    try:
+        found = yaml.safe_load(_records.read_text(root / "resolved_config.yml",
+                                                  encoding="utf-8"))
+    except (OSError, ValueError, yaml.YAMLError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
 def why_not_carried_on(study: str | Path) -> str | None:
     """Why `fastmdx resume` would refuse this stopped study of one run, or
-    None: for a bias no checkpoint holds, frames lost since it ran, two files its analysis may read,
+    None: for a biased value this release refuses, a bias no checkpoint
+    holds, frames lost since it ran, two files its analysis may read,
     dynamics with no thermostat, a piece's folder gone, or its prepared
     system gone or another one now. What offers that command asks first, so
     it is not offered straight after refusing. The study's plan is worked
@@ -720,6 +752,8 @@ def why_not_carried_on(study: str | Path) -> str | None:
               if config else None)
     if unheld is None and (gap := _a_segment_gone(root)) is not None:
         unheld = str(gap["error"])
+    if unheld is None and config:
+        unheld = _simulates_what_is_refused(root, _as_it_was_written(root))
     if unheld is None and config and _prepared_as_named(config, root) != str(root):
         from fastmdxplora.simulation.pipeline import _may_look
 
@@ -1149,7 +1183,7 @@ def _read_config(path: Path) -> tuple[dict[str, Any] | None, str | None]:
     # that carries the study on refuses it instead.
     from fastmdxplora.config.recorded import drop_what_no_run_used
 
-    drop_what_no_run_used(config, path.parent)
+    drop_what_no_run_used(config, path.parent, quietly=True)
     simulation = config.get("simulation")
     if simulation is None:
         return config, None
@@ -3690,8 +3724,6 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
 
     from fastmdxplora import FastMDXplora
     from fastmdxplora.analysis.joining import survey_segments
-    from fastmdxplora.config.before_run import phases_planned
-    from fastmdxplora.config.loader import ConfigError
 
     resolved = root / "resolved_config.yml"
     try:
@@ -3773,13 +3805,11 @@ def _carry_the_run_on(root: Path, base: dict[str, Any], *,
         refused = _a_segment_gone(root) or _prepared_for_more(root)[1]
         if refused is not None:
             return {**base, **refused, "did": RESUMED_NOTHING}
-        if "simulation" in phases_planned(config):
-            # Production is still to run: a value this release refuses stops
-            # it, since without the value it would simulate something else.
-            try:
-                drop_what_no_run_used(as_recorded, root, carrying_on=True)
-            except ConfigError as exc:
-                return {**base, "ok": False, "did": RESUMED_NOTHING, "error": str(exc)}
+        # Production is still to run: a value this release refuses stops
+        # it, since without the value it would simulate something else.
+        why = _simulates_what_is_refused(root, as_recorded)
+        if why is not None:
+            return {**base, "ok": False, "did": RESUMED_NOTHING, "error": why}
     # An extension stopped before its first checkpoint left nothing to go
     # on from: the piece before it is carried on instead.
     aside = _set_aside_a_segment_never_checkpointed(root)

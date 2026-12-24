@@ -29,7 +29,8 @@ def phase_settings(source: Path, phase: str, *, study: Path | None = None) -> di
     data = load_config_file(source)
     # A setting an older release accepted and no run used, out of the way
     # before the record is read: the study is still the study it was.
-    drop_what_no_run_used(data, Path(source).parent)
+    # (The command that reads the study says so, once: this is asked many times.)
+    drop_what_no_run_used(data, Path(source).parent, quietly=True)
     # A line about the record is said in the log of the study it is the
     # record of, where it is now: ``study``, or the folder the record is in.
     validate_config(data, as_record=True, study=study if study is not None else (
@@ -451,7 +452,7 @@ def phases_of_the_study(study: Path, plan: "list[str] | None") -> tuple[Any, Any
 
 
 def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
-                          carrying_on: bool = False) -> bool:
+                          carrying_on: bool = False, quietly: bool = False) -> bool:
     """Take out of a record every biasing setting the method does not have.
 
     A release before 2.6.2 accepted `height` for `height_kjmol`, wrote it
@@ -468,6 +469,9 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
     because leaving it out would carry the study on with the method's
     default in its place. An unbiased control with `height_kjmol: 0` would
     come back biased, and its record would no longer say so.
+
+    ``quietly`` says nothing of it in the log: for what counts or judges a
+    study, beside the command that says it once.
     """
     from fastmdxplora.simulation.metadynamics import (
         settings_no_method_has,
@@ -542,6 +546,8 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
             # above cannot see one setting at a time.
             cleared.extend(_cleared_of_what_is_refused(
                 simulation, name, where, study, carrying_on=carrying_on))
+    if quietly:
+        return bool(settled or refused or cleared or dropped)
     if settled:
         from fastmdxplora.utils.logging import get_logger
 
@@ -554,11 +560,12 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
 
         many = len(refused) > 1
         get_logger("config").warning(
-            "The record %s holds %s, %s this release refuses: the run used "
-            "%s, and a run again would use the method's own default instead. "
-            "What this study found does not change.",
+            "The record %s holds %s, %s this release refuses. %s left out of "
+            "what is read here, and no more is simulated without %s. What "
+            "this study found does not change.",
             Path(study) / RECORDED, ", ".join(sorted(refused)),
-            "values" if many else "a value", "them" if many else "it")
+            "values" if many else "a value", "They are" if many else "It is",
+            "them" if many else "it")
     if cleared:
         from fastmdxplora.utils.logging import get_logger
 
@@ -642,22 +649,19 @@ def _refuse_to_carry_it_on(said: str, held: Any, study: Path, *,
     if block_itself:
         raise ConfigError(
             f"The record of this study holds a {said.rsplit('.', 1)[-1]} "
-            f"block this release does not read: {held!r}. The run used it, "
-            "so carrying the study on without it would simulate something "
-            f"else. Write a block this release reads in {study / RECORDED} "
-            f"and take `{AS_RECORDED}` out of it, or run the study again in "
-            "a new folder.",
+            f"block this release does not read: {held!r}. Simulated without "
+            "it, the study would simulate something else than it records. "
+            f"Write a block this release reads in {study / RECORDED} and take "
+            f"`{AS_RECORDED}` out of it, or take the block out to run unbiased.",
             code="config.option.not_permitted", option=said, given=held)
     raise ConfigError(
         f"The record of this study holds {said}: {held!r}, which this "
-        "release refuses. The run used it, so carrying the study on without "
-        "it would simulate something else: the method's own value would "
-        "stand in its place and the record would not say so. Put a value "
-        f"this release accepts in {study / RECORDED}"
+        "release refuses. Simulated without it, the study would simulate "
+        "something else than it records: the method's own value would stand "
+        f"in its place. Put a value this release accepts in {study / RECORDED}"
         + (f" and take the setting out of `{AS_RECORDED}`, where a reading "
-           "of this study kept what the run used; " if kept else "; ")
-        + "or take the block out to run unbiased, or run the study again in "
-        "a new folder.",
+           "of this study kept it" if kept else "")
+        + ", or take the block out to run unbiased.",
         code="config.option.not_permitted", option=said, given=held)
 
 
@@ -681,17 +685,15 @@ def _cleared_of_what_is_refused(simulation: dict[str, Any], name: str,
         # it is not cleared here.
         return []
 
-    from fastmdxplora.config.loader import _check_the_hills_have_a_width
+    from fastmdxplora.config.loader import _check_what_it_needs_to_start
 
     def read_it() -> None:
         if not [key for key in block if key != AS_RECORDED]:
             return  # nothing left but what a reading kept
         check_biasing_keys(block, name, where="")
-        if name == "metadynamics":
-            # What a study must have before it starts. A record that holds
-            # no hill width is of a study that never laid a hill.
-            _check_the_hills_have_a_width(block)
-
+        # What a study must have before it starts. A record that holds no
+        # hill width is of a study that never laid a hill.
+        _check_what_it_needs_to_start(block, name)
 
     taken: list[str] = []
     for _ in range(8):
@@ -701,10 +703,9 @@ def _cleared_of_what_is_refused(simulation: dict[str, Any], name: str,
         except ConfigError as refusal:
             if carrying_on:
                 raise ConfigError(
-                    f"{refusal} The record of this study holds that, and the "
-                    "run used it: carrying the study on without it would "
-                    f"simulate something else. Correct {study / RECORDED}, "
-                    "or run the study again in a new folder.",
+                    f"{refusal} The record of this study says so: correct it "
+                    f"in {study / RECORDED}. Simulated without it, the study "
+                    "would simulate something else than it records.",
                     code=refusal.code, **refusal.refusal.details) from refusal
             named = refusal.refusal.details.get("options") or [
                 refusal.refusal.details.get("option")]
