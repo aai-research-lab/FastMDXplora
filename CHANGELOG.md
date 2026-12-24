@@ -498,9 +498,20 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   for the key, as one retired (`environment.model.unknown`; a choice saved
   as `gpt-5` is told to choose another, #105; on a server of one's own, a
   name not there or not loaded), an address with no AI model's endpoint, a
-  rate or quota limit, and the provider's own failure. A server of one's own
-  is named by its address. The Agent's evaluation stops on a key refused or
-  an AI model not there, as it did on one not chosen.
+  rate limit, and the provider's own failure. An account with no credit left
+  or at its spending limit is said so and asked once
+  (`environment.credentials.no_credit`), where a 429 for it was asked four
+  times over some seconds and said to be a rate limit; a country the
+  provider does not answer from, and a text its moderation refused, are no
+  longer said to be a refused key; a wrong name answered with a 400, as
+  some OpenAI-compatible servers do, is said to be one; a request too large
+  for the account's rate limit is asked once. The provider's sentence is
+  shown rather than its whole answer. An error part way through a reply is
+  raised in every shape a provider sends it, where one beside a choice left
+  the reply cut off and taken as finished, and never says the key. A server
+  of one's own is named by its address. The Agent's evaluation stops on a key
+  refused, an account with no credit or an AI model not there, as it did on
+  one not chosen.
 - The Overview's last update has no hover text when its record gives no
   time, where it said a dash; a study switched to with no live record yet
   keeps none of the study left's checkpoint or time in its hidden cells.
@@ -516,20 +527,6 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   same file's same button, or on its section's where the file is gone; it
   fell to the top of the page at every change. Find's caret stays where it
   was, and a row's menu open meanwhile gives the focus back to its button.
-  rate limit, and the provider's own failure. An account with no credit left
-  or at its spending limit is said so and asked once
-  (`environment.credentials.no_credit`), where a 429 for it was asked four
-  times over some seconds and said to be a rate limit; a country the
-  provider does not answer from, and a text its moderation refused, are no
-  longer said to be a refused key; a wrong name answered with a 400, as
-  some OpenAI-compatible servers do, is said to be one; a request too large
-  for the account's rate limit is asked once. The provider's sentence is
-  shown rather than its whole answer. An error part way through a reply is
-  raised in every shape a provider sends it, where one beside a choice left
-  the reply cut off and taken as finished, and never says the key. A server
-  of one's own is named by its address. The Agent's evaluation stops on a key
-  refused, an account with no credit or an AI model not there, as it did on
-  one not chosen.
 - A report's links work in the GUI's side panel: its files open in a tab
   or are saved, and "Open full size" opens the figure, by the GUI's own
   hand, where the report's sandbox let none of it happen. In a tab of its
@@ -846,8 +843,6 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   whole command, with the residue name, and says to check the
   file's protonation: an ideal file is usually the neutral form. Its code is
   `setup.ligand.chemistry_needed` (was `setup.structure.undetermined`).
-- `--ligand-pose` (`--setup-ligand-pose` with `explore`) gives
-  `setup.ligand_pose` on the command line, which had no flag.
 - `--ligand-pose` (`--setup-ligand-pose` with `explore`) takes only `auto`,
   `structure` and `file`, and its help lists them.
 - A stopping rule (`simulation.stop_when`) is checked against each run the
