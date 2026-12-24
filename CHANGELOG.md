@@ -1026,6 +1026,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - The report of a study killed before its first piece ended, then resumed, says
   the temperature it ran at in its Summary, and judges the mean temperature
   against it.
+- A refused setting in New study stays marked where the form is drawn again, as
+  when its structure has been read. It kept the words and lost the mark.
 
 ## [2.6.1] - 2026-11-16
 

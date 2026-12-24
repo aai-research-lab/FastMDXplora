@@ -803,7 +803,12 @@
     limit.hidden = true;
     wrap.appendChild(limit);
 
-    if (isRefused(phase, field.name)) wrap.appendChild(refusalNote(phase, field));
+    if (isRefused(phase, field.name)) {
+      // Drawn again while refused (its structure read, a phase opened): still
+      // marked, not its words alone.
+      wrap.classList.add("is-refused");
+      wrap.appendChild(refusalNote(phase, field));
+    }
 
     const help = helpFor(field);
     if (help) wrap.appendChild(help);
@@ -1903,7 +1908,6 @@
     const first = targets[0];
     const wrap = wrapOf(first.phase, first.name);
     if (wrap) {
-      wrap.classList.add("is-refused");
       const group = wrap.closest(".builder-group");
       if (group) group.classList.add("is-open");
       wrap.scrollIntoView({ block: "center", behavior: "smooth" });
