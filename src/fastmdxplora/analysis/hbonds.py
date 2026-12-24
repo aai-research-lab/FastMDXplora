@@ -35,7 +35,7 @@ import mdtraj as md
 import numpy as np
 import pandas as pd
 
-from fastmdxplora.analysis.base import Analysis
+from fastmdxplora.analysis.base import a_setting_that_is, Analysis
 from fastmdxplora.utils.logging import get_logger
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.refusals import StudyError
@@ -139,18 +139,38 @@ class HBonds(Analysis):
                 f"got {method!r}"
             , code="analysis.option.not_permitted")
         self.method: str = method
-        self.freq: float = float(freq)
+        self.freq: float = a_setting_that_is(
+            freq, analysis="hbonds", name="freq",
+            kind="a fraction of the frames a bond is present in",
+            usual=0.1, at_least=0.0, at_most=1.0,
+            at_most_said="It is a fraction, not a percentage.")
         # Every bond that occurs is evaluated at every frame. Proposing only
         # bonds that clear an occupancy threshold first would leave a bond
         # present in five per cent of frames out of all of them, including the
         # frames where it is there -- and the series is labelled as the number
         # of hydrogen bonds per frame, not the number of persistent ones.
         self.candidate_freq: float = (
-            0.0 if candidate_freq is None else float(candidate_freq)
+            0.0 if candidate_freq is None else a_setting_that_is(
+                candidate_freq, analysis="hbonds", name="candidate_freq",
+                kind="a fraction of the frames a bond is proposed in",
+                usual=0.0, at_least=0.0, at_most=1.0,
+                at_most_said="It is a fraction, not a percentage.")
         )  # None is still accepted: it meant "same as freq" before.
         self.periodic: bool = bool(periodic)
-        self.distance_cutoff: float = float(distance_cutoff)
-        self.angle_cutoff: float = float(angle_cutoff)
+        self.distance_cutoff: float = a_setting_that_is(
+            distance_cutoff, analysis="hbonds", name="distance_cutoff",
+            kind="the distance from the hydrogen to the acceptor",
+            unit="nm", usual=0.25, above=0.0, at_most=1.0,
+            at_most_said="This is the hydrogen to the acceptor, which is "
+                         "0.25 nm; the familiar 3.5 angstrom is the donor "
+                         "to the acceptor, a different distance. In nm a "
+                         "cutoff of 3.5 takes in every pair that passes the "
+                         "angle test: on one trypsin structure, 46,768 "
+                         "bonds against 172.")
+        self.angle_cutoff: float = a_setting_that_is(
+            angle_cutoff, analysis="hbonds", name="angle_cutoff",
+            kind="an angle", unit="degrees", usual=120, at_least=20.0,
+            at_most=180.0)
         self.sidechain_only: bool = bool(sidechain_only)
         # Whether these were chosen or left alone, taken from the signature
         # rather than compared against numbers written here: a default that

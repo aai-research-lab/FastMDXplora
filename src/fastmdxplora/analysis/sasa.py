@@ -27,7 +27,7 @@ import numpy as np
 import pandas as pd
 
 from fastmdxplora.analysis.plotting import colour
-from fastmdxplora.analysis.base import Analysis
+from fastmdxplora.analysis.base import a_setting_that_is, Analysis
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.refusals import BackendDefect, StudyError
 
@@ -310,8 +310,17 @@ class SASA(Analysis):
                 f"SASA mode must be one of {VALID_MODES}; got {mode!r}"
             , code="analysis.option.not_permitted")
         self.mode: str = mode
-        self.probe_radius: float = float(probe_radius)
-        self.n_sphere_points: int = int(n_sphere_points)
+        self.probe_radius: float = a_setting_that_is(
+            probe_radius, analysis="sasa", name="probe_radius",
+            # 0 is the van der Waals surface, which is a real request.
+            kind="a radius", unit="nm", usual=0.14, at_least=0.0, at_most=1.0,
+            at_most_said="A probe of 1.4 is the water probe in angstrom, "
+                         "which is 0.14 nm here: rolled over a protein it "
+                         "gives a surface several times the right one.")
+        self.n_sphere_points: int = a_setting_that_is(
+            n_sphere_points, analysis="sasa", name="n_sphere_points",
+            kind="how many points each atom's sphere is sampled at",
+            usual=960, at_least=20, whole=True)
         self.options.update(
             mode=self.mode,
             probe_radius=self.probe_radius,

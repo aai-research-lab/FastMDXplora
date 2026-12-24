@@ -452,6 +452,12 @@ def _flatten(manifest: dict[str, Any]) -> dict[str, Any]:
     for name, value in (resolved if isinstance(resolved, dict) else {}).items():
         if flat.get(name) is None:
             flat[name] = value
+    # A seed of 0 is not a seed: OpenMM reads it as a request to choose one,
+    # so the run drew one and recorded it, and that is the seed to say.
+    if isinstance(resolved, dict) and resolved.get("random_seed") is not None \
+            and flat.get("random_seed") in (0, None):
+        flat["_random_seed_drawn_for_zero"] = flat.get("random_seed") == 0
+        flat["random_seed"] = resolved["random_seed"]
     for key, value in manifest.items():
         if key == "parameters":
             continue
@@ -1670,8 +1676,15 @@ def methods_paragraphs(
         # A seed is what makes a run repeatable, and its absence is what makes
         # one irreproducible -- so either is worth stating.
         protocol.append(
-            f"The random seed was {seed}." if seed is not None
-            else "No random seed was fixed, so velocities differ between runs."
+            (f"The random seed was {seed}"
+             + (", drawn by the run because the study asked for 0, which "
+                "OpenMM reads as a request to choose a seed rather than as "
+                "one"
+                if _get(sim, "_random_seed_drawn_for_zero") else "")
+             + "."
+             if seed is not None
+             else "No random seed was fixed, so velocities differ between "
+                  "runs.")
         )
         parts.append("**Simulation protocol.** " + " ".join(protocol))
 

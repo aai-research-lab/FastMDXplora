@@ -400,7 +400,8 @@ def study_config(study: Path, phases: list[str] | None = None, *,
     drop_what_no_run_used(
         config, study,
         carrying_on=(phases is None or "simulation" in phases)
-        if carrying_on is None else carrying_on)
+        if carrying_on is None else carrying_on,
+        analysing=phases is None or "analysis" in phases)
     simulation = config.get("simulation")
     if phases is not None and "simulation" not in phases and isinstance(simulation, dict):
         config["simulation"] = {key: value for key, value in simulation.items()
@@ -452,7 +453,8 @@ def phases_of_the_study(study: Path, plan: "list[str] | None") -> tuple[Any, Any
 
 
 def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
-                          carrying_on: bool = False, quietly: bool = False) -> bool:
+                          carrying_on: bool = False, quietly: bool = False,
+                          analysing: bool | None = None) -> bool:
     """Take out of a record every biasing setting the method does not have.
 
     A release before 2.6.2 accepted `height` for `height_kjmol`, wrote it
@@ -472,6 +474,10 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
 
     ``quietly`` says nothing of it in the log: for what counts or judges a
     study, beside the command that says it once.
+
+    ``analysing`` is for a study whose analyses will run again, as
+    ``carrying_on`` where it is not said: a setting of theirs that this
+    release refuses is then refused.
     """
     from fastmdxplora.simulation.metadynamics import (
         settings_no_method_has,
@@ -546,8 +552,11 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
             # above cannot see one setting at a time.
             cleared.extend(_cleared_of_what_is_refused(
                 simulation, name, where, study, carrying_on=carrying_on))
+    ran_with = _settings_an_analysis_cannot_read(
+        config, study, quietly=quietly,
+        analysing=carrying_on if analysing is None else analysing)
     if quietly:
-        return bool(settled or refused or cleared or dropped)
+        return bool(settled or refused or cleared or dropped or ran_with)
     if settled:
         from fastmdxplora.utils.logging import get_logger
 
@@ -576,7 +585,7 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
             Path(study) / RECORDED, ", ".join(sorted(cleared)),
             "they are" if len(cleared) > 1 else "it is")
     if not dropped:
-        return bool(settled or refused or cleared)
+        return bool(settled or refused or cleared or ran_with)
     from fastmdxplora.utils.logging import get_logger
 
     many = len(dropped) > 1
@@ -586,6 +595,67 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
         Path(study) / RECORDED, ", ".join(sorted(dropped)),
         "They are" if many else "It is")
     return True
+
+
+def _settings_an_analysis_cannot_read(config: dict[str, Any], study: Path, *,
+                                      analysing: bool, quietly: bool = False) -> bool:
+    """An analysis setting this release refuses, in a record of a study that
+    ran with it.
+
+    Reading the study is one thing and running its analyses again is
+    another: taking a setting out and analysing again would give numbers
+    under a setting the study never used, and the record would not say so.
+    So it is refused where the analyses would run, and kept where they
+    would not.
+    """
+    from fastmdxplora.config.loader import (
+        ConfigError,
+        _it_would_run,
+        _read_as_the_analysis_reads_them,
+    )
+
+    ran_with: list[str] = []
+
+    for where, block in (("analysis.", config.get("analysis")),
+                         *((f"systems[{entry.get('id') or index}].analysis.",
+                            entry.get("analysis"))
+                           for index, entry in enumerate(config.get("systems") or [])
+                           if isinstance(entry, dict))):
+        if not isinstance(block, dict) or not isinstance(block.get("options"), dict):
+            continue
+        for name, given in list(block["options"].items()):
+            if not isinstance(given, dict) or not _it_would_run(str(name), block):
+                # Settings for an analysis this study does not run are read
+                # by nothing, here as in a config somebody writes.
+                continue
+            try:
+                _read_as_the_analysis_reads_them(str(name), given,
+                                                 context="analysis")
+            except ConfigError as refusal:
+                if analysing:
+                    raise ConfigError(
+                        f"{refusal} The record of this study holds that and "
+                        "its analyses ran with it, so running them again "
+                        "without it would give numbers under a setting the "
+                        f"study never used. Correct {study / RECORDED}, or "
+                        "run the study again in a new folder.",
+                        code=refusal.code,
+                        **refusal.refusal.details) from refusal
+                kept = {key: value for key, value in given.items()
+                        if key != AS_RECORDED}
+                block["options"][name] = {AS_RECORDED: kept}
+                ran_with.append(f"{where}options.{name} ({kept!r})")
+            except Exception:  # noqa: BLE001 - a record, shaped any way
+                continue
+    if ran_with and not quietly:
+        from fastmdxplora.utils.logging import get_logger
+
+        get_logger("config").warning(
+            "The record %s holds %s, which this release refuses. The "
+            "analyses ran with it, and what they found does not change; it "
+            "is left out of what would be analysed again.",
+            Path(study) / RECORDED, ", ".join(sorted(ran_with)))
+    return bool(ran_with)
 
 
 def _said_path(path: tuple[Any, ...]) -> str:
@@ -610,8 +680,9 @@ def _every_simulation_block(config: dict[str, Any]):
 
 
 #: Where a value this release refuses is kept in a record it has read, so
-#: the record still says what the run used.
-AS_RECORDED = "_as_recorded"
+#: the record still says what the run used. One name, used by the loader's
+#: checks (which let it through) and by the readings here (which write it).
+from fastmdxplora.config.loader import AS_RECORDED_IN_A_BLOCK as AS_RECORDED
 
 
 def _still_refused(block: dict[str, Any], said: str, held: Any,
@@ -1098,6 +1169,14 @@ def as_the_phases_ran(config: dict[str, Any], study: str | Path) -> dict[str, An
     decided = {phase: _decided_by(Path(study), phase) if one else {} for phase in _GIVEN_TO}
 
     def put(held: dict[str, Any], told: dict[str, Any], phase: str, whose: str) -> dict[str, Any]:
+        # A seed of 0 is not a seed but a request for one, so the seed the
+        # run drew is the study's own and goes back into it. Every other
+        # seed is one run's, and a study of several keeps each where it is.
+        for phase_name, made in decided.items():
+            drawn = made.get("random_seed")
+            if (drawn is not None and phase_name == phase
+                    and held.get("random_seed") == 0):
+                held["random_seed"] = drawn
         for key, value in told.items():
             if (key in _ONE_RUN_S or key in _STAGES or held.get(key) == value or value is None):
                 continue

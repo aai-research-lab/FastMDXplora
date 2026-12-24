@@ -967,6 +967,19 @@ def _what_is_built(fixer: Any, replaced: "list[tuple[tuple[str, str], str]]",
             "replaced": [said for _where, said in replaced]}
 
 
+#: What a seed of 0 becomes where OpenMM would read it as "choose one".
+SEED_FOR_ZERO = 2147483647
+
+
+def _a_seed_openmm_reads_as_one(seed: int | None) -> int | None:
+    """`seed`, with 0 turned into a seed: OpenMM reads 0 as a request to
+    choose one, and a preparation given 0 then repeated everything but the
+    dynamics that relieve clashes."""
+    if seed is None:
+        return None
+    return int(seed) or SEED_FOR_ZERO
+
+
 def fix_pdb_with_pdbfixer(
     input_pdb: str,
     output_pdb: str,
@@ -1247,7 +1260,10 @@ def fix_pdb_with_pdbfixer(
     if built is not None:
         built.update(_what_is_built(
             fixer, replaced, mutated | {where for where, _said in replaced}, ends))
-    fixer.addMissingAtoms(seed=seed)
+    # 0 is OpenMM's request for a seed rather than a seed, and the clash
+    # relief here runs dynamics: a study that gave `setup.random_seed: 0`
+    # repeated everything but these.
+    fixer.addMissingAtoms(seed=_a_seed_openmm_reads_as_one(seed))
     observe_fixer(audit, "add_missing_atoms", fixer)
     if complex_pdb is not None:
         _write_complex(fixer, Path(complex_pdb), ph)

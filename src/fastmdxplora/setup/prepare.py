@@ -1294,6 +1294,11 @@ PACKING_ATTEMPTS = 3
 _RAN_AWAY = re.compile(r"\bNaN\b")
 
 
+#: What a packing seed of 0 becomes. 0 is not a seed to OpenMM but a
+#: request for one, and a bilayer packed under it never repeated.
+_PACKING_SEED_FOR_ZERO = 2147483647
+
+
 def _seeded_packing(seed: int):
     """OpenMM's bilayer packing, with its dynamics on `seed`, while in use.
 
@@ -1321,10 +1326,16 @@ def _seeded_packing(seed: int):
             yield made
             return
 
+        # OpenMM reads a seed of 0 as "choose one for me", so a study that
+        # gave `setup.random_seed: 0` packed its bilayer differently every
+        # time while everything else about the preparation repeated. The
+        # packing takes a seed of its own, derived from the study's.
+        packing_seed = int(seed) or _PACKING_SEED_FOR_ZERO
+
         def langevin(*args: Any, **kwargs: Any) -> Any:
             integrator = original(*args, **kwargs)
-            integrator.setRandomNumberSeed(int(seed))
-            made.append(int(seed))
+            integrator.setRandomNumberSeed(packing_seed)
+            made.append(packing_seed)
             return integrator
 
         module.LangevinIntegrator = langevin

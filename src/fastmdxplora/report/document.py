@@ -717,6 +717,15 @@ def _settings_listed(params: dict[str, Any], project_root: Path,
         if key == "random_seed" and value is None and drawn is not None:
             lines.append(f"- **{_md_text(key)}**: `{_code_text(drawn)}`, drawn for this study")
             continue
+        if key == "random_seed" and value == 0 \
+                and (settled or {}).get("random_seed") is not None:
+            # 0 is not a seed but a request for one, so the seed the run
+            # drew is the seed to print: the Methods say that number, and
+            # a list saying 0 beside it is two answers to one question.
+            lines.append(
+                f"- **{_md_text(key)}**: `{_code_text(settled['random_seed'])}`"
+                ", drawn for this run, which asked for 0")
+            continue
         if value is None and (settled or {}).get(key) is not None:
             worked_out = _code_text(_from_the_study(settled[key], project_root))
             lines.append(f"- **{_md_text(key)}**: `{worked_out}`, worked out by {by}")
@@ -1982,6 +1991,12 @@ def _what_a_rerun_repeats(root: Path) -> str:
     setup = config.get("setup") if isinstance(config.get("setup"), dict) else {}
     simulation = (config.get("simulation")
                   if isinstance(config.get("simulation"), dict) else {})
+    try:
+        ran = json.loads((root / "simulation" / "simulation_parameters.json")
+                         .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        ran = {}
+    ran = ran if isinstance(ran, dict) else {}
     bilayer = bool(setup.get("membrane")) or bool(
         isinstance(record, dict) and (record.get("membrane") or record.get("bilayer")))
     packing = (record.get("bilayer") if isinstance(record, dict) else None) or {}
@@ -2006,10 +2021,20 @@ def _what_a_rerun_repeats(root: Path) -> str:
             "`resolved_config.yml` again places hydrogens, ions and water afresh "
             "and can give a slightly different atom count.")
     seed = simulation.get("random_seed")
+    drawn_for_zero = False
+    resolved_ran = ran.get("resolved") if isinstance(ran.get("resolved"), dict) else {}
+    if seed in (0, None) and resolved_ran.get("random_seed") is not None:
+        # 0 is OpenMM's request for a seed rather than a seed: the run drew
+        # one and recorded it, and that is the one a rerun would use.
+        drawn_for_zero = seed == 0
+        seed = resolved_ran["random_seed"]
     if seed is not None and not isinstance(seed, list):
         text += (
-            f" Its dynamics start from `simulation.random_seed` {seed}, so a rerun "
-            "starts from the same velocities. Whether the trajectory then repeats "
+            f" Its dynamics start from `simulation.random_seed` {seed}"
+            + (", which the run drew because the study asked for 0, a request "
+               "for a seed rather than a seed" if drawn_for_zero else "")
+            + ", so a rerun starts from the same velocities"
+            + ". Whether the trajectory then repeats "
             "step for step depends on the platform: OpenMM's GPU platforms can "
             "differ in the last bit of a force from one run to the next unless "
             "asked for deterministic forces, and dynamics this chaotic grow such a "
