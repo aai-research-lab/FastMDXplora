@@ -707,14 +707,11 @@ class FastMDXplora:
         # any per-call overrides), not just the construction-time config.
         self._resolved_include = include
         self._resolved_exclude = exclude
-        self._recorded_phases = None
-        if "simulation" not in plan and _a_simulation_recorded(self.output_dir):
-            # The analysis or report run again over a recorded simulation,
-            # from the GUI, the command line or Python: the study is still
-            # the run it recorded, so its record keeps the phases it ran
-            # (written as `[analysis, report]`, it read as a trajectory
-            # analysed, and reproduced only the analysis).
-            self._recorded_phases = self._recorded_phase_selection(plan)
+        # Some of a study's phases, over others it holds: the study is still
+        # the whole it recorded, and its record says every phase of it
+        # (written as `[analysis, report]`, it read as a trajectory analysed,
+        # and reproduced only the analysis).
+        self._recorded_phases = self._recorded_phase_selection(plan)
         self._resolved_options = {
             p: opts for p, opts in merged_options.items() if opts
         }
@@ -1748,25 +1745,9 @@ class FastMDXplora:
 
     def _recorded_phase_selection(self, plan: "list[str] | None" = None
                                   ) -> "tuple[Any, Any] | None":
-        """The phases the study's resolved config already records, where
-        they include the simulation, with the phases run now (``plan``)
-        added; or None. A study recorded as `[setup, simulation]` and then
-        analysed was kept so, its analysis left out of its record."""
-        import yaml
+        from fastmdxplora.config.recorded import phases_of_the_study
 
-        try:
-            data = yaml.safe_load((self.output_dir / "resolved_config.yml").read_text(
-                encoding="utf-8"))
-        except (OSError, yaml.YAMLError):
-            return None
-        if not isinstance(data, dict):
-            return None
-        include, exclude = data.get("include_phase"), data.get("exclude_phase")
-        if isinstance(include, list) and include and "simulation" not in include:
-            return None
-        if isinstance(exclude, list) and "simulation" in exclude:
-            return None
-        return _with_the_phases_run(include, exclude, plan)
+        return phases_of_the_study(self.output_dir, plan)
 
     def _refuse_with_nothing_to_analyse(self, plan: list[str],
                                         options: dict[str, Any] | None) -> None:
@@ -1918,18 +1899,6 @@ def _same_directory(first: Path, second: Path) -> bool:
         return Path(first).resolve() == Path(second).resolve()
     except OSError:
         return False
-
-
-def _with_the_phases_run(include: Any, exclude: Any, plan: "list[str] | None") -> tuple[Any, Any]:
-    """A recorded phase selection with the phases run now added."""
-    from fastmdxplora.config.schema import PHASE_SCHEMAS
-
-    now = [str(p) for p in plan or []]
-    if isinstance(include, list) and include:
-        include = [p for p in PHASE_SCHEMAS if p in {str(x) for x in include} | set(now)]
-    if isinstance(exclude, list) and exclude:
-        exclude = [p for p in exclude if str(p) not in now] or None
-    return include, exclude
 
 
 def _a_simulation_recorded(output_dir: Path) -> bool:

@@ -2446,12 +2446,15 @@ def _cmd_explore(args: argparse.Namespace) -> int:
                 print(f"  {line}")
         return 0
 
-    # Some of a study's phases ran again: its record still runs it whole.
+    # Some of a study's phases ran again, or the next of them: its
+    # record runs it whole.
     kept = getattr(args, "study_phases", None)
     if kept is not None and config.get("include_phase") != kept[0]:
-        from fastmdxplora.config.recorded import keep_the_study_s_phases
+        from fastmdxplora.config.before_run import phases_planned
+        from fastmdxplora.config.recorded import keep_the_study_s_phases, with_the_phases_run
 
-        keep_the_study_s_phases(Path(fmdx.output_dir), *kept)
+        keep_the_study_s_phases(Path(fmdx.output_dir),
+                                *with_the_phases_run(*kept, phases_planned(config)))
 
     # Single run -> flat layout; point at the project manifest.
     rc, ended = _the_study_s_exit(results, fmdx.output_dir, args)

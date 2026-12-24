@@ -395,6 +395,49 @@ def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any]
     return config
 
 
+def with_the_phases_run(include: Any, exclude: Any, plan: "list[str] | None") -> tuple[Any, Any]:
+    """A recorded phase selection with the phases run now added."""
+    from fastmdxplora.replaced import ORDER
+
+    now = [str(p) for p in plan or []]
+    if isinstance(include, list) and include:
+        include = [p for p in ORDER if p in {str(x) for x in include} | set(now)]
+    if isinstance(exclude, list) and exclude:
+        exclude = [p for p in exclude if str(p) not in now] or None
+    return include, exclude
+
+
+def phases_of_the_study(study: Path, plan: "list[str] | None") -> tuple[Any, Any] | None:
+    """The phase selection of the study in this folder, one run or several,
+    as phases ``plan`` are run of it: those its record says, those of it that
+    ran and stay as they are, and these. None where nothing of it stays, or
+    it has no record: the study is then what is run now.
+
+    Run one by one (`fastmdx setup`, then `simulate`, `analyze` and
+    `report`), each phase was recorded as the whole of the study, or the
+    first was, and the Config said to reproduce it ran that phase alone."""
+    import yaml
+
+    from fastmdxplora.orchestrator import _a_simulation_recorded
+    from fastmdxplora.replaced import phases_kept
+
+    kept = phases_kept(study, plan or [])
+    if not kept:
+        return None
+    try:
+        record = yaml.safe_load((Path(study) / RECORDED).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    if "simulation" in kept and not any(map(_a_simulation_recorded, run_folders(study))):
+        # A trajectory from elsewhere, analysed with its page open: the
+        # folder holds that page's record and no simulation.
+        kept.remove("simulation")
+    return with_the_phases_run(record.get("include_phase"), record.get("exclude_phase"),
+                               [*kept, *(plan or [])])
+
+
 def keep_the_study_s_phases(study: Path, include: Any, exclude: Any) -> None:
     """Put back the phases a study's record says it runs, after some of
     them were run again: the record then still runs the study whole.
@@ -421,8 +464,11 @@ def keep_the_study_s_phases(study: Path, include: Any, exclude: Any) -> None:
             continue
         header = "".join(line for line in text.splitlines(keepends=True)
                          if line.startswith("#"))
-        config["include_phase"] = include
-        config["exclude_phase"] = exclude
+        for name, phases in (("include_phase", include), ("exclude_phase", exclude)):
+            if phases:
+                config[name] = phases
+            else:
+                config.pop(name, None)
         # Whole or not at all: a stop as it was written left it cut short.
         _put_in_place(record, header + yaml.safe_dump(config, sort_keys=False))
 

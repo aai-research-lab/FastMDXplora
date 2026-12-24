@@ -1020,6 +1020,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   1 GB is refreshed in a copy, so a process killed meanwhile leaves the one before.
 - `report/dashboard.html` of a report that failed alone no longer says "Stopped"
   beside "Failed".
+- A study run one phase at a time (`fastmdx setup`, `simulate`, `analyze`,
+  `report`) is recorded in `resolved_config.yml` with every phase it ran. It was
+  recorded as its setup alone, and in its bundle as its report alone.
 
 ## [2.6.1] - 2026-11-16
 

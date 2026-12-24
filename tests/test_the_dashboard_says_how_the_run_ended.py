@@ -60,7 +60,7 @@ def _pages(root: Path) -> list[str]:
         names = bundle.namelist()
         assert len(names) == len(set(names)), names
         inside = bundle.read("report/dashboard.html").decode("utf-8")
-        for name in ("manifest.json", "simulation/live_status.json"):
+        for name in ("manifest.json", "simulation/live_status.json", "resolved_config.yml"):
             assert bundle.read(name) == (root / name).read_bytes(), name
     page = (root / "report" / "dashboard.html").read_text(encoding="utf-8")
     assert inside == page
