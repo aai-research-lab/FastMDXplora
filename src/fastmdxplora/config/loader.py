@@ -1202,7 +1202,11 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
 
         check_umbrella_keys(simulation["umbrella"])
     if not as_record:
-        _check_biasing_blocks_everywhere(data, for_a_run=not being_built)
+        from fastmdxplora.simulation.stopping import phases_of
+
+        begins = {"setup", "simulation"} & set(phases_of(data) if phases is None else phases)
+        _check_biasing_blocks_everywhere(data, for_a_run=not being_built,
+                                         swept=bool(begins) and not carried_on)
 
     # analysis include/exclude mutual exclusion (nested)
     if as_record:
@@ -1392,14 +1396,16 @@ def _check_phase_values(phase: str, block: dict[str, Any], *, context: str) -> N
 
 
 def _check_biasing_blocks_everywhere(data: dict[str, Any], *,
-                                     for_a_run: bool = True) -> None:
+                                     for_a_run: bool = True, swept: bool = True) -> None:
     """Every simulation block the study holds: its own, each system's, and
-    each swept value's, so no entrance accepts what another refuses."""
+    each swept value's, so no entrance accepts what another refuses. Not the
+    ``swept`` values of a study that has run, analysed, reported or carried
+    on: its runs' folders are named for them as they were given."""
     blocks = [data.get("simulation")]
     for entry in data.get("systems") or []:
         if isinstance(entry, dict):
             blocks.append(entry.get("simulation"))
-    sweep = data.get("sweep")
+    sweep = data.get("sweep") if swept else None
     if isinstance(sweep, dict):
         # An axis is `phase.option`, so a swept biasing block arrives as the
         # option's value rather than inside a simulation block.

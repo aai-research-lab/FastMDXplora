@@ -384,3 +384,25 @@ def test_the_form_can_show_the_ligand_s_field(tmp_path) -> None:
     said = config_yaml({"systems": [{"system": "1L2Y", "setup": {"ligand": "no.sdf"}}]},
                        base=tmp_path)
     assert said["remedy"]["settings"] == []
+
+
+@pytest.mark.parametrize("asked", ["system", "one phase", "dry run", "config", "config dry run"])
+def test_python_refuses_a_ligand_file_not_there_before_it_writes(tmp_path, monkeypatch, asked):
+    """Its dry run said "planned", and its run went on into setup."""
+    from fastmdxplora import FastMDXplora
+
+    monkeypatch.chdir(tmp_path)
+    _make_traj_files(tmp_path / "made")
+    here, out = str(tmp_path / "made" / "simulation" / "topology.pdb"), tmp_path / "out"
+    if asked.startswith("config"):
+        study = FastMDXplora(config_data={
+            "systems": [{"system": here}], "setup": {"ligand": "no.sdf"}, "output": str(out)})
+    else:
+        study = FastMDXplora(system=here, output_dir=str(out),
+                             options={"setup": {"ligand": "no.sdf"}})
+    with pytest.raises(Exception, match="No ligand file at 'no.sdf'"):
+        if asked == "one phase":
+            study.setup()
+        else:
+            study.explore(include_phase=["setup"], dry_run="dry run" in asked)
+    assert not (out / "setup").exists()

@@ -4282,6 +4282,11 @@ def resume_batch(root: str | Path) -> dict[str, Any]:
         for block in (config, *(e for e in config["systems"] if isinstance(e, dict))):
             if block.get("simulation"):
                 block["simulation"] = _named_from_the_study(root, block["simulation"])
+        from fastmdxplora.config.recorded import drop_what_no_run_used
+
+        # What an older release recorded and no run used, a study of several
+        # as one of one: refused, its runs still to come were never run.
+        drop_what_no_run_used(config, root)
         batch = BatchExplorer(config_data=config, output_dir=str(root), resume=True)
         from fastmdxplora.simulation.stopping import carried_on_marked
 
