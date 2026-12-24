@@ -78,8 +78,11 @@ coordinates. The chemistry is resolved before any geometry is computed, by the
 first of these that works:
 
 1. an SDF you supply with `ligand_chemistry`
-2. the run's own `setup/ligands/<resname>.sdf`, written when setup prepared it
-   from the Chemical Component Dictionary
+2. the file setup prepared the ligand from, as `setup/setup_parameters.json`
+   records it (`ligand_poses`): the one it fetched from the Chemical Component
+   Dictionary and protonated for the pH, or the one you gave it, whatever its
+   name, which is used with the protonation it has. Several ligands, and several
+   copies of one, are each read from their own file
 3. inference from the coordinates with RDKit
 
 A file is used only where its atoms are this ligand's: its graph of elements

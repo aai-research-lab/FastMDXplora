@@ -1395,7 +1395,7 @@ def _findings_notes(findings: dict[str, Any]) -> list[str]:
     of transitions -- kept in ``options.json`` for anyone who wants them. What
     belongs in a document is what they amount to.
     """
-    from fastmdxplora.image_note import note_of
+    from fastmdxplora.image_note import note_of, share_said
     from fastmdxplora.statistics import withheld_reason
 
     notes: list[str] = []
@@ -1497,12 +1497,18 @@ def _findings_notes(findings: dict[str, Any]) -> list[str]:
     if isinstance(chemistry, dict):
         source = chemistry.get("source")
         where = {
-            "run": "resolved during setup, at the pH simulated",
+            # An older record of this route claimed the pH of any file there,
+            # one given to setup included, so its own words are not repeated.
+            "run": (chemistry.get("confidence") if chemistry.get("protonation")
+                    else "read from the ligand file in the study's setup folder"),
             "supplied": "read from the file you supplied",
             "ccd": "taken from the Chemical Component Dictionary",
             "perceived": "inferred from the coordinates, which is a guess",
         }.get(source, source)
         notes.append(f"Ligand chemistry: {where}.")
+        if chemistry.get("not_used"):
+            notes.append("No chemistry was read from setup's files: "
+                         f"{chemistry['not_used']}.")
         if chemistry.get("charge_was_ambiguous"):
             notes.append(
                 "The ligand's charge was ambiguous, so the analyses that "
@@ -1516,24 +1522,54 @@ def _findings_notes(findings: dict[str, Any]) -> list[str]:
             + " — see `options.json` for why."
         )
 
+    site = findings.get("site")
+    if isinstance(site, dict) and isinstance(site.get("not_measured"), str):
+        # A ligand that starts unbound: every other line reads as a pose.
+        notes.append(site["not_measured"])
+
     modes = findings.get("binding_modes")
-    if isinstance(modes, list) and modes:
+    # A mode of no interactions is not binding; records of 2.6.1 and before
+    # hold it among the others.
+    bound = [m for m in modes if isinstance(m, dict)
+             and m.get("interactions", True)] if isinstance(modes, list) else []
+    none = None
+    if isinstance(modes, list) and not bound:
+        if findings.get("interactions_found") == 0:
+            notes.append("None of the interactions computed was found in any "
+                         "frame, so there is no binding mode.")
+        elif modes or "binding_modes_seen" in findings:
+            notes.append(
+                "No binding mode was seen: none of the interactions computed was "
+                "present in enough frames to count towards one.")
+    elif bound:
+        seen_modes = findings.get("binding_modes_seen", len(bound))
         notes.append(
-            f"{len(modes)} binding mode(s) seen; the most common held "
-            f"{modes[0].get('fraction', 0):.0%} of frames."
+            f"{seen_modes} binding mode(s) seen; the most common held "
+            f"{bound[0].get('fraction', 0):.0%} of frames."
         )
+        none = findings.get("share_in_no_binding_mode")
+        if none is None:
+            none = sum(m.get("fraction", 0) for m in modes
+                       if isinstance(m, dict) and not m.get("interactions", True))
+        if none:
+            notes.append(
+                f"In {share_said(none, 1)} of frames none of the interactions that "
+                "make up those modes was present.")
 
     transitions = findings.get("mode_transitions")
-    if isinstance(transitions, dict):
+    if isinstance(transitions, dict) and (bound or not isinstance(modes, list)):
         seen = transitions.get("observed_transitions")
+        # The state with none of the interactions is one of those the changes
+        # are counted between, though it is not a binding mode.
+        counted = " (the loss and the return of every interaction counted)" if none else ""
         if transitions.get("supported"):
             notes.append(
-                f"{seen} changes of binding mode were seen, enough to give "
+                f"{seen} changes of binding mode were seen{counted}, enough to give "
                 "transition probabilities (in `options.json`)."
             )
         elif seen is not None:
             notes.append(
-                f"{seen} change(s) of binding mode were seen, too few for a "
+                f"{seen} change(s) of binding mode were seen{counted}, too few for a "
                 "rate; the counts are in `options.json`."
             )
     return notes

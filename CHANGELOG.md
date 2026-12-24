@@ -926,6 +926,22 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   error, and the others are analysed.
 - A run of a study stopped as it was being cleared is not extended: the study
   is resumed first.
+- The analyses read a ligand's chemistry from the file setup recorded for
+  it, whatever the file is called. `--ligand hit1.sdf --ligand-name BEN` was
+  set up rightly, and `pl_interactions` then looked for `BEN*.sdf`, guessed a
+  charge of -1 for +1 and left the salt bridges out. Several ligands, and
+  several copies of one, are each read from their own file. A recorded file that has
+  changed since is not used, and the report says so. A guess saved by an
+  earlier analysis is no longer read back as setup's own answer. Analyse such
+  a study again (`fastmdx analyze --rerun --output STUDY`) to have its salt
+  bridges.
+- The report says "resolved during setup, protonated for pH ..." only of a
+  ligand setup fetched and protonated. It said it of any file found there,
+  one you gave included, which is used with the protonation it has.
+- The report says when the ligand touched no protein atom in the reference
+  frame, and frames with none of the interactions are no longer counted as a
+  binding mode ("1 binding mode(s) seen; the most common held 100%" was said
+  of a ligand in the solvent).
 
 ## [2.6.1] - 2026-11-16
 
