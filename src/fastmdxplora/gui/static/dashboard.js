@@ -1946,6 +1946,14 @@
         offerToStart: false,
       };
     }
+    if (app.prepared_only) {
+      return {
+        title: "Prepared, not simulated",
+        body: "The system of this study is prepared, and no simulation of it has run. "
+          + "This page fills in once one starts.",
+        offerToStart: false,
+      };
+    }
     if (app.analysed_only) {
       return {
         title: "A trajectory analysed",

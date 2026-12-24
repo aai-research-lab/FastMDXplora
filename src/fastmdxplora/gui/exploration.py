@@ -1596,6 +1596,7 @@ class DashboardRuntime:
                 # A study that analysed a trajectory and ran no simulation
                 # here, so has no record of one to show or narrate.
                 "analysed_only": _analysed_only(open_root) if open_root else False,
+                "prepared_only": _prepared_only(open_root) if open_root else False,
                 "run_of": held.get("run_of"),
                 # Its batch manifest, or its study's, linked out and not read.
                 **({key: held[key] for key in ("unavailable", "unavailable_why", "not_read")
@@ -2727,6 +2728,19 @@ def _demo_to_fetch() -> int:
     return 0 if packaged() or cached() else source()["bytes"]
 
 
+def _prepared_only(root: Path | str) -> bool:
+    """Whether a study's setup ended well and nothing else of it has run
+    (`fastmdx setup`, or `setup()` in Python)."""
+    try:
+        phases = json.loads((Path(root) / "manifest.json").read_text(
+            encoding="utf-8")).get("phases")
+    except (OSError, ValueError, AttributeError):
+        return False
+    return isinstance(phases, list) and [
+        (p.get("name"), p.get("status")) for p in phases if isinstance(p, dict)] == [
+            ("setup", "ok")]
+
+
 def _analysed_only(root: Path | str) -> bool:
     """Whether a study's record lists the phases it ran and simulation is
     not among them, nor among those its settings asked for: a trajectory
@@ -2741,7 +2755,8 @@ def _analysed_only(root: Path | str) -> bool:
     phases = manifest.get("phases") if isinstance(manifest, dict) else None
     if not isinstance(phases, list) or not phases:
         return False
-    if any(isinstance(p, dict) and p.get("name") == "simulation" for p in phases):
+    ran = {p.get("name") for p in phases if isinstance(p, dict)}
+    if "simulation" in ran or "analysis" not in ran:
         return False
     try:
         config = yaml.safe_load((base / "resolved_config.yml").read_text(encoding="utf-8"))

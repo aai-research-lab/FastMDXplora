@@ -174,6 +174,11 @@ def _before(phase: str, planned: list[str]) -> str:
             "analysis": "analyses", "report": "report"}[earlier[-1]]
 
 
+def no_longer_said_done(root: Path, phase: str) -> None:
+    """Take ``phase`` out of the study's Manifest as it runs again in place."""
+    _drop_from_the_manifest(Path(root), phase)
+
+
 def _drop_from_the_manifest(root: Path, phase: str) -> dict[str, Any] | None:
     """Take ``phase``'s record out of the study's manifest, and return it:
     until the phase runs again the study does not hold what it recorded."""

@@ -9,6 +9,8 @@ planned as given.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from fastmdxplora import FastMDXplora
@@ -85,7 +87,24 @@ def test_settings_given_to_explore_are_validated(tmp_path, dry_run) -> None:
 # --- A phase run alone takes what its study was given --------------------------------
 
 def _what_each_phase_is_given(study, monkeypatch) -> None:
-    monkeypatch.setattr(study, "_run_phase", lambda phase, settings: (phase, settings))
+    from fastmdxplora.orchestrator import PhaseResult
+
+    def run(phase, settings):
+        given.append((phase, dict(settings)))
+        return PhaseResult(name=phase, status="ok", output_dir=study.output_dir / phase)
+
+    given: list = []
+    monkeypatch.setattr(study, "_run_phase", run)
+
+    def was_given(call):
+        # An analysis alone is refused without frames.
+        frames = Path(study.output_dir) / "simulation" / "production.dcd"
+        frames.parent.mkdir(parents=True, exist_ok=True)
+        frames.write_bytes(b"frames")
+        call()
+        return given[-1]
+
+    study.was_given = was_given
 
 
 GIVEN = {
@@ -105,7 +124,7 @@ def test_one_phase_run_alone_takes_the_study_s_options(tmp_path, monkeypatch, ca
     _what_each_phase_is_given(study, monkeypatch)
     # The starting velocities' temperature is recorded, as `explore()` does.
     drawn = {"temperature_K": 310.0} if phase == "setup" else {}
-    assert getattr(study, call)() == (phase, {**GIVEN[phase], **drawn})
+    assert study.was_given(getattr(study, call)) == (phase, {**GIVEN[phase], **drawn})
 
 
 def test_an_option_changed_after_the_study_was_made_is_checked(tmp_path) -> None:
@@ -120,17 +139,17 @@ def test_a_phase_given_no_block_takes_the_defaults(tmp_path, monkeypatch) -> Non
     study = FastMDXplora(system="1UBQ", options={"report": None},
                          output_dir=str(tmp_path / "study"))
     _what_each_phase_is_given(study, monkeypatch)
-    assert study.report() == ("report", {})
+    assert study.was_given(study.report) == ("report", {})
 
 
 def test_what_the_call_gives_wins_and_the_rest_stays(tmp_path, monkeypatch) -> None:
     study = FastMDXplora(system="1UBQ", options=GIVEN, output_dir=str(tmp_path / "study"))
     _what_each_phase_is_given(study, monkeypatch)
-    assert study.simulate(temperature_K=290)[1] == {"temperature_K": 290, "production_steps": 400}
+    assert study.was_given(lambda: study.simulate(temperature_K=290))[1] == {"temperature_K": 290, "production_steps": 400}
     # One choice under two names is one: the call's.
-    assert study.analyze(exclude=["sasa"])[1] == {"exclude": ["sasa"]}
+    assert study.was_given(lambda: study.analyze(exclude=["sasa"]))[1] == {"exclude": ["sasa"]}
     # The study's own are as they were given, for the next call.
-    assert study.simulate()[1] == GIVEN["simulation"]
+    assert study.was_given(study.simulate)[1] == GIVEN["simulation"]
     assert study.options == GIVEN
 
 

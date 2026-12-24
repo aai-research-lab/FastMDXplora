@@ -150,6 +150,10 @@ What the study was given in `options` is used here too, and a setting given to
 the call wins over it. A block inside a phase, such as `analysis`'s `options`,
 is replaced whole.
 
+Run again in the same folder, `setup()` and `simulate()` save what they
+replace, and the phases written from it, in `previous/`; `analyze()` adds to the
+analyses there and saves the report.
+
 Note the names: the methods are `simulate` and `analyze`, the phases are
 `"simulation"` and `"analysis"`.
 

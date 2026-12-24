@@ -843,7 +843,28 @@ def read_study_status(project_root: str | Path) -> dict[str, Any]:
         # A piece stopped part way, said as the study; one run to its end
         # and not joined keeps its own words (`_its_join_owed`).
         whole["latest_error"] = _stopped_as_one_run(root, whole)
-    return _the_stage_it_ended_in(whole)
+    return _the_stage_it_ended_in(_with_the_phases_run_apart(root, whole))
+
+
+def _with_the_phases_run_apart(root: Path, status: dict[str, Any]) -> dict[str, Any]:
+    """A study run a phase at a time (`fastmdx setup`, then `simulate`, or the
+    same in Python): the simulation's record says the others skipped, as it
+    ran none of them, and the sidebar passed over a setup that was done. One
+    the Manifest says ended well is completed."""
+    states = status.get("stage_states")
+    apart = [name for name in ("setup", "analysis", "report")
+             if isinstance(states, dict) and str(states.get(name) or "").lower() == "skipped"]
+    if not apart:
+        return status
+    try:
+        phases = json.loads(_records.read_text(root / "manifest.json",
+                                               encoding="utf-8")).get("phases") or []
+    except (OSError, ValueError, AttributeError):
+        return status
+    done = {str(one.get("name")) for one in phases if isinstance(one, dict)
+            and one.get("status") == "ok"}
+    return {**status, "stage_states": {**states, **{name: "completed" for name in apart
+                                                    if name in done}}}
 
 
 #: The simulation's stages in the order a run takes them.

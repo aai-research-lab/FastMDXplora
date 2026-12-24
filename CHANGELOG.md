@@ -58,6 +58,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   counts and the decision). So no mean, no mean's error and no verdict on a
   mean changes, and `MEAN_RULES` stays 5.
 
+- `analyze()` called on its own from Python with no trajectory to read, or a mistyped
+  one, is refused, as `explore()` refuses it. It returned "ok" having read nothing.
+  **This stops a script that ran.**
 - The GUI answers only the launch whose key it was given. Each launch makes
   a key and prints its address once with it (`/?key=...`); `fastmdx gui`
   opens that address. The first request trades the key for a cookie named
@@ -179,6 +182,17 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - Running a study's `resolved_config.yml` from another folder, or from a shared
   study, is refused where its structure is not found; the refusal now says
   where the study holds it.
+- `setup()`, `simulate()`, `analyze()` and `report()` called on their own from Python
+  write the study's Manifest, its `resolved_config.yml` and its end, as `explore()` does.
+  Such a study read "Running" for good, its bundle held no Config to run it again from,
+  and one stopped in `simulate()` and then analysed could not be resumed. Each prints
+  its heading and time. `setup()` or `simulate()` run again in a study saves what it replaces,
+  and what was written from that, in `previous/`, as `--rerun` does; `analyze()` adds to
+  the analyses there and saves the report. They were written over, with the later phases
+  left as if they were of the new run.
+- A study run a phase at a time shows its setup, analysis and report done in the GUI's
+  stages and on its page; they were shown skipped. One only prepared, or whose setup
+  failed, no longer reads "A trajectory analysed".
 - A study started from a checkpoint keeps it in its `resolved_config.yml` when
   its report or its analyses are run again. The checkpoint was taken out, so
   a rerun of that config started another run.

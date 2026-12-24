@@ -289,6 +289,29 @@ def _done_and_not_said(root: Path, named: "set[str]") -> list[PhaseResult]:
     return out
 
 
+def _reads_from(root: Path, phase: str, given: list[Any]) -> bool:
+    """Whether ``phase`` is given a file of what it would set aside."""
+    aside = [(root / name).resolve() for name in PHASES[PHASES.index(phase):]]
+    if phase == "simulation":
+        aside.append(root.resolve())  # the study itself, to carry on
+    files = [one for value in given if value
+             for one in (value if isinstance(value, (list, tuple)) else [value])]
+    return any(at == folder or folder in at.parents
+               for at in (Path(str(one)).resolve() for one in files) for folder in aside)
+
+
+def _an_attempt_that_made_nothing(root: Path, phase: str) -> bool:
+    """Whether a setup there made no system, or a simulation no frame, with
+    nothing written from it and one saved before it in ``previous/``."""
+    from fastmdxplora.replaced import PREVIOUS, outputs_of
+
+    made = root / phase / ("system.xml" if phase == "setup" else "production.dcd")
+    if (made.is_file() and made.stat().st_size) or any(root.glob("segment-*")):
+        return False
+    return (root / PREVIOUS / phase).exists() and not any(
+        outputs_of(root, later) for later in PHASES[PHASES.index(phase) + 1:])
+
+
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
 
@@ -718,7 +741,26 @@ class FastMDXplora:
                         "again once it has stopped.",
                         code="environment.workspace.run_going")
 
-        merged_options = self._merge_options(options)
+        self._run_the_plan(plan, self._merge_options(options), prepared=prepared, include=include,
+                           exclude=exclude, force=force, keep_previous=keep_previous)
+
+        # Wrap the phase results into a single RunResult (a study of one).
+        status = "error" if any(r.status == "error" for r in self.results) else "ok"
+        return [RunResult(
+            run_id="s1",
+            system=self.system,
+            status=status,
+            output_dir=self.output_dir,
+            phases=list(self.results),
+        )]
+
+    def _run_the_plan(self, plan: list[str], merged_options: dict[str, dict[str, Any]], *,
+                      prepared: Path | None, include: list[str] | None,
+                      exclude: list[str] | None, force: bool = False,
+                      keep_previous: bool = False) -> None:
+        """Run ``plan``, with the records of a study around it: its Config and
+        Manifest, its live record, and its page as it ended. ``explore()``'s,
+        and one phase's run alone."""
         self._derived = (_fill_setup_temperature(merged_options)
                          if "setup" in plan else {})
 
@@ -840,16 +882,6 @@ class FastMDXplora:
 
             self._write_how_it_ended()
         self._presenter.done()
-
-        # Wrap the phase results into a single RunResult (a study of one).
-        status = "error" if any(r.status == "error" for r in self.results) else "ok"
-        return [RunResult(
-            run_id="s1",
-            system=self.system,
-            status=status,
-            output_dir=self.output_dir,
-            phases=list(self.results),
-        )]
 
     def _write_how_it_ended(self) -> None:
         self._write_manifest()
@@ -1036,29 +1068,76 @@ class FastMDXplora:
     @_its_process_recorded_while_it_runs
     def setup(self, **kwargs: Unpack[SetupSettings]) -> PhaseResult:
         """Run only the setup phase."""
-        return self._run_phase("setup", self._validated("setup", kwargs))
+        return self._run_alone("setup", kwargs)
 
     @_logging_to_its_folder
     @_its_process_recorded_while_it_runs
     def simulate(self, **kwargs: Unpack[SimulateSettings]) -> PhaseResult:
         """Run only the simulation phase."""
-        return self._run_phase("simulation", self._validated("simulation", kwargs))
+        return self._run_alone("simulation", kwargs)
 
     @_logging_to_its_folder
     @_its_process_recorded_while_it_runs
     def analyze(self, **kwargs: Unpack[AnalyzeSettings]) -> PhaseResult:
         """Run only the analysis phase."""
-        return self._run_phase("analysis", self._validated("analysis", kwargs))
+        return self._run_alone("analysis", kwargs)
 
     @_logging_to_its_folder
     @_its_process_recorded_while_it_runs
     def report(self, **kwargs: Unpack[ReportSettings]) -> PhaseResult:
         """Run only the report phase."""
-        return self._run_phase("report", self._validated("report", kwargs))
+        return self._run_alone("report", kwargs)
 
-    def _validated(self, phase: str, settings: dict[str, Any]) -> dict[str, Any]:
-        """The settings one phase run alone takes: the call's over those the
-        study was given, as ``explore()`` merges them, through the validator.
+    def _run_alone(self, phase: str, given: dict[str, Any]) -> PhaseResult:
+        """One phase, as the study it makes with those run before it. It wrote
+        no Manifest, no Config and no end in the live record: the study read
+        "Running" for good, had nothing to run it again from, and one stopped
+        in `simulate()` and then analysed could not be resumed."""
+        from fastmdxplora.batch.explorer import refuse_while_part_cleared
+        from fastmdxplora.config.before_run import refuse_another_s_trajectory
+        from fastmdxplora.replaced import make_way, no_longer_said_done
+        from fastmdxplora.simulation.resume import _still_running as _still_running_here
+
+        merged = self._validated(phase, given)
+        refuse_while_part_cleared(Path(self.output_dir), [phase])
+        # As explore() refuses them, before anything there is moved.
+        self._refuse_with_nothing_to_analyse([phase], {phase: dict(given)})
+        if phase == "simulation":
+            refuse_another_s_trajectory({**merged, "output": str(self.output_dir)},
+                                        phases=["simulation", "analysis"])
+        prepared = (self._prepared_system_named({phase: dict(given)})
+                    if phase == "simulation" else None)
+        out = Path(self.output_dir)
+        # Prepared or simulated again, the study's later phases are of what is
+        # replaced, and stood as its own: saved with it in previous/, as
+        # `--rerun` does. An analysis is added to in place; its report is not
+        # of it any more.
+        # What it is given to read from there (its own checkpoint, its own
+        # structure) is not moved from under it.
+        again = phase in ("setup", "simulation") and not _reads_from(
+            out, phase, [self.system, merged["setup"].get("ligand")] if phase == "setup"
+            else [merged["simulation"].get("resume_from")])
+        if again and _still_running_here(out):
+            raise StudyError(f"{out} is still running. Run its phases again once it has "
+                             "stopped.", code="environment.workspace.run_going")
+        if not again:
+            for stale in PHASES[PHASES.index(phase):]:
+                if stale == phase or phase != "analysis":
+                    no_longer_said_done(out, stale)
+            if phase == "analysis":
+                make_way(out, ["report"], keep=True, say=self._presenter.info)
+        # An attempt that made nothing does not take the place of what the one
+        # before it saved: tried twice, the good trajectory was gone.
+        keep = again and not _an_attempt_that_made_nothing(out, phase)
+        self.results = []
+        self._run_the_plan([phase], merged, prepared=prepared, include=[phase], exclude=None,
+                           force=again, keep_previous=keep)
+        return next(one for one in self.results if one.name == phase)
+
+    def _validated(self, phase: str, settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        """The settings one phase run alone takes, with the study's for the
+        others: the call's over those the study was given, as ``explore()``
+        merges them, through the validator.
 
         Running one phase -- ``simulate(temperature_K=...)`` here, ``fastmdx
         simulate`` on the command line -- passed its settings straight to
@@ -1076,10 +1155,9 @@ class FastMDXplora:
         merged = self._merge_options({phase: dict(settings)})
         if phase == "setup":
             self._refuse_a_ligand_not_there({"setup": merged["setup"]}, ["setup"])
-            _fill_setup_temperature(merged)
         # Of this phase, with what it runs with: nothing else runs in it.
         self._say_the_banner({phase: merged[phase]}, [phase])
-        return merged[phase]
+        return merged
 
     def _refuse_a_ligand_not_there(self, settings: dict[str, Any], plan: list[str]) -> None:
         """Refuse a ligand's file that is not there, as the command line does
