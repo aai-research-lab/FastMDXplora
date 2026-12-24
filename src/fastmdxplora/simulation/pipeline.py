@@ -1026,17 +1026,21 @@ def run(
             resolved=result.resolved,
             prepared_system=prepared_system,
         )
-    except ImportError as exc:
-        notes.append(f"OpenMM unavailable: {exc}")
-        if presenter:
-            presenter.step(
-                "OpenMM not installed — simulation skipped. "
-                "Install via: conda install -c conda-forge openmm",
-                status="warning",
-            )
-        _write_manifest(output_dir, params, artifacts, notes, platform_used=None)
-        raise MissingBackendError(missing_dependencies()) from exc
     except Exception as exc:  # noqa: BLE001 -- runtime errors from OpenMM
+        # A platform OpenMM does not offer is an ImportError too, with OpenMM
+        # installed: said as OpenMM not installed, it ended at "list index
+        # out of range", or asked for PDBFixer, which no simulation needs.
+        missing = missing_dependencies() if isinstance(exc, ImportError) else []
+        if any(one.module.startswith("openmm") for one in missing):
+            notes.append(f"OpenMM unavailable: {exc}")
+            if presenter:
+                presenter.step(
+                    "OpenMM not installed — simulation skipped. "
+                    "Install via: conda install -c conda-forge openmm",
+                    status="warning",
+                )
+            _write_manifest(output_dir, params, artifacts, notes, platform_used=None)
+            raise MissingBackendError(missing) from exc
         # Real runtime failure (numerical instability, bad topology, etc.).
         # Record it in the manifest so the project-level manifest still
         # picks up an actionable trace.

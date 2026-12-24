@@ -244,10 +244,11 @@ whether the hardware is reachable at all.
 The run lists the platforms OpenMM found, and where one is missing says what is
 known about why. Three answers come up often:
 
-- **A library that would not load**, quoted from OpenMM: commonly
-  `libcuda.so.1: cannot open shared object file`, which means the NVIDIA driver
-  is not present. Correct on a head node with no GPU, and the reason to be on a
-  compute node.
+- **No NVIDIA driver** (`libcuda.so.1: cannot open shared object file`), said
+  once, at INFO. Correct on a laptop, or on a head node with no GPU, and there
+  it is the reason to be on a compute node. It is a warning where CUDA was
+  asked for, and where the computer has an NVIDIA GPU: a container started
+  without `--nv` sees the GPU and lacks the driver's library.
 - **The other vendor's plugins declining to load** (HIP libraries on an NVIDIA
   machine, CUDA on an AMD one) reported at INFO and harmless: the build carries
   both backends, and the one your hardware cannot use says so.
@@ -261,7 +262,7 @@ known about why. Three answers come up often:
   ```
 
   Worth putting in the job script rather than typing: without it every run is
-  silently on `Reference`.
+  refused.
 
 ---
 

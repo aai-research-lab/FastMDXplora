@@ -25,6 +25,7 @@ import time as _time
 
 import csv
 import json
+import logging
 import math
 import shutil
 import threading as _threading
@@ -334,7 +335,68 @@ def _platform_of_plugin(failure: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _say_what_is_available(omm: dict, wanted: "list[str]") -> None:
+def _nvidia_gpu_seen() -> bool:
+    """Whether this computer shows an NVIDIA GPU, with or without a driver
+    that can be loaded: by its driver, or as a display device on the bus. A
+    container started without its GPU option still shows the host's, and
+    lacks only the driver's libraries."""
+    def said(read: Callable[[], bool]) -> bool:
+        try:
+            return read()
+        except (OSError, ValueError):
+            return False
+
+    if (said(lambda: Path("/proc/driver/nvidia/version").exists())
+            or said(lambda: Path("/usr/lib/wsl/lib/nvidia-smi").exists())
+            or said(lambda: any(Path("/dev").glob("nvidia[0-9]*")))):
+        return True
+    # 0x10de is NVIDIA; class 0x03.... a display controller, not the sound
+    # device a card also shows.
+    return any(said(lambda device=device: (
+                   (device / "vendor").read_text().strip() == "0x10de"
+                   and (device / "class").read_text().startswith("0x03")))
+               for device in Path("/sys/bus/pci/devices").glob("*"))
+
+
+def _the_cause(failures: "list[str]") -> str:
+    """The failure the others follow from: OpenMM's plugins need its own
+    platform library, and say that one is missing where it did not load."""
+    return next((said for said in failures
+                 if "OpenMM" not in said.partition(": ")[2]), failures[0])
+
+
+def _say_not_offered(name: str, failures: "list[str]", asked_for: bool) -> None:
+    """One line for a platform whose plugins did not load, whatever their
+    number: OpenMM has four for CUDA, and each said the same.
+
+    A warning where it costs something: the platform was asked for, or the
+    computer has an NVIDIA GPU that would go unused. On any other computer a
+    build that carries CUDA is missing nothing, and four warnings there read
+    as four problems with a healthy run."""
+    said = _the_cause(failures)
+    gpu = name == "CUDA" and _nvidia_gpu_seen()
+    level = logging.WARNING if asked_for or gpu else logging.INFO
+    if name == "CUDA" and "libcuda." in said and "cannot open shared object" in said:
+        why = said[said.rindex("libcuda."):]
+        if gpu:
+            logger.log(
+                level,
+                "  This computer has an NVIDIA GPU, but its driver's library is "
+                "not found, so OpenMM does not offer CUDA (%s). Install the NVIDIA "
+                "driver; in a container, start it with its GPU option: `--nv` for "
+                "Apptainer, `--gpus all` for Docker.", why)
+        else:
+            logger.log(
+                level,
+                "  No NVIDIA driver on this computer, so OpenMM does not offer "
+                "CUDA (%s).%s", why,
+                "" if asked_for else " Nothing is wrong if it has no NVIDIA GPU.")
+        return
+    logger.log(level, "  OpenMM does not offer %s: its plugin did not load: %s", name, said)
+
+
+def _say_what_is_available(omm: dict, wanted: "list[str]", *,
+                           asked_for: bool = False) -> None:
     """Name the platforms OpenMM found, and why a wanted one is missing.
 
     A platform that is not registered is skipped silently, and the silence is
@@ -347,7 +409,7 @@ def _say_what_is_available(omm: dict, wanted: "list[str]") -> None:
     `getPluginLoadFailures` holds the answer whenever the directory is right
     and a library still would not load: on that machine, once the path was
     set, it said `libcuda.so.1: cannot open shared object file`, which is the
-    whole diagnosis in one line.
+    whole diagnosis in one line. Every failure is in the log at DEBUG.
     """
     mm = omm.get("openmm")
     if mm is None:
@@ -373,17 +435,25 @@ def _say_what_is_available(omm: dict, wanted: "list[str]") -> None:
     except Exception:  # noqa: BLE001
         failures = []
 
-    explaining = [f for f in failures if _platform_of_plugin(f) in (*missing, None)]
     for failure in failures:
-        if failure not in explaining or not missing:
-            logger.debug("  a plugin did not load: %s", failure)
+        logger.debug("  a plugin did not load: %s", failure)
     if not missing:
         return
 
-    if explaining:
-        for failure in explaining:
-            logger.warning("  a plugin did not load: %s", failure)
-    elif "CPU" in missing:
+    behind: dict[str | None, list[str]] = {}
+    for failure in failures:
+        name = _platform_of_plugin(failure)
+        if name in (*missing, None):
+            behind.setdefault(name, []).append(failure)
+    if behind:
+        for name, theirs in behind.items():
+            if name is not None:
+                _say_not_offered(name, theirs, asked_for)
+            else:
+                # No platform is named in it, so what it costs is not known.
+                for failure in theirs:
+                    logger.warning("  a plugin did not load: %s", failure)
+    elif "CPU" not in found:
         # Nothing failed and the CPU platform is absent, which means nothing
         # was attempted: the plugin directory is wrong or unset. Worth saying,
         # because the fallback that follows is the slow one.
@@ -447,7 +517,7 @@ def select_platform(
                 props[prop_key] = str(device_index)
         return props
 
-    _say_what_is_available(omm, candidates)
+    _say_what_is_available(omm, candidates, asked_for=not auto)
 
     for name in candidates:
         try:
@@ -481,10 +551,25 @@ def select_platform(
         )
         return platform, props, name
 
+    try:
+        offered = [Platform.getPlatform(i).getName()
+                   for i in range(Platform.getNumPlatforms())]
+    except Exception:  # noqa: BLE001 - a toolkit that will not enumerate
+        offered = []
+    # Reference is there wherever OpenMM is, and is not a platform to run on.
+    usable = [name for name in offered if name != "Reference"]
+    if usable:
+        said = (f"OpenMM offers {', '.join(usable)} here. "
+                + ("" if auto else f"Ask for {' or '.join(usable)}, or `auto` for the fastest. "))
+        if requested in PRECISION_PLATFORMS:
+            said += f"{requested} needs its driver and an OpenMM build that has it."
+    else:
+        said = ("OpenMM offers none to run on here. Its platforms are in the `lib/plugins` "
+                "folder beside the OpenMM library: set OPENMM_PLUGIN_DIR to it, or install "
+                "OpenMM again.")
     raise BackendUnavailable(
-        f"No usable OpenMM platform among {candidates}. "
-        f"Install GPU drivers + a matching OpenMM build, or pass platform='CPU'."
-    , code="environment.platform.unavailable")
+        f"No usable OpenMM platform among {', '.join(candidates)}: {said.strip()}"
+    , code="environment.platform.unavailable", requested=requested, available=usable)
 
 
 # ---------------------------------------------------------------------------
