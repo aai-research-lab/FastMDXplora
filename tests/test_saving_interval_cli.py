@@ -194,13 +194,21 @@ def test_nonpositive_or_nonfinite_intervals_are_refused_by_config(interval):
     assert refused.value.code == "config.option.out_of_range"
 
 
-@pytest.mark.parametrize("interval", [0, -1, float("nan"), float("inf"), True, "12"])
-def test_nonpositive_or_nonfinite_intervals_are_refused_by_loader(tmp_path, interval):
+@pytest.mark.parametrize(
+    "interval", [0, -1, float("nan"), float("inf"), True, np.bool_(True), "12", b"12", object()],
+)
+@pytest.mark.parametrize("entry_point", ["loader", "orchestrator"])
+def test_invalid_intervals_are_refused(tmp_path, interval, entry_point):
     from fastmdxplora.analysis.loading import TrajectoryLoadError, load_trajectory
+    from fastmdxplora.analysis.orchestrator import AnalysisOrchestrator
 
     path, topology = _trajectory(tmp_path / "input")
     with pytest.raises(TrajectoryLoadError) as refused:
-        load_trajectory(path, topology, saving_interval_ps=interval)
+        if entry_point == "loader":
+            load_trajectory(path, topology, saving_interval_ps=interval)
+        else:
+            AnalysisOrchestrator(path, topology, saving_interval_ps=interval,
+                                 output_dir=tmp_path / "analysis")
     assert refused.value.code == "analysis.time.interval_invalid"
 
 
@@ -211,6 +219,54 @@ def test_numpy_and_python_numbers_are_accepted_by_loader(tmp_path, interval):
     path, topology = _trajectory(tmp_path / "input")
     loaded = load_trajectory(path, topology, saving_interval_ps=interval)
     assert loaded.time == pytest.approx(np.arange(1, 9) * 12.0)
+
+
+@pytest.mark.parametrize("interval", [np.float32(12), np.int64(12)])
+def test_numpy_interval_is_written_to_analysis_manifest(tmp_path, interval):
+    from fastmdxplora.analysis.orchestrator import AnalysisOrchestrator
+
+    path, topology = _trajectory(tmp_path / "input")
+    output = tmp_path / "analysis"
+    orchestrator = AnalysisOrchestrator(path, topology, saving_interval_ps=interval,
+                                        output_dir=output)
+    orchestrator.run(include=["rmsd"])
+    manifest = json.loads((output / "analysis_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["load_kwargs"]["saving_interval_ps"] == 12.0
+    assert type(manifest["load_kwargs"]["saving_interval_ps"]) is float
+
+
+@pytest.mark.parametrize("config", [
+    {"simulation": {"integrator": "variable_langevin"},
+     "analysis": {"saving_interval_ps": 12.0}},
+    {"systems": [{"system": "1UBQ", "simulation": {"integrator": "variable_langevin"}}],
+     "analysis": {"saving_interval_ps": 12.0}},
+    {"systems": [{"system": "1UBQ", "analysis": {"saving_interval_ps": 12.0}}],
+     "simulation": {"integrator": "variable_langevin"}},
+    {"systems": [{"system": "1UBQ"}],
+     "sweep": {"simulation.integrator": ["langevin", "variable_langevin"]},
+     "analysis": {"saving_interval_ps": 12.0}},
+    {"systems": [{"system": "1UBQ", "simulation": {"integrator": "variable_langevin"}}],
+     "sweep": {"analysis.saving_interval_ps": [12.0, 24.0]}},
+], ids=["base", "system-integrator", "system-interval", "sweep-integrator", "sweep-interval"])
+def test_config_refuses_fixed_interval_for_its_own_variable_step_run(config):
+    from fastmdxplora.config.loader import ConfigError, validate_config
+
+    with pytest.raises(ConfigError, match="variable-step") as refused:
+        validate_config(config)
+    assert refused.value.code == "config.option.conflicting"
+
+
+@pytest.mark.parametrize(("integrator", "analysis", "as_record"), [
+    ("langevin", {"saving_interval_ps": 12.0}, False),
+    ("variable_langevin", {}, False),
+    ("variable_langevin", {"saving_interval_ps": 12.0, "trajectory": "external.dcd"}, False),
+    ("variable_langevin", {"saving_interval_ps": 12.0}, True),
+], ids=["fixed-step", "no-interval", "external-trajectory", "record"])
+def test_config_allows_other_interval_settings(integrator, analysis, as_record):
+    from fastmdxplora.config.loader import validate_config
+
+    validate_config({"systems": [{"system": "1UBQ"}], "analysis": analysis,
+                     "simulation": {"integrator": integrator}}, as_record=as_record)
 
 
 def test_unknown_interval_stays_a_frame_axis(tmp_path):

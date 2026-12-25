@@ -1623,13 +1623,15 @@ def _check_each_run(data: dict[str, Any], *, as_record: bool = False) -> None:
     several = len(runs) > 1
     for run in runs:
         where = f" for run '{run.run_id}'" if several else ""
-        _check_one_run(run.options, where=where)
+        _check_one_run(run.options, where=where, as_record=as_record)
         if not as_record:
             # A record that states two is still read, by the one it ran at.
             _check_pressures_agree(run.options.get("simulation") or {}, where=where)
 
 
-def _check_one_run(options: dict[str, dict[str, Any]], *, where: str) -> None:
+def _check_one_run(
+    options: dict[str, dict[str, Any]], *, where: str, as_record: bool,
+) -> None:
     setup = options.get("setup") or {}
     named = setup.get("forcefield")
     if named is not None and str(named).strip().lower() == "auto":
@@ -1684,6 +1686,18 @@ def _check_one_run(options: dict[str, dict[str, Any]], *, where: str) -> None:
                          "simulation.production_steps"])
 
     analysis = options.get("analysis") or {}
+    if (not as_record and analysis.get("saving_interval_ps") is not None
+            and not analysis.get("trajectory")):
+        from fastmdxplora.simulation.runner import VARIABLE_STEP_INTEGRATORS
+
+        if simulation.get("integrator") in VARIABLE_STEP_INTEGRATORS:
+            raise ConfigError(
+                f"analysis.saving_interval_ps{where} cannot describe a trajectory "
+                "from the study's variable-step simulation. Leave the interval "
+                "unset, or specify the external trajectory it describes.",
+                code="config.option.conflicting",
+                options=["simulation.integrator", "analysis.saving_interval_ps"],
+            )
     first, last = analysis.get("first"), analysis.get("last")
     if first is None:
         first = 0  # the first frame, as the analysis reads an unset `first`

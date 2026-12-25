@@ -564,12 +564,14 @@ def load_trajectory(
             interval = float(saving_interval_ps)
         except (OverflowError, TypeError, ValueError):
             interval = math.nan
-        if isinstance(saving_interval_ps, (bool, str)) or not 0 < interval < math.inf:
+        if (isinstance(saving_interval_ps, (bool, np.bool_, str, bytes))
+                or not 0 < interval < math.inf):
             raise TrajectoryLoadError(
                 "saving_interval_ps must be a positive, finite number of picoseconds.",
                 code="analysis.time.interval_invalid",
                 option="saving_interval_ps", given=saving_interval_ps,
             )
+        saving_interval_ps = interval
 
     traj_paths = _resolve_paths(traj)
     for p in traj_paths:
