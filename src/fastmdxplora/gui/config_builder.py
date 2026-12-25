@@ -844,10 +844,11 @@ def check_config_file(path: str, *, to_run: bool = False,
     if target.name == RECORDED:
         # A study's own record is read as the command line reads it: to be
         # simulated again, a value this release refuses is refused.
+        planned = phases_it_runs(data) if to_run else []
         try:
-            drop_what_no_run_used(
-                data, target.parent,
-                carrying_on=to_run and "simulation" in phases_it_runs(data))
+            drop_what_no_run_used(data, target.parent,
+                                  carrying_on="simulation" in planned,
+                                  analysing="analysis" in planned)
         except ConfigError as exc:
             return {"ok": False, "error": str(exc), **refused(exc), "path": str(target)}
     return {**check_config(data, to_run=to_run, defaults=defaults, base=base),

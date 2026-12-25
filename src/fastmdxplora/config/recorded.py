@@ -347,7 +347,8 @@ def read_the_study_it_records(config: Any, *, source: str | Path | None,
 
 
 def study_config(study: Path, phases: list[str] | None = None, *,
-                 carrying_on: bool | None = None) -> dict[str, Any] | None:
+                 carrying_on: bool | None = None,
+                 asked: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """The config a study recorded, to run ``phases`` of it again where it
     is; None where it recorded none.
 
@@ -356,7 +357,8 @@ def study_config(study: Path, phases: list[str] | None = None, *,
     study is. Left out: the budget, which priced the study as first run; and
     where the simulation is not run again, a continuation it was started
     as (`simulation.resume_from`, `extra_ns`), which would otherwise carry
-    the study on rather than analyse it.
+    the study on rather than analyse it. ``asked`` as in
+    :func:`drop_what_no_run_used`.
     """
     import yaml
 
@@ -401,7 +403,7 @@ def study_config(study: Path, phases: list[str] | None = None, *,
         config, study,
         carrying_on=(phases is None or "simulation" in phases)
         if carrying_on is None else carrying_on,
-        analysing=phases is None or "analysis" in phases)
+        analysing=phases is None or "analysis" in phases, asked=asked)
     simulation = config.get("simulation")
     if phases is not None and "simulation" not in phases and isinstance(simulation, dict):
         config["simulation"] = {key: value for key, value in simulation.items()
@@ -454,7 +456,8 @@ def phases_of_the_study(study: Path, plan: "list[str] | None") -> tuple[Any, Any
 
 def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
                           carrying_on: bool = False, quietly: bool = False,
-                          analysing: bool | None = None) -> bool:
+                          analysing: bool | None = None,
+                          asked: dict[str, Any] | None = None) -> bool:
     """Take out of a record every biasing setting the method does not have.
 
     A release before 2.6.2 accepted `height` for `height_kjmol`, wrote it
@@ -477,7 +480,9 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
 
     ``analysing`` is for a study whose analyses will run again, as
     ``carrying_on`` where it is not said: a setting of theirs that this
-    release refuses is then refused.
+    release refuses is then refused. ``asked`` is the `include` or `exclude`
+    of analyses the call gives in place of the study's: a setting of one it
+    leaves out stops nothing.
     """
     from fastmdxplora.simulation.metadynamics import (
         settings_no_method_has,
@@ -554,7 +559,7 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
                 simulation, name, where, study, carrying_on=carrying_on))
     ran_with = _settings_an_analysis_cannot_read(
         config, study, quietly=quietly,
-        analysing=carrying_on if analysing is None else analysing)
+        analysing=carrying_on if analysing is None else analysing, asked=asked)
     if quietly:
         return bool(settled or refused or cleared or dropped or ran_with)
     if settled:
@@ -598,7 +603,8 @@ def drop_what_no_run_used(config: dict[str, Any], study: Path, *,
 
 
 def _settings_an_analysis_cannot_read(config: dict[str, Any], study: Path, *,
-                                      analysing: bool, quietly: bool = False) -> bool:
+                                      analysing: bool, quietly: bool = False,
+                                      asked: dict[str, Any] | None = None) -> bool:
     """An analysis setting this release refuses, in a record of a study that
     ran with it.
 
@@ -606,56 +612,114 @@ def _settings_an_analysis_cannot_read(config: dict[str, Any], study: Path, *,
     another: taking a setting out and analysing again would give numbers
     under a setting the study never used, and the record would not say so.
     So it is refused where the analyses would run, and kept where they
-    would not.
+    would not. A swept value is left as it is: its runs' folders are named
+    for it, and the config's check passes it over where nothing is analysed.
     """
     from fastmdxplora.config.loader import (
-        ConfigError,
+        _analyses_every_entry_gives,
         _it_would_run,
-        _read_as_the_analysis_reads_them,
     )
 
     ran_with: list[str] = []
-
-    for where, block in (("analysis.", config.get("analysis")),
-                         *((f"systems[{entry.get('id') or index}].analysis.",
-                            entry.get("analysis"))
-                           for index, entry in enumerate(config.get("systems") or [])
-                           if isinstance(entry, dict))):
-        if not isinstance(block, dict) or not isinstance(block.get("options"), dict):
+    own = config.get("analysis")
+    own = own if isinstance(own, dict) else {}
+    asked = {"include": None, "exclude": None, **asked} if asked else {}
+    # Which analyses run is the study's block and the system's laid over
+    # each other, as the config's check reads them.
+    blocks = [("analysis.", own, {**own, **asked}, _analyses_every_entry_gives(config))]
+    blocks += [(f"systems[{entry.get('id') or index}].analysis.", entry["analysis"],
+                {**own, **entry["analysis"], **asked}, frozenset())
+               for index, entry in enumerate(config.get("systems") or [])
+               if isinstance(entry, dict) and isinstance(entry.get("analysis"), dict)]
+    sweep = config.get("sweep")
+    if analysing and isinstance(sweep, dict):
+        swept = sweep.get("analysis.options")
+        blocks += [("sweep.analysis.", {"options": value}, {**own, **asked}, frozenset())
+                   for value in (swept if isinstance(swept, list) else [swept])]
+    for where, block, plan, replaced in blocks:
+        if not isinstance(block.get("options"), dict):
             continue
         for name, given in list(block["options"].items()):
-            if not isinstance(given, dict) or not _it_would_run(str(name), block):
+            if not isinstance(given, dict) or not _it_would_run(str(name), plan):
                 # Settings for an analysis this study does not run are read
                 # by nothing, here as in a config somebody writes.
                 continue
-            try:
-                _read_as_the_analysis_reads_them(str(name), given,
-                                                 context="analysis")
-            except ConfigError as refusal:
-                if analysing:
-                    raise ConfigError(
-                        f"{refusal} The record of this study holds that and "
-                        "its analyses ran with it, so running them again "
-                        "without it would give numbers under a setting the "
-                        f"study never used. Correct {study / RECORDED}, or "
-                        "run the study again in a new folder.",
-                        code=refusal.code,
-                        **refusal.refusal.details) from refusal
-                kept = {key: value for key, value in given.items()
-                        if key != AS_RECORDED}
-                block["options"][name] = {AS_RECORDED: kept}
-                ran_with.append(f"{where}options.{name} ({kept!r})")
-            except Exception:  # noqa: BLE001 - a record, shaped any way
+            before = given.get(AS_RECORDED)
+            before = before if isinstance(before, dict) else {}
+            read, kept, refusal = _as_the_analysis_can_read_it(str(name), {
+                **before, **{key: value for key, value in given.items()
+                             if key != AS_RECORDED}}, named=bool(plan.get("include")))
+            if refusal is not None and analysing and str(name) not in replaced:
+                _refuse_to_analyse_it(refusal, study)
+            if refusal is None and not before:
                 continue
+            block["options"][name] = {**read, **(
+                {AS_RECORDED: {**kept, **{key: value for key, value in before.items()
+                                          if key in kept}}} if kept else {})}
+            new = {key: value for key, value in kept.items() if key not in before}
+            if new:
+                ran_with.append(f"{where}options.{name} ({new!r})")
     if ran_with and not quietly:
         from fastmdxplora.utils.logging import get_logger
 
         get_logger("config").warning(
             "The record %s holds %s, which this release refuses. The "
-            "analyses ran with it, and what they found does not change; it "
-            "is left out of what would be analysed again.",
+            "analyses ran with it, and what they found does not change; no "
+            "analysis is run without it.",
             Path(study) / RECORDED, ", ".join(sorted(ran_with)))
     return bool(ran_with)
+
+
+def _as_the_analysis_can_read_it(
+        name: str, given: dict[str, Any], *, named: bool) -> tuple[dict[str, Any], dict[str, Any], Any]:
+    """An analysis's settings as this release reads them, those it refuses,
+    and the refusal (None where it reads them all). Only the setting a
+    refusal names is set apart; one that names none sets them all apart."""
+    from fastmdxplora.config.loader import ConfigError, _read_as_the_analysis_reads_them
+
+    read, kept, first = dict(given), {}, None
+    while True:
+        try:
+            _read_as_the_analysis_reads_them(name, read, context="analysis", named=named)
+            return read, kept, first
+        except ConfigError as refusal:
+            first = first or refusal
+            option = str(refusal.refusal.details.get("option") or "")
+            if option not in read:
+                return {}, dict(given), first
+            kept[option] = read.pop(option)
+
+
+def _refuse_to_analyse_it(refusal: Any, study: Path) -> None:
+    from fastmdxplora.batch.explorer import campaign_of
+    from fastmdxplora.config.loader import ConfigError
+
+    whole = campaign_of(Path(study))
+    said = (f"{refusal} The record of this study holds that value, and analysing "
+            "without it would give numbers under a setting the study never used. ")
+    if _sweeps_its_analyses(whole or Path(study)):
+        raise ConfigError(
+            f"{said}Its runs are named for the settings it sweeps, so correct "
+            f"the value in a copy of {(whole or Path(study)) / RECORDED} and run "
+            "that in a new folder.",
+            code=refusal.code, **refusal.refusal.details) from refusal
+    raise ConfigError(
+        f"{said}Put a value this release accepts in {Path(study) / RECORDED}"
+        + (f", and in the study's own {whole / RECORDED}," if whole else "")
+        + " and run the analyses again: they then run with that value, and "
+        "the record says so.",
+        code=refusal.code, **refusal.refusal.details) from refusal
+
+
+def _sweeps_its_analyses(study: Path) -> bool:
+    """Whether the study's record sweeps the settings of its analyses."""
+    import yaml
+
+    try:
+        sweep = yaml.safe_load((study / RECORDED).read_text(encoding="utf-8"))["sweep"]
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+        return False
+    return isinstance(sweep, dict) and "analysis.options" in sweep
 
 
 def _said_path(path: tuple[Any, ...]) -> str:
