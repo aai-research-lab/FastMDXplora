@@ -285,7 +285,7 @@ CODES: tuple[Code, ...] = (
     Code("environment.service.unreachable",
          "An external service did not answer.",
          Kind.ENVIRONMENTAL, Disclosure.NOTHING, retryable=True,
-         detail_keys=("url",)),
+         detail_keys=("url", "step")),
     Code("environment.service.unusable_response",
          "An external service answered with something unreadable.",
          Kind.ENVIRONMENTAL, Disclosure.NOTHING, retryable=True,
@@ -336,6 +336,10 @@ CODES: tuple[Code, ...] = (
     Code("environment.share.too_large",
          "A shared study's archive is over the download limit.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION),
+    Code("environment.share.unwritable",
+         "A folder a shared study is written to or opened into cannot be written: no "
+         "permission, or a disk mounted read-only.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2", detail_keys=("path",)),
     Code("environment.share.unverified",
          "A file of a shared study is missing, unlisted, or not the size or SHA-256 "
          "its packing list gives.",
@@ -413,6 +417,31 @@ CODES: tuple[Code, ...] = (
     Code("environment.model.unset",
          "No AI model has been chosen, so there is nothing to ask.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION),
+    Code("environment.model.unknown",
+         "The provider has no AI model of the name chosen for this key: it may have "
+         "been retired or renamed, or, on a server of one's own, not be loaded.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("url", "model")),
+    Code("environment.model.address",
+         "The AI server's address cannot be used: it does not start with http:// or "
+         "https://, holds a password, a space or a ?, or its server sends requests on to "
+         "another one. A password in it is not shown.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2"),
+    Code("environment.credentials.refused",
+         "The provider refused the key: not one it accepts, or one without access to "
+         "the AI model chosen, or it does not answer from this country.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("url",)),
+    Code("environment.credentials.no_credit",
+         "The account the key belongs to has no credit left, or has "
+         "reached a spending limit.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("url",)),
+    Code("environment.credentials.malformed",
+         "What was given as a key or token is more than one, or cannot be sent: a line "
+         "break or a space inside it, quotes around it, \"Bearer\" before it. It is not "
+         "shown.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2"),
     Code("environment.credentials.absent",
          "No API key for the chosen provider, in the environment or stored.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION,
@@ -434,7 +463,7 @@ CODES: tuple[Code, ...] = (
     Code("environment.platform.unavailable",
          "The requested compute platform did not load or did not run.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION,
-         detail_keys=("requested", "available")),
+         detail_keys=("requested", "available", "step")),
 
     # -- setup: structure ---------------------------------------------------
     Code("setup.input.unrecognised",
@@ -478,6 +507,21 @@ CODES: tuple[Code, ...] = (
          "An mmCIF file with no atoms mmCIF can name.",
          Kind.SEMANTIC, Disclosure.ACTION,
          detail_keys=("path",)),
+    Code("setup.structure.residue_unreplaceable",
+         "A residue bonded into a chain is neither one the force fields "
+         "describe nor one with a standard equivalent to put in its place.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("residues",)),
+    Code("setup.structure.modification_not_replaced",
+         "A modified residue of a chain is to be left as it is, and nothing "
+         "then keeps it: the removal takes it and leaves a hole in the chain.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("residues",)),
+    Code("setup.structure.modification_replaced",
+         "Replacing a modified residue by its standard equivalent would "
+         "change the charge or the chemistry the study is about.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("residues",)),
     Code("setup.structure.chain_unknown",
          "A chain was named that the structure does not hold.",
          Kind.STRUCTURAL, Disclosure.PERMITTED_VALUES,
@@ -557,6 +601,17 @@ CODES: tuple[Code, ...] = (
          "The pose policy asked for a source that does not hold one.",
          Kind.SEMANTIC, Disclosure.FIELD_ONLY,
          detail_keys=("policy", "reason")),
+    Code("setup.ligand.place_unsaid",
+         "A supplied ligand is named for no residue of the structure, which "
+         "holds a ligand none is named for: whether they are one, or the "
+         "file's own coordinates are meant, is not said.",
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.2",
+         detail_keys=("resname", "structure_ligands", "option")),
+    Code("setup.ligand.chemistry_needed",
+         "A local structure holds ligands, and their chemistry can be looked "
+         "up only for a structure given by PDB identifier.",
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.2",
+         detail_keys=("components", "option")),
     Code("setup.ligand.atoms_unmatched",
          "The structure's residue is not the ligand file's molecule: its "
          "heavy atoms do not match the file's by element and bond.",
@@ -747,7 +802,8 @@ CODES: tuple[Code, ...] = (
          "again, which throws away its velocities and makes the continuation "
          "a new run from a snapshot rather than the same trajectory.",
          Kind.SEMANTIC, Disclosure.ACTION,
-         detail_keys=("path", "stage", "step", "minimize", "nvt_steps", "npt_steps")),
+         detail_keys=("path", "stage", "step", "minimize", "nvt_steps", "npt_steps",
+                      "written")),
     Code("simulation.resume.interval_differs",
          "Segments written at different frame spacings, so a joined "
          "trajectory would change the time a frame represents partway.",
@@ -764,6 +820,24 @@ CODES: tuple[Code, ...] = (
          "other.",
          Kind.SEMANTIC, Disclosure.ACTION,
          detail_keys=("path", "written_fs", "requested_fs")),
+    Code("simulation.resume.frames_missing",
+         "A piece of a study holds fewer frames than its run recorded, its "
+         "trajectory file cut short or gone since, so nothing can be joined "
+         "after it without a jump.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("path",)),
+    Code("simulation.resume.ensemble_differs",
+         "A production checkpoint was to be continued in another ensemble "
+         "than the one that wrote it, with none stated: an NPT run carried "
+         "on at constant volume.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("path", "written", "resolved")),
+    Code("simulation.resume.setting_differs",
+         "A config extending a study stated settings that are not the "
+         "study's: an extension is more of the same study, and would have "
+         "run without them.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("path", "settings")),
     Code("simulation.run.unstable",
          "The integration produced a non-finite state.",
          Kind.SEMANTIC, Disclosure.NOTHING,
@@ -862,7 +936,7 @@ CODES: tuple[Code, ...] = (
          detail_keys=("needed", "found")),
     Code("analysis.sampling.no_variance",
          "The quantity does not vary over the trajectory, so there is "
-         "nothing to decompose.",
+         "nothing to decompose, nor a spread to put an error on.",
          Kind.INSUFFICIENT, Disclosure.NOTHING,
          detail_keys=("analysis",)),
     Code("analysis.sampling.too_few_independent",

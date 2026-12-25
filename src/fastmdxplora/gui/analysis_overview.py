@@ -44,6 +44,7 @@ from fastmdxplora.gui.series import (
     series_column,
     why_not_read,
 )
+from fastmdxplora.study_files import artifact_address
 
 #: The manifest's status words, as the page says them.
 _STATUS_SAID = {"ok": "done", "completed": "done", "complete": "done",
@@ -325,7 +326,7 @@ def _data_files(root: Path, name: str) -> list[dict[str, str]]:
                        key=lambda p: (p.stem != name, p.name))
     except OSError:
         return []
-    return [{"name": p.name, "href": f"/artifacts/analysis/{name}/{p.name}"}
+    return [{"name": p.name, "href": artifact_address(f"analysis/{name}/{p.name}")}
             for p in files[:12]]
 
 
@@ -396,6 +397,7 @@ def _recorded(root: Path, name: str, found: dict[str, Any], biased: bool,
               timed: bool = True, *, include_time: bool = True,
               findings: dict[str, Any] | None = None) -> dict[str, Any]:
     from fastmdxplora.statistics import (
+        DRIFTING_CODES,
         RESOLVED_SAMPLES,
         four_figures,
         independent_samples_said,
@@ -428,7 +430,10 @@ def _recorded(root: Path, name: str, found: dict[str, Any], biased: bool,
         else:
             why = "No error bar was recorded."
     constant = (value is not None and _finite(found.get("standard_deviation")) == 0.0
-                and error in (None, 0.0) and not biased)
+                and error in (None, 0.0) and not biased
+                # One that moved between its segments did, though the frames
+                # kept hold one value.
+                and withheld_code(found) not in DRIFTING_CODES)
     if constant:
         # The same in every frame (no strand formed): said as that, not as
         # "1 independent sample" of a mean not determined.

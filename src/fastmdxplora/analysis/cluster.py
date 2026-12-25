@@ -1540,6 +1540,7 @@ class Cluster(Analysis):
         options_path = self._write_options_manifest()
 
         try:
+            traj = self._with_its_molecules_whole(traj)
             self.result = self.compute(traj)
             # Written again, as the base class does, so what the clustering
             # found out about its own run is kept beside what it was told.

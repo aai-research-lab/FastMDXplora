@@ -28,7 +28,7 @@ import pandas as pd
 from fastmdxplora.analysis.plotting import colour
 from fastmdxplora.analysis.base import Analysis
 from fastmdxplora.analysis.orchestrator import register_analysis
-from fastmdxplora.refusals import StudyError
+from fastmdxplora.refusals import CodedError, StudyError
 
 __all__ = ["ProteinLigandInteractions", "ALL_KINDS"]
 
@@ -197,7 +197,9 @@ class ProteinLigandInteractions(Analysis):
         chemistry = resolve_ligand_chemistry(
             traj, self.ligand_resname, ligand,
             supplied=self.ligand_chemistry,
-            run_dir=self._run_directory() or self._setup_it_simulated(),
+            # The system simulated first: a run prepared once and then
+            # simulated from another study's setup still holds its first.
+            run_dir=self._setup_it_simulated() or self._run_directory(),
             net_charge=self.ligand_net_charge,
         )
         # Recorded beside the results, because an interaction computed from
@@ -270,7 +272,13 @@ class ProteinLigandInteractions(Analysis):
             found, traj.n_frames, minimum_occupancy=self.minimum_occupancy)
         transitions = summary.mode_transitions(modes["per_frame"])
 
-        self.findings["binding_modes"] = modes["modes"][:10]
+        # Frames with none of the interactions are not in a binding mode.
+        bound = [mode for mode in modes["modes"] if mode["interactions"]]
+        self.findings["binding_modes"] = bound[:10]
+        self.findings["binding_modes_seen"] = len(bound)
+        self.findings["interactions_found"] = len(occupancies)
+        self.findings["share_in_no_binding_mode"] = round(
+            1 - sum(mode["frames"] for mode in bound) / traj.n_frames, 4)
         self.findings["mode_transitions"] = {
             k: v for k, v in transitions.items() if k != "counts"
         }
@@ -394,7 +402,12 @@ class ProteinLigandInteractions(Analysis):
             return None
         here = Path(output)
         for candidate in (here, *here.parents):
-            records = setup_records_of(candidate)
+            try:
+                records = setup_records_of(candidate)
+            except CodedError:
+                # The system recorded is not the one there now, so nothing
+                # there may be read as this run's.
+                return None
             if records is not None and (records / "ligands").is_dir():
                 return records
         return None

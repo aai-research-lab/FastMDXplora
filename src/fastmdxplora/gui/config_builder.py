@@ -62,7 +62,18 @@ def _yours_for(state: dict[str, Any], defaults: Any) -> dict[str, dict[str, Any]
     return {phase: {key: value for key, value in given.items()
                     if f"{phase}.{key}" not in swept}
             for phase, given in values.items()
-            if phase in PHASE_SCHEMAS and not (phase == "setup" and simulation.get("setup_from"))}
+            if phase in PHASE_SCHEMAS and not (
+                phase == "setup" and (simulation.get("setup_from")
+                                      or simulation.get("prepared_from")))}
+
+
+def _takes_yours(state: dict[str, Any], defaults: Any) -> bool:
+    """Whether a run of this state takes anything of your defaults: a phase's
+    settings, or how its runs are scheduled, which a continuation does not."""
+    simulation = state.get("simulation") if isinstance(state.get("simulation"), dict) else {}
+    return bool(_yours_for(state, defaults) or (
+        (getattr(defaults, "values", None) or {}).get("execution")
+        and not simulation.get("resume_from")))
 
 
 def _coerce(value: Any, field: Any) -> Any:
@@ -204,7 +215,11 @@ def build_config(state: dict[str, Any], *, full: bool = False,
     # reads it: the top-level keys are copied out before the phase list is
     # consulted, and canonicalising later left the earlier spelling
     # uncopied and every phase reading as running.
-    from fastmdxplora.config.loader import canonical_phase_keys
+    from fastmdxplora.config.loader import (
+        ONE_SPELLING_READ,
+        canonical_phase_keys,
+        same_setting,
+    )
 
     state = canonical_phase_keys(dict(state))
     config: dict[str, Any] = {}
@@ -214,7 +229,7 @@ def build_config(state: dict[str, Any], *, full: bool = False,
     # names what the run will use; a short one names what was chosen.
     yours: dict[str, dict[str, Any]] = {}
     given_yours: dict[str, Any] = {}
-    if full and _yours_for(state, defaults):
+    if full and _takes_yours(state, defaults):
         from fastmdxplora.config.defaults_file import with_defaults
 
         chosen_only = build_config(state, full=False, defaults=defaults,
@@ -305,6 +320,13 @@ def build_config(state: dict[str, Any], *, full: bool = False,
 
         fields = {f.name: f for f in EXECUTION.fields}
         kept: dict[str, Any] = {}
+        usual = {} if (state.get("simulation") or {}).get("resume_from") else (
+            (getattr(defaults, "values", None) or {}).get("execution") or {})
+        # Workers or devices with no mode run in parallel (the explorer's
+        # rule), so `sequential` chosen beside them is written, as is
+        # FastMDXplora's own value chosen over yours: both ran as if unsaid.
+        side_by_side = any(scheduling.get(name) not in (None, "", [], {}) or usual.get(name)
+                           for name in ("workers", "devices"))
         for name, raw in scheduling.items():
             field = fields.get(name)
             if field is None:
@@ -312,7 +334,8 @@ def build_config(state: dict[str, Any], *, full: bool = False,
             value = _coerce(raw, field)
             if value is None:
                 continue
-            if not full and value == field.default:
+            if not full and value == field.default and usual.get(name, value) == value and not (
+                    name == "mode" and side_by_side):
                 continue
             kept[name] = value
         if kept:
@@ -334,6 +357,8 @@ def build_config(state: dict[str, Any], *, full: bool = False,
         if axes:
             config["sweep"] = normalize_sweep(axes)
 
+    swept = set(config.get("sweep") or ())
+    swept_as_read = swept & set().union(*ONE_SPELLING_READ)
     for phase, group in PHASE_SCHEMAS.items():
         block = state.get(phase)
         if not isinstance(block, dict):
@@ -358,7 +383,20 @@ def build_config(state: dict[str, Any], *, full: bool = False,
             # settings that were actually chosen -- unless the whole point of
             # this file is to record every value the run used.
             if not full and value == own.get(name) and value == left_at.get(
-                    phase, {}).get(name, value):
+                    phase, {}).get(name, value) and not (
+                    # Nor where yours give its other spelling: 1 bar chosen
+                    # beside your `pressure_atm: 2` ran at 2 atm. (A system's
+                    # own pressure, in either, is still that system's.) Nor
+                    # where the sweep varies the other: refused as both given,
+                    # as 2 bar is.
+                    (same_setting(f"{phase}.{name}") - {f"{phase}.{name}"})
+                    & ({f"{phase}.{key}" for key in left_at.get(phase, {})} | swept_as_read)) and not any(
+                    # Nor where the form gives its other spelling too: 1 bar
+                    # beside 3 atm ran at 3 atm unsaid. The check judges both.
+                    f"{phase}.{name}" in pair and f"{phase}.{other}" in pair
+                    for pair in ONE_SPELLING_READ for other, given in block.items()
+                    if other != name and other in fields
+                    and _coerce(given, fields[other]) is not None):
                 continue
             kept[name] = value
             chosen.add(name)
@@ -368,15 +406,17 @@ def build_config(state: dict[str, Any], *, full: bool = False,
             # whose other spelling is chosen, here or by a system, is left to
             # it (a default `pressure_bar` beside a chosen `pressure_atm` is
             # the pressure the run would take).
-            from fastmdxplora.config.loader import same_setting
-
-            swept = set(config.get("sweep") or ())
             spelled = {f"{phase}.{name}" for name in chosen} | {
                 f"{phase}.{key}" for entry in config.get("systems") or ()
                 if isinstance(entry, dict) and isinstance(entry.get(phase), dict)
                 for key in entry[phase]} | swept
+            # Yours too leave FastMDXplora's own of the other spelling out: 1
+            # bar written beside your `pressure_atm: 5` was refused as both.
+            of_yours = {f"{phase}.{name}" for name in yours.get(phase, {})}
             for name, value in defaults_here.items():
                 dotted = f"{phase}.{name}"
+                if dotted not in of_yours and (same_setting(dotted) - {dotted}) & of_yours:
+                    continue
                 # A swept setting, or one whose other spelling is swept, is
                 # the sweep's: a written `pressure_bar` beside a swept
                 # `pressure_atm` was refused as both given.
@@ -388,6 +428,8 @@ def build_config(state: dict[str, Any], *, full: bool = False,
             config[phase] = kept
 
     if given_yours:
+        if isinstance(given_yours.get("execution"), dict):
+            config["execution"] = {**given_yours["execution"], **(config.get("execution") or {})}
         # The systems as your defaults leave them (a default some systems
         # take is in their blocks), and the reasons as the run records them,
         # so a full config that names yours says where they came from.
@@ -396,7 +438,7 @@ def build_config(state: dict[str, Any], *, full: bool = False,
         if isinstance(given_yours.get("decisions"), dict):
             config["decisions"] = given_yours["decisions"]
 
-    if not full and _yours_written and _yours_for(state, defaults):
+    if not full and _yours_written and _takes_yours(state, defaults):
         # Your defaults written in, as the run will be given them: Download
         # config and Copy the command left them to a file that is not taken
         # with the study, and the study ran at 300 K elsewhere.
@@ -458,11 +500,13 @@ def _system_entry(raw: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def config_yaml(state: dict[str, Any], *, full: bool = False,
-                defaults: Any = None) -> dict[str, Any]:
+                defaults: Any = None, base: Any = None) -> dict[str, Any]:
     """The config as text, from the builder's form state. A sweep row that
     cannot be read is said under the form rather than failing the request.
     ``defaults``: your fastmdx-defaults.yml that applies where the study
-    will run, for :func:`build_config` and the plan."""
+    will run, for :func:`build_config` and the plan. ``base``: the folder a
+    relative structure is read from, as Run reads it, for
+    :func:`render_config`'s check of what can be seen before a run."""
     from fastmdxplora.batch.sweep import SweepError
 
     from fastmdxplora.config.loader import ConfigError
@@ -474,14 +518,31 @@ def config_yaml(state: dict[str, Any], *, full: bool = False,
         # A row that cannot be read, or the phase lists given in both
         # spellings and differing: said under the form, not a failed request.
         return {"ok": False, "error": str(exc), "yaml": "", **refused(exc)}
-    answer = render_config(config, full=full, short=short, defaults=defaults)
+    answer = render_config(config, full=full, short=short, defaults=defaults, base=base)
     if answer.get("ok"):
         from fastmdxplora.gui.applicable import not_applicable
 
         # Which analyses this study leaves nothing for, and why, from its
         # config alone; the preview adds what the structure holds.
         answer["not_applicable"] = not_applicable(config)
+        answer["own_over_yours"] = _own_over_yours(state, defaults)
     return answer
+
+
+def _own_over_yours(state: dict[str, Any], defaults: Any) -> list[str]:
+    """The settings the form gives FastMDXplora's own value, written because
+    yours, under another spelling or beside it, would be taken without it (1
+    bar over your `pressure_atm`): chosen, though each is at its default."""
+    if not _takes_yours(state, defaults):
+        return []
+    from fastmdxplora.config.schema import EXECUTION
+
+    config = build_config(state, defaults=defaults, _yours_written=False)
+    own = {**{phase: _defaults_for(phase) for phase in PHASE_SCHEMAS},
+           "execution": {f.name: f.default for f in EXECUTION.fields}}
+    return [f"{phase}.{name}" for phase, values in own.items()
+            for name, value in (config.get(phase) or {}).items()
+            if name in values and value == values[name]]
 
 
 def refused(exc: BaseException) -> dict[str, Any]:
@@ -562,7 +623,7 @@ def _without_yours_reasons(config: dict[str, Any]) -> dict[str, Any]:
 def render_config(config: dict[str, Any], *, full: bool = False,
                   short: dict[str, Any] | None = None,
                   keep_choices: bool = False,
-                  defaults: Any = None) -> dict[str, Any]:
+                  defaults: Any = None, base: Any = None) -> dict[str, Any]:
     """The config as text, validated, from a config -- the one source.
 
     Everything that renders a config to YAML goes through here: the form,
@@ -580,6 +641,11 @@ def render_config(config: dict[str, Any], *, full: bool = False,
     With ``defaults`` (your fastmdx-defaults.yml), the plan says the values
     the run will take with them filled in, marked as yours, and a study
     they would make refused is refused here, naming the file.
+
+    With ``base`` (the folder Run reads a relative structure from), what can
+    be seen before a run is judged too, as `fastmdx explore` judges it: a
+    structure file not there, or an id no source could have. The form said
+    "Checks pass" and Run launched a study the command line refuses.
     """
     import copy
 
@@ -665,17 +731,43 @@ def render_config(config: dict[str, Any], *, full: bool = False,
         caused = refused_with(decided, with_yours, defaults)
         if caused is not None:
             return refusal(caused)
+    if decided.get("systems"):
+        # Whole, as the run will judge it: a stopping rule the study cannot
+        # keep passed here, and Run refused it. With your defaults, whose
+        # length may be what the rule's ceiling is over.
+        try:
+            validate_config(copy.deepcopy(with_yours), require_systems=True)
+        except ConfigError as exc:
+            return refusal((refused_with(decided, with_yours, defaults, require_systems=True)
+                            if with_yours is not decided else None) or exc)
+    if base is not None and decided.get("systems"):
+        from pathlib import Path
+
+        from fastmdxplora.config.before_run import refused_before_a_run
+
+        caught = refused_before_a_run(
+            decided, with_yours, defaults if with_yours is not decided else None,
+            base=Path(base))
+        if caught is not None:
+            return refusal(caught)
     try:
-        command = cli_command(_without_yours_reasons(decided))
+        command = cli_command(_without_yours_reasons(decided), defaults=defaults)
+        # A command of several lines cannot be a comment: its second line was
+        # read as the config, and the file refused (as for a character YAML
+        # does not read).
         header += (
             "# Or, without this file:\n"
             "#\n"
             f"#     {command}\n"
             "#\n"
+        ) if command.isprintable() else (
+            "# (A value here has a line break or another character that its command\n"
+            "# cannot have in a comment; use this file.)\n"
+            "#\n"
         )
     except UntranslatableSetting as why:
         command = None
-        header += f"# ({why})\n#\n"
+        header += f"# ({' '.join(str(why).split())})\n#\n"
 
     body = yaml.safe_dump(config, sort_keys=False, default_flow_style=False)
     from fastmdxplora.gui.plan import plan_of, sourced
@@ -787,6 +879,22 @@ def phases_it_runs(data: dict[str, Any], *, in_the_form: bool = False) -> list[s
     return running
 
 
+def _sound_with_yours(config: dict[str, Any], defaults: Any) -> bool:
+    """Whether the run, given your defaults, is sound whole: a stopping rule
+    whose ceiling is over your length and under FastMDXplora's is."""
+    import copy
+
+    if defaults is None:
+        return False
+    from fastmdxplora.config.defaults_file import with_defaults
+
+    try:
+        validate_config(with_defaults(copy.deepcopy(config), defaults)[0], require_systems=True)
+    except ConfigError:
+        return False
+    return True
+
+
 def check_config(data: dict[str, Any], *, to_run: bool = False,
                  defaults: Any = None, base: Any = None) -> dict[str, Any]:
     """The same verdict, for a config that is not on disk.
@@ -811,7 +919,7 @@ def check_config(data: dict[str, Any], *, to_run: bool = False,
     data.update(_lists_as_lists(dict(data)))
     as_given = copy.deepcopy(data)
     try:
-        validate_config(data, require_systems=to_run)
+        validate_config(data, require_systems=to_run and not _sound_with_yours(as_given, defaults))
     except ConfigError as exc:
         said = refused(exc)
         if (said["refusal"].get("code") == "config.option.missing_companion"
@@ -820,9 +928,9 @@ def check_config(data: dict[str, Any], *, to_run: bool = False,
             # structure from a request; a person is told what to add.
             return {"ok": False, **said,
                     "error": ("This Config names no system, so there is no "
-                              "structure to run. Add one under `systems:`, "
-                              "a PDB id or a structure file:\n"
-                              "  systems:\n    - {system: 1L2Y}")}
+                              "structure to run. Add one under systems, "
+                              "a PDB id or a structure file, as "
+                              "systems: [{system: 1L2Y}]")}
         return {"ok": False, "error": str(exc), **said}
     judged = None
     if to_run and defaults is not None:
@@ -894,12 +1002,14 @@ def load_config_into_state(path: str) -> dict[str, Any]:
         return checked
 
     data = yaml.safe_load(Path(path).expanduser().read_text(encoding="utf-8"))
-    return state_from_config(data, checked)
+    return state_from_config(data, checked, source=path)
 
 
 def state_from_config(
     data: dict[str, Any],
     checked: dict[str, Any] | None = None,
+    *,
+    source: Any = None,
 ) -> dict[str, Any]:
     """The same mapping, for a config that is not on disk.
 
@@ -914,6 +1024,11 @@ def state_from_config(
     from fastmdxplora.config.loader import canonical_phase_keys
 
     data = _lists_as_lists(canonical_phase_keys(dict(data)))
+    from fastmdxplora.config.recorded import leave_what_it_will_simulate
+
+    # The record of a study that ran opens as that study, not as an analysis
+    # of its trajectory.
+    leave_what_it_will_simulate(data, source=source)
     if checked is None:
         # Checked on a copy, as a file's is: the validator expands an
         # umbrella block into a run per window in place, and the form was

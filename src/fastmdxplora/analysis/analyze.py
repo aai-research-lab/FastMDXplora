@@ -12,6 +12,7 @@ Users who want the analysis layer directly should import
 
 from __future__ import annotations
 
+import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -102,6 +103,72 @@ def study_trajectory(project_root: Path) -> tuple[Path | None, Path | None]:
                     and _records.is_file(topology) else None)
 
 
+def own_frames(project_root: Path) -> tuple[Path, Path]:
+    """The trajectory a study's analysis reads with none named, and its
+    topology: its pieces joined, else its own production, there or not."""
+    root = Path(project_root)
+    joined, topology = study_trajectory(root)
+    if topology is None:
+        # The topology that matches the trajectory, where the two differ.
+        # `save_selection` defaults to leaving the solvent out, so the file
+        # beside the trajectory describes fewer atoms than the prepared system
+        # does, and loading a subset against the full topology is not a
+        # near-miss: it is an atom-count mismatch that stops the phase, or
+        # worse a silent misalignment wherever the counts happen to agree.
+        saved = root / "simulation" / "trajectory_topology.pdb"
+        topology = saved if saved.is_file() else root / "simulation" / "topology.pdb"
+    return joined or root / "simulation" / "production.dcd", topology
+
+
+def _another_study_s(topology: Path, root: Path) -> bool:
+    """Whether ``topology`` is one another study's simulation wrote."""
+    from fastmdxplora.config.recorded import the_study_that_ran
+
+    home = the_study_that_ran(Path(topology).with_name("production.dcd"))
+    return (home is not None and home.resolve() != root.resolve()
+            and Path(topology).name in ("topology.pdb", "trajectory_topology.pdb"))
+
+
+def frames_from_elsewhere(project_root: Path) -> str | None:
+    """The trajectory the analyses of a study that simulated were made from,
+    where it is not one the study ran; else None."""
+    read, own = _whose_frames(project_root)
+    return read if own is False else None
+
+
+def frames_not_told(project_root: Path) -> str | None:
+    """The same, where it cannot be told whether it was the study's own."""
+    read, own = _whose_frames(project_root)
+    return read if own is None else None
+
+
+def _whose_frames(project_root: Path) -> tuple[str, bool | None]:
+    """The trajectory a study's analyses read, and whether it was its own, by
+    the analysis's manifest: that says where it read, and where the study was
+    as it did. True for a study with nothing to judge."""
+    from fastmdxplora import record_access as _records
+    from fastmdxplora.config.recorded import _analysis_said, is_its_own
+
+    root = Path(project_root).absolute()
+    if not _records.is_file(root / "simulation" / "simulation_parameters.json"):
+        return "", True
+    said = _analysis_said(root)
+    read = said.get("trajectory_read_at") or said.get("trajectory_input")
+    if not isinstance(read, str) or not Path(read).is_absolute():
+        return "", True  # As typed, from a folder no record names.
+    own = own_frames(root)[0]
+    try:
+        if own.is_file() and Path(read).is_file() and own.samefile(read):
+            return read, True
+        found = is_its_own(read, root, phases=("analysis",))
+        typed = said.get("trajectory_input")
+        if found is None and isinstance(typed, str) and typed != read:
+            found = is_its_own(typed, root, phases=("analysis",))
+        return read, found
+    except (OSError, RuntimeError, ValueError):
+        return read, True
+
+
 def run(
     *,
     orchestrator: "FastMDXplora",
@@ -149,22 +216,30 @@ def run(
     # resolved config), not relative to where the command ran.
     project_root = Path(orchestrator.output_dir).absolute()
     joined_trajectory, joined_topology = study_trajectory(project_root)
-    traj_path = Path(trajectory) if trajectory else (
-        joined_trajectory or project_root / "simulation" / "production.dcd")
-    if not trajectory and not topology and joined_topology is not None:
-        topology = str(joined_topology)
-    # The topology that matches the trajectory, where the two differ.
-    # `save_selection` defaults to leaving the solvent out, so the file
-    # beside the trajectory describes fewer atoms than the prepared system
-    # does, and loading a subset against the full topology is not a
-    # near-miss: it is an atom-count mismatch that stops the phase, or
-    # worse a silent misalignment wherever the counts happen to agree.
+    own_path, own_topology = own_frames(project_root)
+    traj_path = Path(trajectory) if trajectory else own_path
     if topology:
         top_path = Path(topology)
-    else:
+    elif trajectory:
         saved = project_root / "simulation" / "trajectory_topology.pdb"
         top_path = (saved if saved.is_file()
                     else project_root / "simulation" / "topology.pdb")
+    else:
+        top_path = own_topology
+    if trajectory and own_path.is_file() and Path(traj_path).is_file():
+        if not Path(traj_path).samefile(own_path):
+            within = Path(traj_path).resolve().is_relative_to(project_root.resolve())
+            logger.warning(
+                "The analyses read %s, which is %s. To go back to its own: "
+                "fastmdx analyze --output %s --rerun --trajectory %s",
+                traj_path, "not the study's whole trajectory" if within
+                else "not this study's own trajectory",
+                shlex.quote(str(project_root)), shlex.quote(str(own_path)))
+        elif topology and _another_study_s(top_path, project_root):
+            # Its own frames named over a record that gave another study's.
+            logger.info("Read with this study's own topology, %s, not another study's, %s.",
+                        own_topology, top_path)
+            top_path = own_topology
 
     presenter = getattr(orchestrator, "_presenter", None)
 
@@ -412,6 +487,30 @@ def _detect_ligand_resname(project_root: Path) -> str | None:
         # Several ligands: one selection naming each, `resname AAA L01`.
         name = " ".join(str(n) for n in name if n)
     return str(name) if name else None
+
+
+def nothing_to_analyse(project_root: Path, options: dict[str, Any]) -> str | None:
+    """Why the analysis asked for on its own would find nothing to read, or
+    None: asked before anything is moved or cleared for it.
+
+    It wrote that it was deferred and was said complete, its earlier results
+    cleared first where it was forced; a mistyped `analysis.trajectory` read
+    the same. A study with no production is skipped with its reason."""
+    for key in ("trajectory", "topology"):
+        named = options.get(key)
+        if named and not Path(str(named)).is_file():
+            return (f"`analysis.{key}` names {named}, which is not a file that is there. A "
+                    "relative path is read from where fastmdx was run.")
+    if options.get("trajectory"):
+        return None
+    root = Path(project_root).absolute()
+    path = study_trajectory(root)[0] or root / "simulation" / "production.dcd"
+    if (path.is_file() and path.stat().st_size) or _production_was_zero(root):
+        return None
+    said = "is empty" if path.is_file() else "is not there"
+    return (f"{project_root} has no trajectory to analyse: {path} {said}. Simulate the study "
+            "first (`fastmdx simulate`, or `fastmdx resume` where it stopped); for a "
+            "trajectory of your own, name it and its topology.")
 
 
 def _production_was_zero(project_root: Path) -> bool:

@@ -80,9 +80,10 @@ class TestTheFeltBiasReachesToo:
 
 class TestThePeriodicVariablesAreOneList:
     def test_the_wrapping_stays_out_of_the_weighting_maths(self) -> None:
-        """`reweight.py` holds generic weighting arithmetic; a periodic
-        Gaussian is the sum over images, so the convention is applied by
-        summing the plain calculation rather than by teaching it circles."""
+        """`reweight.py` holds generic weighting arithmetic. The nearest
+        image is taken where the hills are summed, in
+        `metad_surface.sum_of_hills`, and which variables are circles is
+        decided by the callers that read PLUMED's files."""
         from pathlib import Path
         import fastmdxplora.analysis.reweight as generic
 

@@ -82,34 +82,43 @@ $ fastmdx agent model
     [2] OpenAI
     [3] Other (any OpenAI-compatible server)
   > 1
-  AI model [claude-sonnet-4-6]:
   API key (leave blank to read ANTHROPIC_API_KEY from the environment instead):
   > sk-ant-...
+  AI model [claude-sonnet-4-6]:
   Keep the instructions in Anthropic's cache for [auto]: auto (an hour on the
   Agent page, five minutes here), 1h or 5m. ...
   >
 
   ✓ Saved to ~/.config/fastmdxplora/model.json
-  ✓ Key stored there, readable only by you. It is never written into a study.
+  ✓ Key saved there, readable only by you. It is never written into a study.
 ```
 
 | Provider | AI model offered first | Environment variable |
 |---|---|---|
-| `anthropic` | the newest `claude-sonnet` it offers (`claude-sonnet-4-6` where it cannot be asked) | `ANTHROPIC_API_KEY` |
-| `openai` | the newest `gpt-N` it offers (`gpt-5` where it cannot be asked) | `OPENAI_API_KEY` |
+| `anthropic` | the newest `claude-sonnet` it offers (none where it cannot be asked: type one) | `ANTHROPIC_API_KEY` |
+| `openai` | the newest `gpt-N`, `gpt-N.M` or `gpt-N.M-sol` it offers (none where it cannot be asked: type one) | `OPENAI_API_KEY` |
 | `compatible` | whatever you name | `FASTMDX_MODEL_API_KEY` |
 
-The AI model offered first is read from the provider's own list, asked with
-the key in the environment or the one stored, and kept to one family: a
+The key is asked for before the AI model, so the AI model offered first is
+read from the provider's own list, asked with the key just given, the one in
+the environment or the one saved, and held to one family: a
 provider's newest may be its largest and dearest, or its smallest. Any other
-it lists can be chosen, and any name typed. A stored key is sent only to the
-provider and address it was stored for, never to another being looked at.
+it lists can be chosen on the Agent page, and any name typed in either place;
+on the page, the name left empty with a key takes the newest it lists. A
+saved key is sent only to the provider and address it was saved for, never
+to another being looked at, and stays saved when the choice is made again with
+the key left empty. One choice and its key are saved at a time: choosing
+another provider or address removes the key saved for the one before, and
+says so.
 
 Option 3 covers DeepSeek, vLLM, Ollama, OpenRouter and most local servers,
 because they speak the OpenAI chat shape. One entry rather than one per vendor:
 a list of vendors goes stale and a protocol does not. It takes a base URL:
 `https://api.deepseek.com`, `http://localhost:11434/v1`,
-`http://localhost:8000/v1`.
+`http://localhost:8000/v1`. An address starts with `http://` or `https://` and
+holds no name or password. Leave the key empty for a server that asks for none,
+as most local ones do: it is asked without one, and one that does want a key
+says so.
 
 **Nothing extra has to be installed.** `fastmdxplora.agent` ships with the
 package; `pip install "fastmdxplora[agent]"` installs no additional
@@ -120,7 +129,11 @@ vendor client library anywhere in it.
 
 In one file outside any study, readable only by its owner, or in the
 environment, **which is checked first**. That is how a cluster job or a CI run
-supplies one without anybody storing it.
+supplies one without anybody storing it. A space or a line's end around a key
+is taken off, as when it is read from a file; more than a key (quotes around
+it, `Bearer` before it, a line break inside) is refused without being shown,
+and nothing is saved. A key is sent only to the address it was given for, not
+to one that address redirects to.
 
 | | |
 |---|---|
@@ -129,6 +142,10 @@ supplies one without anybody storing it.
 | `%APPDATA%\fastmdxplora\model.json` | on Windows |
 
 Written with mode `0600`.
+
+To remove a saved key, run `fastmdx agent model`, choose the same provider (for
+a compatible server, the same address too) and type `-` for the key. Deleting
+`model.json` removes the choice with it.
 
 **The key never enters a Config, a Manifest, a log line or an error message.**
 Those files get shared, pasted into issues and committed; a key in one is a key
@@ -410,7 +427,8 @@ refusal that merely mentions tools is a fault and is said as one, and a
 server that took tools and refuses them later in the same reply has failed.
 What is noted is noted for that provider, AI model and address, and
 `fastmdx agent model` says which a server takes. A rate limit or an
-overloaded service is asked again after the wait the provider gives. A
+overloaded service is asked again after the wait the provider gives; an
+account with no credit left is not, since asking again does not help. A
 provider's error that quotes the key back has it replaced before it is
 said.
 
@@ -451,9 +469,8 @@ it is about, and sees that study's context. It lives inside the study
 folder, at `<study>/agent/conversations/`, so copying a
 study carries the conversations that made it: the record stays with the
 data. A conversation about no study lives at the workspace level. Under the
-composer, at the right: the mode by its name and its two words (**Seeker:
-built-in, assisted** or **Ranger: built-in, autonomous**), which
-opens the Agent's settings; *Conversations*, a list grouped by study with
+composer, at the right: the mode by its name (**Seeker** or **Ranger**),
+what it is and does said on hover, which opens the Agent's settings; *Conversations*, a list grouped by study with
 the loaded one first, where opening a conversation from another study loads
 that study; and *New conversation*, which starts a fresh thread and keeps
 the last. Every exchange is saved as it happens; a reload shows the thread
@@ -678,10 +695,30 @@ look and never as what is so: the page's name and the study open on every
 page; the file open in the side panel's reader; on the Report, the section
 you are reading (the heading last scrolled to the top); in the Viewer, its
 view as before (the frame, the representation, the colouring, the residues
-chosen). "What mean does the file I have open record?" and "What value does
-this section give?" are read through `current_view`, which reads the facts
-from the study's records. The Analysis page, the Config Builder and Ask
-about... on residues chosen in the Viewer are still to come.
+chosen). On the Analysis page, the section you are reading (the last
+scrolled to the top, else the first in the window) and the analysis it is
+of. In the Config Builder, the step in view, the setting you last worked on,
+the study-wide settings you changed from their defaults (the first twenty
+and how many in all, as typed, not checked) and whether the form holds
+changes not in a Config downloaded, launched or opened in this window; the
+setting is then read from the config schema (its default, choices, bounds
+and help), not from the page; an analysis's row names that analysis, and a
+row of the form's own (how long it runs, replicas) is said as what it
+writes. The setting worked on is the one last edited, or a field focused
+after it once that field is used. "What value does this section
+give?", "What does this setting do?" and "What mean does the file I have
+open record?" are read through `current_view`, which reads the facts from
+the study's records, its topology or the schema.
+
+**Ask about...** With residues chosen in the Viewer (in the sequence or the
+structure), **Ask about...** on the molecule's canvas opens the Agent beside
+the Viewer with them named in its box (`About LYS 48 (chain A): `), your
+words already there kept after them. The message carries the residues as the
+Viewer's view, and `current_view` finds each in the topology the study's
+analyses read, as the Viewer's own panel finds a residue clicked: the
+selection that picks it alone and its atoms, or why it was not found. A
+selection typed or named is checked there too: the atoms and residues it
+matches.
 
 **Names with @.** Type `@` and a name, and it is shown as a chip under the
 box as you type: `@study` (the study open), an analysis of it (`@rmsd`,
@@ -746,7 +783,7 @@ four times per reply:
 | `list_machines` | The machines inspected from this computer for [running elsewhere](remote.md), as last recorded, each with its GPUs and whether it is ready, and the jobs sent from here; nothing is asked of the machines |
 | `remote_status` | How a job sent to another machine is doing, and the last lines of its log, asked of the machine at most every 30 s |
 | `read_docs` | What these docs say, from the copy installed with the software (nothing is fetched): the passages that answer a question, each with its page and section; a page's sections and its opening; or one section whole, a long one in parts. With nothing asked, the pages |
-| `current_view` | In the GUI, what the page shows (the page, the study, the file open in the reader, the report's section being read; in the Viewer the frame, the view and the residues chosen) as where to look, then the facts from that study's record, file or structure, read by `read_study`, `read_study_file`, `inspect_structure` or `check_selection`. It reads the page's own view, never one the AI model writes |
+| `current_view` | In the GUI, what the page shows (the page, the study, the file open in the reader, the section of the Report or the Analysis page being read, the Config Builder's step, setting and changes; in the Viewer the frame, the view and the residues chosen) as where to look, then the facts from that study's record, file, topology or structure, read by `read_study`, `read_study_file`, `inspect_structure` or `check_selection`, and a Config Builder setting from the config schema. It reads the page's own view, never one the AI model writes |
 
 Each of these but `current_view` is also a tool of [`fastmdx mcp`](mcp.md)
 (`check_config` is its `check_study`), defined once for both and run by the
@@ -892,7 +929,8 @@ carried out.
 attach, and a file can tell it what to say, so the prompt is not what decides.
 The software reads your own message: *run it*, *start the study*, *go ahead*
 and the like run at once; after anything else a `run` asks first, and only
-*yes* or *run it* starts it. The question names the version and what it is,
+*yes* or *run it* starts it. *no* or *not now* leaves it; any other message
+leaves it too ("Not run.") and is then sent as you wrote it. The question names the version and what it is,
 with **Run it** and **Not now**:
 
 ```

@@ -86,6 +86,23 @@ class TestTheExtensionIsPlannedInsideTheStudy(unittest.TestCase):
         self.assertEqual(Path(plan.config["output"]).parent, root)
         self.assertEqual(plan.config["include_phase"], ["simulation"])
 
+    def test_it_runs_at_what_the_study_ran_at_not_at_what_its_record_was_made_to_say(self):
+        # A report written again from a config had the record of a study run
+        # at 310 K say 300 K; its next piece ran at 300 K and was joined to it.
+        import json
+
+        from fastmdxplora.simulation.resume import extension_of
+
+        root = _study()
+        record = yaml.safe_load((root / "resolved_config.yml").read_text(encoding="utf-8"))
+        record["simulation"]["temperature_K"] = 300.0
+        (root / "resolved_config.yml").write_text(yaml.safe_dump(record), encoding="utf-8")
+        (root / "simulation" / "simulation_parameters.json").write_text(json.dumps(
+            {"parameters": {"temperature_K": 310, "duration_ns": 0.1}}), encoding="utf-8")
+        plan = extension_of(root, more_ns=0.2)
+        self.assertEqual(plan.config["simulation"]["temperature_K"], 310)
+        self.assertAlmostEqual(plan.config["simulation"]["duration_ns"], 0.2, places=6)
+
     def test_the_arithmetic_counts_what_the_study_has(self):
         from fastmdxplora.simulation.resume import extension_of, production_done_ns
 

@@ -42,6 +42,9 @@ NOT_REFUSALS = frozenset({
     # the RCSB fetch that took its place so the retry reads it alike; the
     # fetch's caller refuses it, coded, through `_not_fetched`.
     "ContentTooShortError",
+    # An AI server's reply that came whole where a stream was asked for: it
+    # carries the reply to the caller, which reads it.
+    "_SentWhole",
     # A phase with nothing to do saying so: the study is not refused, and
     # the phase is recorded as skipped with the reason it carries.
     "PhaseSkipped",
@@ -81,7 +84,7 @@ FORWARDERS = frozenset({"_rewrapped"})
 #: than accepting any call, so an actual uncoded helper cannot hide here.
 BUILDERS = frozenset({"_validation_error", "_explain_unparameterized",
                       "_no_belt", "_tilted", "_provider_failed",
-                      "_integration_failed"})
+                      "_integration_failed", "refused"})
 
 #: Sites allowed to raise without saying which refusal they are. None.
 #:

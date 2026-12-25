@@ -78,7 +78,7 @@ with one end free.
 | Setting | Type | Default | What it does |
 |---|---|---|---|
 | `ligand` | str or list | none | SDF or MOL2 file(s); a file holding several molecules is several ligands. Needs a ligand-capable force field: `auto`, the default, is `amber-openff` |
-| `ligand_name` | str | `LIG` | Residue name assigned to the ligand |
+| `ligand_name` | str | `LIG` | Residue name of the ligand: the structure's own, where it holds the ligand. Several ligands take the first three letters of their files' names |
 | `ligand_resname` | str | none | The same setting under the spelling the biasing blocks use. `ligand_name` wins if both |
 | `ligand_forcefield` | str | per force field | OpenFF small-molecule force field, e.g. `openff-2.2.1` |
 | `ligand_net_charge` | int | from the file | Formal net charge. **Checked against the file, never overriding it** |
@@ -88,8 +88,9 @@ with one end free.
 
 `ligand_pose: auto` takes the pose from the structure where it holds a residue
 of that name, and from the supplied file where it does not. Where the structure
-holds the residue and its atoms cannot be matched to the file's, it refuses
-rather than start the ligand away from the site. That is usually right, and [Worked examples](examples.md#a-protein-with-a-ligand) covers the
+holds the residue and its atoms cannot be matched to the file's, or holds a
+ligand that no supplied one is named for, it refuses rather than start the
+ligand away from the site. That is usually right, and [Worked examples](examples.md#a-protein-with-a-ligand) covers the
 two cases and how to pin either.
 
 `ligand_pose` accepts any string: the three values above are the ones it acts
@@ -204,7 +205,9 @@ simulation:
     independent_starts: required                 # the default
 ```
 
-By default the runs must be replicas and must agree with each other. See
+By default the runs must be replicas and must agree with each other. The rule is
+the study's: it is written once, in the study's own `simulation` block, and every
+run must run the analysis phase and the analyses it judges. See
 [Running until it is determined](production.md#running-until-it-is-determined).
 
 ### Where it starts
@@ -221,7 +224,8 @@ By default the runs must be replicas and must agree with each other. See
 | `minimize_max_iterations` | int | `0` | `0` means until convergence |
 
 `setup_from` accepts the study directory (`runs/reference`) and finds the
-`setup/` inside. **Naming one turns preparation off**, because a second
+`setup/` inside, or, for a study itself made with `setup_from`, the prepared
+system that study simulated. **Naming one turns preparation off**, because a second
 preparation is the same system only with the same settings and
 `setup.random_seed`: otherwise it is a second set of atoms, and anything taken
 from the named one then belongs to a different molecule.
@@ -239,7 +243,9 @@ next piece's checkpoints every `checkpoint_interval_steps` where the
 extension's config sets it beside `extra_ns`, else at the study's interval;
 `fastmdx resume` carries a stopped piece on at the interval it asked for. A run resuming from a production
 checkpoint must continue it: `minimize: false`, `nvt_steps: 0`,
-`npt_steps: 0`, the same timestep. A plan that would minimise or
+`npt_steps: 0`, the same timestep, and `ensemble` stated where production
+ran at constant pressure (unstated with no NPT stage, it is constant
+volume, and that is refused). A plan that would minimise or
 equilibrate the checkpoint again is refused, with the reason: it throws the
 velocities away and makes the continuation a new run from a snapshot rather
 than the same trajectory. A checkpoint with no sidecar, made by hand or
@@ -254,8 +260,8 @@ this for you: see [Continuing a study that stopped](agent.md#continuing-a-study-
 |---|---|---|---|
 | `temperature_K` | int or float | `300.0` | Production temperature |
 | `pressure_bar` | int or float | `1.0` | Monte Carlo barostat pressure (OpenMM-native) |
-| `pressure_atm` | int or float | none | The same in atm. `pressure_bar` wins if both |
-| `friction_per_ps` | int or float | `1.0` | Langevin thermostat friction |
+| `pressure_atm` | int or float | none | The same in atm. Give one: two that differ are refused |
+| `friction_per_ps` | int or float | `1.0` | Langevin thermostat friction, above 0: at 0 there is no thermostat, and it is refused |
 | `barostat_frequency` | int | `25` | Volume-move attempt interval in steps |
 
 ### The integrator
@@ -359,7 +365,7 @@ Nothing leaves the machine: these are files in the run directory that the
 | Setting | Type | Default | What it does |
 |---|---|---|---|
 | `include` | list | the default plan | Only these analyses |
-| `exclude` | list | none | Everything but these. Mutually exclusive with `include` |
+| `exclude` | list | none | Everything but these. Mutually exclusive with `include`. A system's own `include` or `exclude` replaces the study's, whichever of the two the study gives |
 | `options` | mapping | none | Per-analysis settings, keyed by analysis name |
 
 The 31 names `include` and `exclude` accept:

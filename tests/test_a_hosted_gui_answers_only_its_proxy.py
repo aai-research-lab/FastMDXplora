@@ -200,6 +200,7 @@ class TestOneFolderIsTheWholeWorld:
         ("/api/explore/switch", "folder"),
         ("/api/load-config", "path"),
         ("/api/check-config", "path"),
+        ("/api/start-waits", "path"),
         ("/api/run-config", "path"),
         ("/api/agent/attachment", "path"),
     ])
@@ -224,7 +225,7 @@ class TestOneFolderIsTheWholeWorld:
             status, body = _ask(address, "/api/run-config",
                                 body={"path": "~/study.yml",
                                       "output": str(outside / "new")})
-            assert _json(body) == {"ok": False,
+            assert _json(body) == {"ok": False, "refused_for": "folder",
                                    "error": "The output folder must be inside your workspace."}
             assert runtime.process is None
         assert not (outside / "new").exists()

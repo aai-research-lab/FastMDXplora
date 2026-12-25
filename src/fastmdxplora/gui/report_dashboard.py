@@ -283,7 +283,7 @@ def build_dashboard(
     live_status = read_study_status(project_root) or {}
     phase_rows = _phase_rows(manifest, live_status)
     metrics = _metric_rows(project_root, analysis_manifest)
-    status = _project_status(manifest)
+    status = _project_status(manifest, live_status)
     phase_notice = ""
     if phase_context.is_analysis_from_existing_trajectory:
         phase_notice = (
@@ -320,7 +320,9 @@ def build_dashboard(
     )
 
     dashboard_path = output_dir / "dashboard.html"
-    dashboard_path.write_text(html, encoding="utf-8")
+    from fastmdxplora.orchestrator import _put_in_place
+
+    _put_in_place(dashboard_path, html)
     logger.debug("dashboard: wrote %s", dashboard_path)
     return ["dashboard.html"]
 
@@ -384,7 +386,9 @@ def _summary_cards(
         for p in phases
         if p.get("status") == "ok" and p.get("name")
     ]
-    status = _project_status(manifest)
+    from fastmdxplora.gui.telemetry import read_study_status
+
+    status = _project_status(manifest, read_study_status(project_root))
     if manifest:
         cards = [
             DashboardCard(
@@ -518,13 +522,35 @@ def _summary_cards(
     return cards
 
 
-def _project_status(manifest: dict[str, Any]) -> str:
+def _phase_ended(phase: dict[str, Any]) -> str:
+    """A phase's recorded status, one that was asked to stop said stopped:
+    the record's word for it is an error's, with a stop's code."""
+    from fastmdxplora.simulation.runner import STOPPED_CODE
+
+    refusal = phase.get("refusal")
+    status = str(phase.get("status") or "")
+    if status == "error" and isinstance(refusal, dict) and refusal.get("code") == STOPPED_CODE:
+        return "stopped"
+    return status
+
+
+def _project_status(manifest: dict[str, Any],
+                    live_status: dict[str, Any] | None = None) -> str:
+    """How the study ended, by its manifest; one whose phases ended well and
+    was then carried on, by its live record where the piece it was carried
+    on in stopped or failed, as the GUI says it."""
     phases = [p for p in manifest.get("phases", []) if isinstance(p, dict)]
     if not phases:
         return "unknown"
-    if any(p.get("status") == "error" for p in phases):
+    ended = [_phase_ended(p) for p in phases]
+    if "error" in ended:
         return "error"
+    if "stopped" in ended:
+        return "stopped"
     if all(p.get("status") in {"ok", "skipped"} for p in phases):
+        live = str((live_status or {}).get("status") or "").lower()
+        if "piece" in (live_status or {}) and live in ("stopped", "interrupted", "failed"):
+            return "error" if live == "failed" else live
         return "ok"
     return "unknown"
 
@@ -581,7 +607,7 @@ def _phase_rows(
             else:
                 rows.append(PhaseRow(name.title(), "pending", "Not yet"))
             continue
-        raw_status = str(phase.get("status") or "unknown")
+        raw_status = _phase_ended(phase) or "unknown"
         if raw_status == "ok":
             detail = "Completed"
         elif raw_status == "error":
@@ -1467,7 +1493,7 @@ def _artifact_links(
 
 def _href(path: Path, output_dir: Path) -> str:
     rel = os.path.relpath(path, output_dir).replace(os.sep, "/")
-    return quote(rel, safe="/._-#")
+    return quote(rel, errors="surrogateescape")
 
 
 def _format_number(value: object) -> str:
@@ -1494,14 +1520,6 @@ def analysis_sections_for(project_root: Path) -> list[DashboardSection]:
     return _analysis_sections(
         project_root, project_root, _dashboard_summaries(project_root)
     )
-
-
-def quick_actions_for(project_root: Path, sections: list[DashboardSection]) -> list[DashboardLink]:
-    """The report's quick-action links, relative to the run directory."""
-    links = _artifact_links(
-        project_root, project_root, sections=sections, include_bundle_link=True
-    )
-    return _quick_action_links(links)
 
 
 def _theme_tokens() -> str:
@@ -1670,7 +1688,7 @@ def _stage_steps(
     stages before the one in progress done. Stages this run cannot reach are
     left out, as the GUI leaves them out."""
     phase_map = {
-        str(p.get("name") or "").lower(): str(p.get("status") or "").lower()
+        str(p.get("name") or "").lower(): _phase_ended(p).lower()
         for p in manifest.get("phases", []) if isinstance(p, dict)
     }
     live = live_status or {}
@@ -1718,12 +1736,14 @@ def _study_state(manifest: dict[str, Any], live_status: dict[str, Any] | None, *
             ended = None
         if ended is not None:
             return ended.state, "error" if ended.state == "failed" else "waiting"
-    recorded = _project_status(manifest)
+    recorded = _project_status(manifest, live_status)
     if manifest.get("phases"):
         if recorded == "ok":
             return "completed", "completed"
         if recorded == "error":
             return "failed", "error"
+        if recorded in ("stopped", "interrupted"):
+            return recorded, "waiting"
         return "recorded", "stale"
     status = str((live_status or {}).get("status") or "").lower()
     if status in {"failed", "error"}:
@@ -2009,7 +2029,8 @@ def _render_sidebar(
     at = next((k for k, step in enumerate(shown) if step.state in {"current", "failed"}), -1)
     stage = shown[at].label if at >= 0 else ""
     heading = (f"{stage} failed" if run == "failed" and stage else
-               f"{stage} stopped" if run == "stopped" and stage else stage or "Stopped")
+               f"{stage} stopped" if run == "stopped" and stage else
+               stage or ("Failed" if run == "failed" else "Stopped"))
     count = f"Stage {at + 1} of {len(shown)}" if at >= 0 else ""
     said = {"completed": "Completed", "failed": "Failed", "recorded": "Recorded",
             "not run": "Not run"}.get(state, state[:1].upper() + state[1:])
@@ -2404,21 +2425,6 @@ def _render_metric_row(row: MetricRow) -> str:
     )
 
 
-def _quick_action_links(links: list[DashboardLink]) -> list[DashboardLink]:
-    by_label = {link.label: link for link in links}
-    actions: list[DashboardLink] = []
-    for label, display in (
-        ("Markdown report", "Open Markdown Report"),
-        ("Slide deck", "Open Slides"),
-        ("Project bundle", "Open Bundle"),
-        ("Analysis manifest", "Open Analysis Manifest"),
-    ):
-        link = by_label.get(label)
-        if link:
-            actions.append(DashboardLink(display, link.href, link.detail))
-    return actions
-
-
 def _anchor(value: str) -> str:
     chars = []
     for char in value.lower():
@@ -2644,6 +2650,34 @@ _PAGE_JS = """
     } else {
       var source = document.getElementById(button.getAttribute("data-copy-from"));
       copy(source ? source.textContent : "", "Copied.");
+    }
+  });
+
+  /* Shown by the GUI, this page is in a sandbox (server.py's
+   * ARTIFACT_SANDBOX): it opens no tab and saves no file, so a link meant
+   * for a tab of its own, or a download, did nothing on a click. In the
+   * GUI's side panel the GUI is asked to follow it (frame.js); in a tab of
+   * its own a link opens in that tab, and a download is said. */
+  var sandboxed = /^https?:$/.test(location.protocol) && window.origin === "null";
+  if (sandboxed) document.addEventListener("click", function (event) {
+    var link = event.target.closest && event.target.closest("a[href]");
+    if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey
+        || event.shiftKey || event.altKey) return;
+    var href = link.getAttribute("href");
+    if (href.charAt(0) === "#") return;
+    // What a browser saves rather than shows (a .dat) is a download too.
+    var saved = link.hasAttribute("download") || (link.origin === location.origin
+      && !/\\.(html?|txt|md|json|png|jpe?g|gif|svg|webp|pdf)$/i.test(link.pathname));
+    if (window.parent !== window) {
+      event.preventDefault();
+      window.parent.postMessage({ fastmdx: "follow", href: href, download: saved }, "*");
+    } else if (saved) {
+      event.preventDefault();
+      toast("A page in a tab of its own cannot save files. Download it from the GUI's "
+        + "Files page.", "warning");
+    } else if (link.target === "_blank") {
+      event.preventDefault();
+      location.assign(link.href);
     }
   });
 })();

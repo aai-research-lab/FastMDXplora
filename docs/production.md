@@ -223,6 +223,9 @@ simulation:
     max_duration_ns: 50
 ```
 
+The rule needs the analysis phase, and every run must run the analyses it
+judges. A study that could not be judged is refused before its first piece.
+
 After each piece:
 
 - **A mean the analysis withheld** (too few independent samples, or not
@@ -257,7 +260,8 @@ shrinks, and it is still wrong. Block averaging and the count of independent
 samples say how precise one run is; only runs started independently can show
 that it is trapped. So by default the study must be one system swept over
 `random_seed`, and the rule is met only when the replicas' means agree within
-their own errors (their scatter no more than twice what those errors predict).
+their own errors (the variance between them no more than twice what those errors
+predict).
 The error judged is then the larger of what the runs claim together and what
 their spread shows. Replicas that each look precise and disagree are extended,
 not accepted.
@@ -904,6 +908,17 @@ from fastmdxplora import FastMDXplora
 FastMDXplora(config_data={"simulation": {"resume_from": "runs/study",
                                          "extra_ns": 5}}).explore()
 ```
+
+An extension is more of the same study, so only its length,
+`checkpoint_interval_steps` and `device_index` are its own. A config that
+states the study's settings again extends it; one that states another
+temperature, timestep, force field or system is refused, naming each with what
+the study has, and nothing is run. The study's own `duration_ns` may stay beside
+`extra_ns`. Analysis, report and phase settings that differ are not used, and a
+warning names them. `--dry-run` says how much would be run. In a study of
+several runs, name one run's folder (`runs/<id>`). A study
+made with `setup_from` is extended from the prepared system it simulated, which
+has to be there still.
 
 If the run became unstable rather than being killed, the message says which
 atoms went wrong and what that points at: see

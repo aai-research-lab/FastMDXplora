@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from fastmdxplora import record_access as _records
 from fastmdxplora.refusals import BackendUnavailable
+from fastmdxplora.study_files import artifact_address
 
 
 PREVIEW_CANDIDATES = (
@@ -206,7 +207,7 @@ def _preview_output_path(root: Path) -> Path:
 
 def _available(root: Path, path: Path, *, static_mode: str, message: str) -> dict[str, Any]:
     rel = path.relative_to(root).as_posix()
-    image_url = f"/artifacts/{rel}?v={int(_records.stat(path).st_mtime)}"
+    image_url = f"{artifact_address(rel)}?v={int(_records.stat(path).st_mtime)}"
     structure_info = _structure_info(root)
     return {
         "available": True,

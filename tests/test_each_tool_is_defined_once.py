@@ -253,13 +253,27 @@ def test_a_study_sent_elsewhere_is_filled_as_it_was_checked(workspace):
     assert sent["simulation"]["temperature_K"] == 300
 
 
-def test_a_study_that_has_run_is_not_filled_and_is_said_so(workspace):
-    _defaults(workspace, 300)
+def test_a_study_that_has_run_is_filled_for_the_phases_run_again(workspace):
+    """As the command line fills it: left out, the plan said 300 K for a
+    Config whose first run took the lab's 310 K."""
+    _defaults(workspace, 310)
     config = {"systems": [{"system": "1UBQ"}], "output": "ubiquitin"}
     said = _agent(workspace, "check_config", config=config)
-    assert ("Your defaults are not filled in: ubiquitin has run, and its record holds "
-            "the values it ran with.") in said
+    assert "fill what it leaves unset: simulation.temperature_K" in said
+    assert "  Conditions: 310 K, 1 bar\n" in said and "not filled in" not in said
+    simulated = workspace / "ubiquitin" / "simulation"
+    simulated.mkdir(exist_ok=True)
+    (simulated / "simulation_parameters.json").write_text(
+        '{"parameters": {"temperature_K": 300.0}}', encoding="utf-8")
+    said = _agent(workspace, "check_config", config={**config, "include_phase": ["analysis"]})
+    assert ("ubiquitin has run. Not run again, so kept as it ran: simulation.temperature_K "
+            "300.0 (your defaults now give 310).") in said
     assert "fill what it leaves unset" not in said
+    # And that nothing here writes over it, whatever was found.
+    (workspace / "fastmdx-defaults.yml").unlink()
+    for given in (config, {**config, "simulation": {"temperature_K": 300}}):
+        assert ("ubiquitin has run already. start_study will not write over it: set `output` "
+                "to a new folder") in _agent(workspace, "check_config", config=given)
 
 
 #: Tools an AI app is offered that only look, and the Agent is not: none.

@@ -370,6 +370,10 @@ def earlier_kept(history: list[dict[str, str]] | None, *, whole: int = 12,
             if shown:
                 decided.append(f"- Turn {number}, the page: {text}")
             continue
+        if text == "Not stopped.":
+            if shown:
+                decided.append(f"- Turn {number}, the page: Not stopped.")
+            continue
         if text == "Not run.":
             # The run named just before, declined: only where nothing but
             # the person's answer came between (a fix declined is not it).

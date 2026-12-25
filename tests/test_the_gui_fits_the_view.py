@@ -509,13 +509,18 @@ def test_a_column_dragged_wider_holds_until_the_page_changes(browser, session) -
     assert elsewhere == [True, True], elsewhere
 
 
-def test_a_long_path_breaks_in_the_form_and_the_summary(browser, session) -> None:
+def test_a_long_path_breaks_in_the_form_and_the_summary(browser, session, tmp_path) -> None:
     """A structure path longer than its column, at 1440 (the summary beside)
     and 912 (the form at its least): what the system's file holds, what
     setup will build and the plan break it, nothing past its card or the
     page (CN, 10-16: it ran under the row's button, into the summary, and
-    at 900 scrolled the page sideways)."""
+    at 900 scrolled the page sideways). A file not there is refused, with no
+    plan, so the plan is read with one that is."""
     long = "/a/rather/long/path/to/a/structure/file/named/receptor_ligand_complex_prepared.pdb"
+    there = tmp_path / long.lstrip("/")
+    there.parent.mkdir(parents=True)
+    there.write_text("ATOM      1  CA  ALA A   1       0.000   0.000   0.000"
+                     "  1.00  0.00           C\nEND\n", encoding="utf-8")
     found = {}
     for width in (1440, 912):
         tab = _page(browser, session, width=width, page="run")
@@ -525,11 +530,9 @@ def test_a_long_path_breaks_in_the_form_and_the_summary(browser, session) -> Non
         tab.keyboard.press("Tab")
         tab.wait_for_function("() => [...document.querySelectorAll('.builder-system-holds')]"
                               ".some(e => e.textContent.includes('receptor_ligand'))"
-                              " && !document.getElementById('run-system-preview').hidden"
-                              " && [...document.querySelectorAll('.builder-plan-lines dd')]"
-                              ".some(e => e.textContent.includes('receptor_ligand'))")
+                              " && !document.getElementById('run-system-preview').hidden")
         tab.wait_for_timeout(200)
-        found[width] = tab.evaluate("""() => {
+        measured = """() => {
             const wider = e => e.scrollWidth > e.clientWidth + 1
                 && !['INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName);
             const holds = [...document.querySelectorAll('.builder-system-holds')]
@@ -545,7 +548,16 @@ def test_a_long_path_breaks_in_the_form_and_the_summary(browser, session) -> Non
                     preview: preview.hidden ? null : [...preview.querySelectorAll('*')].some(wider),
                     plan: plan.filter(e => e.textContent.includes('receptor_ligand'))
                         .map(e => !wider(e) && e.getBoundingClientRect().right <= main.right + 1),
-                    page: page.scrollWidth <= page.clientWidth + 1}; }""")
+                    page: page.scrollWidth <= page.clientWidth + 1}; }"""
+        found[width] = tab.evaluate(measured)
+        tab.fill('[aria-label="Structure of system 2"]', str(there))
+        tab.keyboard.press("Tab")
+        tab.wait_for_function("() => [...document.querySelectorAll('.builder-plan-lines dd')]"
+                              ".some(e => e.textContent.includes('receptor_ligand'))")
+        tab.wait_for_timeout(200)
+        planned = tab.evaluate(measured)
+        found[width]["plan"] = planned["plan"]
+        found[width]["page"] = found[width]["page"] and planned["page"]
         tab.context.close()
     for width, seen in found.items():
         assert seen["holds"] and all(h == [False, True] for h in seen["holds"]), (width, seen)

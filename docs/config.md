@@ -199,9 +199,16 @@ where there is none closer.
 - Not a study that continues another (`simulation.resume_from`): it keeps
   that study's settings. A study prepared from another
   (`simulation.setup_from`) keeps that one's `setup`.
-- Not a phase run again on a study that has run, from its record or from
-  a Config: its record holds every value it ran with, and the terminal says
-  your defaults were not filled in.
+- Not a study run again from its own record (`--output` with no Config):
+  the record holds every value it ran with.
+- In a study that has run, given a Config again: a phase run again takes
+  them, as in a new study, and the terminal says what it ran with before
+  where that was another value. A phase not run again is recorded as it ran,
+  whatever this file or the Config says now, and the terminal says where
+  they differ.
+- Not another value for some of an umbrella study's windows
+  (`--rerun-window`): what the Config leaves unset is what the windows kept
+  ran with, with `--no-defaults` too.
 - Not one of two settings that answer one question where the Config gives
   the other: the file's `analysis.include` is not filled beside the
   study's `analysis.exclude`.
@@ -276,7 +283,12 @@ sweep:
 
 That is six runs: systems outermost, sweep axes inner. Settings merge lowest
 to highest: the top-level block, then the per-system block, then the sweep
-value.
+value. A setting with two names (`pressure_bar` and `pressure_atm`,
+`production_steps` and `duration_ns`, `forcefield` and `force_field`) is one
+setting: the value given nearest the run replaces the others under either name.
+`forcefield: auto` and `keep_heterogens: false`, the defaults every saved study
+writes, replace nothing; to drop a system's heterogens where the study keeps
+them, give `heterogens: drop`.
 
 Each swept value is checked as the setting it sets is, and the sweep is
 refused where a run would not read it:

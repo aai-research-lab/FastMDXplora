@@ -5,7 +5,7 @@ say what is holding it: a salt bridge that a charge change would destroy, or
 hydrophobic packing that tolerates one. That difference is what a medicinal
 chemist is asking, and it is the difference between counting and describing.
 
-Each rule here is implemented against a published criterion, named in its own
+Each rule here names its criterion, and where it comes from, in its own
 docstring, and the thresholds are settings rather than constants -- because the
 published values disagree, and a reader should be able to see which was used.
 Where a widely-used tool departs from the literature, the departure is recorded
@@ -317,10 +317,16 @@ def donors_and_acceptors(
 def hydrophobic_atoms(topology: Any, atom_indices: Any) -> list[int]:
     """Carbons whose only neighbours are carbon or hydrogen.
 
-    The criterion PLIP states and ProLIF's SMARTS encodes. A carbon bonded to
-    nitrogen, oxygen or fluorine is polarised enough that treating it as
-    hydrophobic would count a polar contact twice -- once here and once as a
-    hydrogen bond.
+    The criterion PLIP states. A carbon bonded to nitrogen, oxygen or
+    fluorine is polarised enough that treating it as hydrophobic would count
+    a polar contact twice -- once here and once as a hydrogen bond.
+
+    It is not ProLIF's, whose pattern (2.2.1) leaves out methyl carbons and
+    the CH2 of any ring, so all of alanine and proline, and takes atoms this
+    leaves out, among them a thioether's sulfur, bromine, iodine, and most
+    carbons bonded to sulfur, chlorine, bromine or iodine. A contact through
+    a methyl group is counted here and not there. The atoms are set out in
+    `docs/interactions_design.md`.
     """
     wanted = set(int(i) for i in atom_indices)
     neighbours: dict[int, set[str]] = {}
@@ -453,7 +459,8 @@ def hydrophobic_contacts(
     """Hydrophobic contacts between ligand and protein, in every frame.
 
     A pair of hydrophobic carbons within 4.0 A, which is PLIP's threshold;
-    ProLIF uses 4.5 A. There is no angle: hydrophobic association is entropic
+    ProLIF uses 4.5 A, and other atoms (:func:`hydrophobic_atoms`). There is
+    no angle: hydrophobic association is entropic
     rather than directional, so there is no geometry to require, which is why
     every tool uses a distance alone and a generous one.
 

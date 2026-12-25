@@ -22,6 +22,7 @@ from fastmdxplora.deposit import sha256_of
 from fastmdxplora.gui import server as dashboard
 from fastmdxplora.gui.exploration import DashboardRuntime
 from fastmdxplora.gui.server import make_handler
+from tests._launch import keyed
 
 
 @pytest.fixture()
@@ -40,6 +41,7 @@ def _serving(study: Path, *, allow_control: bool = True):
                                active_root=study)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0),
                                 make_handler(study, runtime=runtime, allow_control=allow_control))
+    keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{httpd.server_address[1]}"

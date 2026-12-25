@@ -42,7 +42,9 @@
     if (!iso) return "";
     var date = new Date(iso);
     if (isNaN(date.getTime())) return "";
-    return date.toLocaleString([], { day: "numeric", month: "short", hour: "2-digit",
+    // 12-hour times as the status bar's clock says them: "3:47 PM".
+    return date.toLocaleString([], { day: "numeric", month: "short",
+                                     hour: uses24Hours() ? "2-digit" : "numeric",
                                      minute: "2-digit", hour12: !uses24Hours() });
   }
 
@@ -96,7 +98,7 @@
     }
     if (c.added.length) box.appendChild(make("p", "muted small", "Added: " + c.added.join(", ") + "."));
     if (c.dropped.length) {
-      box.appendChild(make("p", "muted small", "Not run again, kept in previous/analysis: " +
+      box.appendChild(make("p", "muted small", "Not run again, saved in previous/analysis: " +
                                               c.dropped.join(", ") + "."));
     }
     if (unread.length) {

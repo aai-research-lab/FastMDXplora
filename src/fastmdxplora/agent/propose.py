@@ -1250,7 +1250,8 @@ def _asked(
         if config is None:
             refusal = Refusal(
                 code="config.file.unparseable",
-                message="The reply was not a YAML mapping.",
+                message=("The reply was not a YAML mapping." if raw.strip() or as_registered
+                         else "The reply was empty."),
                 details={"attempt": number},
             )
             attempts.append(Attempt(number, raw, None, refusal))

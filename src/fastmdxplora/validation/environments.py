@@ -9,7 +9,11 @@ run leaves are supposed to be identical regardless of where it ran.
 **The resolved configuration must match exactly.** It is every default
 filled in, and a default that resolves differently on another machine is
 the failure this file exists to catch: the study said one thing and two
-machines heard two.
+machines heard two. A path to one of the run's own files is read relative
+to that run's folder, as the run recorded it: the analysis records the
+trajectory it read by its whole path, so the same study in two folders
+never agreed. A path to anything outside the run is compared whole, and
+the result names every setting read this way.
 
 **The input digests must match exactly.** Setup records the SHA-256 of
 the structure that entered the run, in ``setup/setup_parameters.json``
@@ -34,7 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 __all__ = [
@@ -100,6 +104,82 @@ def _read_config(run_dir: Path) -> dict[str, Any]:
     return {}
 
 
+def _manifest(run_dir: Path) -> dict[str, Any]:
+    """The run's `manifest.json`, or {}."""
+    try:
+        record = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _under(path: PurePosixPath, folder: PurePosixPath) -> str | None:
+    """``path`` relative to ``folder``, where it is a file or folder in it.
+    A ``..`` after the folder may lead out of it, so that is not one; within
+    the folder's own name it is the same in both."""
+    if not folder.parts or path == folder or not path.is_relative_to(folder):
+        return None
+    rest = path.relative_to(folder)
+    return None if ".." in rest.parts else str(rest)
+
+
+def _within_the_run(
+    run_dir: Path, config: dict[str, Any], flat: dict[str, Any],
+) -> dict[str, tuple[str, str]]:
+    """The settings naming one of the run's own files: each with the run's
+    folder and the path inside it.
+
+    The folder is the one the run recorded, so a run copied elsewhere since
+    is read as it was written; where it stands now counts too. A run given
+    a relative output recorded that beside whole paths to its files. There
+    the folder is found in the path itself, and only before a phase the
+    manifest says this run ran: an analysis written to ``run`` of a
+    trajectory in another ``run`` read a file of that other one. Paths found
+    so in two folders are not one run's own, and are left whole.
+    """
+    manifest = _manifest(run_dir)
+    recorded = [PurePosixPath(str(folder)) for folder in (
+        config.get("output"), config.get("output_dir"), manifest.get("output_dir"))
+        if folder]
+    known = [*recorded, PurePosixPath(run_dir.absolute().as_posix()),
+             PurePosixPath(run_dir.resolve().as_posix())]
+    relative = [] if any(f.is_absolute() for f in recorded) else [
+        f for f in recorded if f.parts]
+    phases = manifest.get("phases")
+    ran = {str(phase.get("name")) for phase in (phases if isinstance(phases, list) else [])
+           if isinstance(phase, dict) and phase.get("status") != "skipped"}
+
+    inside: dict[str, tuple[str, str]] = {}
+    worked_out: dict[str, tuple[str, str]] = {}
+    for key, value in flat.items():
+        if not isinstance(value, str) or "/" not in value:
+            continue
+        path = PurePosixPath(value)
+        for folder in known:
+            rest = _under(path, folder)
+            if rest is not None:
+                inside[key] = (str(folder), rest)
+                break
+        else:
+            if not path.is_absolute():
+                continue
+            parts = path.parts
+            for folder in relative:
+                size = len(folder.parts)
+                ends = [end for end in range(size + 1, len(parts))
+                        if parts[end - size:end] == folder.parts and parts[end] in ran
+                        and ".." not in parts[end:]]
+                if ends:
+                    worked_out[key] = (str(PurePosixPath(*parts[:ends[-1]])),
+                                       str(PurePosixPath(*parts[ends[-1]:])))
+                    break
+    folders = {folder for folder, _ in (*inside.values(), *worked_out.values())
+               if folder.startswith("/")}
+    if len(folders) == 1:
+        inside.update(worked_out)
+    return inside
+
+
 def _input_digest(run_dir: Path) -> str | None:
     """The structure's SHA-256, as setup recorded it, or None.
 
@@ -139,6 +219,12 @@ def compare_environments(
     """Compare one study as it ran in several environments.
 
     ``runs`` maps a name for each environment to that run's directory.
+
+    ``read_within_the_run`` in the result holds each setting whose whole
+    values differ and that names a file of the run itself, with the run's
+    folder and the path inside it for every environment read so. It is a
+    study difference as well where those paths differ, or where another
+    environment's value lies outside its run.
     """
     if len(runs) < 2:
         return {"agreed": None, "refused": (
@@ -149,6 +235,7 @@ def compare_environments(
     configs: dict[str, dict[str, Any]] = {}
     digests: dict[str, str | None] = {}
     records: dict[str, dict[str, Any]] = {}
+    own: dict[str, dict[str, tuple[str, str]]] = {}
     missing: list[str] = []
     for name, directory in runs.items():
         path = Path(directory)
@@ -157,6 +244,7 @@ def compare_environments(
             missing.append(name)
             continue
         configs[name] = _flatten(config)
+        own[name] = _within_the_run(path, config, configs[name])
         digests[name] = _input_digest(path)
         records[name] = _setup_record(path)
 
@@ -171,6 +259,7 @@ def compare_environments(
     keys = set().union(*(set(c) for c in configs.values()))
     study_differences: dict[str, dict[str, Any]] = {}
     environmental: dict[str, dict[str, Any]] = {}
+    read_within: dict[str, dict[str, dict[str, str]]] = {}
     for key in sorted(keys):
         values = {name: config.get(key) for name, config in configs.items()}
         if len({json.dumps(v, sort_keys=True, default=str)
@@ -181,7 +270,12 @@ def compare_environments(
             _drawn(records.get(name) or {}, DRAWN_SEEDS[key]) for name in configs)
         if leaf in ENVIRONMENTAL_KEYS or drawn:
             environmental[key] = values
-        else:
+            continue
+        inside = {name: own[name][key] for name in configs if key in own[name]}
+        if inside:
+            read_within[key] = {name: {"folder": folder, "path": rest}
+                                for name, (folder, rest) in inside.items()}
+        if len(inside) != len(configs) or len({rest for _, rest in inside.values()}) != 1:
             study_differences[key] = values
 
     unique_digests = {d for d in digests.values() if d is not None}
@@ -193,6 +287,7 @@ def compare_environments(
         "agreed": not study_differences and digests_agree,
         "study_differences": study_differences,
         "environmental_differences": environmental,
+        "read_within_the_run": read_within,
         "input_digest": {
             "agree": digests_agree,
             "digests": digests,

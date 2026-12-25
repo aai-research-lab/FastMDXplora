@@ -78,6 +78,7 @@ class TestMDSRefusedIsSaidOnTheCard:
 
     def test_the_card_shows_it(self, tmp_path):
         pytest.importorskip("playwright.sync_api")
+        from playwright.sync_api import TimeoutError as PlaywrightTimeout
         from playwright.sync_api import sync_playwright
 
         from fastmdxplora.gui.server import start_dashboard_session
@@ -99,15 +100,39 @@ class TestMDSRefusedIsSaidOnTheCard:
                 notes = page.eval_on_selector_all(
                     f"{card} .figure-note", "(all) => all.map((n) => n.textContent)")
                 # Kept when the card shows the figure in place of the plot:
-                # it was inside the plot and left with it.
-                page.click(f"{card} [data-figure-toggle]")
-                shown = page.is_visible(f"{card} .figure-note")
-                figure_shown = page.is_visible(f"{card} img")
+                # it was inside the plot and left with it. The toggle is
+                # pressed on a card whose plot is drawn, and pressed again on
+                # a card a poll built anew (whose plot would be shown); the
+                # figure is read once its lazy image has a size.
+                try:
+                    figure_shown, shown = page.wait_for_function(
+                        """(card) => {
+                            const c = document.querySelector(card);
+                            const box = c && c.querySelector("[data-figure]");
+                            if (!box || box.getAttribute("data-figure-ready") !== "plotted") return false;
+                            window.__pressed = window.__pressed || new WeakSet();
+                            if (!window.__pressed.has(c)) {
+                                window.__pressed.add(c);
+                                const toggle = c.querySelector("[data-figure-toggle]");
+                                toggle.scrollIntoView({block: "center"});
+                                toggle.click();
+                            }
+                            const seen = (el) => {
+                                if (!el || el.closest("[hidden]")) return false;
+                                const r = el.getBoundingClientRect();
+                                return r.width > 0 && r.height > 0;
+                            };
+                            const img = box.querySelector("img");
+                            if (!seen(img)) return false;
+                            return [seen(img), seen(c.querySelector(".figure-note"))];
+                        }""", arg=card, timeout=60000).json_value()
+                except PlaywrightTimeout:
+                    figure_shown, shown = False, page.is_visible(f"{card} .figure-note")
                 browser.close()
         finally:
             session.server.shutdown()
         assert not errors, errors
-        assert any(note.startswith("MDS was not run: its frame-by-frame") for note in notes), notes
+        assert len(notes) == 1 and notes[0].startswith("MDS was not run: its frame-by-frame"), notes
         assert figure_shown and shown, (figure_shown, shown)
 
     def test_the_figure_says_it(self, tmp_path, monkeypatch):

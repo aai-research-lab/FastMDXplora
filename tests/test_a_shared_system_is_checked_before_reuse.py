@@ -84,7 +84,9 @@ class TestPreparedBeforeItWasRecorded:
             return SimpleNamespace(status="ok", message="")
 
         monkeypatch.setattr(explorer, "_execute_run", prepare)
-        assert _reuse(_study(tmp_path, "181L", force=True)) == setup
+        study = _study(tmp_path, "181L", force=True)
+        study._make_way_for_every_run(["setup", "simulation"], None)
+        assert _reuse(study) == setup
         assert not (setup / "stale").exists()
 
     def test_a_setup_record_that_agrees_lets_it_be_reused(self, tmp_path, caplog) -> None:
@@ -94,7 +96,7 @@ class TestPreparedBeforeItWasRecorded:
             assert _reuse(_study(tmp_path, "181L")) == setup
         assert "its setup record agrees" in caplog.text
         written = json.loads((setup.parent / "prepared_for.json").read_text(encoding="utf-8"))
-        assert written == {"system": "181L", "setup": {"ph": 7.4}}
+        assert written == {"system": "181L", "setup": {"ph": 7.4, "temperature_K": 300.0}}
 
     def test_a_setup_record_that_disagrees_is_refused(self, tmp_path) -> None:
         _prepared(tmp_path, record={"input": {"system": "181L"},

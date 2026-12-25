@@ -390,13 +390,14 @@ def _where(folder: Path) -> dict[str, Any]:
     """A study's name as the page says it: a run by its study and by what
     sets it apart among that study's runs ("chignolin, seed 1"), read from
     its study's records held to that study."""
+    from fastmdxplora.batch.explorer import campaign_of
     from fastmdxplora.gui.exploration import study_a_run_belongs_to
 
     alone = {"where": {"said": folder.name, "run_of": None}, "study": folder.name,
              "study_path": None}
-    if folder.parent.name != "runs":
+    study = campaign_of(folder)
+    if study is None:
         return alone
-    study = folder.parent.parent
 
     def read(inside: Path) -> dict[str, Any]:
         try:

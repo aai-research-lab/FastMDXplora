@@ -19,16 +19,43 @@
 
   var providers = [];
 
-  /* One line per mode, said where the mode is chosen: what stands between
-   * it and a bad study. That is the only thing a reader needs at the
-   * moment of choosing. The Agent says it of itself. */
+  /* A mode is shown by its name alone (Seeker, Ranger); what it is and
+   * what stands between it and a bad study are its description, said
+   * under the choice and on hover wherever the name is (user, 11-03: "just
+   * mention the name ... the details should be in the description in
+   * settings and on hover"). What it is: the choice's own `data-kind`
+   * (the template); what stands between it and a bad study, the one line a
+   * reader needs at the moment of choosing: `MODE_NOTES`, which the Agent
+   * says of itself. */
   var MODE_NOTES = {
     assisted: "I show you each one first. Nothing runs until you say so.",
     autonomous: "I run it without showing it to you first, so a ceiling is " +
                 "required: it is the only thing left that can stop me.",
-    unvalidated: "I work outside the schema, so nothing validates the method. " +
-                 "Every figure I produce is stamped."
+    unvalidated: "Nothing validates the method I write, so every figure I " +
+                 "produce is stamped."
   };
+  function modeOption(mode) {
+    var select = el("agent-mode");
+    if (!select) return null;
+    return Array.prototype.filter.call(select.options, function (o) { return o.value === mode; })[0] || null;
+  }
+  function modeNote(mode) {
+    return MODE_NOTES[mode] || "";
+  }
+  /* "Built-in, assisted. I show you each one first. ..." */
+  function modeDescribed(mode) {
+    var option = modeOption(mode);
+    if (!option) return "";
+    var kind = option.dataset.kind || "";
+    return (kind ? kind + ". " : "") + modeNote(mode);
+  }
+  /* "Seeker: built-in, assisted. I show you ...", for a hover. */
+  function modeHover(mode) {
+    var option = modeOption(mode);
+    if (!option) return "";
+    var described = modeDescribed(mode);
+    return option.text + (described ? ": " + described.charAt(0).toLowerCase() + described.slice(1) : "");
+  }
 
   /* Where a key comes from, for the provider actually chosen. Said here
    * because this is where somebody needs it; a GUI that tells you to run
@@ -669,7 +696,22 @@
 
     var known = (spec.models || []).indexOf(chosen) !== -1;
     select.value = known ? chosen : OTHER;
-    if (!known && chosen) el("agent-model-other").value = chosen;
+    el("agent-model-other").value = known ? "" : (chosen || "");
+    /* Said where nothing is listed yet: an empty name with a key takes the
+     * newest the provider lists (neither Anthropic nor OpenAI has a name
+     * written in). */
+    /* The page's own note (the template's) is put back otherwise; the
+     * script names the AI model only in its field (test_the_page_speaks_as_
+     * the_agent.py). */
+    var note = document.querySelector("#agent-model-other-field .builder-card-note");
+    if (note) {
+      if (note.dataset.said === undefined) note.dataset.said = note.textContent;
+      note.textContent = spec.reads_newest && !(spec.models || []).length
+        ? "No list read yet. Leave this empty and give the key to take the " +
+          "newest the provider lists, or type a name; one it does not have " +
+          "is refused by the provider, with its own message."
+        : note.dataset.said;
+    }
     modelChanged();
   }
 
@@ -697,7 +739,8 @@
     fillModels(spec, chosen || spec.default_model || "");
     el("agent-key-help").textContent =
       (KEY_HELP[id] || "") + " Stored in a file of its own, readable only " +
-      "by you, and never written into a config, a manifest or a log.";
+      "by you, and never written into a config, a manifest or a log. Left " +
+      "empty, a key stored before for this provider stays.";
     el("agent-url-examples").textContent =
       (spec.examples || []).map(function (e) {
         return e.label + ": " + e.url;
@@ -738,7 +781,7 @@
     var mode = el("agent-mode");
     if (note && mode) {
       note.textContent = "I draft a config and the software validates it. "
-        + (MODE_NOTES[mode.value] || "");
+        + modeNote(mode.value);
     }
   }
 
@@ -1172,6 +1215,9 @@
     else el("agent-settings").hidden = true;
   }
 
+  /* What is saved, so the dialog and a switch back to its provider show it. */
+  var savedChoice = null;
+
   function loadEngine() {
     return post("/api/agent/model", {}).then(function (data) {
       if (!data.ok) return;
@@ -1184,6 +1230,7 @@
         option.textContent = spec.label;
         select.appendChild(option);
       });
+      savedChoice = data.current || null;
       if (data.current) {
         select.value = data.current.provider;
         el("agent-base-url").value = data.current.base_url || "";
@@ -1197,10 +1244,14 @@
   function saveEngine() {
     var button = el("agent-save-model");
     button.disabled = true;
+    var chosenSpec = providers.filter(function (p) {
+      return p.id === el("agent-provider").value;
+    })[0];
     post("/api/agent/model", {
       provider: el("agent-provider").value,
       model: chosenModel(),
-      base_url: el("agent-base-url").value,
+      /* Only a server without an address of its own is sent one. */
+      base_url: chosenSpec && chosenSpec.needs_url ? el("agent-base-url").value : "",
       api_key: el("agent-key").value,
       cache_for: el("agent-cache").value
     }).then(function (data) {
@@ -1214,12 +1265,16 @@
       el("agent-key").value = "";
       if (data.models && data.models.length) {
         /* What the provider says it has, which is only askable once there
-         * is a key. Until then the dropdown shows the written fallback. */
+         * is a key. Until then the dropdown lists nothing to choose. */
         var spec = providers.filter(function (p) {
           return p.id === el("agent-provider").value;
         })[0];
         if (spec) spec.models = data.models;
       }
+      /* The dialog shows what was saved when it is opened again, the AI
+       * model taken from the list included. */
+      savedChoice = data.current || null;
+      if (savedChoice) showProvider(savedChoice.provider, savedChoice.model);
       engineIsSet(data.current);
       closeSettings();
     });
@@ -2757,6 +2812,7 @@
       return { name: f.name, path: f.path, size: f.size, sha256: f.sha256, truncated: !!f.truncated };
     });
     spendChoices();
+    letGo(typed);
     var bubble = say(typed, record);
     var historyText = typed + (record.length ? "\n[attached: " + record.map(function (a) { return a.name; }).join(", ") + "]" : "");
     var heard = { role: "user", text: historyText };
@@ -2989,7 +3045,10 @@
       /* Still waiting for its answer: if this failed because the page is
        * going, the page says so as it goes (above). */
       answering = said;
-      note(box, "The Agent did not answer. Check Settings, then try again.");
+      // Refused for its key, as the notice at the page's foot says.
+      note(box, document.getElementById("gui-restarted")?.hidden === false
+        ? "Not sent: this GUI was started again. Open its new address, then send it again."
+        : "The Agent did not answer. Check Settings, then try again.");
     });
   }
 
@@ -3306,8 +3365,11 @@
     var said = document.createElement("span");
     said.className = "agent-running-said";
     var when = started ? new Date(started) : null;
+    // Settings' Time choice, as every time on the page follows it.
+    var twelve = !!el("setting-time-format") && el("setting-time-format").value === "12h";
     var at = when && !isNaN(when.getTime())
-      ? when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
+      ? when.toLocaleTimeString([], { hour: twelve ? "numeric" : "2-digit", minute: "2-digit",
+                                      hour12: twelve }) : "";
     said.textContent = (live ? "Running version " : "Started version ") + (number || "")
       + (at ? (live ? ", started " : " at ") + at : "");
     line.append(light, said);
@@ -3357,8 +3419,34 @@
   /* Yes, or the verb being confirmed: "stop it" confirms a stop and not
    * a run, and "run it" a run and not a stop. */
   function saidYes(typed, verb) {
-    return new RegExp("^\\s*(yes|y|yes please|do it|" + verb + " it|confirm)\\s*\\.?\\s*$", "i")
+    return new RegExp("^\\s*(yes|y|yes please|do it|" + verb + " it|confirm)\\s*[.!]?\\s*$", "i")
       .test(typed);
+  }
+
+  /* No, and nothing more. Any other words are no too, and a message of
+   * their own (`letGo`). */
+  function saidNo(typed) {
+    return new RegExp("^\\s*(no|n|nope|no,? thanks|no,? thank you|not now|not yet|cancel|"
+                      + "never ?mind|(do not|don['\u2019]?t)( (run|stop) it)?|leave it|"
+                      + "keep (it )?running)\\s*[.!]?\\s*$", "i").test(typed);
+  }
+
+  /* Asked to run or stop something, the person wrote something else: not
+   * done, said under the question, and their words are then sent as any
+   * message is. Taken as the answer alone, a question asked while "Run it"
+   * and "Not now" stood was answered "Not run." and never sent. */
+  function letGo(typed) {
+    var what = stopPending ? "stop" : runPending || fixPending ? "run" : "";
+    if (!what || saidYes(typed, what) || saidNo(typed)
+        || (what === "run" && /^\s*stop( it)?\s*\.?\s*$/i.test(typed))) return;
+    var said = what === "stop" ? "Not stopped." : "Not run.";
+    var r = reply();
+    whoIs(r, "done");
+    note(r.part("attempts"), said);
+    /* Told to the Agent, which named it, before the words sent now. */
+    history.push({ role: "agent", text: said });
+    transcript.push({ role: "agent", kind: "answer", text: said });
+    stopPending = runPending = fixPending = null;
   }
 
   function act(action, where, box, r, confirmFirst, fix, refused, entry) {
@@ -3646,6 +3734,7 @@
     fixPending = null;
     if (!saidYes(typed, "run")) {
       note(box, "Not run.");
+      history.push({ role: "agent", text: "Not run." });
       transcript.push({ role: "agent", kind: "answer", text: "Not run." });
       persist();
       return;
@@ -3692,6 +3781,7 @@
     stopPending = null;
     if (!yes) {
       note(box, "Not stopped.");
+      history.push({ role: "agent", text: "Not stopped." });
       transcript.push({ role: "agent", kind: "answer", text: "Not stopped." });
       persist();
       return;
@@ -5527,7 +5617,8 @@
     loadEngine();
 
     el("agent-provider").addEventListener("change", function () {
-      showProvider(this.value);
+      showProvider(this.value, savedChoice && savedChoice.provider === this.value
+        ? savedChoice.model : undefined);
     });
     el("agent-model").addEventListener("change", modelChanged);
     el("agent-save-model").addEventListener("click", saveEngine);
@@ -5635,17 +5726,24 @@
 
     function modeChanged() {
       var mode = el("agent-mode").value;
-      el("agent-mode-note").textContent = MODE_NOTES[mode] || "";
-      /* The mode by its name and its two words ("Seeker: built-in,
-       * assisted"), as the choice says it, wherever it is shown: under the
-       * composer, in the settings menu and in the status bar (statusbar.js
-       * reads the same choice). */
+      el("agent-mode-note").textContent = modeDescribed(mode);
+      /* The mode by its name ("Seeker"), as the choice says it, wherever it
+       * is shown: under the composer, in the settings menu, on the Settings
+       * page and in the status bar (statusbar.js reads the same choice);
+       * what it is, on hover. */
       var select = el("agent-mode");
       var said = select.selectedIndex >= 0 ? select.options[select.selectedIndex].text : mode;
+      var hover = modeHover(mode);
+      Array.prototype.forEach.call(select.options, function (o) { o.title = modeHover(o.value); });
       ["agent-footer-mode", "settings-mode"].forEach(function (id) {
         var node = el(id);
-        if (node) node.textContent = said;
+        if (!node) return;
+        node.textContent = said;
+        node.title = hover;
+        node.dataset.described = modeDescribed(mode);
       });
+      var open = el("agent-settings-open");
+      if (open) open.title = hover + "\nOpen the Agent's settings";
       el("agent-budget-note").textContent = mode === "autonomous"
         ? "Required in this mode. Checked after setup, where the cost is "
           + "first known."

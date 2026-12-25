@@ -83,10 +83,19 @@ the paths in the record are that machine's.
 
 What the checking found is in
 [Protein-ligand interactions: implementation](interactions_design.md). Against
-ProLIF the partners agree exactly, and the counts agree once the threshold and
-counting differences are accounted for; MDTraj's `baker_hubbard` agrees on the
-protein-internal hydrogen bonds. **Neither difference from ProLIF is a defect;
-both are settings.**
+ProLIF the hydrogen bonds agreed on the system checked, once the angle and the
+counting were matched; the two take some different acceptors. **Hydrophobic
+contacts do not agree**, because the two take different atoms to be
+hydrophobic.
+
+The harmonised comparison runs ProLIF at FastMDXplora's distances for
+hydrophobic contacts (4.0 Å) and salt bridges (4.5 Å). It does not match the
+atoms each tool takes, the hydrogen-bond angle, the stacking geometry, or
+where a charge is measured from (an atom in ProLIF, the group's centre here),
+so a row of any of these can differ by more than 5 points.
+
+MDTraj's `baker_hubbard` agrees with the `hbonds` analysis on the
+protein-internal hydrogen bonds.
 
 ---
 

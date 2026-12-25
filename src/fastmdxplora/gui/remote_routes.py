@@ -740,6 +740,11 @@ class RemoteDesk:
                       else self.inside(requested))
         except (OSError, ValueError, RuntimeError):
             output = None
+        if (output is not None and not Path(requested).expanduser().is_absolute()
+                and base in output.parent.parents):
+            # On the other machine, a folder beside the others: its config
+            # stays where the files it names are read from.
+            output = base / "_".join(output.relative_to(base).parts)
         if output is None or self.inside(str(output)) is None or output in self.roots:
             return None, _refused(f"The results folder {requested} must be a new folder "
                                   f"inside {self._workspace()}."), False

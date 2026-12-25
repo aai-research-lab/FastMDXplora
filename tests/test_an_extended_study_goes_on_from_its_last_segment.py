@@ -132,10 +132,12 @@ class TestAKilledSegmentIsStillCutBackToItsCheckpoint(unittest.TestCase):
 
     def extend(self, root: Path) -> tuple[dict, dict]:
         import fastmdxplora
-        from fastmdxplora.analysis import joining
+        from fastmdxplora.analysis import joining, loading
         from fastmdxplora.simulation.resume import extend_study
 
+        # Their frames are stood in for by a file that is no trajectory.
         with mock.patch.object(fastmdxplora, "FastMDXplora") as run, \
+                mock.patch.object(loading, "_frames_in", return_value=10**6), \
                 mock.patch.object(joining, "join_segments",
                                   return_value={"segments": [0, 1, 2]}) as join:
             answer = extend_study(root, more_ns=0.1, analyse=False)

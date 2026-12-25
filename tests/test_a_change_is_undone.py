@@ -339,6 +339,7 @@ def test_a_stop_undone_is_the_one_shown(browser, builder) -> None:
     row.locator(".builder-stopping-analysis").select_option("rmsd")
     row.locator(".builder-stopping-amount").fill("0.01")
     row.locator(".builder-stopping-amount").dispatch_event("change")
+    field.locator(".builder-stopping-seeds").click()  # the replicas the rule needs
     ceiling = field.locator(".builder-stopping-ceiling")
     ceiling.fill("50")
     ceiling.dispatch_event("change")
@@ -352,6 +353,7 @@ def test_a_stop_undone_is_the_one_shown(browser, builder) -> None:
     page.context.close()
     import yaml
 
+    assert built["ok"], built
     assert shown == "50"
     assert yaml.safe_load(built["yaml"])["simulation"]["stop_when"]["max_duration_ns"] == 50
 

@@ -160,6 +160,12 @@ def study_runner(
                                          segment - 1, of_segments)
             block["resume_from"] = str(
                 previous / "simulation" / "checkpoint.chk")
+            if not (block.get("setup_from") or block.get("prepared_from")):
+                # The first segment's system: each piece prepared its own, a
+                # second set of ions and hydrogens under the checkpoint's
+                # coordinates, or an atom count the checkpoint did not fit.
+                block["setup_from"] = str(segment_directory(
+                    root, job.campaign, study, 0, of_segments))
             config["simulation"] = block
 
         results = runner(config=config, output_dir=str(output_dir))

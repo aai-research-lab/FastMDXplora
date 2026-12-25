@@ -33,6 +33,9 @@ def test_a_run_that_simulates_nothing_records_no_setup(tmp_path: Path, monkeypat
 
     monkeypatch.setattr(orchestrator.FastMDXplora, "_run_phase", ran)
     study = tmp_path / "study"
+    # What its analysis reads.
+    (study / "simulation").mkdir(parents=True)
+    (study / "simulation" / "production.dcd").write_bytes(b"1")
     results = FastMDXplora(config_data={
         "systems": [{"id": "tri", "system": str(pdb)}],
         "simulation": {"setup_from": str(prepared), "platform": "CPU"},

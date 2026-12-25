@@ -1,7 +1,9 @@
 # Your first FastMDXplora study
 
-From nothing to a finished study of a real protein. About ten minutes, most of
-which is the install.
+From nothing to a finished study of a real protein. The install takes about ten
+minutes. The study takes minutes on a computer with a graphics card OpenMM can
+use, and most of a day on a processor alone, a Mac's included. The short run
+below takes a few minutes on either.
 
 ---
 
@@ -33,9 +35,10 @@ partial install are in [Installing FastMDXplora](installation.md).
 fastmdx gui
 ```
 
-A tab opens. Type `1L2Y` as the structure (that is Trp-cage, a 20-residue
-protein that folds in microseconds and simulates in minutes) leave everything
-else alone, and press **Run**.
+A tab opens. On **New study**, choose **A structure**, and type `1L2Y` in the
+box under **Structure**: that is Trp-cage, a 20-residue protein. Leave
+everything else alone and press **Run on this machine**. With no graphics card
+that is most of a day: run the short study below first.
 
 You will watch the setup phase clean the structure up and solvate it, the
 simulation heat and equilibrate it, and then the molecule itself moving in the
@@ -55,7 +58,8 @@ fastmdx explore --system 1L2Y --output runs/trpcage
 
 One command: it fetches 1L2Y from the PDB, prepares it, simulates it, analyses
 the trajectory, and writes a report. The default is a real simulation, so this
-takes a while. For something that finishes in a minute, ask for less of it:
+takes minutes on a graphics card and most of a day on a processor. For something
+that finishes in a few minutes on either, ask for less of it:
 
 ```bash
 fastmdx explore --system 1L2Y --output runs/smoke \

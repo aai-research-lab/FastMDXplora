@@ -1420,13 +1420,34 @@ def studies(tmp_path_factory):
             for n in (500, 1001, 2000)}
 
 
+#: glibc's ``mallinfo2``, where there is one, for :data:`_ALLOCATOR_SAID`:
+#: set up before the process reads what it holds at its start, since what
+#: ``ctypes`` takes from glibc's heap as it is loaded moves with what the heap
+#: held before (0.12 MiB more in the reading than in the run, here).
+_MALLINFO = r"""
+try:
+    import ctypes
+
+    class _MallInfo2(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_size_t) for name in (
+            "arena", "ordblks", "smblks", "hblks", "hblkhd", "usmblks", "fsmblks",
+            "uordblks", "fordblks", "keepcost")]
+
+    _mallinfo2 = ctypes.CDLL(None).mallinfo2
+    _mallinfo2.restype = _MallInfo2
+except (ImportError, OSError, AttributeError):
+    _mallinfo2 = None
+"""
+
 #: ``allocator_said(path)``: what the process's allocators have mapped,
 #: written to ``path`` and read only by the test (:func:`_allocators_said`):
 #: Python's small-object allocator (``sys._debugmallocstats``, through the
 #: process's standard error), then ``/proc/self/maps`` (glibc's ``[heap]``)
 #: and ``/proc/self/status`` (its threads), copied through a buffer mapped
-#: before, so the copy grows no heap. Said just after the ``VmSize`` it goes
-#: with is read: an arena or a heap step the reading of
+#: before, so the copy grows no heap, and glibc's ``mallinfo2`` (what of its
+#: heap is in use, what is free, and what it has mapped for blocks of their
+#: own), where there is one (:data:`_MALLINFO`). Said just after the
+#: ``VmSize`` it goes with is read: an arena or a heap step the reading of
 #: ``/proc/self/status`` itself took is in both.
 _ALLOCATOR_SAID = r"""
 said_through = bytearray(1 << 20)
@@ -1434,6 +1455,10 @@ said_through = bytearray(1 << 20)
 def allocator_said(path):
     said = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
+        if _mallinfo2 is not None:
+            info = _mallinfo2()
+            os.write(said, b"== malloc\n%d %d %d\n"
+                     % (info.uordblks, info.fordblks, info.hblkhd))
         if hasattr(sys, "_debugmallocstats"):
             os.write(said, b"== allocator\n")
             sys.stderr.flush()
@@ -1478,7 +1503,7 @@ def held():
         if line.startswith("VmSize:"):
             return int(line.split()[1]) * 1024
     raise SystemExit("no VmSize")
-
+""" + _MALLINFO + r"""
 start = held()
 """ + _ALLOCATOR_SAID + r"""
 said_to = sys.argv[2]
@@ -1517,7 +1542,7 @@ def status(name):
         if line.startswith(name + ":"):
             return int(line.split()[1])
     raise SystemExit("no " + name)
-
+""" + _MALLINFO + r"""
 start = status("VmSize") * 1024
 """ + _ALLOCATOR_SAID + r"""
 said_to = sys.argv[2]
@@ -1564,10 +1589,12 @@ ROOM_AT_600000 = 600000 * 1024 - 548937728
 #: 1.4 MiB under the room.
 ROOM_READ_WITHIN = 2**20 // 4
 
-#: How far glibc's main heap (``[heap]``, one malloc arena with
-#: ``MALLOC_ARENA_MAX=1``) may have moved, from the start to the check, more
-#: or less than in the reading, in bytes: in those 520 runs it moved -0.20 to
-#: +0.19 MiB.
+#: How far what glibc's malloc holds in use (its main heap, ``[heap]``, one
+#: malloc arena with ``MALLOC_ARENA_MAX=1``, and the blocks it maps on their
+#: own), from the start to the check, may have moved more or less than in the
+#: reading, in bytes; what it holds free is its own. In those 520 runs the
+#: heap's mapping moved -0.20 to +0.19 MiB; where glibc has no ``mallinfo2``
+#: it is the heap's mapping that is held to this.
 HEAP_MOVED_WITHIN = 3 * 2**20 // 8
 
 
@@ -1575,7 +1602,10 @@ def _allocators_said(path) -> dict:
     """What a process's allocators said they had mapped
     (:data:`_ALLOCATOR_SAID`): Python's small-object allocator's arenas
     (``arenas``, None where it has none) and their bytes (``allocator``),
-    glibc's main heap (``heap``), and the threads (``threads``). ``unread``
+    glibc's main heap (``heap``), what of it is in use (``heap_used``) and
+    free (``heap_free``) and the blocks malloc mapped on their own
+    (``mapped``), None where glibc has no ``mallinfo2``, and the threads
+    (``threads``). ``unread``
     says what could not be read. The map Python's allocator finds its
     arenas by (128 KiB a node from Python 3.11) is not counted with them:
     by the check it is taken from glibc's heap, and counted there.
@@ -1600,7 +1630,11 @@ def _allocators_said(path) -> dict:
     except OSError as error:
         return {"unread": f"nothing written ({error.strerror})"}
     parts = dict(re.findall(r"^== (\w+)\n(.*?)(?=^== |\Z)", text, re.S | re.M))
-    said: dict = {"unread": None, "arenas": None, "allocator": 0, "heap": 0}
+    said: dict = {"unread": None, "arenas": None, "allocator": 0, "heap": 0,
+                  "heap_used": None, "heap_free": None, "mapped": None}
+    malloc = parts.get("malloc", "").split()
+    if len(malloc) == 3:
+        said["heap_used"], said["heap_free"], said["mapped"] = (int(part) for part in malloc)
     allocator = parts.get("allocator", "")
     if allocator.strip():
         arenas = re.search(r"# arenas allocated current\s*=\s*([\d,]+)", allocator)
@@ -1682,12 +1716,14 @@ class TestTheCommandLinesOwnProcess:
         on CI's ubuntu 3.11 leg the run read 61.41 MiB of room for 62.43,
         1.02 MiB more taken than the reading's, with the clustering whole;
         the heap moves by a few pages to its pad of 128 KiB the same way.
-        More than two arenas either way fails, so does the heap moved past
-        :data:`HEAP_MOVED_WITHIN`, and so does what the run took past both
-        by more than :data:`ROOM_READ_WITHIN`, naming the threads and the
-        mappings that moved. Up to about 2 MiB of small Python objects, or
-        :data:`HEAP_MOVED_WITHIN` of the heap, that the command line held
-        only under a limit, before the check, would pass as theirs."""
+        More than two arenas either way fails, so does what glibc's malloc
+        holds in use moved past :data:`HEAP_MOVED_WITHIN` (what it holds free
+        is its own: its heap moved 8.07 MiB on CI's ubuntu 3.13 leg), and so
+        does what the run took past both by more than
+        :data:`ROOM_READ_WITHIN`, naming the threads and the mappings that
+        moved. Up to about 2 MiB of small Python objects, or
+        :data:`HEAP_MOVED_WITHIN` held through malloc, that the command line
+        held only under a limit, before the check, would pass as theirs."""
         import subprocess
         from pathlib import Path
 
@@ -1753,13 +1789,30 @@ class TestTheCommandLinesOwnProcess:
         python = dumps["run", "start"]["arenas"] is not None
         arenas = moved("arenas") if python else 0
         allocator, heap = moved("allocator"), moved("heap")
+        # What glibc's malloc holds free is its own: a block freed below the
+        # heap's top stays mapped, a top past its threshold is given back,
+        # and a block past the mmap threshold, which moves as blocks are
+        # freed, is mapped on its own rather than in the heap. Its heap moved
+        # 8.07 MiB more than in the reading on CI's ubuntu 3.13 leg, past the
+        # 0.375 MiB this allowed the heap whole; here, the heap's mapping
+        # still, its free part and its part in use each moved 0.13 MiB, the
+        # one against the other. What it holds in use, in the heap or mapped
+        # on its own, is the command line's, and is held to
+        # HEAP_MOVED_WITHIN; what it maps is counted with the room.
+        counted = all(dump["mapped"] is not None for dump in dumps.values())
+        used = moved("heap_used") + moved("mapped") if counted else heap
+        mapped = moved("mapped") if counted else 0
         figures += (
             f"; Python's allocator {allocator / 2**20:+.2f} MiB of it"
             + (f", its arenas {dumps['run', 'start']['arenas']} to "
                f"{dumps['run', 'check']['arenas']}, the reading's "
                f"{dumps['reading', 'start']['arenas']} to "
                f"{dumps['reading', 'check']['arenas']}" if python else ", none here")
-            + f"; glibc's heap {heap / 2**20:+.2f} MiB of it); threads at its start "
+            + f"; glibc's heap {heap / 2**20:+.2f} MiB of it"
+            + (f", {moved('heap_free') / 2**20:+.2f} of it free, and in use "
+               f"{used / 2**20:+.2f} with {mapped / 2**20:+.2f} mapped on its own"
+               if counted else "")
+            + "); threads at its start "
             f"{threads}, at the check {dumps['run', 'check']['threads']}, the "
             f"reading's {dumps['reading', 'start']['threads']} and "
             f"{dumps['reading', 'check']['threads']}, at its end {ended}; mappings "
@@ -1769,10 +1822,10 @@ class TestTheCommandLinesOwnProcess:
         assert abs(arenas) <= 2, (
             f"Python's allocator took {arenas:+d} arenas more than in the reading, "
             f"at most 2: {figures}; {output}")
-        assert abs(heap) <= HEAP_MOVED_WITHIN, (
-            f"glibc's heap moved {heap / 2**20:+.2f} MiB more than in the reading, at "
-            f"most {HEAP_MOVED_WITHIN / 2**20:.2f}: {figures}; {output}")
-        assert abs(room + allocator + heap - ROOM_AT_600000) <= ROOM_READ_WITHIN, (
+        assert abs(used) <= HEAP_MOVED_WITHIN, (
+            f"glibc's malloc held {used / 2**20:+.2f} MiB more in use than in the "
+            f"reading, at most {HEAP_MOVED_WITHIN / 2**20:.2f}: {figures}; {output}")
+        assert abs(room + allocator + heap + mapped - ROOM_AT_600000) <= ROOM_READ_WITHIN, (
             f"{figures}; {output}")
         assert done.returncode == 0, output
         for name in ("rmsd", "cluster"):
@@ -2259,10 +2312,14 @@ print("PLOTTED", needed, flush=True)
 #: :meth:`Cluster._plotted` begins, at what the process holds, collected,
 #: and the room told for a figure of its size run out saving
 #: (:func:`figure_needed` from the error ``save_figure`` raises), and
-#: ``argv[6]`` bytes more. Nothing of the figure is plotted before: run out
-#: first and plotted again, it was warmed, and a 13 x 8.4 timeline told
-#: 80.98 MiB plotted there, where cold it needed 82.2. Exits 3 where it
-#: runs out.
+#: ``argv[6]`` bytes more. The process runs under a generous limit from its
+#: start, as a run told this room would, so the run itself maps the
+#: libraries before it reads its room (:func:`_rlimit_room`,
+#: :func:`libraries_mapped`, with its warm-up figure); nothing of the figure
+#: itself is plotted before: run out first and plotted again, it was warmed,
+#: and a 13 x 8.4 timeline told 80.98 MiB plotted there, where cold it
+#: needed 82.2. Exits 3 where it runs out, 4 where the run did not map the
+#: libraries before the figure.
 _A_FIGURE_IN_A_RUN_SCRIPT = r"""
 import resource, sys
 sys.path.insert(0, sys.argv[1])
@@ -2292,17 +2349,28 @@ real, done = C.Cluster._plotted, []
 def plotted(self, path, plot):
     if path.name != target:
         return real(self, path, plot)
+    # Mapped by the run itself, as a run under a limit maps them before it
+    # reads its room: unmapped, NumPy's first BLAS call fell in the figure
+    # wherever nothing before had made one in this thread, as k-means no
+    # longer does from scikit-learn 1.10, 32 MiB outside the room told.
+    if not C._LIBRARIES_MAPPED:
+        print("NOT MAPPED: the run did not map the libraries before the figure", flush=True)
+        sys.exit(4)
     C.give_back_freed()
     held = C._process_status()["VmSize"]
     resource.setrlimit(resource.RLIMIT_AS, (held + needed + more, resource.RLIM_INFINITY))
     try:
         written = real(self, path, plot)
     finally:
-        resource.setrlimit(resource.RLIMIT_AS, (resource.RLIM_INFINITY,) * 2)
+        resource.setrlimit(resource.RLIMIT_AS, (start_limit, resource.RLIM_INFINITY))
     done.append(bool(written))
     return written
 
 C.Cluster._plotted = plotted
+# A limit from the start, far above the run's need, so the run takes the path
+# a run under `ulimit -v` takes; the figure's own room is set in plotted.
+start_limit = C._process_status()["VmSize"] + 4 * 2**30
+resource.setrlimit(resource.RLIMIT_AS, (start_limit, resource.RLIM_INFINITY))
 C.Cluster(output_dir=out, methods=["kmeans"], figsize=figsize).run(traj)
 print(("PLOTTED" if done == [True] else "RAN OUT"), needed, done, flush=True)
 sys.exit(0 if done == [True] else 3)

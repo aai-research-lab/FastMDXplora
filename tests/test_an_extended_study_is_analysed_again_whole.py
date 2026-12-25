@@ -91,4 +91,5 @@ class TestACopiedExtendedStudyIsAnalysedWhole(unittest.TestCase):
                                     .read_text(encoding="utf-8"))
             self.assertAlmostEqual(config["simulation"]["duration_ns"], 0.0008)
             self.assertIsNone(config["simulation"].get("production_steps"))
-            self.assertEqual(Path(config["analysis"]["trajectory"]), joined)
+            # Its own, which the record does not name; what was read is above.
+            self.assertIsNone(config["analysis"].get("trajectory"))

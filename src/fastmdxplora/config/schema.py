@@ -113,8 +113,10 @@ class Field:
         for: its effective default is 1 bar, but the phase must start from
         ``None`` so that ``pressure_atm`` can be recognised as the setting
         the user actually gave. Writing 1.0 into the phase table would make
-        bar always present, and bar wins, so an explicit ``pressure_atm``
-        would be silently ignored.
+        bar always present. A study that gives two that differ is refused,
+        but the table is filled in after that check and the runner reads
+        bar first, so an explicit ``pressure_atm`` would be silently
+        ignored.
 
         Both meanings then live in one declaration, next to the reason.
     """
@@ -433,7 +435,9 @@ SETUP = PhaseSchema(
               "force field.",
               example="openff-2.2.1"),
         Field("ligand_name", str, "LIG",
-              "Residue/molecule name assigned to the ligand. Also accepted "
+              "Residue name of the ligand: the structure's own, where it "
+              "holds the ligand, so it is placed there. For one ligand; "
+              "several take the first three letters of their files' names. Also accepted "
               "as `ligand_resname`, which is what the collective-variable "
               "blocks call it -- one ligand should not need two words."),
         Field("ligand_resname", str, None,
@@ -454,9 +458,10 @@ SETUP = PhaseSchema(
         Field("ligand_pose", str, "auto",
               "Where the ligand's starting coordinates come from. `auto` "
               "takes the pose from the structure where it holds the residue "
-              "and from the supplied file where it does not, and refuses "
-              "where the structure holds the residue but its atoms cannot "
-              "be matched to the file's. `structure` also refuses a "
+              "and from the supplied file where it holds no ligand, and "
+              "refuses where the structure holds the residue but its atoms "
+              "cannot be matched to the file's, or holds a ligand no "
+              "supplied one is named for. `structure` also refuses a "
               "structure without the residue. `file` keeps "
               "the supplied file's coordinates even on a complex -- a "
               "deliberately unbound start, e.g. as a known-negative control "
@@ -778,18 +783,20 @@ SIMULATION = PhaseSchema(
               minimum=0.0),
         Field("pressure_bar", (int, float), 1.0,
               "Pressure for the Monte Carlo barostat in bar (OpenMM-native).",
-              # The phase must start from None. Bar wins when both units are
-              # given, so a phase table holding 1.0 would make bar always
-              # present and quietly override an explicit pressure_atm.
+              # The phase must start from None. Two that differ are refused
+              # where a study gives them; the phase table is filled in after
+              # that and the runner reads bar first, so 1.0 here would
+              # quietly override an explicit pressure_atm.
               phase_sentinel=None,
                     minimum=0.0),
         Field("pressure_atm", (int, float), None,
               "Pressure in atm (converted to bar internally). Accepted as "
-              "an alternative to pressure_bar; bar wins if both are given.",
+              "an alternative to pressure_bar; two that differ are refused.",
               example=1.0,
               minimum=0.0),
         Field("friction_per_ps", (int, float), 1.0,
-              "Langevin thermostat friction coefficient in 1/ps.",
+              "Langevin thermostat friction coefficient in 1/ps, above 0: "
+              "at 0 there is no thermostat, and it is refused.",
               minimum=0.0),
         Field("barostat_frequency", int, 25,
               "MC barostat volume-move attempt interval in steps.",

@@ -33,11 +33,148 @@ def phase_settings(source: Path, phase: str, *, study: Path | None = None) -> di
         Path(source).parent if Path(source).name == RECORDED else None))
     settings = dict(phase_options(data).get(phase, {}))
     if study is not None:
-        leave_the_study_s_own_files(settings, data.get("output"), study)
+        leave_the_study_s_own_files(settings, data.get("output"), study,
+                                    said=phase == "analysis")
     return settings
 
 
-def leave_the_study_s_own_files(settings: dict[str, Any], recorded_at: Any, study: Path) -> None:
+#: The folders of a study that hold its own frames: those it simulated, and
+#: those of all its pieces joined.
+_ITS_FRAMES = ("simulation", "joined")
+_ITS_TOPOLOGIES = ("topology.pdb", "trajectory_topology.pdb")
+
+
+def the_study_that_ran(trajectory: Any) -> Path | None:
+    """The folder of the study whose own production ``trajectory`` is, by
+    its place in it; None for any other file."""
+    import os
+
+    if not isinstance(trajectory, (str, Path)) or not str(trajectory):
+        return None
+    path = Path(os.path.abspath(Path(trajectory).expanduser()))
+    if path.name != "production.dcd" or path.parent.name not in _ITS_FRAMES:
+        return None
+    return path.parent.parent
+
+
+def may_be(folder: Path, said: Any) -> bool | None:
+    """Whether ``said``, a folder as a record gives it, is ``folder``. None
+    where it may be: one recorded as it was typed, `runs/a` or `.`, was read
+    from a folder the record does not name, so any that ends so may be it."""
+    import os
+
+    if not said:
+        return False
+    try:
+        typed = Path(os.path.normpath(Path(str(said)).expanduser()))
+        if typed.is_absolute():
+            return typed == folder or typed.resolve() == folder.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    parts = [part for part in typed.parts if part != ".."]
+    return None if not parts or list(folder.parts[-len(parts):]) == parts else False
+
+
+def where_it_ran(study: Path, phases: tuple[str, ...] = ("simulation", "analysis")) -> list[str]:
+    """The folders the study was in as it ran ``phases``, by its Manifest,
+    which a copy carries whatever its config has said since."""
+    import json
+
+    from fastmdxplora import record_access
+
+    path = Path(study) / "manifest.json"
+    try:
+        if not record_access.can_read(path):
+            return []
+        ran = json.loads(record_access.read_text(path, encoding="utf-8")).get("phases")
+        return [str(Path(str(one["output_dir"])).parent) for one in ran
+                if one.get("name") in phases and one.get("output_dir")
+                and one.get("status") != "skipped"]
+    except (OSError, ValueError, AttributeError, KeyError, TypeError):
+        return []
+
+
+def _analysis_said(study: Path) -> dict[str, Any]:
+    """The study's analysis manifest, or nothing."""
+    import json
+
+    from fastmdxplora import record_access
+
+    try:
+        said = json.loads(record_access.read_text(
+            Path(study) / "analysis" / "analysis_manifest.json", encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+def _another_is_there(trajectory: Path, study: Path) -> bool:
+    """Whether a file is at ``trajectory`` that differs from what the study
+    ran, where the study holds that."""
+    import filecmp
+
+    try:
+        own = [one for folder in _ITS_FRAMES
+               if (one := study / folder / "production.dcd").is_file()]
+        return bool(own) and trajectory.is_file() and not any(
+            filecmp.cmp(one, trajectory, shallow=False) for one in own)
+    except OSError:
+        return False
+
+
+def _typed_apart(trajectory: Any, study: Path) -> bool:
+    """Whether the study's analysis was given its folder and ``trajectory``
+    both as typed from one folder, and the second is not in the first."""
+    import os
+
+    last = where_it_ran(study, ("analysis",))[-1:]
+    path = Path(str(trajectory)).expanduser()
+    if not last or path.is_absolute() or Path(last[0]).is_absolute():
+        return False
+    read = _analysis_said(study).get("trajectory_read_at")
+    if isinstance(read, str) and Path(read).is_absolute() and (
+            Path(read).parts[-len(path.parts):] == path.parts):
+        # From where it was read, the folder both were typed in.
+        typed_in = Path(*Path(read).parts[:-len(path.parts)])
+        return os.path.normpath(typed_in / last[0]) != str(Path(read).parent.parent)
+    return os.path.normpath(path.parent.parent) != os.path.normpath(last[0])
+
+
+def is_its_own(trajectory: Any, study: Path, recorded_at: Any = None,
+               phases: tuple[str, ...] = ("simulation", "analysis")) -> bool | None:
+    """Whether ``trajectory`` is the frames ``study`` itself ran: in the
+    study, or where the study was as it ran, of which it is a copy or from
+    which it was moved. A study that ran none has none of its own.
+
+    None where it cannot be told: a folder of the study's name, as typed to
+    an earlier version, holds another trajectory now. It is another study's,
+    or the study's first folder, run again since."""
+    study = Path(study).absolute()
+    home = the_study_that_ran(trajectory)
+    if home is None:
+        return False
+    if home == study or home.resolve() == study.resolve():
+        return True
+    if not any((study / folder).is_dir() for folder in _ITS_FRAMES):
+        return False
+    analysed_in = _analysis_said(study).get("analysed_in")
+    if analysed_in:
+        # Said since 2.6.2, whole: where the study was, and nowhere else.
+        return may_be(home, Path(str(analysed_in)).parent) is True
+    ran_in = where_it_ran(study, phases)
+    maybe = [may_be(home, said) for said in (recorded_at, *ran_in)]
+    if not ran_in:
+        maybe.append(None)  # Ended before its Manifest said where.
+    if True in maybe:
+        return True
+    if None not in maybe or _typed_apart(trajectory, study):
+        return False
+    there = home / Path(trajectory).parent.name / "production.dcd"
+    return None if _another_is_there(there, study) else True
+
+
+def leave_the_study_s_own_files(settings: dict[str, Any], recorded_at: Any, study: Path, *,
+                                said: bool = True) -> None:
     """Drop a recorded trajectory or topology that was the study's own.
 
     The record names the study's own files by the path the study had then,
@@ -46,12 +183,28 @@ def leave_the_study_s_own_files(settings: dict[str, Any], recorded_at: Any, stud
     analyse its first piece, not its joined trajectory. Left out, the
     analysis finds the study's own frames where they are now. A trajectory
     from outside the study, which an analysis of an existing trajectory
-    names, is kept.
+    names, is kept. Where it cannot be told which it was, ``said`` says that
+    the study's own is read: not where nothing is analysed.
     """
     study = Path(study)
     homes = [study.resolve()]
     if recorded_at:
-        homes.append(Path(str(recorded_at)).expanduser().resolve())
+        was = Path(str(recorded_at)).expanduser()
+        if was.is_absolute() or was.resolve() != Path.cwd().resolve():
+            homes.append(was.resolve())
+    own = is_its_own(settings.get("trajectory"), study, recorded_at)
+    if own is None and said:
+        from fastmdxplora.utils.logging import get_logger
+
+        get_logger("config").warning(
+            "Reading this study's own trajectory. Its record, from an earlier version, names "
+            "%s, which is not what this study simulated. To analyse that one, name it with "
+            "--trajectory.", settings["trajectory"])
+    if own is not False:
+        # Where it was, though the record gives that as it was typed.
+        homes.append(the_study_that_ran(settings["trajectory"]).resolve())
+    if _found_as_typed(settings, recorded_at, study, homes):
+        return
     for key in ("trajectory", "topology"):
         named = settings.get(key)
         if not named:
@@ -61,6 +214,132 @@ def leave_the_study_s_own_files(settings: dict[str, Any], recorded_at: Any, stud
             path = study / path
         if any(path.resolve().is_relative_to(home) for home in homes):
             settings.pop(key)
+
+
+def _found_as_typed(settings: dict[str, Any], recorded_at: Any, study: Path,
+                    homes: list[Path]) -> bool:
+    """Put where it is now a trajectory from outside the study that was
+    typed relative to another folder, which its record gives, with the
+    topology beside it; whether one was. Read from the study, it was taken
+    for a file of the study, and dropped."""
+    from fastmdxplora.simulation.resume import _its_topology_now, _another_trajectory_named
+
+    named = settings.get("trajectory")
+    if not isinstance(named, str) or not named or Path(named).expanduser().is_absolute():
+        return False
+    found = _another_trajectory_named(study)
+    if found is None or any(Path(found).resolve().is_relative_to(home) for home in homes):
+        return False
+    topology = _its_topology_now(study, {"analysis": dict(settings), "output": recorded_at},
+                                 found).get("topology")
+    settings["trajectory"] = found
+    if topology:
+        settings["topology"] = topology
+    elif settings.get("topology") and not Path(str(settings["topology"])).is_absolute():
+        settings.pop("topology")
+    return True
+
+
+def _is_a_record(source: Path) -> bool:
+    """Whether the config at ``source`` was written by a study, of itself."""
+    try:
+        with open(source, encoding="utf-8") as text:
+            return text.readline().startswith("# FastMDXplora resolved configuration")
+    except (OSError, ValueError):
+        return False
+
+
+def leave_what_it_will_simulate(config: Any, *, source: str | Path | None = None,
+                                output: Any = None, phases: list[str] | None = None) -> bool:
+    """Drop from a config that simulates the trajectory of the run it is the
+    record of, so that the new study analyses its own; whether one was.
+
+    A study's record names its own frames by where they were, and says to be
+    fed back to reproduce the study: the new study simulated, and then
+    analysed the first one's frames. They are the record's own where they are
+    the production of the folder it gives as its ``output``; where it gives
+    that as typed, only in a file (``source``) that a study wrote. ``output``
+    is what the file gave, where another has been put in its place since, and
+    ``phases`` those that will run. Files a person names are not touched."""
+    from fastmdxplora.config.before_run import phases_planned
+
+    if not isinstance(config, dict):
+        return False
+    if not {"simulation", "analysis"} <= set(phases_planned(config) if phases is None else phases):
+        return False
+    said = output if output is not None else config.get("output")
+    file = Path(source).expanduser().absolute() if source is not None else None
+    record = file is not None and _is_a_record(file)
+    entries = config.get("systems")
+    dropped = False
+    for holder in (config, *(entries if isinstance(entries, list) else ())):
+        block = holder.get("analysis") if isinstance(holder, dict) else None
+        if not isinstance(block, dict):
+            continue
+        topology = block.get("topology")
+        beside = (Path(str(topology)).with_name("production.dcd") if topology
+                  and Path(str(topology)).name in _ITS_TOPOLOGIES else None)
+        # The topology is the record's too where the trajectory was taken out.
+        named = block.get("trajectory") or beside
+        home = the_study_that_ran(named)
+        if home is None:
+            continue
+        if record and any((file.parent / one).is_dir() for one in _ITS_FRAMES):
+            own = is_its_own(named, file.parent, said) is not False
+        else:
+            maybe = may_be(home, said)
+            own = maybe is True or (maybe is None and record) or _is_now(home, said)
+        if not own:
+            continue
+        left = {"trajectory", *(["topology"] if topology and Path(str(topology)).expanduser()
+                                .absolute().is_relative_to(home) else [])}
+        holder["analysis"] = {key: value for key, value in block.items() if key not in left}
+        dropped = True
+    if dropped:
+        from fastmdxplora.utils.logging import get_logger
+
+        get_logger("config").info(
+            "The config names the trajectory of the run it is the record of. This study "
+            "analyses what it simulates itself.")
+    return dropped
+
+
+def _is_now(home: Path, said: Any) -> bool:
+    """Whether ``said``, read from the current folder, is ``home``."""
+    try:
+        return bool(said) and Path(str(said)).expanduser().resolve() == home.resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def read_the_study_it_records(config: Any, *, source: str | Path | None,
+                              phases: list[str] | None = None) -> None:
+    """Name, in a config that analyses and does not simulate, the frames of
+    the study whose record it is, where it names none and its own output has
+    none: `analyze --config study/resolved_config.yml --output new`. The
+    record does not name them, as they are where it is."""
+    from fastmdxplora.analysis.analyze import own_frames
+    from fastmdxplora.config.before_run import phases_planned
+
+    if not isinstance(config, dict) or source is None:
+        return
+    planned = phases_planned(config) if phases is None else phases
+    block = config.get("analysis") or {}
+    file = Path(source).expanduser().absolute()
+    if ("analysis" not in planned or "simulation" in planned or not isinstance(block, dict)
+            or block.get("trajectory") or not config.get("output") or not _is_a_record(file)):
+        return
+    trajectory, topology = own_frames(file.parent)
+    output = Path(str(config["output"])).expanduser()
+    if not trajectory.is_file() or output.resolve() == file.parent.resolve() \
+            or own_frames(output)[0].is_file():
+        return
+    config["analysis"] = {**block, "trajectory": str(trajectory),
+                          **({} if block.get("topology") else {"topology": str(topology)})}
+    from fastmdxplora.utils.logging import get_logger
+
+    get_logger("config").info("Analysing the trajectory of the study the config is the "
+                              "record of: %s", trajectory)
 
 
 def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any] | None:
@@ -76,7 +355,7 @@ def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any]
     """
     import yaml
 
-    from fastmdxplora.simulation.resume import _found_from
+    from fastmdxplora.simulation.resume import _as_its_runs_were_begun, _found_from
 
     study = Path(study)
     try:
@@ -85,6 +364,12 @@ def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any]
         return None
     if not isinstance(config, dict):
         return None
+    from fastmdxplora.config.loader import one_pressure_as_it_ran
+
+    # Read as it ran, so what is run again of it is the same study.
+    one_pressure_as_it_ran(config, said=True)
+    _as_its_runs_were_begun(study, config)
+    config = as_the_phases_ran(config, study)
     recorded_at = config.pop("output", None)
     config.pop("budget_hours", None)
     config["systems"] = [
@@ -94,7 +379,8 @@ def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any]
     analysis = config.get("analysis")
     if isinstance(analysis, dict):
         analysis = dict(analysis)
-        leave_the_study_s_own_files(analysis, recorded_at, study)
+        leave_the_study_s_own_files(analysis, recorded_at, study,
+                                    said=phases is None or "analysis" in phases)
         config["analysis"] = analysis
         # Both lists, read as the analyses that ran, said in this study's
         # log: the record's ``output`` was dropped above, so the check of
@@ -107,6 +393,49 @@ def study_config(study: Path, phases: list[str] | None = None) -> dict[str, Any]
         config["simulation"] = {key: value for key, value in simulation.items()
                                 if key not in ("resume_from", "extra_ns")}
     return config
+
+
+def with_the_phases_run(include: Any, exclude: Any, plan: "list[str] | None") -> tuple[Any, Any]:
+    """A recorded phase selection with the phases run now added."""
+    from fastmdxplora.replaced import ORDER
+
+    now = [str(p) for p in plan or []]
+    if isinstance(include, list) and include:
+        include = [p for p in ORDER if p in {str(x) for x in include} | set(now)]
+    if isinstance(exclude, list) and exclude:
+        exclude = [p for p in exclude if str(p) not in now] or None
+    return include, exclude
+
+
+def phases_of_the_study(study: Path, plan: "list[str] | None") -> tuple[Any, Any] | None:
+    """The phase selection of the study in this folder, one run or several,
+    as phases ``plan`` are run of it: those its record says, those of it that
+    ran and stay as they are, and these. None where nothing of it stays, or
+    it has no record: the study is then what is run now.
+
+    Run one by one (`fastmdx setup`, then `simulate`, `analyze` and
+    `report`), each phase was recorded as the whole of the study, or the
+    first was, and the Config said to reproduce it ran that phase alone."""
+    import yaml
+
+    from fastmdxplora.orchestrator import _a_simulation_recorded
+    from fastmdxplora.replaced import phases_kept
+
+    kept = phases_kept(study, plan or [])
+    if not kept:
+        return None
+    try:
+        record = yaml.safe_load((Path(study) / RECORDED).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    if "simulation" in kept and not any(map(_a_simulation_recorded, run_folders(study))):
+        # A trajectory from elsewhere, analysed with its page open: the
+        # folder holds that page's record and no simulation.
+        kept.remove("simulation")
+    return with_the_phases_run(record.get("include_phase"), record.get("exclude_phase"),
+                               [*kept, *(plan or [])])
 
 
 def keep_the_study_s_phases(study: Path, include: Any, exclude: Any) -> None:
@@ -135,21 +464,445 @@ def keep_the_study_s_phases(study: Path, include: Any, exclude: Any) -> None:
             continue
         header = "".join(line for line in text.splitlines(keepends=True)
                          if line.startswith("#"))
-        config["include_phase"] = include
-        config["exclude_phase"] = exclude
+        for name, phases in (("include_phase", include), ("exclude_phase", exclude)):
+            if phases:
+                config[name] = phases
+            else:
+                config.pop(name, None)
         # Whole or not at all: a stop as it was written left it cut short.
         _put_in_place(record, header + yaml.safe_dump(config, sort_keys=False))
 
 
-def laid_over(recorded: dict[str, Any], given: dict[str, Any]) -> dict[str, Any]:
-    """The settings given over the recorded ones.
+#: Where a phase writes the settings it was given, every one of them.
+_GIVEN_TO = {"setup": "setup/setup_parameters.json",
+             "simulation": "simulation/simulation_parameters.json"}
+#: What one run of a study carries on from another. Not said again of a study
+#: whose analysis alone is run (`study_config`).
+_CARRIES_ON = ("resume_from", "extra_ns", "resume_unsealed")
+_LENGTHS = ("duration_ns", "production_steps")
+#: What setup writes over with the ligands it found or read out of a file:
+#: its own files and their names, not what was asked. Left to the record.
+_WRITTEN_OVER = ("ligand", "ligand_name", "ligand_resname", "ligand_net_charge")
+
+
+def _phase_file(run: Path, phase: str) -> dict[str, Any]:
+    """What ``phase`` wrote of itself in the run at ``run``, or nothing."""
+    import json
+
+    from fastmdxplora import record_access
+
+    written = Path(run) / _GIVEN_TO[phase]
+    try:
+        if not record_access.can_read(written):
+            return {}
+        record = json.loads(record_access.read_text(written, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _given_to(run: Path, phase: str) -> dict[str, Any]:
+    """The settings ``phase`` was given in the run at ``run``, as the phase
+    itself wrote them; empty where it wrote none."""
+    from fastmdxplora.config.schema import PHASE_SCHEMAS
+
+    given = _phase_file(run, phase).get("parameters")
+    if not isinstance(given, dict):
+        return {}
+    settings = {key: value for key, value in given.items()
+                if PHASE_SCHEMAS[phase].get(key) is not None
+                and key not in (*_CARRIES_ON, *_WRITTEN_OVER)}
+    if phase == "simulation" and ((Path(run) / "joined").is_dir()
+                                  or any(Path(run).glob("segment-*"))):
+        # The first piece's length; the study's is in its record.
+        for key in _LENGTHS:
+            settings.pop(key, None)
+    if phase == "simulation":
+        _at_its_pressure(settings, _phase_file(run, phase).get("resolved"))
+    return settings
+
+
+def _at_its_pressure(settings: dict[str, Any], resolved: Any) -> None:
+    """Say in bar, in a simulation's own settings, the pressure it ran at,
+    whichever unit or none it was given; atmospheres that say another were
+    not read (`loader.one_pressure_as_it_ran`)."""
+    from fastmdxplora.config.loader import one_pressure_as_it_ran
+    from fastmdxplora.simulation.extending import pressure_bar
+
+    if settings.get("pressure_bar") is None:
+        used = resolved.get("pressure_bar") if isinstance(resolved, dict) else None
+        if used is None and settings.get("pressure_atm") is not None:
+            used = pressure_bar(settings)
+        if used is not None:
+            settings["pressure_bar"] = round(used, 9)
+    one_pressure_as_it_ran({"simulation": settings})
+
+
+def _at_one_pressure(block: dict[str, Any], bar: Any) -> bool:
+    """Whether a simulation block asks for the pressure ``bar``, in either
+    unit, or by saying none."""
+    import math
+
+    from fastmdxplora.simulation.extending import pressure_bar
+
+    try:
+        return math.isclose(pressure_bar(block), bar, rel_tol=5e-3)
+    except TypeError:
+        return pressure_bar(block) == bar
+
+
+def _decided_by(run: Path, phase: str) -> dict[str, Any]:
+    """What ``phase`` made of settings it was given a value for: a padding
+    grown to clear the cutoff, a checkpoint interval moved onto a frame. A
+    study's record holds these."""
+    decided = _phase_file(run, phase).get("resolved")
+    given = _given_to(run, phase)
+    return {key: value for key, value in decided.items()
+            if value is not None and given.get(key) is not None} if isinstance(
+                decided, dict) else {}
+
+
+def _setup_given_to(study: Path, run: Path) -> dict[str, Any]:
+    """The settings the system ``run`` simulated was prepared with: its own
+    setup's, else those of the one its study's runs share."""
+    own = _given_to(run, "setup")
+    if own:
+        return own
+    parameters = _phase_file(run, "simulation").get("parameters")
+    named = parameters.get("setup_from") if isinstance(parameters, dict) else None
+    if named and "shared_setup" not in Path(str(named)).parts:
+        return {}  # Prepared elsewhere.
+    return _given_to(study / "shared_setup", "setup")
+
+
+def _blocks_by_id(systems: Any) -> dict[str, dict[str, Any]]:
+    from fastmdxplora.naming import default_system_id
+
+    return {str(entry.get("id") or default_system_id(i)): entry
+            for i, entry in enumerate(systems if isinstance(systems, list) else [])
+            if isinstance(entry, dict)}
+
+
+def _block(entry: Any, phase: str) -> dict[str, Any]:
+    held = entry.get(phase) if isinstance(entry, dict) else None
+    return dict(held) if isinstance(held, dict) else {}
+
+
+def run_folders(study: str | Path, recorded: dict[str, Any] | None = None) -> list[Path]:
+    """The folder of each run of a study: its own where its record is of one
+    run, whatever an earlier study of several left under `runs/` in the same
+    folder; else those its Manifest names, or all of them."""
+    import json
+
+    import yaml
+
+    study = Path(study)
+    if recorded is None:
+        try:
+            recorded = yaml.safe_load((study / RECORDED).read_text(encoding="utf-8"))
+        except (OSError, ValueError, yaml.YAMLError):
+            recorded = None
+    runs = study / "runs"
+    if not runs.is_dir():
+        return [study]
+    if isinstance(recorded, dict) and recorded:
+        if not (len(_blocks_by_id(recorded.get("systems"))) > 1 or recorded.get("sweep")
+                or _block(recorded, "simulation").get("umbrella")):
+            return [study]
+    folders = [run for run in sorted(runs.iterdir()) if run.is_dir()]
+    try:
+        manifest = json.loads((study / "batch_manifest.json").read_text(encoding="utf-8"))
+        named = {str(run["run_id"]) for run in manifest["runs"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        named = set()
+    return [run for run in folders if run.name in named] or folders
+
+
+def what_ran(study: str | Path, recorded: dict[str, Any] | None = None, *,
+             stated_only: bool = False) -> dict[str, Any]:
+    """A study's record, its setup and simulation as they themselves say
+    they were asked to run, where the record says another value.
+
+    The record is a config, and was written again from the config of every
+    later run: a study run at 310 K whose report was then written from a
+    config that left the temperature unset, or gave another, had its record
+    say so. Each phase's own file is written by the phase alone.
+
+    ``recorded`` is that record where it is read already. With
+    ``stated_only`` a setting the phase was given no value for is left as
+    the record says it was worked out.
+    """
+    import copy
+
+    import yaml
+
+    from fastmdxplora.batch.sweep import _slug
+    from fastmdxplora.config.loader import one_pressure_as_it_ran, over, same_setting
+
+    study = Path(study)
+    if recorded is None:
+        try:
+            recorded = yaml.safe_load((study / RECORDED).read_text(encoding="utf-8"))
+        except (OSError, ValueError, yaml.YAMLError):
+            recorded = None
+    recorded = copy.deepcopy(recorded) if isinstance(recorded, dict) else {}
+    folders = run_folders(study, recorded)
+    entries = _blocks_by_id(recorded.get("systems"))
+    swept = {str(name) for name in recorded.get("sweep") or {}}
+
+    def given_to(run: Path, phase: str) -> dict[str, Any]:
+        return _setup_given_to(study, run) if phase == "setup" else _given_to(run, phase)
+
+    for phase in _GIVEN_TO:
+        if folders == [study]:
+            given = _given_to(study, phase)
+            if stated_only:
+                given = {key: value for key, value in given.items() if value is not None}
+            if given:
+                recorded[phase] = {**_block(recorded, phase), **given}
+            continue
+        if len(entries) > 1 and not swept:
+            top = _block(recorded, phase)
+            ran = {system_id: given_to(study / "runs" / _slug(system_id), phase)
+                   for system_id in entries}
+            told = [given for given in ran.values() if given]
+            for key in sorted({key for given in told for key in given}):
+                values = [given.get(key) for given in told]
+                # Of every system: one that has not run was not asked it.
+                if (len(told) == len(entries) and key not in _ONE_RUN_S
+                        and values[0] is not None
+                        and all(value == values[0] for value in values)
+                        and not any(key in _block(entry, phase) for entry in entries.values())):
+                    # The same for all, and no system's own: the study's.
+                    top[key] = values[0]
+            if top:
+                recorded[phase] = top
+            for system_id, entry in entries.items():
+                own = _block(entry, phase)
+                has = over(phase, top, own)
+                for key, value in ran[system_id].items():
+                    if value is not None and has.get(key) != value:
+                        own[key] = value
+                if own:
+                    entry[phase] = own
+            continue
+        # Runs of one system (a sweep, an umbrella's windows): what every one
+        # of them was given. Windows are one calculation, so those that ran
+        # answer for one that did not finish.
+        each = [given for given in (given_to(run, phase) for run in folders) if given]
+        if len(each) < len(folders) and not _block(recorded, "simulation").get("umbrella"):
+            continue
+        block = _block(recorded, phase)
+        for key, value in (each[0] if each else {}).items():
+            if (key in _ONE_RUN_S or same_setting(f"{phase}.{key}") & swept or value is None
+                    or any(given.get(key) != value for given in each)):
+                continue
+            if block.get(key) != value:
+                block[key] = value
+        if block:
+            recorded[phase] = block
+    one_pressure_as_it_ran(recorded)
+    return recorded
+
+
+#: Settings a run of several is given its own of, or its own reading of.
+_ONE_RUN_S = ("umbrella", "steered", "metadynamics", "plumed", "setup_from", "prepared_from",
+              "random_seed", "platform", "device_index", *_LENGTHS)
+
+
+def as_the_phases_ran(config: dict[str, Any], study: str | Path) -> dict[str, Any]:
+    """The record of ``study``, read to carry it on or run it again, with the
+    settings its setup and simulation themselves say they ran with, and a
+    warning naming those the record says otherwise.
+
+    Only settings that are the study's own: not a length, which a study's
+    pieces add up to, nor the machine's.
+    """
+    from fastmdxplora.config.loader import over
+
+    ran = what_ran(study, config, stated_only=True)
+    out = dict(config)
+    differ: list[str] = []
+    one = run_folders(study, config) == [Path(study)]
+    decided = {phase: _decided_by(Path(study), phase) if one else {} for phase in _GIVEN_TO}
+
+    def put(held: dict[str, Any], told: dict[str, Any], phase: str, whose: str) -> dict[str, Any]:
+        for key, value in told.items():
+            if (key in _ONE_RUN_S or key in _STAGES or held.get(key) == value or value is None):
+                continue
+            if key == "pressure_atm":
+                continue  # Said in bar, below.
+            if key == "pressure_bar":
+                # One setting, under two names.
+                if _at_one_pressure(held, value):
+                    continue
+                if held.get("pressure_atm") is not None and held.get(key) is None:
+                    differ.append(f"simulation.pressure_atm {held['pressure_atm']}{whose} "
+                                  f"where it ran with {value:g} bar")
+                held["pressure_atm"] = None
+            if (phase, key) == ("setup", "temperature_K") and held.get(key) is None:
+                continue  # Taken from the simulation's, which may be given anew.
+            made = decided[phase].get(key)
+            if made is not None:
+                if held.get(key) == made:
+                    continue  # What the phase made of it, as records hold.
+                value = made
+            if held.get(key) is not None:
+                differ.append(f"{phase}.{key} {held[key]}{whose} where it ran with {value}")
+            held[key] = value
+        return held
+
+    systems = [dict(entry) if isinstance(entry, dict) else entry
+               for entry in config.get("systems") or []]
+    then = _blocks_by_id(ran.get("systems"))
+    for phase in _GIVEN_TO:
+        top = put(_block(config, phase), _block(ran, phase), phase, "")
+        if top:
+            out[phase] = top
+        for system_id, entry in _blocks_by_id(systems).items():
+            # Its own first, else what the study gives.
+            own = _block(entry, phase)
+            has = over(phase, top, own)
+            told = {key: value for key, value in _block(then.get(system_id), phase).items()
+                    if has.get(key) != value}
+            for key in told:
+                if has.get(key) is not None:
+                    own.setdefault(key, has[key])
+            own = put(own, told, phase, f" for {system_id}")
+            if own:
+                entry[phase] = own
+    if systems:
+        out["systems"] = systems
+    told_now = (str(Path(study).absolute()), tuple(differ))
+    if differ and told_now not in _TOLD:
+        # Once: a page asks again and again whether a study can be carried on.
+        _TOLD.add(told_now)
+        from fastmdxplora.utils.logging import get_logger
+
+        get_logger("config").warning(
+            "The record %s says %s. It is carried on as it ran.",
+            Path(study) / RECORDED, "; ".join(differ))
+    return out
+
+
+_TOLD: set[tuple[str, tuple[str, ...]]] = set()
+#: The lengths of the stages before production, as steps or time.
+_STAGES = ("nvt_steps", "npt_steps", "nvt_duration_ns", "npt_duration_ns")
+
+
+def as_it_ran(config: dict[str, Any], study: str | Path, phases: list[str], *,
+              unset_only: bool = False, defaults: Any = None) -> tuple[dict[str, Any], list[str]]:
+    """``config`` with the settings of ``phases``, which are not run again in
+    ``study``, as they ran, and those of them for which the config (or your
+    ``defaults``) now gives another value, as said.
+
+    What reads those settings without running the phase (an umbrella's
+    windows combined at their temperature) then reads what ran. With
+    ``unset_only`` a value the config gives stands: windows run again are
+    given what the config says, and otherwise what the ones kept ran with.
+    """
+    from fastmdxplora.config.defaults_file import _answers
+    from fastmdxplora.config.loader import same_setting
+    from fastmdxplora.config.schema import PHASE_SCHEMAS
+
+    ran = what_ran(study)
+    out = dict(config)
+    said: list[str] = []
+    usual = dict(defaults.settings()) if defaults is not None else {}
+    swept = {str(name) for name in config.get("sweep") or {}}
+    systems = [dict(entry) if isinstance(entry, dict) else entry
+               for entry in config.get("systems") or []]
+    now, then = _blocks_by_id(systems), _blocks_by_id(ran.get("systems"))
+    several = len(now) > 1
+    reasons_then = ran.get("decisions") if isinstance(ran.get("decisions"), dict) else {}
+    reasons = dict(config.get("decisions") or {}) if isinstance(
+        config.get("decisions"), dict) else {}
+
+    def laid(phase: str, block: dict[str, Any], held: dict[str, Any], above: dict[str, Any],
+             whose: str) -> dict[str, Any]:
+        """``block`` with what ``held`` ran with; ``above`` is what applies
+        where the block gives nothing."""
+        given = {f"{phase}.{key}" for key in block}
+        for key, value in held.items():
+            name = f"{phase}.{key}"
+            if key in _LENGTHS and block.get(key) not in (None, value) and not unset_only:
+                said.append(f"{name} {value}{whose} (the config now gives {block[key]})")
+            if (value is None or key in _ONE_RUN_S or key in _CARRIES_ON
+                    or PHASE_SCHEMAS[phase].get(key) is None or same_setting(name) & swept):
+                continue
+            if key == "pressure_bar":
+                # Said, or left unsaid, in either unit.
+                if _at_one_pressure(block if given & same_setting(name) else {**above, **block},
+                                    value) and name not in usual:
+                    continue
+                if block.get("pressure_atm") is not None and block.get(key) is None \
+                        and not unset_only:
+                    said.append(f"{name} {value:g}{whose} (the config now gives "
+                                f"`pressure_atm: {block['pressure_atm']}`)")
+                    block["pressure_atm"], block[key] = None, value
+                    continue
+            if key in block:
+                if unset_only or block[key] is None or block[key] == value:
+                    continue
+                said.append(f"{name} {value}{whose} (the config now gives {block[key]})")
+            elif _answers(name, given):
+                continue
+            else:
+                if name in usual and usual[name] != value:
+                    said.append(f"{name} {value}{whose} (your defaults now give {usual[name]})")
+                if value == above.get(key, PHASE_SCHEMAS[phase].defaults().get(key)):
+                    continue
+                if unset_only and name not in usual:
+                    said.append(f"{name} {value}{whose}")
+            block[key] = value
+            if name in reasons_then:
+                reasons[name] = reasons_then[name]
+            else:
+                reasons.pop(name, None)
+        return block
+
+    for phase in phases:
+        top_then = _block(ran, phase)
+        for system_id, entry in now.items():
+            own = _block(entry, phase)
+            effective = _block(then.get(system_id), phase)
+            if several or own:
+                # What this system ran with, its own first.
+                held = {**{other.partition(".")[2]: top_then.get(other.partition(".")[2])
+                           for key in own for other in sorted(same_setting(f"{phase}.{key}"))},
+                        **effective}
+                own = laid(phase, own, held, {**top_then, **_block(out, phase)},
+                           f" for {system_id}" if several else "")
+                if own:
+                    entry[phase] = own
+        own_everywhere = {key for key in top_then if now and all(
+            key in _block(entry, phase) for entry in now.values())}
+        block = laid(phase, _block(out, phase),
+                     {key: value for key, value in top_then.items() if key not in own_everywhere},
+                     {}, "")
+        if block:
+            out[phase] = block
+    if systems:
+        out["systems"] = systems
+    if reasons or "decisions" in config:
+        out["decisions"] = reasons
+    return out, said
+
+
+def laid_over(recorded: dict[str, Any], given: dict[str, Any],
+              phase: str = "") -> dict[str, Any]:
+    """The settings given over the recorded ones, those of ``phase``: one
+    given under either of its names replaces it under both.
 
     An analysis's ``options`` are merged one analysis at a time rather than
     replaced whole. Analyses named to run replace a recorded list of those
     to leave out, and the other way round, since a phase takes one or the
     other: the two together were refused.
     """
-    out = dict(recorded)
+    from fastmdxplora.config.loader import over
+
+    kept = over(phase, recorded, given)
+    out = {key: recorded[key] for key in recorded if key in kept}
     for key, value in given.items():
         if key == "options" and isinstance(value, dict) and isinstance(out.get("options"), dict):
             merged = {name: dict(found) for name, found in out["options"].items()}
@@ -173,10 +926,14 @@ def as_a_record(config: Any) -> Any:
     :func:`phase_settings` reads it. `resume` loaded the record itself and
     gave it to the study as a Config, which refused the name a study saved
     by an earlier version lists. ``config`` is returned, changed in place."""
-    from fastmdxplora.config.loader import without_the_reweighting_pass
+    from fastmdxplora.config.loader import (
+        one_pressure_as_it_ran,
+        without_the_reweighting_pass,
+    )
 
     if not isinstance(config, dict):
         return config
+    one_pressure_as_it_ran(config)
     blocks = [config.get("analysis")]
     for key in ("systems", "runs"):
         entries = config.get(key)

@@ -25,9 +25,12 @@ import time as _time
 
 import csv
 import json
+import logging
 import math
 import shutil
 import threading as _threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -35,7 +38,11 @@ from typing import Any, Callable
 
 from fastmdxplora import record_access as _records
 from fastmdxplora.utils.logging import get_logger
-from fastmdxplora.simulation.ensembles import resolve_ensemble
+from fastmdxplora.simulation.ensembles import (
+    ENSEMBLES,
+    WITHOUT_A_THERMOSTAT,
+    resolve_ensemble,
+)
 from fastmdxplora.simulation.lengths import (
     DEFAULT_NPT_NS, DEFAULT_NVT_NS, DEFAULT_PRODUCTION_NS, DEFAULT_TIMESTEP_FS, steps_in,
 )
@@ -81,14 +88,6 @@ SUPPORTED_INTEGRATORS = (
     "verlet",
     *VARIABLE_STEP_INTEGRATORS,
 )
-
-#: The integrators with no thermostat. Every stage this runner has holds a
-#: temperature (the NVT stage, NPT, and production in either ensemble), and
-#: nothing else in the system keeps one, so with these each of them is
-#: constant-energy dynamics instead: a "300 K" run from a minimised structure
-#: settles near 175 K as the kinetic energy it starts with fills the
-#: potential, and a Monte Carlo barostat over it samples no defined ensemble.
-WITHOUT_A_THERMOSTAT = ("verlet", "variable_verlet")
 
 #: How far a hydrogen's random displacement in one Brownian step may go,
 #: in nm. The step is sqrt(2 kT dt / (m gamma)) and the dynamics has no
@@ -146,6 +145,18 @@ def check_integrator(name: str, *, temperature_K: float, friction_per_ps: float,
                 code="config.option.conflicting",
                 options=["simulation.integrator", "simulation.friction_per_ps",
                          "simulation.timestep_fs"])
+    if float(friction_per_ps) == 0.0:
+        raise StudyError(
+            f"A friction of 0 per ps leaves the {key} "
+            "integrator with no thermostat, and every stage of a run holds a "
+            "temperature: the NVT stage, NPT, and production in either "
+            "ensemble. With it each would be constant-energy dynamics, usually "
+            f"settling well below the {float(temperature_K):g} K asked for, and a "
+            "barostat over it samples no defined ensemble. Set "
+            "`friction_per_ps` above 0; 1 is the default, and 0.1 disturbs "
+            "the dynamics less while still holding the temperature.",
+            code="config.option.out_of_range", option="friction_per_ps",
+            context="simulation", given=float(friction_per_ps))
 
 
 def chose_its_own_step(simulation_dir: str | Path) -> bool:
@@ -326,7 +337,68 @@ def _platform_of_plugin(failure: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _say_what_is_available(omm: dict, wanted: "list[str]") -> None:
+def _nvidia_gpu_seen() -> bool:
+    """Whether this computer shows an NVIDIA GPU, with or without a driver
+    that can be loaded: by its driver, or as a display device on the bus. A
+    container started without its GPU option still shows the host's, and
+    lacks only the driver's libraries."""
+    def said(read: Callable[[], bool]) -> bool:
+        try:
+            return read()
+        except (OSError, ValueError):
+            return False
+
+    if (said(lambda: Path("/proc/driver/nvidia/version").exists())
+            or said(lambda: Path("/usr/lib/wsl/lib/nvidia-smi").exists())
+            or said(lambda: any(Path("/dev").glob("nvidia[0-9]*")))):
+        return True
+    # 0x10de is NVIDIA; class 0x03.... a display controller, not the sound
+    # device a card also shows.
+    return any(said(lambda device=device: (
+                   (device / "vendor").read_text().strip() == "0x10de"
+                   and (device / "class").read_text().startswith("0x03")))
+               for device in Path("/sys/bus/pci/devices").glob("*"))
+
+
+def _the_cause(failures: "list[str]") -> str:
+    """The failure the others follow from: OpenMM's plugins need its own
+    platform library, and say that one is missing where it did not load."""
+    return next((said for said in failures
+                 if "OpenMM" not in said.partition(": ")[2]), failures[0])
+
+
+def _say_not_offered(name: str, failures: "list[str]", asked_for: bool) -> None:
+    """One line for a platform whose plugins did not load, whatever their
+    number: OpenMM has four for CUDA, and each said the same.
+
+    A warning where it costs something: the platform was asked for, or the
+    computer has an NVIDIA GPU that would go unused. On any other computer a
+    build that carries CUDA is missing nothing, and four warnings there read
+    as four problems with a healthy run."""
+    said = _the_cause(failures)
+    gpu = name == "CUDA" and _nvidia_gpu_seen()
+    level = logging.WARNING if asked_for or gpu else logging.INFO
+    if name == "CUDA" and "libcuda." in said and "cannot open shared object" in said:
+        why = said[said.rindex("libcuda."):]
+        if gpu:
+            logger.log(
+                level,
+                "  This computer has an NVIDIA GPU, but its driver's library is "
+                "not found, so OpenMM does not offer CUDA (%s). Install the NVIDIA "
+                "driver; in a container, start it with its GPU option: `--nv` for "
+                "Apptainer, `--gpus all` for Docker.", why)
+        else:
+            logger.log(
+                level,
+                "  No NVIDIA driver on this computer, so OpenMM does not offer "
+                "CUDA (%s).%s", why,
+                "" if asked_for else " Nothing is wrong if it has no NVIDIA GPU.")
+        return
+    logger.log(level, "  OpenMM does not offer %s: its plugin did not load: %s", name, said)
+
+
+def _say_what_is_available(omm: dict, wanted: "list[str]", *,
+                           asked_for: bool = False) -> None:
     """Name the platforms OpenMM found, and why a wanted one is missing.
 
     A platform that is not registered is skipped silently, and the silence is
@@ -339,7 +411,7 @@ def _say_what_is_available(omm: dict, wanted: "list[str]") -> None:
     `getPluginLoadFailures` holds the answer whenever the directory is right
     and a library still would not load: on that machine, once the path was
     set, it said `libcuda.so.1: cannot open shared object file`, which is the
-    whole diagnosis in one line.
+    whole diagnosis in one line. Every failure is in the log at DEBUG.
     """
     mm = omm.get("openmm")
     if mm is None:
@@ -365,17 +437,25 @@ def _say_what_is_available(omm: dict, wanted: "list[str]") -> None:
     except Exception:  # noqa: BLE001
         failures = []
 
-    explaining = [f for f in failures if _platform_of_plugin(f) in (*missing, None)]
     for failure in failures:
-        if failure not in explaining or not missing:
-            logger.debug("  a plugin did not load: %s", failure)
+        logger.debug("  a plugin did not load: %s", failure)
     if not missing:
         return
 
-    if explaining:
-        for failure in explaining:
-            logger.warning("  a plugin did not load: %s", failure)
-    elif "CPU" in missing:
+    behind: dict[str | None, list[str]] = {}
+    for failure in failures:
+        name = _platform_of_plugin(failure)
+        if name in (*missing, None):
+            behind.setdefault(name, []).append(failure)
+    if behind:
+        for name, theirs in behind.items():
+            if name is not None:
+                _say_not_offered(name, theirs, asked_for)
+            else:
+                # No platform is named in it, so what it costs is not known.
+                for failure in theirs:
+                    logger.warning("  a plugin did not load: %s", failure)
+    elif "CPU" not in found:
         # Nothing failed and the CPU platform is absent, which means nothing
         # was attempted: the plugin directory is wrong or unset. Worth saying,
         # because the fallback that follows is the slow one.
@@ -439,7 +519,7 @@ def select_platform(
                 props[prop_key] = str(device_index)
         return props
 
-    _say_what_is_available(omm, candidates)
+    _say_what_is_available(omm, candidates, asked_for=not auto)
 
     for name in candidates:
         try:
@@ -473,10 +553,26 @@ def select_platform(
         )
         return platform, props, name
 
+    try:
+        offered = [Platform.getPlatform(i).getName()
+                   for i in range(Platform.getNumPlatforms())]
+    except Exception:  # noqa: BLE001 - a toolkit that will not enumerate
+        offered = []
+    # Reference is there wherever OpenMM is, and is not a platform to run on.
+    usable = [name for name in offered if name != "Reference"]
+    if usable:
+        here = f"OpenMM offers {', '.join(usable)} here."
+        step = "" if auto else f"Ask for {' or '.join(usable)}, or `auto` for the fastest."
+        if requested in PRECISION_PLATFORMS:
+            step += f" {requested} needs its driver and an OpenMM build that has it."
+    else:
+        here = "OpenMM offers none to run on here."
+        step = ("Its platforms are in the `lib/plugins` folder beside the OpenMM library: set "
+                "OPENMM_PLUGIN_DIR to it, or install OpenMM again.")
     raise BackendUnavailable(
-        f"No usable OpenMM platform among {candidates}. "
-        f"Install GPU drivers + a matching OpenMM build, or pass platform='CPU'."
-    , code="environment.platform.unavailable")
+        f"No usable OpenMM platform among {', '.join(candidates)}: {here} {step}".strip(),
+        code="environment.platform.unavailable", requested=requested, available=usable,
+        **({"step": step} if step else {}))
 
 
 # ---------------------------------------------------------------------------
@@ -961,6 +1057,10 @@ _ctrl_c_heard = False
 #: The signal of the first stop heard (SIGTERM for the GUI's Stop), so a
 #: stop now is named by both it took (`StopNow.said`).
 _first_stop_signal: int | None = None
+#: Every stop signal the command's studies heard (`_QUIET_ONCE_STOPPED`), not
+#: the GUI's Stop: a job's end (SIGTERM) ends the GUI of `explore --dashboard`
+#: with its study. Emptied as each command begins and ends (`cli.main.main`).
+_stop_signals_heard: set[int] = set()
 #: How many stops now this process has raised (`_a_stop_now`), and the
 #: signals of the last, so what records a phase it ended as stopped
 #: (`orchestrator._run_phase`) can be told it was one and let it on
@@ -1206,6 +1306,8 @@ def _a_stop_heard(number: int | None = None) -> str:
     import time
 
     global _first_stop_at, _ctrl_c_heard, _first_stop_signal
+    if number is not None and _QUIET_ONCE_STOPPED:
+        _stop_signals_heard.add(int(number))
     now = time.monotonic()
     ctrl_c = number == _signal.SIGINT
     if _first_stop_at is None:
@@ -1616,6 +1718,71 @@ class _StopInTheStudy(_StopInTheRounds):
             _A_STUDY_HEARD_A_STOP = True
             _a_further_stop_ends_the_command()
         return False
+
+
+@contextmanager
+def writing_how_it_ended(*, its_run_is_over: bool = False) -> Iterator[None]:
+    """What a study writes once it has ended (its manifest, its config, its
+    page, its bundle), written whole: a stop landing there is acted on once
+    it is. Obeyed at once, it said a finished run failed, and left its page
+    or its bundle's copy saying "Running".
+
+    Where the study's listener hears it (`_StopInTheStudy`), it is noted and
+    said there, as between runs: no further run starts. In a pool worker its
+    study's process has it. With no listener, a first is held to the end of
+    this and then acted on as it would have been; a second is obeyed at once.
+    ``its_run_is_over``: nothing of the run follows this, so a stop just after
+    it is no stop of the run either (`batch.explorer._execute_run`)."""
+    import signal as _signal
+    import threading
+
+    from fastmdxplora.batch import explorer
+
+    if threading.current_thread() is not threading.main_thread():
+        # No signal is heard here, and the study listening is another's.
+        yield
+        return
+    study = next((one for one in reversed(list(_LISTENING))
+                  if isinstance(one, _StopInTheStudy)), None)
+    in_a_run, its_run = explorer._running_a_run, study is not None and study.in_a_run
+    explorer._running_a_run = False
+    if study is not None:
+        study.in_a_run = False
+    held: list[int] = []
+    before: dict[int, Any] = {}
+
+    def put_back() -> None:
+        while before:
+            number, handler = before.popitem()
+            _signal.signal(number, handler)
+
+    def hold(number: int, _frame: Any) -> None:
+        held.append(number)
+        if len(held) > 1:
+            put_back()
+            held.clear()
+            _signal.raise_signal(number)
+
+    hold.holds_a_stop = True  # type: ignore[attr-defined]
+    if not _IN_A_POOL_WORKER:
+        for number in (_signal.SIGINT, _signal.SIGTERM):
+            handler = _signal.getsignal(number)
+            # Not where a listener hears it, nor one around this holds it.
+            if (handler is not None and handler != _signal.SIG_IGN
+                    and not hasattr(handler, "holds_a_stop")
+                    and getattr(handler, "__self__", None) not in _LISTENING):
+                before[number] = handler
+                _signal.signal(number, hold)
+    try:
+        yield
+    finally:
+        put_back()
+        if not its_run_is_over:
+            explorer._running_a_run = in_a_run
+            if study is not None:
+                study.in_a_run = its_run
+        if held:
+            _signal.raise_signal(held[0])
 
 
 def _the_study_heard(listener: Any) -> None:
@@ -2630,14 +2797,21 @@ def _the_set_s_sidecar_waits(checkpoint: Path) -> bool:
 
 
 def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
-                       npt_steps: int, timestep_fs: float) -> dict[str, Any] | None:
+                       npt_steps: int, timestep_fs: float,
+                       ensemble: str | None = None,
+                       system_digest: str | None = None) -> dict[str, Any] | None:
     """Refuse a plan that would not continue the checkpoint.
 
     A production checkpoint continues only into a run that neither
-    minimises nor equilibrates and keeps the timestep. A checkpoint with no
+    minimises nor equilibrates, keeps the timestep, and keeps the ensemble
+    unless ``ensemble`` states another: left unset it is read off the NPT
+    stage, and a continuation has none, so an NPT run was carried on at
+    constant volume without a word. A checkpoint with no
     sidecar loads as it always did, with a warning naming the risk: there
     is nothing to check it against, and refusing would lock out every
-    checkpoint made before this existed.
+    checkpoint made before this existed. ``system_digest`` is the system this
+    run simulates, by content: a checkpoint loads into any system of as many
+    particles, whatever their masses and charges.
     """
     side = read_checkpoint_sidecar(path)
     if side is None:
@@ -2648,6 +2822,7 @@ def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
             "snapshot, not the same trajectory.", Path(path).name)
         return None
     stage = str(side.get("stage") or "").lower()
+    written = str(side.get("ensemble") or "").lower()
     if stage == "production" and (minimize or nvt_steps > 0 or npt_steps > 0):
         from fastmdxplora.refusals import StudyError
 
@@ -2659,11 +2834,23 @@ def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
                                         (f"run {npt_steps} NPT steps on it", npt_steps > 0)) if on)
             + ", which throws away its velocities and makes the continuation "
               "a new run from a snapshot rather than the same trajectory. Set "
-              "`minimize: false`, `nvt_steps: 0`, `npt_steps: 0` -- or use "
-              "segments, which do this.",
+              "`minimize: false`, `nvt_steps: 0`, `npt_steps: 0`"
+            + (f", `ensemble: {written}`" if written in ENSEMBLES else "")
+            + ". Or name the study's folder in `resume_from`, which does this "
+              "and joins the pieces.",
             code="simulation.resume.would_reequilibrate",
-            details={"path": str(path), "stage": stage, "step": side.get("step"),
-                     "minimize": minimize, "nvt_steps": nvt_steps, "npt_steps": npt_steps})
+            path=str(path), stage=stage, step=side.get("step"),
+            written=written if written in ENSEMBLES else None,
+            minimize=minimize, nvt_steps=nvt_steps, npt_steps=npt_steps)
+    of_system = side.get("system_digest")
+    if of_system and system_digest and of_system != system_digest:
+        from fastmdxplora.refusals import StudyError
+
+        raise StudyError(
+            f"{Path(path).name} was written by a run of another prepared system "
+            f"(system.xml SHA-256 {str(of_system)[:12]}, and this run's is "
+            f"{system_digest[:12]}). Name the one it was run from in `setup_from`.",
+            code="simulation.resume.checkpoint_rejected", path=str(path))
     written_fs = side.get("timestep_fs")
     if isinstance(written_fs, (int, float)) and abs(float(written_fs) - float(timestep_fs)) > 1e-9:
         from fastmdxplora.refusals import StudyError
@@ -2673,7 +2860,25 @@ def check_continuation(path: str | Path, *, minimize: bool, nvt_steps: int,
             f"this run asks for {timestep_fs} fs. The integrator state it "
             "carries is for the other. Keep the timestep the run had.",
             code="simulation.resume.timestep_differs",
-            details={"path": str(path), "written_fs": written_fs, "requested_fs": timestep_fs})
+            path=str(path), written_fs=written_fs, requested_fs=timestep_fs)
+    if stage == "production" and written in ENSEMBLES:
+        now = resolve_ensemble({"ensemble": ensemble, "npt_steps": npt_steps})
+        if now != written and str(ensemble or "").lower() not in ENSEMBLES:
+            from fastmdxplora.refusals import StudyError
+
+            raise StudyError(
+                f"{Path(path).name} was written during {written.upper()} production; "
+                f"this run would carry it on in {now.upper()}, since it has no NPT "
+                f"stage and states no ensemble. Set `ensemble: {written}` to carry "
+                f"the run on as it was, or `ensemble: {now}` if {now.upper()} is "
+                "what is meant.",
+                code="simulation.resume.ensemble_differs",
+                path=str(path), written=written, resolved=now)
+        if now != written:
+            logger.warning(
+                "%s was written during %s production and this run continues it in "
+                "%s, as `ensemble` asks: the two are different ensembles, not one "
+                "trajectory.", Path(path).name, written.upper(), now.upper())
     return side
 
 
@@ -2917,8 +3122,9 @@ def run_simulation(
     # ---- Resolve pressure (OpenMM's barostat is in bar) ----------------
     # Accept either pressure_bar or pressure_atm; atm is the unit lab
     # scientists think in (and what AMBER uses), bar is
-    # OpenMM-native. If both are given, bar wins (it's the native unit);
-    # if neither, default to 1 bar.
+    # OpenMM-native. A study that gives two that differ is refused before
+    # it runs (`config/loader.py` `_check_pressures_agree`); called
+    # directly with both, this reads bar. If neither, default to 1 bar.
     if pressure_bar is not None:
         resolved_pressure_bar = float(pressure_bar)
     elif pressure_atm is not None:
@@ -2957,6 +3163,11 @@ def run_simulation(
         system = omm["openmm"].XmlSerializer.deserialize(fh.read())
     with state_xml_path.open(encoding="utf-8") as fh:
         state = omm["openmm"].XmlSerializer.deserialize(fh.read())
+    # Which system this is, by content, for every checkpoint to say.
+    from fastmdxplora.simulation.pipeline import system_digest
+
+    simulated = system_digest(system_xml_path.parent) if (
+        system_xml_path.name == "system.xml") else None
 
     pdb = omm["PDBFile"](str(topology_path))
     topology = pdb.topology
@@ -3361,7 +3572,8 @@ def run_simulation(
         # wrote it; the plan says what this run would do to it.
         check_continuation(resume_from, minimize=bool(minimize),
                            nvt_steps=int(plan["nvt_steps"]), npt_steps=int(plan["npt_steps"]),
-                           timestep_fs=float(timestep_fs))
+                           timestep_fs=float(timestep_fs), ensemble=ensemble,
+                           system_digest=simulated)
         # require_seal: the predecessor is sealed on a clean finish, so a
         # missing seal means it was killed. Resuming one is allowed only
         # when the caller says so by passing resume_unsealed, which a study
@@ -3754,11 +3966,14 @@ def run_simulation(
             # exactly these runs. Reported rather than corrected, because
             # skipping NPT is a legitimate choice and how far off the density
             # is depends on the system -- but it should not be silent.
-            _warn_density_was_never_equilibrated(
-                simulation, system, temperature_K=temperature_K)
-            # The measured number, then why it is a number worth reading.
-            if on_explain:
-                on_explain("ensemble_choice")
+            # Not of a continuation: its box is its checkpoint's, which the
+            # run before it may have equilibrated.
+            if resume_from is None:
+                _warn_density_was_never_equilibrated(
+                    simulation, system, temperature_K=temperature_K)
+                # The measured number, then why it is a number worth reading.
+                if on_explain:
+                    on_explain("ensemble_choice")
 
         # `npt_steps` says how long to equilibrate at constant pressure;
         # `ensemble` says what production runs in. Resolved above, because
@@ -4003,7 +4218,7 @@ def run_simulation(
             sidecar={"stage": "production", "ensemble": "npt" if wants_npt_production else "nvt",
                      "temperature_K": float(temperature_K),
                      "timestep_fs": float(timestep_fs),
-                     "study": str(output_dir.parent),
+                     "study": str(output_dir.parent), "system_digest": simulated,
                      "trajectory_interval_steps": int(trajectory_interval_steps)},
         )
         if telemetry is not None:
@@ -4052,7 +4267,7 @@ def run_simulation(
                          "ensemble": "npt" if wants_npt_production else "nvt",
                          "temperature_K": float(temperature_K),
                          "timestep_fs": float(timestep_fs),
-                         "study": str(output_dir.parent),
+                         "study": str(output_dir.parent), "system_digest": simulated,
                          "trajectory_interval_steps": int(trajectory_interval_steps)},
                 planned_steps=int(plan["production_steps"]),
                 trajectory_interval_steps=trajectory_interval_steps,
@@ -4105,6 +4320,7 @@ def run_simulation(
                 stage="production", step=int(simulation.currentStep),
                 ensemble="npt" if wants_npt_production else "nvt", temperature_K=float(temperature_K),
                 timestep_fs=float(timestep_fs), study=str(output_dir.parent), finished=True,
+                system_digest=simulated,
                 trajectory_interval_steps=int(trajectory_interval_steps),
                 time_ps=_time_ps(simulation)))
         except Exception:  # noqa: BLE001 - a run that finished still finished

@@ -94,6 +94,40 @@ def takes_am1bcc_charges(small_molecule_forcefield: str | None) -> bool:
     return name.startswith(("openff", "smirnoff", "gaff"))
 
 
+def charges_given(molecule: Any, small_molecule_forcefield: str | None) -> dict[str, Any] | None:
+    """How a ligand's partial charges are made, for the setup record: the
+    file's own where it carries any, as openmmforcefields' generators take
+    them, else AM1-BCC where the force field asks for it. None where neither
+    is known to hold."""
+    import re
+
+    try:
+        own = getattr(molecule, "partial_charges", None)
+        if own is not None:
+            values = [abs(float(getattr(q, "magnitude", q))) for q in own]
+            if any(value > 0 for value in values):
+                return {"method": "given in the file"}
+    except Exception:  # noqa: BLE001 - a record is not worth a setup
+        return None
+    if not takes_am1bcc_charges(small_molecule_forcefield):
+        return None
+    # OpenFF 2.3 and later take their charges from a neural network.
+    release = re.match(r"(?:openff|smirnoff)[^0-9]*(\d+)\.(\d+)",
+                       str(small_molecule_forcefield).strip().lower())
+    if release and (int(release[1]), int(release[2])) >= (2, 3):
+        return None
+    record: dict[str, Any] = {"method": "AM1-BCC"}
+    try:
+        from openff.toolkit.utils.toolkits import OpenEyeToolkitWrapper
+
+        # Where both are there the toolkit asks OpenEye first.
+        record["by"] = ("OpenEye" if OpenEyeToolkitWrapper.is_available()
+                        else am1bcc_provider())
+    except Exception:  # noqa: BLE001
+        record["by"] = None
+    return record
+
+
 def am1bcc_provider() -> str | None:
     """What will compute a ligand's AM1-BCC charges here, or None.
 
@@ -4053,7 +4087,9 @@ def load_ligand(
                 "or a structure given as a local file -- fetch the entry and "
                 "pass the path:\n\n"
                 f"    curl -O https://files.rcsb.org/ligands/download/"
-                f"{given.upper()}_ideal.sdf"
+                f"{given.upper()}_ideal.sdf\n\n"
+                f"Give its residue name too (`setup.ligand_name: {given.upper()}`), "
+                "so it is placed where the structure has it."
             , code="setup.ligand.pose_unavailable")
         raise LigandError(f"Ligand file not found: {path}", code="setup.ligand.unreadable", path=str(path))
     detect_ligand_format(path)

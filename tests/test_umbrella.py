@@ -1248,6 +1248,7 @@ class TestOneSystemForEveryWindow:
 
         monkeypatch.setattr(explorer, "_execute_run", prepare)
         study = self._study_at_ph(tmp_path, 5.0, force=True)
+        study._make_way_for_every_run(["setup", "simulation"], None)
         assert study._maybe_prepare_once(["setup", "simulation"], None) == prepared
         assert len(calls) == 1 and not (prepared / "stale").exists()
         record = json.loads((prepared.parent / "prepared_for.json").read_text(encoding="utf-8"))
