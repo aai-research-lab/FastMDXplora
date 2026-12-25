@@ -78,6 +78,13 @@ class TestThePeriodicBoundary:
 
         assert np.allclose(result, 3.8)
 
+    def test_a_trajectory_with_a_box_does_not_get_the_boxless_note(self):
+        analysis = PairDistance(
+            selection_a="resname LGA", selection_b="resname LGB")
+        analysis.compute(_two_groups([[0, 0, 0]], [[1.0, 0, 0]], box=4.0))
+
+        assert "periodic" not in analysis.findings
+
     def test_closest_approach_is_periodic_too(self):
         result = PairDistance(
             selection_a="resname LGA", selection_b="resname LGB",
@@ -100,7 +107,8 @@ class TestThePeriodicBoundary:
             selection_a="resname LGA", selection_b="resname LGB")
         analysis.compute(_two_groups([[0, 0, 0]], [[1.0, 0, 0]]))
 
-        assert "no unit cell" in analysis.findings["periodic"]
+        assert set(analysis.findings["periodic"]) == {"said"}
+        assert "no unit cell" in analysis.findings["periodic"]["said"]
 
 
 class TestWhatItRefuses:
