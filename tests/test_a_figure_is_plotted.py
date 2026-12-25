@@ -28,6 +28,12 @@ RIGHT = (
     "where the boundary between them is drawn is a convention",
     "a state drawn at random",
     "the starting velocities are drawn at",
+    "draws a seed and records it",
+    "draws velocities afresh every run",
+    "`, drawn for this run, which asked for 0",
+    "which the run drew because the study asked for 0",
+    "drawn by the run because the study asked for 0",
+    "%d was drawn and is recorded",
 )
 
 
