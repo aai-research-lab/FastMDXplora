@@ -68,6 +68,16 @@ def test_the_timestamp_is_utc_and_sortable():
     assert re.fullmatch(r"fastmdxplora_x_study_\d{14}", name)
 
 
+def test_offset_timestamp_is_normalized_to_utc():
+    with_offset = datetime.fromisoformat("2026-01-01T00:30:00+02:00")
+    as_utc = datetime(2025, 12, 31, 22, 30, 0, tzinfo=timezone.utc)
+    expected = "fastmdxplora_1UAO_study_20251231223000"
+    assert default_output_name("1UAO", when=with_offset) == expected
+    assert default_output_name("1UAO", when=as_utc) == expected
+    naive = datetime(2026, 1, 1, 0, 30, 0)
+    assert default_output_name("1UAO", when=naive) == "fastmdxplora_1UAO_study_20260101003000"
+
+
 def test_no_other_copy_of_the_rule_survives():
     # Six copies in Python and one in JavaScript, two with no timestamp,
     # were how a second run could land in the first run's folder.
