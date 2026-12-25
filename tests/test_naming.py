@@ -85,3 +85,15 @@ def test_no_other_copy_of_the_rule_survives():
         if '"fastmdxplora_output_"' in path.read_text(encoding="utf-8"):
             offenders.append(path.name)
     assert offenders == [], offenders
+
+
+def test_offset_timestamps_name_the_same_instant_in_utc():
+    offset = datetime.fromisoformat("2026-01-01T00:30:00+02:00")
+    utc = datetime(2025, 12, 31, 22, 30, tzinfo=timezone.utc)
+    assert default_output_name("x", when=offset) == default_output_name("x", when=utc)
+    assert default_output_name("x", when=offset).endswith("20251231223000")
+
+
+def test_naive_timestamps_keep_their_wall_clock_time():
+    naive = datetime(2026, 1, 1, 0, 30)
+    assert default_output_name("x", when=naive).endswith("20260101003000")
