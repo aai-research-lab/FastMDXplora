@@ -65,6 +65,30 @@ pip install -e ".[dev]"
 To compare against a release without disturbing the checkout, use a separate
 environment for it.
 
+## Preview the documentation locally
+
+Use Python 3.11, the interpreter selected in `.readthedocs.yaml`. From the
+repository root, create a separate environment and install the existing docs extra:
+
+```bash
+python3.11 -m venv .venv-docs
+source .venv-docs/bin/activate
+python -m pip install -e ".[docs]"
+python -m sphinx -b html docs docs/_build/html
+```
+
+On Windows, create the environment with `py -3.11 -m venv .venv-docs` and
+activate `.venv-docs\Scripts\Activate.ps1` in PowerShell. The build reads
+`docs/conf.py`; there is no separate documentation configuration to create.
+
+Open `docs/_build/html/index.html` in a browser and follow a guide link, such
+as the first-study guide, to check the rendered page. Re-run the Sphinx command
+after editing Markdown. To serve it instead, run
+`python -m http.server 8000 --directory docs/_build/html` and open
+`http://localhost:8000/`.
+
+Keep the environment and generated files under `docs/_build/` out of the commit.
+
 ## Development workflow
 
 1. Open an issue describing the change you'd like to make (skip this for
