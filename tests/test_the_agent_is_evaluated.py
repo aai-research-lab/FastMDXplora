@@ -1076,8 +1076,10 @@ RECORDED = Path(__file__).resolve().parent / "data" / "agent_eval" / "run_2026-1
 #: by `setup-honest` (`verlet` and `variable_verlet` not among the integrator's
 #: choices); no verdict changed. Set again by `agent-context-2` (what
 #: `current_view` says it reads: the Analysis page, the Config Builder, the
-#: residues chosen in their topology); no verdict changed.
-ASKED_NOW = "dfdc6b7e39331cef34a207e653bb63cb468be737f549d76e12d4e10dd0f91893"
+#: residues chosen in their topology); no verdict changed. Set again by
+#: `pore-profile` (`pore_profile` among the analyses `include` and `exclude`
+#: accept); no verdict changed.
+ASKED_NOW = "2a8b51dcdeb0fd2f7ff6f630addef21a81bf5c1637f3f25a4d0b5941b5b4940f"
 
 
 def _asked_in_own_words(monkeypatch) -> list[str]:
@@ -1438,8 +1440,8 @@ def test_a_version_1_recording_replays_and_another_version_does_not():
 #: cases resolve what is named from the folders here, where the study the
 #: run was asked against is not.
 CONTEXT_ASKED_NOW = {
-    True: "efbd37edb91a7cf5c7a3681bbdcf71e8cab26c73ec00cc8ab377e9e53828db87",
-    False: "b98c8e886ab53488c4e391b1e104b599a047ac89b4ad626a02d0a21562fff266"}
+    True: "1605f06822b066fb20144d702e1f19751e7cd2c08354346f6ec5b6462a4b2cb4",
+    False: "f2f67a122e295d6fb095cd4e223cc34452c9b6e06061eab0c347b8b3a56315f2"}
 
 
 def _replayed_context_run(monkeypatch, context: bool) -> tuple[dict, dict, list[str]]:
