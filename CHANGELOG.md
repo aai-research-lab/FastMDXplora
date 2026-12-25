@@ -66,6 +66,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Water sites unticked in the Viewer while its frames are being superposed are
+  no longer placed once they are; they stayed, with the box unticked.
 - "Scattering 73.3 times what their own errors predict" gave a ratio of
   variances as a scatter; replicas and segments are now said to scatter 8.6
   times as far. The verdicts are the same.

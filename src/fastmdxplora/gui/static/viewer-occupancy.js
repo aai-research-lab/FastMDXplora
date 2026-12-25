@@ -147,7 +147,7 @@
       sayWhat("No water sites shown: " + said.reason);
       return;
     }
-    if (!(await framesFitted())) return;
+    if (!(await framesFitted()) || !wanted("sites")) return;
     await engine().showWaterSites(said.sites);
     await engine().setPlacedAside(!v.placedFitAsPlayed());
     listSites();
