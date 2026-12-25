@@ -1,0 +1,22 @@
+# C3: three seeds of 30 ns from each prepared cavity variant.
+output: runs/c3-runs
+systems:
+  - system: structures/181L.pdb
+    id: t4-L99A
+    simulation:
+      setup_from: runs/c3-prepared/runs/t4-L99A
+  - system: structures/181L.pdb
+    id: t4-L99A-M102Q
+    simulation:
+      setup_from: runs/c3-prepared/runs/t4-L99A-M102Q
+simulation:
+  platform: CUDA
+  timestep_fs: 2.0
+  temperature_K: 300
+  nvt_duration_ns: 0.5
+  npt_duration_ns: 1
+  duration_ns: 30
+sweep:
+  simulation.random_seed: [31, 32, 33]
+analysis:
+  include: [ligand_rmsd, pl_interactions, pl_contacts]

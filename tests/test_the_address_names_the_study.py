@@ -50,6 +50,24 @@ def session(tmp_path_factory):
     started.server.shutdown()
 
 
+@pytest.fixture(autouse=True)
+def _the_first_is_open(request):
+    """Each test begins with the first study open, whichever the one before
+    it left and whichever ran before it (the tests share the session)."""
+    if "session" not in request.fixturenames:
+        return
+    import json
+    import urllib.request
+
+    session = request.getfixturevalue("session")
+    asked = urllib.request.Request(
+        session.url.rstrip("/") + "/api/explore/switch", method="POST",
+        data=json.dumps({"folder": str(session.first)}).encode(),
+        headers={"content-type": "application/json"})
+    with urllib.request.urlopen(asked) as answer:
+        assert json.load(answer)["ok"]
+
+
 @pytest.fixture(scope="module")
 def browser():
     pytest.importorskip("playwright.sync_api")
@@ -94,13 +112,15 @@ def _named(page, folder, where="overview"):
     raise AssertionError(said)
 
 
-def _switch(page, folder):
+def _switch(page, folder, answered_after_ms=0):
     # Not waited for: the page goes as it opens the study, and a call still
-    # waiting then is lost with it.
-    page.evaluate("""(folder) => { fetch('/api/explore/switch', {method: 'POST',
+    # waiting then is lost with it. Begun as every way the page has begins
+    # it: a poll between the server's change and its answer otherwise named
+    # the new study in the step of the one before, and Back left the GUI.
+    page.evaluate("""([folder, ms]) => { window.FastMDXDashboard.beginStudySwitch(); fetch('/api/explore/switch', {method: 'POST',
         headers: {'content-type': 'application/json'}, body: JSON.stringify({folder})})
-        .then(r => r.json()).then(answer => window.FastMDXDashboard.studyOpened(answer)); }""",
-                  str(folder))
+        .then(r => r.json()).then(answer => setTimeout(() =>
+            window.FastMDXDashboard.studyOpened(answer), ms)); }""", [str(folder), answered_after_ms])
 
 
 def test_back_and_forward_open_the_study_each_step_names(browser, session) -> None:
@@ -119,6 +139,22 @@ def test_back_and_forward_open_the_study_each_step_names(browser, session) -> No
     page.context.close()
     assert str(session.first) not in address and "ubiquitin" not in address
     assert errors == []
+
+
+def test_a_switch_answered_late_is_still_a_step_of_its_own(browser, session) -> None:
+    """The page reads the server, already on the other study, before the
+    switch is answered: the step it is on still names its own study."""
+    page = _open(browser, session)
+    _named(page, session.first)
+    address = page.url
+    _switch(page, session.second, answered_after_ms=4000)
+    page.wait_for_timeout(3500)
+    assert page.url == address
+    _named(page, session.second)
+    page.go_back()
+    _named(page, session.first)
+    assert page.errors == []
+    page.context.close()
 
 
 def test_an_address_naming_another_study_opens_it_on_its_page(browser, session) -> None:

@@ -66,6 +66,8 @@ SETTINGS: dict[str, tuple[str, ...]] = {
     "setup.structure.residue_state_not_permitted": ("setup.residue_states",),
     "setup.ligand.multiple_molecules": ("setup.ligand",),
     "setup.ligand.pose_unavailable": ("setup.ligand_pose",),
+    "setup.ligand.place_unsaid": ("setup.ligand_name", "setup.ligand_pose"),
+    "setup.ligand.chemistry_needed": ("setup.ligand", "setup.ligand_name"),
     "setup.ligand.clash": ("setup.ligand", "setup.ligand_clash_threshold_nm",
                            "setup.check_ligand_clashes"),
     "setup.forcefield.unknown": ("setup.forcefield",),
@@ -264,8 +266,9 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
         # a checkpoint: "Stopped here in NVT equilibration, as asked." is
         # followed by "It had not reached production, so it wrote no
         # checkpoint", and the Problems list said it again in the fix.
-        return _resume(found.code, why, where, [root] if root else [], root, price=price,
-                       reason=found.message)
+        remedy = _resume(found.code, why, where, [root] if root else [], root, price=price,
+                         reason=found.message)
+        return _or_from_files(remedy, [found])
     if found.code.startswith("analysis.sampling.") and root is not None:
         asked = _longer(found.code, why, where, root, price=price)
         if asked is not None:
@@ -289,17 +292,73 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
             fix = (f"Rename `{settings[0]}` to `{near}`." if near and near in (permitted or ())
                    else f"Use one of the {_whose_keys(found)}: "
                         f"{', '.join(map(str, permitted or ()))}.")
+            # Another program's name: its meaning here goes with the fix,
+            # the unit above all (`dt: 0.002` renamed alone is 0.002 fs).
+            from fastmdxplora.config.loader import meant_elsewhere, unit_to_say
+
+            option = str(found.details.get("option") or "")
+            context = str(found.details.get("context") or "")
+            offered = set(map(str, permitted or ()))
+            if context == "sweep" and "." in option:
+                # A sweep's axis names its block, and offers whole names.
+                context, option = option.split(".", 1)
+                offered = {name.split(".", 1)[-1] for name in offered}
+            meant = meant_elsewhere(option, offered, context)
+            if meant and context in ("setup", "simulation") and "." not in meant[0] \
+                    and found.details.get("context") == "sweep":
+                meant = (f"{context}.{meant[0]}", meant[1])
+            if meant:
+                if meant[0] not in (permitted or ()):
+                    fix = f"Move it to `{meant[0]}`."
+                fix = fix[:-1] + f": it is {meant[1]}."
+            elif (near and near in (permitted or ())
+                    and context.split()[-1:] in (["setup"], ["simulation"])
+                    and unit_to_say(near, option)):
+                fix = fix[:-1] + f": it is {unit_to_say(near, option)}."
         elif permitted and settings:
             fix = f"Set `{settings[0]}` to one of: {', '.join(map(str, permitted))}."
+            if not near:
+                # Listed alone, `charmm36` read as the answer to `charmm36m`.
+                from fastmdxplora.config.loader import why_not_offered
+
+                fix += why_not_offered(str(found.details.get("option") or "").split(".")[-1],
+                                       str(found.details.get("given") or ""))
         elif permitted:
             fix = f"Use one of: {', '.join(map(str, permitted))}."
         else:
-            fix = "Use one of the values the refusal lists."
+            # Nothing listed (a selection that does not parse): said as a
+            # field the person chooses, not "the values the refusal lists".
+            fix = (f"Change {_either(settings)}. The value is yours to choose; "
+                   "the refusal says what it has to satisfy."
+                   if settings else "Change what the refusal names.")
     elif spec.disclosure == Disclosure.FIELD_ONLY:
         settings = _named(found) or SETTINGS.get(found.code, ())
         fix = (f"Change {_either(settings)}. The value is yours to choose; "
                "the refusal says what it has to satisfy."
                if settings else "Change what the refusal names.")
+        if settings == ("simulation.friction_per_ps",) and found.details.get("given") == 0:
+            # The schema's range and default, not a value chosen for them.
+            fix = "Set `simulation.friction_per_ps` above 0; the default is 1."
+    elif found.code == "simulation.resume.ensemble_differs" and found.details.get("written"):
+        # Its `path` is the checkpoint, which has nothing to correct.
+        settings = ("simulation.ensemble",)
+        written, resolved = (str(found.details.get(key)) for key in ("written", "resolved"))
+        fix = (f"Set `simulation.ensemble: {written}` to carry the run on as it was, or "
+               f"`{resolved}` if {resolved.upper()} is what is meant.")
+    elif found.code == "simulation.resume.would_reequilibrate":
+        settings = ("simulation.minimize", "simulation.nvt_steps", "simulation.npt_steps",
+                    "simulation.ensemble", "simulation.resume_from")
+        written = found.details.get("written")
+        fix = ("Set `simulation.minimize: false`, `simulation.nvt_steps: 0`, "
+               "`simulation.npt_steps: 0` and `simulation.ensemble"
+               + (f": {written}`" if written else "` to the ensemble the run had")
+               + ", or name the study's folder in "
+               "`simulation.resume_from`, which does this and joins the pieces.")
+    elif found.code == "simulation.resume.timestep_differs" \
+            and found.details.get("written_fs"):
+        settings = ("simulation.timestep_fs",)
+        fix = (f"Set `simulation.timestep_fs: {found.details['written_fs']}`, the timestep "
+               "the checkpoint was written with.")
     elif spec.disclosure == Disclosure.ACTION:
         command = str(found.details.get("install_command") or "")
         path = found.details.get("path")
@@ -308,7 +367,9 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
         elif path:
             fix = f"Correct the file it names, {path}, as the refusal says."
         else:
-            fix = "Take the step the refusal names."
+            # The step itself where the refusal gives it as one: the terminal
+            # and the Overview show only the refusal's first sentence.
+            fix = str(found.details.get("step") or "Take the step the refusal names.")
     else:
         decision = True
         settings = DECIDED_IN.get(found.code, ())
@@ -715,6 +776,16 @@ def _interrupted(root: Path) -> Remedy | None:
     ended = stands.get("ended_by")
     from fastmdxplora.gui.telemetry import ANALYSIS_OWED
 
+    if ended == ANALYSIS_OWED or stands.get("join_owed"):
+        # What these say in place of a resume's own words would hide why a
+        # resume is refused.
+        barred = _not_to_be_resumed([root], root)
+        if barred is not None:
+            return Remedy(
+                code=(JOIN_FAILED_CODE if stands.get("status") == "failed"
+                      else INTERRUPTED_CODE), where="the study",
+                why="Its pieces are not yet joined and analysed.", fix=barred,
+                decision=True)
     if ended == ANALYSIS_OWED:
         # Its simulation ended and was joined; what is owed runs here, and
         # nothing is carried on from a checkpoint. The card names its
@@ -777,6 +848,7 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
     planned = {str(p.get("run_id")): p for p in batch.get("planned") or []
                if isinstance(p, dict)}
     stopped: list[tuple[str, Path, str]] = []
+    not_fetched: list[Any] = []
     unstarted: list[tuple[str, Path]] = []
     ended: list[tuple[str, Path]] = []
     windows: dict[int, tuple[str, Path, dict[str, Any] | None]] = {}
@@ -798,8 +870,8 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
             continue
         if run.get("status") != "error":
             continue
-        from fastmdxplora.batch.explorer import (CUT_IN_THE_ROUNDS, STOPPED_IN_THE_ROUNDS,
-                                                 WORKER_ENDED)
+        from fastmdxplora.batch.explorer import (CUT_IN_THE_ROUNDS, RESUME_REFUSED,
+                                                 STOPPED_IN_THE_ROUNDS, WORKER_ENDED)
 
         if run.get("error_type") in (STOPPED_IN_THE_ROUNDS, CUT_IN_THE_ROUNDS):
             # Stopped or cut in its study's round: fixed as the round's own
@@ -817,11 +889,24 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
             # Stopped with no refusal of its own (no phase recorded it: a
             # broken pool's survivor, a run stopped at once): a stop, never
             # "a refusal that has not been given a code yet".
+            not_fetched.append(refusal)
             stopped.append((run_id, folder, code if _retryable(refusal) else STOPPED_REFUSAL))
             continue
         if index is not None:
             windows[index] = (run_id, folder, refusal)
             continue
+        if run.get("error_type") == RESUME_REFUSED:
+            # Its resume refused it, with what to do, which a refusal with no
+            # code of its own said the software did not know.
+            barred = _not_to_be_resumed([folder], root)
+            if barred is not None:
+                from fastmdxplora.analysis.joining import FRAMES_MISSING
+
+                remedies.append(Remedy(
+                    code=FRAMES_MISSING if "its run recorded" in barred else refusal.get(
+                        "code", ""), where=run_id, why="It was not carried on.",
+                    fix=barred, decision=True))
+                continue
         remedies.append(remedy_for(refusal, study=folder, where=run_id))
     if stopped or unstarted or ended:
         # A run ended with its worker is carried on from its last checkpoint,
@@ -849,7 +934,7 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
                          [folder for _, folder, _ in stopped] + [f for _, f in ended]
                          + [f for _, f in unstarted], root,
                          unstarted=len(unstarted))
-        remedies.insert(0, _covering(remedy, names))
+        remedies.insert(0, _covering(_or_from_files(remedy, not_fetched), names))
     if any(refusal is not None for _, _, refusal in windows.values()):
         remedies.append(_failed_windows(root, batch, windows))
     try:
@@ -971,6 +1056,33 @@ def _counted(n: int, noun: str) -> str:
     return f"{n} {noun}{'' if n == 1 else 's'}"
 
 
+def _or_from_files(remedy: Remedy, refusals: list[Any]) -> Remedy:
+    """The remedy, saying too that a structure RCSB could not be asked for
+    can be given as a file: on a closed cluster RCSB never answers, however
+    long it is waited for."""
+    urls = []
+    for refusal in refusals:
+        found = _as_refusal(refusal)
+        step = found.details.get("step")
+        if found.code == "environment.service.unreachable" and step:
+            # A proxy's refusal, which no waiting changes.
+            remedy = replace(remedy, fix=remedy.fix.replace(
+                "Once the service answers again, carry", f"{step} Then carry", 1))
+        url = str(found.details.get("url") or "")
+        if (found.code == "environment.service.unreachable"
+                and url.startswith("https://files.rcsb.org/download/") and url not in urls):
+            urls.append(url)
+    if not urls:
+        return remedy
+    said = urls if len(urls) < 4 else [*urls[:3], f"{len(urls) - 3} more"]
+    listed = " and ".join(filter(None, [", ".join(said[:-1]), said[-1]]))
+    return replace(remedy, fix=(
+        f"{remedy.fix} Where this machine cannot reach RCSB, download {listed} on one that "
+        "can, and run the study in a new folder with "
+        + ("the file in place of its identifier." if len(urls) == 1 else
+           "the files in place of their identifiers.")))
+
+
 def _resume(code: str, why: str, where: str, folders: list[Path],
             study: Path | None, *, unstarted: int = 0, price: bool = True,
             reason: str = "") -> Remedy:
@@ -978,6 +1090,9 @@ def _resume(code: str, why: str, where: str, folders: list[Path],
 
     ``reason`` is the stop's whole message where ``why`` is only its first
     sentence; what the fix says of a checkpoint is not said twice."""
+    barred = _not_to_be_resumed(folders, study) if not unstarted else None
+    if barred is not None:
+        return Remedy(code=code, where=where, why=why, fix=barred, decision=True)
     said = next((fix for prefix, fix in _RETRY_AFTER.items()
                  if code == prefix or code.startswith(prefix + ".")), _RETRY_OTHERWISE)
     carried = len(folders) - unstarted
@@ -1051,6 +1166,36 @@ def _resume(code: str, why: str, where: str, folders: list[Path],
                        "analyses run over the whole." if written or not folders
                        else family) + rounds + unpriced,
                   **said, price=cost)
+
+
+#: How a run that `fastmdx resume` would refuse is said, before why.
+NOT_CARRIED_ON = "It cannot be carried on as it is: "
+
+
+def _not_to_be_resumed(folders: list[Path], study: Path | None) -> str | None:
+    """What to say in place of `fastmdx resume` where it would refuse the
+    study of one run: offered all the same, it was the last line on the
+    screen after its own refusal. For runs of a study of several, only where
+    none of ``folders`` can be: its resume carries the others on."""
+    from fastmdxplora.simulation.resume import why_not_carried_on
+
+    if study is None or not folders:
+        return None
+    whys = []
+    try:
+        for folder in folders:
+            # A piece of a study is carried on by its study's resume.
+            of = (folder.parent if folder.name.startswith("segment-")
+                  and (folder.parent / "simulation").is_dir() else folder)
+            why = why_not_carried_on(of)
+            if why is None:
+                return None
+            whys.append(why.rstrip("."))
+    except Exception:  # noqa: BLE001 - a record, not a verdict
+        return None
+    if len(whys) == 1:
+        return f"{NOT_CARRIED_ON}{whys[0]}."
+    return "None of them can be carried on as it is. " + " ".join(f"{why}." for why in whys)
 
 
 def _the_rule_may_extend(study: Path) -> float | None:
@@ -1398,9 +1543,12 @@ def _as_its_study_plans_it(folder: Path) -> dict[str, Any]:
     """A run's ``simulation`` block as its study planned it, from the
     study's `batch_manifest.json` (``runs/<run>`` of the study); empty where
     it is not planned there."""
-    if folder.parent.name != "runs":
+    from fastmdxplora.batch.explorer import campaign_of
+
+    study = campaign_of(folder)
+    if study is None:
         return {}
-    batch = _read(folder.parent.parent / "batch_manifest.json")
+    batch = _read(study / "batch_manifest.json")
     for planned in (batch.get("planned") or []) if isinstance(batch, dict) else []:
         if isinstance(planned, dict) and str(planned.get("run_id")) == folder.name:
             options = planned.get("options") if isinstance(planned.get("options"), dict) else {}

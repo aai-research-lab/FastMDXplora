@@ -8,12 +8,14 @@ and caches the result.
 
 from __future__ import annotations
 
+import hmac
 import io
 import csv
 import json
 import logging
 import mimetypes
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -29,6 +31,8 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from fastmdxplora.gui.browse import is_study
 from fastmdxplora.gui.hosting import ACCOUNT_HEADER, SECRET_HEADER, Hosting
+from fastmdxplora.gui.launch_key import KEY_HEADER, REFUSED_HEADER, LaunchKey, without_the_key
+from fastmdxplora.gui import launch_key as _launch_key
 from fastmdxplora.gui.exploration import (
     _NO_CURRENT_RUN,
     DashboardRuntime,
@@ -61,8 +65,37 @@ from fastmdxplora.gui.telemetry import (
 )
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.refusals import BackendUnavailable
+from fastmdxplora.study_files import artifact_address
 
 logger = logging.getLogger("fastmdxplora.gui.server")
+
+
+def _asked_of_the_disk(ask: Any) -> Any:
+    """What ``ask`` answers; None where the disk does not let it (a path that
+    is a file, or not to be read), which the run then says for itself."""
+    try:
+        return ask()
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _defaults_of_the_form(app_runtime: Any, request: dict[str, Any],
+                          hosted: bool) -> tuple[Any, Any]:
+    """Your defaults as Run will be given them for the form's study: those
+    found from its results folder where it names one, else the workspace's;
+    and that folder (None where none is named)."""
+    from fastmdxplora.config.loader import ConfigError
+    from fastmdxplora.gui.agent_panel import your_defaults
+    from fastmdxplora.gui.exploration import _defaults_found_from
+
+    asked_for = None if hosted else _asked_of_the_disk(
+        lambda: app_runtime.folder_asked_for(request))
+    if asked_for is not None:
+        return _defaults_found_from(asked_for), asked_for
+    try:
+        return your_defaults(app_runtime), None
+    except ConfigError:
+        return None, None
 
 
 def _imported_by_the_routes() -> tuple[str, ...]:
@@ -108,9 +141,17 @@ class _DashboardServer(ThreadingHTTPServer):
     #: rather than holding `server_close` on its thread.
     closing = False
 
+    #: This launch's key (`gui.launch_key`): every request without it is
+    #: refused. A server given none answers nothing but the refusal, unless
+    #: it is hosted, where the proxy's secret is the trust instead.
+    launch_key: Any = None
+
     def shutdown(self) -> None:
         self.closing = True
         super().shutdown()
+        if self.launch_key is not None:
+            # Its key file removed, and its key no longer this process's.
+            _launch_key.stopped(int(self.server_address[1]), self.launch_key)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         raised = sys.exc_info()[0]
@@ -186,6 +227,13 @@ _READ_FROM_THE_RUN_SHOWN = frozenset({
 #: so a script in it, the report dashboard's or anybody's, runs without the
 #: GUI's standing. Its forms, popups and navigation of the page are off.
 ARTIFACT_SANDBOX = "sandbox allow-scripts"
+
+
+#: The address a study's HTML page is read at under a launch key: the ticket
+#: for the study's images as a folder of the path, so the images the page
+#: names beside it are asked for with it. In its sandbox the page has no site
+#: of its own, and the launch's cookie is not sent with what it loads.
+_TICKETED = re.compile(r"/artifacts/~([0-9a-f]{32})/")
 
 
 def _can_run_script(content_type: str) -> bool:
@@ -1173,10 +1221,22 @@ class DashboardSession:
     requested_port: int
     config: DashboardConfig | None = None
     runtime: DashboardRuntime | None = None
+    #: This launch's key; None when hosted (the proxy's secret is the trust).
+    key: LaunchKey | None = None
 
     @property
     def url(self) -> str:
+        """The bare address: answered only by a browser that holds this
+        launch's cookie, or with the key in a header."""
         return f"http://{self.host}:{self.port}"
+
+    @property
+    def keyed_url(self) -> str:
+        """The address to open: the bare one with the key, which the first
+        request trades for this launch's cookie."""
+        if self.key is None:
+            return self.url
+        return self.key.keyed(self.url + "/")
 
     @property
     def port_was_changed(self) -> bool:
@@ -1189,6 +1249,8 @@ class DashboardSession:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)
+        if self.key is not None:
+            _launch_key.stopped(self.port, self.key)
 
     def wait_forever(self) -> None:
         while self.thread.is_alive():
@@ -1384,8 +1446,9 @@ def make_handler(
                 # the route caught them first.
                 logger.debug("dashboard caller %s hung up mid-request", self.client_address)
             except Exception as exc:  # noqa: BLE001 — dashboard must never crash the sim
-                logger.warning("dashboard route %s failed: %s", self.path, exc)
-                logger.debug("dashboard route %s failed", self.path, exc_info=True)
+                logger.warning("dashboard route %s failed: %s", without_the_key(self.path), exc)
+                logger.debug("dashboard route %s failed", without_the_key(self.path),
+                             exc_info=True)
                 self.send_error(500, "Dashboard internal error")
 
         def do_HEAD(self) -> None:  # noqa: N802 - stdlib API
@@ -1393,6 +1456,8 @@ def make_handler(
             download manager asks before it fetches in pieces. Only
             `/artifacts/`: every other route's answer is made as it is
             asked for, and making it to send none of it is waste."""
+            if self._refused_without_the_key():
+                return
             if not urlparse(self.path).path.startswith("/artifacts/"):
                 self.send_error(405, "Only a study's files answer HEAD")
                 return
@@ -1404,8 +1469,10 @@ def make_handler(
             except ConnectionError:
                 logger.debug("dashboard caller %s hung up mid-request", self.client_address)
             except Exception as exc:  # noqa: BLE001 - exploration errors stay local
-                logger.warning("dashboard POST route %s failed: %s", self.path, exc)
-                logger.debug("dashboard route %s failed", self.path, exc_info=True)
+                logger.warning("dashboard POST route %s failed: %s",
+                               without_the_key(self.path), exc)
+                logger.debug("dashboard route %s failed", without_the_key(self.path),
+                             exc_info=True)
                 # Whatever went wrong, the body may not have been read -- and
                 # an unread body costs the caller this message.
                 self._drain_request_body()
@@ -1414,10 +1481,28 @@ def make_handler(
                     status=500,
                 )
 
+        def _take_the_ticket(self) -> None:
+            """A page's ticket for its study's images (`_TICKETED`) taken out
+            of the path, and kept where it is this launch's for the study
+            open now. One of an earlier launch or study opens nothing itself."""
+            self._ticket_held = self._by_ticket_alone = self._ticket_stale = False
+            found = _TICKETED.match(self.path)
+            if found is None:
+                return
+            self.path = "/artifacts/" + self.path[found.end():]
+            key = getattr(self.server, "launch_key", None)
+            if key is not None:
+                self._ticket_held = hmac.compare_digest(
+                    found.group(1), key.images_ticket(app_runtime.data_root()))
+                self._ticket_stale = not self._ticket_held
+
         def _dispatch(self) -> None:
+            self._take_the_ticket()
             parsed = urlparse(self.path)
             path = parsed.path
             if self._refused_as_not_through_the_proxy():
+                return
+            if self._refused_without_the_key(ticketed=self._ticket_held):
                 return
             if self._refused_as_from_elsewhere(api=path.startswith("/api/")):
                 return
@@ -2411,6 +2496,8 @@ def make_handler(
             path = parsed.path
             if self._refused_as_not_through_the_proxy(posting=True):
                 return
+            if self._refused_without_the_key(posting=True):
+                return
             if self._refused_as_from_elsewhere(api=True, posting=True):
                 return
             if not allow_control and path not in POSTS_ANSWERED_BEYOND_LOOPBACK:
@@ -2780,13 +2867,54 @@ def make_handler(
                 # As Run as it stands will judge it: systems required, and
                 # with the defaults the run will find where it writes. It
                 # said "Runs." of a config the run then refused.
-                from fastmdxplora.gui.exploration import _defaults_found_from
+                from fastmdxplora.gui.exploration import (
+                    _defaults_found_from,
+                    _folder_taken_said,
+                    _no_such_home_said,
+                )
 
-                where = app_runtime.output_of_existing_config(named)
-                self._send_json(check_config_file(
+                no_home = None
+                try:
+                    where = app_runtime.output_of_existing_config(named)
+                except RuntimeError as exc:
+                    where, no_home = None, _no_such_home_said(exc)
+                checked = check_config_file(
                     named, to_run=True,
                     defaults=_defaults_found_from(where) if where is not None else None,
-                    base=app_runtime.exploration_root))
+                    base=app_runtime.exploration_root)
+                if checked.get("ok"):
+                    checked["folder_refused"] = no_home if where is None else (
+                        _folder_taken_said(where, hosted=hosting is not None))
+                self._send_json(checked)
+                return
+            if path == "/api/start-waits":
+                # A start refused because other work is going here (another
+                # window's run, an AI app's): asked again, of the form or the
+                # file as it is now, so the refusal goes when that work ends.
+                asked = payload if isinstance(payload, dict) else {}
+                if asked.get("path"):
+                    named = self._path_for(asked.get("path"))
+                    if named is None:
+                        return
+                    from fastmdxplora.gui.exploration import _json_mapping_or_yaml
+
+                    config = _json_mapping_or_yaml(Path(named))
+                    where = _asked_of_the_disk(
+                        lambda: app_runtime.output_of_existing_config(named))
+                else:
+                    from fastmdxplora.gui.config_builder import build_config
+
+                    form = asked.get("form") if isinstance(asked.get("form"), dict) else {}
+                    yours, where = _defaults_of_the_form(app_runtime, form, hosting is not None)
+                    try:
+                        config = build_config(form, defaults=yours)
+                    except Exception:  # noqa: BLE001 -- a value half typed, said by the check
+                        config = {}
+                if not config:
+                    # What would start is not known, so nor is whether it waits.
+                    self._send_json({"ok": False})
+                    return
+                self._send_json({"ok": True, "waits": app_runtime.still_waits(config, where)})
                 return
             if path == "/api/preview-system":
                 # What the form's study will build and cost, while the form
@@ -2794,8 +2922,12 @@ def make_handler(
                 # this machine and what is worth knowing about the structure.
                 from fastmdxplora.gui.preview import system_preview
 
+                form = payload if isinstance(payload, dict) else {}
+                # As `/api/config` does, and only where it does.
+                yours = _defaults_of_the_form(app_runtime, form, hosting is not None)[0] \
+                    if allow_control else None
                 self._send_json(system_preview(
-                    payload or {}, path_for=_structure_path_rule()))
+                    form, path_for=_structure_path_rule(), defaults=yours))
                 return
             if path == "/api/structure-facts":
                 # What a structure in the form's list of systems holds, for
@@ -2850,18 +2982,31 @@ def make_handler(
                 # loopback the folder's file is neither shown nor said, as the
                 # schema's route offers FastMDXplora's own values there: the
                 # config is drawn from those, as the form's fields are.
-                from fastmdxplora.config.loader import ConfigError
-                from fastmdxplora.gui.agent_panel import your_defaults
-
-                yours = None
+                yours = asked_for = None
                 if allow_control:
-                    try:
-                        yours = your_defaults(app_runtime)
-                    except ConfigError:
-                        yours = None
-                self._send_json(
-                    config_yaml(request, full=bool(request.get("full")), defaults=yours)
-                )
+                    yours, asked_for = _defaults_of_the_form(
+                        app_runtime, request, hosting is not None)
+                # On a person's own machine what can be seen before a run is
+                # judged too (a structure file not there); beyond loopback,
+                # and hosted, this route reads no file, so it is not.
+                judged_from = (app_runtime.exploration_root
+                               if allow_control and hosting is None else None)
+                built = config_yaml(request, full=bool(request.get("full")), defaults=yours,
+                                    base=judged_from)
+                if judged_from is not None and built.get("ok"):
+                    # The file may be taken elsewhere; started here, Run
+                    # would refuse its folder.
+                    built["folder_refused"] = _asked_of_the_disk(
+                        lambda: app_runtime.folder_refused(request))
+                if judged_from is not None:
+                    # Where the form's captions say the workspace's defaults
+                    # and the run takes the results folder's.
+                    from fastmdxplora.gui.schema_payload import defaults_there
+
+                    built["defaults_there"] = None if asked_for is None else (
+                        _asked_of_the_disk(lambda: defaults_there(
+                            asked_for, app_runtime.exploration_root)))
+                self._send_json(built)
                 return
             if path == "/api/explore/stop":
                 self._send_json(app_runtime.stop())
@@ -3176,6 +3321,91 @@ def make_handler(
             self.end_headers()
             return True
 
+        def _refused_without_the_key(self, *, posting: bool = False,
+                                     ticketed: bool = False) -> bool:
+            """Refuse a request that does not carry this launch's key.
+
+            The key arrives once in the printed address (``/?key=...``),
+            answered by a redirect to the same address without it that sets
+            this launch's cookie; then in that cookie, or in the
+            ``X-FastMDX-Key`` header. Checked before anything else is read,
+            so another account on the machine learns nothing but the
+            refusal. Hosted, the proxy's secret is the trust instead.
+            """
+            if hosting is not None:
+                return False
+            key = getattr(self.server, "launch_key", None)
+            asked = key.key_asked(self.path) if key is not None else None
+            given = asked is not None and key is not None and key.matches(asked)
+            # An earlier launch's address, opened in a browser this launch has
+            # let in: it is let in still, at the address without that key.
+            known = asked is not None and key is not None and key.admits(self.headers)
+            if not posting and key is not None and (given or known):
+                # The path and query only: an absolute-form request line
+                # names a host this answer must not send anyone to.
+                asked_parts = urlparse(self.path)
+                kept = without_the_key(asked_parts.path + (
+                    "?" + asked_parts.query if asked_parts.query else ""))
+                self.send_response(303)
+                self.send_header("Location", kept)
+                if given:
+                    self.send_header("Set-Cookie", key.set_cookie())
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return True
+            if asked is None and key is not None and key.admits(self.headers):
+                return False
+            if ticketed:
+                # `_send_artifact` sends it an image of the study or nothing.
+                self._by_ticket_alone = True
+                return False
+            if posting:
+                self._drain_request_body()
+            # Named without this machine's paths: whoever reads this page
+            # may be the account it refuses.
+            said = ["This FastMDXplora GUI answers only the address printed when it "
+                    "started, which carries its key. Each start makes a new address: "
+                    "one from an earlier start no longer works.",
+                    "The address is also saved on the machine running the GUI, in "
+                    "gui-keys/<machine>-<port>.url in your FastMDXplora settings folder "
+                    "(~/.config/fastmdxplora if you have not moved it)."]
+            for_programs = f"A program sends the key in the {KEY_HEADER} header."
+            # JSON to a program only. The page's own requests are answered as
+            # they were: many read any JSON as their route's answer, so an old
+            # tab, after a relaunch, took the refusal for the defaults or the
+            # list it had asked for. `REFUSED_HEADER` is there for them to read.
+            from_a_browser = ("Sec-Fetch-Mode" in self.headers
+                              or "Mozilla" in self.headers.get("User-Agent", ""))
+            if urlparse(self.path).path.startswith("/api/") and not from_a_browser:
+                kind = "application/json"
+                body = json.dumps({"ok": False, "refused": "launch_key",
+                                   "error": " ".join([*said, for_programs])}).encode("utf-8")
+            else:
+                if self.headers.get("Sec-Fetch-Dest") in ("iframe", "frame", "embed", "object"):
+                    said.insert(0, "Shown inside another page, the GUI may not be sent "
+                                   "the browser's cookie: open it in a tab of its own.")
+                said.append("127.0.0.1 and localhost count as two addresses: use the one "
+                            "printed.")
+                kind = "text/html"
+                body = ("<!doctype html><meta charset=\"utf-8\">"
+                        "<meta name=\"viewport\" content=\"width=device-width\">"
+                        "<title>FastMDXplora</title><h1>Open the address with the key</h1>"
+                        + "".join(f"<p>{_escape(line)}</p>" for line in [*said, for_programs])
+                        + "\n").encode("utf-8")
+            self.send_response(403)
+            self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            # For a program, and a page of an earlier launch, which can say why.
+            self.send_header(REFUSED_HEADER, "launch-key")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return True
+
         def _inside_or_refuse(self, given: Any) -> Path | None:
             """Hosted, the path a request named, inside the workspace; or
             None, after refusing it."""
@@ -3344,6 +3574,9 @@ def make_handler(
                 self.wfile.write(chunk)
                 self.wfile.flush()
 
+            # Looked at before the headers: the page's stream opens on them,
+            # and a study switched after must then be a change.
+            first = look()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -3351,7 +3584,8 @@ def make_handler(
             # ended, which is what the stream exists to avoid.
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
-            changes(write, look, closing=lambda: bool(getattr(self.server, "closing", False)))
+            changes(write, look, closing=lambda: bool(getattr(self.server, "closing", False)),
+                    first=first)
             self.close_connection = True
 
         def _stream_proposal(self, payload: dict[str, Any]) -> None:
@@ -3600,11 +3834,35 @@ def make_handler(
             except ValueError:
                 self.send_error(403, "Artifact path is outside the output directory")
                 return
+            if self._ticket_stale and (
+                    download or "html" not in (mimetypes.guess_type(target.name)[0] or "")):
+                # A link of a page of the study open before: the file of the
+                # same name in the one open now is not what it means.
+                self.send_error(403, "This page is of a study no longer open here, or of an "
+                                     "earlier launch. Open it again from the GUI")
+                return
             if not target.is_file() or (
                     not allow_control and not _served_beyond_loopback(root, target)):
                 self.send_error(404, "Artifact not found")
                 return
             content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            if self._by_ticket_alone and (
+                    download or not content_type.startswith("image/")
+                    or not _served_beyond_loopback(root, target)):
+                self.send_error(403, "Only an image of the study is shown in its page")
+                return
+            key = getattr(self.server, "launch_key", None)
+            if ("html" in content_type and not download and not self._ticket_held
+                    and key is not None and hosting is None):
+                asked = urlparse(self.path).query
+                self.send_response(303)
+                self.send_header("Location", f"/artifacts/~{key.images_ticket(root)}/{raw_rel}"
+                                             + (f"?{asked}" if asked else ""))
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             try:
                 handle = target.open("rb")
             except OSError:
@@ -3647,6 +3905,8 @@ def make_handler(
                     # page from nowhere: its scripts work, and it can neither
                     # read this server's answers nor act as the GUI does.
                     self.send_header("Content-Security-Policy", ARTIFACT_SANDBOX)
+                    # Its address holds the ticket for the study's images.
+                    self.send_header("Referrer-Policy", "no-referrer")
                 if download:
                     self.send_header("Content-Disposition", attachment_named(target.name))
                 if status == 206:
@@ -4058,6 +4318,81 @@ def _where_new_studies_go(root: Path, home_mode: bool,
     return root if home_mode else root.parent
 
 
+def _stopping_on_hangup_and_terminate() -> Callable[[], None]:
+    """SIGTERM and SIGHUP raise `SystemExit` in the main thread while the
+    GUI is served, so its session stops and its key file is removed; the
+    handlers they had are given back by the function returned."""
+    import signal
+
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    earlier = {}
+
+    def stop(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        # One ignored (`nohup`) stays ignored.
+        if number is None or signal.getsignal(number) is signal.SIG_IGN:
+            continue
+        try:
+            earlier[number] = signal.signal(number, stop)
+        except (OSError, ValueError):
+            pass
+
+    def restore() -> None:
+        for number, handler in earlier.items():
+            # None: a handler set outside Python, which cannot be given back.
+            if handler is None:
+                continue
+            try:
+                signal.signal(number, handler)
+            except (OSError, ValueError, TypeError):
+                pass
+    return restore
+
+
+def _said(text: str) -> None:
+    """``text`` printed by the GUI's command and written out at once, unless
+    its terminal or the reader of its output is gone. Written out: to a
+    file (a job's output) the address and "GUI stopped." were held in
+    Python's buffer until the GUI ended. Let go when no one reads: a failed
+    write would replace the stop with a traceback and exit 1."""
+    try:
+        print(text, flush=True)
+    except UnicodeError:
+        # A word its encoding cannot say: the output itself still works.
+        pass
+    except (OSError, ValueError):
+        # What the write left in the buffer would be written again as
+        # Python exits, and fail there ("Exception ignored", exit 120):
+        # the output goes nowhere from now on, as Python's own advice for
+        # a broken pipe says. Met as the GUI starts, the GUI (or the study
+        # behind `--dashboard`) goes on without its words, its results
+        # still written to its folder.
+        try:
+            nowhere = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(nowhere, sys.stdout.fileno())
+            finally:
+                os.close(nowhere)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
+def _said_stopped_by_a_signal(stop: SystemExit) -> None:
+    """"GUI stopped." for a SIGTERM or SIGHUP as for a Ctrl-C, with the
+    signal named; a terminal already closed is not written to."""
+    import signal
+
+    named = {128 + int(getattr(signal, name)): name
+             for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)}
+    name = named.get(stop.code) if isinstance(stop.code, int) else None
+    if name is not None:
+        _said(f"\nGUI stopped ({name}).")
+
+
 def serve_dashboard(
     *,
     output: str | Path,
@@ -4069,6 +4404,29 @@ def serve_dashboard(
     on_ready: Callable[[str], None] | None = None,
     hosting: Hosting | None = None,
 ) -> None:
+    # Stopped by a signal other than Ctrl-C, as a job's end or a closed
+    # terminal sends, the session still stops and its key file goes: taken
+    # before the session starts, so no moment of it is left to the default.
+    restore = _stopping_on_hangup_and_terminate()
+    try:
+        _serve_until_stopped(output=output, host=host, port=port, config=config,
+                             home_mode=home_mode, exploration_root=exploration_root,
+                             on_ready=on_ready, hosting=hosting)
+    finally:
+        restore()
+
+
+def _serve_until_stopped(
+    *,
+    output: str | Path,
+    host: str,
+    port: int,
+    config: DashboardConfig | None,
+    home_mode: bool,
+    exploration_root: str | Path | None,
+    on_ready: Callable[[str], None] | None,
+    hosting: Hosting | None,
+) -> None:
     session = start_dashboard_session(
         output=output,
         host=host,
@@ -4078,42 +4436,59 @@ def serve_dashboard(
         exploration_root=exploration_root,
         hosting=hosting,
     )
-    print(f"FastMDXplora GUI running at {session.url}")
-    if on_ready is not None:
-        # After the socket answers, not before. One request that returns
-        # confirms the handler is serving, and only then is the browser
-        # pointed at it, so the first page it asks for is one the server
-        # can give -- a completed-run folder has more to read before the
-        # first response, which is where the race showed.
-        import threading
-        import time
-        import urllib.request
-
-        def _open_when_ready(url: str) -> None:
-            for _ in range(100):
-                try:
-                    with urllib.request.urlopen(url, timeout=0.5) as response:
-                        response.read(1)
-                    break
-                except Exception:  # noqa: BLE001 - keep polling
-                    time.sleep(0.1)
-            on_ready(url)
-
-        threading.Thread(target=_open_when_ready, args=(session.url,),
-                         daemon=True).start()
-    if session.port_was_changed:
-        print(
-            f"Requested port {session.requested_port} was busy, "
-            f"so FastMDXplora used {session.port}."
-        )
-    print(f"Watching: {session.root}")
-    print("Press Ctrl+C to stop.")
     try:
+        # Inside from the first line said, so a stop at any moment of it
+        # stops the session and is said.
+        #
+        # The one place the key is said: the address to open, printed once (to
+        # a terminal; a job's output file names where it is saved instead).
+        _said("FastMDXplora GUI running at "
+              f"{_launch_key.address_said(session.url, session.keyed_url, session.key, sys.stdout)}")
+        if on_ready is not None:
+            # After the socket answers, not before. One request that returns
+            # confirms the handler is serving, and only then is the browser
+            # pointed at it, so the first page it asks for is one the server
+            # can give -- a completed-run folder has more to read before the
+            # first response, which is where the race showed.
+            import threading
+            import time
+            import urllib.request
+
+            def _open_when_ready(url: str) -> None:
+                # With the key in its header: without it every try is refused,
+                # and the browser opened only after the hundredth.
+                probe = urllib.request.Request(
+                    session.url + "/api/app-state",
+                    headers={KEY_HEADER: session.key.key} if session.key is not None else {})
+                # Straight to the GUI: a proxy set in the environment would be
+                # sent the key.
+                direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                for _ in range(100):
+                    try:
+                        with direct.open(probe, timeout=0.5) as response:
+                            response.read(1)
+                        break
+                    except Exception:  # noqa: BLE001 - keep polling
+                        time.sleep(0.1)
+                on_ready(url)
+
+            threading.Thread(target=_open_when_ready, args=(session.keyed_url,),
+                             daemon=True).start()
+        if session.port_was_changed:
+            _said(
+                f"Requested port {session.requested_port} was busy, "
+                f"so FastMDXplora used {session.port}."
+            )
+        _said(f"Watching: {session.root}")
+        _said("Press Ctrl+C to stop.")
         session.wait_forever()
     except KeyboardInterrupt:
         # On its own line: the terminal has just echoed ^C, and without a
         # newline the shell's next prompt starts where it left off.
-        print("\nGUI stopped.")
+        _said("\nGUI stopped.")
+    except SystemExit as stop:
+        _said_stopped_by_a_signal(stop)
+        raise
     finally:
         session.stop()
         # The run is its own session and is not stopped by stopping the
@@ -4123,10 +4498,9 @@ def serve_dashboard(
         proc = getattr(runtime, "process", None)
         if proc is not None and proc.poll() is None:
             where = getattr(runtime, "running_root", None) or getattr(runtime, "active_root", None)
-            print(
+            _said(
                 f"\nThe study in {where} is still running (pid {proc.pid}).\n"
-                f"Reopen the GUI on it to watch, or stop it with:  kill {proc.pid}"
-            )
+                f"Reopen the GUI on it to watch, or stop it with:  kill {proc.pid}")
 
 
 def start_dashboard_session(
@@ -4162,6 +4536,8 @@ def start_dashboard_session(
     )
     runtime.hosting = hosting
     requested_port = int(port)
+    # A key for this launch, on every bind; none hosted (the proxy's secret).
+    key = None if hosting is not None else LaunchKey()
     candidates = [0] if requested_port == 0 else range(requested_port, requested_port + max_port_tries)
     last_error: OSError | None = None
     for candidate in candidates:
@@ -4177,6 +4553,7 @@ def start_dashboard_session(
         except OSError as exc:
             last_error = exc
             continue
+        server.launch_key = key
         if hosting is not None:
             logger.info(
                 "Hosted: answering only requests that carry the proxy's secret, "
@@ -4184,33 +4561,49 @@ def start_dashboard_session(
                 ", ".join(sorted(hosting.allowed_hosts)), hosting.workspace)
         elif not _is_loopback_host(host):
             # Said out loud, because the alternative is that somebody
-            # discovers it afterwards. There is no login: `allow_control`
-            # leaves only the routes listed as open, and what is left is
-            # still a live view of this run and its results to anyone who
-            # can reach the port.
+            # discovers it afterwards. `allow_control` leaves only the routes
+            # listed as open, and those answer anyone given the printed
+            # address, which carries the key, over a network that may not be
+            # private.
             logger.warning(
-                "Serving on %s, which is not loopback. There is no login. "
-                "Browsing, config reading and run control are disabled, and "
-                "anyone who can reach this port can still watch this run. "
-                "Prefer an SSH tunnel: ssh -L %s:localhost:%s <this host>",
+                "Serving on %s, which is not loopback. Only the address printed "
+                "as the GUI starts is answered. Browsing, config reading and run "
+                "control are disabled, and the key travels unencrypted over "
+                "this network. Prefer an SSH tunnel: ssh -L %s:localhost:%s <this host>",
                 host, int(candidate) or "PORT", int(candidate) or "PORT")
         actual_port = int(server.server_address[1])
-        thread = threading.Thread(
-            target=server.serve_forever,
-            name=f"FastMDXLiveDashboard:{actual_port}",
-            daemon=True,
-        )
-        thread.start()
-        return DashboardSession(
+        session = DashboardSession(
             server=server,
-            thread=thread,
+            thread=threading.Thread(
+                target=server.serve_forever,
+                name=f"FastMDXLiveDashboard:{actual_port}",
+                daemon=True,
+            ),
             root=root,
             host=host,
             port=actual_port,
             requested_port=requested_port,
             config=config,
             runtime=runtime,
+            key=key,
         )
+        if key is not None:
+            # Saved before the first request can be answered, for the
+            # person to open again; removed when the session stops. A key
+            # folder not this account's alone is left alone: the printed
+            # address still opens the GUI.
+            try:
+                saved = key.save(actual_port, session.keyed_url)
+            except OSError as exc:
+                logger.warning("The GUI's address was not saved in %s: %s",
+                               _launch_key.key_folder(), exc)
+            else:
+                if saved is None:
+                    logger.warning("The GUI's address was not saved: %s is not a "
+                                   "folder of this account's alone.", _launch_key.key_folder())
+            _launch_key.started(actual_port, key)
+        session.thread.start()
+        return session
     if last_error is not None:
         raise last_error
     raise BackendUnavailable("No dashboard ports were available", code="environment.platform.unavailable")
@@ -4230,6 +4623,10 @@ def start_test_server(
     )
     handler = make_handler(root, config=config, runtime=runtime)
     server = _DashboardServer(("127.0.0.1", 0), handler)
+    # Keyed as every launch is; the key file is left out (no person opens a
+    # test's server), the key known by port in this process.
+    server.launch_key = LaunchKey()
+    _launch_key.started(int(server.server_address[1]), server.launch_key)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
@@ -4319,8 +4716,8 @@ def _artifact_records(root: Path) -> list[dict[str, str]]:
             {
                 "path": rel,
                 "name": path.name,
-                "href": f"/artifacts/{rel}?v={version}",
-                "download_href": f"/artifacts/{rel}?download=1&v={version}",
+                "href": f"{artifact_address(rel)}?v={version}",
+                "download_href": f"{artifact_address(rel)}?download=1&v={version}",
                 "size": str(info.st_size),
                 "mtime": str(info.st_mtime),
                 "display_path": _compact_path(rel),
@@ -4415,12 +4812,8 @@ def _report_panels(root: Path) -> dict[str, Any]:
         logger.debug("report panels unavailable", exc_info=True)
         return {"summary_cards": [], "metric_rows": [], "phase_rows": []}
     sections: list[dict[str, Any]] = []
-    quick_actions: list[dict[str, Any]] = []
     try:
-        from fastmdxplora.gui.report_dashboard import (
-            analysis_sections_for,
-            quick_actions_for,
-        )
+        from fastmdxplora.gui.report_dashboard import analysis_sections_for
 
         built = analysis_sections_for(root)
         sections = [
@@ -4435,19 +4828,15 @@ def _report_panels(root: Path) -> dict[str, Any]:
                         "summary": panel.summary,
                         "mode": panel.mode,
                         "source": panel.source,
-                        "href": f"/artifacts/{panel.source}",
+                        "href": artifact_address(panel.source),
                         "original_source": panel.original_source,
-                        "original_href": f"/artifacts/{panel.original_source}",
+                        "original_href": artifact_address(panel.original_source),
                     }
                     for panel in section.panels
                 ],
             }
             for section in built
             if section.panels
-        ]
-        quick_actions = [
-            {"label": link.label, "href": f"/artifacts/{link.href}", "detail": link.detail}
-            for link in quick_actions_for(root, built)
         ]
     except Exception:  # noqa: BLE001 - a panel must never break the dashboard
         logger.debug("analysis sections unavailable", exc_info=True)
@@ -4464,7 +4853,6 @@ def _report_panels(root: Path) -> dict[str, Any]:
         "metric_rows": [asdict(row) for row in metrics],
         "phase_rows": [asdict(row) for row in phases],
         "analysis_sections": sections,
-        "quick_actions": quick_actions,
         # What made each analysis's figures, and the command that makes
         # them again, for the chip on each figure.
         "figure_provenance": provenance,
@@ -5264,6 +5652,17 @@ def _run_title(root: Path, manifest: dict[str, Any]) -> str:
     return root.name or "FastMDXplora Live"
 
 
+def _force_field_files(forcefield: dict[str, Any]) -> str | None:
+    """"amber14-all.xml, amber14/tip3p.xml (amber-openff)", or None where the
+    record names no files."""
+    xmls = forcefield.get("xmls")
+    if not isinstance(xmls, list) or not xmls:
+        return None
+    files = ", ".join(str(x) for x in xmls)
+    name = forcefield.get("name")
+    return f"{files} ({name})" if isinstance(name, str) and name else files
+
+
 def _setup_details(setup_manifest: dict[str, Any]) -> dict[str, Any]:
     params = setup_manifest.get("parameters")
     if not isinstance(params, dict):
@@ -5280,7 +5679,11 @@ def _setup_details(setup_manifest: dict[str, Any]) -> dict[str, Any]:
             params.get("ion_concentration_M"),
             params.get("ion_concentration_m"),
         ),
+        # The files the run used, as the report's Methods names them, with
+        # FastMDXplora's name for the choice beside them: "amber-openff" alone
+        # named a preset, not a force field a reader can look up.
         "force_field": _first_present(
+            _force_field_files(forcefield),
             forcefield.get("name"),
             forcefield.get("protein_forcefield"),
             forcefield.get("forcefield"),

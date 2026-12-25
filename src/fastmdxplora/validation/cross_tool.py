@@ -123,6 +123,13 @@ def our_kind_family(kind: str) -> str | None:
 # tests/test_what_holds_the_ligand_is_measured.py, where every published
 # threshold is pinned as a test. CONFIRM these against that file before
 # trusting a harmonized run; they are parameters to ProLIF's classes.
+#
+# Distances only. ProLIF keeps its own hydrophobic atoms (no methyl carbon,
+# and a thioether's sulfur; see `analysis.interactions.hydrophobic_atoms`),
+# acceptors, 130 degree hydrogen-bond angle (120 here) and stacking geometry,
+# and measures a charge from an atom rather than its group's centre, so rows
+# can differ by far more than the tolerance. The set is the registered
+# benchmark's, and is left as it was registered.
 HARMONIZED_PARAMETERS = {
     # FastMDXplora's native hydrophobic rule is 0.40 nm (4.0 A). Keep the
     # independent tool on the same geometric cutoff for the judged table.
@@ -348,6 +355,44 @@ def healed_trajectory(run_dir: Path, traj: Path, top: Path) -> Path:  # pragma: 
     else:
         print(f"[healing] using cached {healed.name}")
     return healed
+
+
+#: The reference RMSD's atoms: the protein's C-alpha atoms, as `rmsd`'s own
+#: default. "name CA" alone also took a calcium ion (resname CA), wrapped
+#: on its own across the box: trypsin's 2.6.1 benchmark read it 0.698 nm
+#: from the run's RMSD in 9,972 of 10,000 frames.
+REFERENCE_RMSD_SELECTION = "protein and name CA"
+
+
+#: Lattice steps searched around the fractional-rounding guess: two cells
+#: each way, as `loading._nearest_copies` searches, which covers the
+#: reduced cells OpenMM writes whatever their shape.
+_CELLS = __import__("numpy").array(
+    list(__import__("numpy").ndindex(5, 5, 5)), dtype=float) - 2.0
+
+
+def nearest_copy_shifts(centres, anchor_center, vectors):
+    """The lattice shift, per row of ``centres``, that puts it in the copy
+    nearest ``anchor_center`` for a cell of row ``vectors``. Searched
+    exactly: rounding fractional coordinates alone misses in a
+    dodecahedron or octahedron once the offset is about a third of the
+    box, which setup builds by default."""
+    import numpy as np
+
+    vectors = np.asarray(vectors, dtype=float)
+    delta = np.atleast_2d(np.asarray(centres, dtype=float)) - np.asarray(anchor_center, dtype=float)
+    if not np.any(vectors):
+        return np.zeros_like(delta)
+    guess = -np.rint(np.linalg.solve(vectors.T, delta.T).T) @ vectors    # (n, 3)
+    lattice = _CELLS @ vectors                                            # (125, 3)
+    candidates = (delta + guess)[:, None, :] + lattice[None]              # (n, 125, 3)
+    best = np.argmin((candidates ** 2).sum(axis=2), axis=1)
+    return guess + lattice[best]
+
+
+def nearest_copy_shift(group_center, anchor_center, vectors):
+    """:func:`nearest_copy_shifts` for one centre."""
+    return nearest_copy_shifts(group_center, anchor_center, vectors)[0]
 
 
 class _ReimageLigand:
@@ -646,32 +691,289 @@ def cmd_interactions(args):  # pragma: no cover - needs ProLIF/MDAnalysis and a 
                   f"(reported, not judged: criterion differences are findings)")
 
 
-def cmd_observables(args):  # pragma: no cover - needs ProLIF/MDAnalysis and a finished run
+def run_molecules(topology):
+    """The run's molecules and which of them it anchors on, from an MDTraj
+    topology: its bonded molecules (residue templates and CONECT records),
+    each an index list, and True for one holding a protein or nucleic
+    residue as the run's imaging reads them (`loading._made_whole`). The
+    names are the run's, not MDAnalysis's: MDTraj's protein takes SAH, UNK,
+    SEP and other residues MDAnalysis leaves out, and the run places a
+    molecule by its contacts or by its centroid by which list it is on."""
+    from fastmdxplora.analysis.residues import _is_polymer
+
+    found = topology.find_molecules()
+    molecules = [[a.index for a in m] for m in found]
+    anchored = [any(_is_polymer(a.residue) for a in m)
+                and not all(a.residue.is_water for a in m) for m in found]
+    return molecules, anchored
+
+
+class _PlaceAsTheRun:
+    """An MDAnalysis transformation placing molecules as the analyses image
+    them (`loading._made_whole`), for a trajectory written with each
+    molecule whole, as OpenMM writes it (molecules are placed, not made
+    whole).
+
+    The protein's molecules are placed together: the first stays and each
+    other, taken nearest first, takes the copy that brings its closest
+    contact with one already placed into the minimum image. Each other
+    molecule with atoms in ``atoms`` (a ligand, an ion) then moves whole to
+    the copy whose centroid is nearest the protein's. Frames in which one
+    moved are recorded in ``moved``.
+
+    ``molecules`` and ``anchored`` are :func:`run_molecules`' answer, the
+    molecules the run images and which it anchors on. Without them the
+    protein is MDAnalysis's "protein or nucleic", its chains told apart by
+    chain identifier, and the rest grouped by MDAnalysis's bonds: two
+    chains under one identifier are then placed as one, and a residue
+    bonded to the protein that MDAnalysis does not call protein is moved
+    apart from it where the topology has no CONECT record for the bond."""
+
+    def __init__(self, universe, atoms, molecules=None, anchored=None):
+        import numpy as np
+
+        if molecules is not None:
+            wanted = np.zeros(len(universe.atoms), dtype=bool)
+            wanted[atoms.ix] = True
+            molecules = [np.asarray(m, dtype=int) for m in molecules]
+            self.chains = [universe.atoms[m] for m, on in zip(molecules, anchored) if on]
+            self.polymer = (universe.atoms[np.concatenate([c.ix for c in self.chains])]
+                            if self.chains else universe.atoms[:0])
+            units = [universe.atoms[m] for m, on in zip(molecules, anchored)
+                     if not on and wanted[m].any()]
+        else:
+            self.polymer = universe.select_atoms("protein or nucleic")
+            try:
+                ids = self.polymer.chainIDs
+                order = list(dict.fromkeys(ids))
+                self.chains = [self.polymer[ids == c] for c in order]
+            except Exception:  # no chain identifiers  # noqa: BLE001
+                self.chains = [self.polymer]
+            rest = atoms - self.polymer
+            try:
+                # Bonded fragments where the topology has bonds; an atom
+                # with none (an ion, or a water, which OpenMM writes no
+                # CONECT for) goes with its residue.
+                bonded = [f for f in rest.fragments if len(f) > 1]
+            except Exception:  # no bonds in the topology  # noqa: BLE001
+                bonded = []
+            loose = rest - sum(bonded, rest[:0])
+            units = bonded + [r.atoms & loose for r in loose.residues]
+            # A unit bonded to the protein is part of the protein's
+            # molecule, which stays with it.
+            units = [u for u in units if not len(u & self.polymer)]
+        self.unit_atoms = (universe.atoms[np.concatenate([u.ix for u in units])]
+                           if units else universe.atoms[:0])
+        self.labels = (np.concatenate([np.full(len(u), i) for i, u in enumerate(units)])
+                       if units else np.zeros(0, dtype=int))
+        self.n_units = len(units)
+        self.moved = set()
+
+    def _place_chains(self, ts, vectors):
+        import numpy as np
+        from MDAnalysis.lib.distances import capped_distance, distance_array, minimize_vectors
+
+        def closest(first, second):
+            # Chains in contact are found within 8 A on a grid; only chains
+            # apart compare every pair.
+            pairs, d = capped_distance(first, second, 8.0, box=ts.dimensions)
+            if len(d):
+                k = int(np.argmin(d))
+                return d[k], tuple(pairs[k])
+            d = distance_array(first, second, box=ts.dimensions)
+            k = np.unravel_index(np.argmin(d), d.shape)
+            return d[k], k
+
+        # As `imaging._place_anchors`: chains taken in order of their
+        # closest contact with the first, each placed against the chain
+        # already placed that it is nearest.
+        n = len(self.chains)
+        distance, contact = np.zeros((n, n)), {}
+        for one in range(n):
+            for other in range(one):
+                d, (a, b) = closest(self.chains[one].positions, self.chains[other].positions)
+                distance[one, other] = distance[other, one] = d
+                contact[(one, other)], contact[(other, one)] = (a, b), (b, a)
+        placed, waiting = [0], list(range(1, n))
+        while waiting:
+            i = min(waiting, key=lambda m: (distance[0, m], waiting.index(m)))
+            j = min(placed, key=lambda m: (distance[i, m], placed.index(m)))
+            a, b = contact[(i, j)]
+            delta = self.chains[i].positions[a] - self.chains[j].positions[b]
+            shift = minimize_vectors(delta[None], ts.dimensions)[0] - delta
+            self.chains[i].positions = self.chains[i].positions + shift
+            placed.append(i)
+            waiting.remove(i)
+
+    def __call__(self, ts):
+        import numpy as np
+        from MDAnalysis.lib.mdamath import triclinic_vectors
+
+        vectors = triclinic_vectors(ts.dimensions)
+        if not np.any(vectors) or not len(self.polymer):
+            return ts
+        if len(self.chains) > 1:
+            self._place_chains(ts, vectors)
+        if self.n_units:
+            positions = self.unit_atoms.positions.astype(np.float64)
+            counts = np.bincount(self.labels, minlength=self.n_units)
+            centres = np.zeros((self.n_units, 3))
+            np.add.at(centres, self.labels, positions)
+            centres /= counts[:, None]
+            shifts = nearest_copy_shifts(
+                centres, self.polymer.positions.astype(np.float64).mean(axis=0), vectors)
+            if np.any(shifts):
+                self.moved.add(ts.frame)
+                self.unit_atoms.positions = positions + shifts[self.labels]
+        return ts
+
+
+def _zero_identical_frames(rmsd_nm, u, selection, reference):
+    """A frame identical to the reference gives QCP's square root of a
+    rounding error below 0, NaN, where the RMSD is 0; NaN failed every
+    comparison, so frame 0 alone made the verdict EXCEEDS. Only a NaN in a
+    frame whose positions equal the reference's exactly reads 0; any other
+    NaN stays."""
+    import numpy as np
+
+    for frame in np.flatnonzero(np.isnan(rmsd_nm)):
+        u.trajectory[int(frame)]
+        if np.array_equal(u.select_atoms(selection).positions, reference):
+            rmsd_nm[frame] = 0.0
+    return rmsd_nm
+
+
+def reference_observables(u, ref, rg_selection, ref_frame=0,
+                          molecules=None, anchored=None):  # needs MDAnalysis
+    """The reference RMSD and Rg, in nm per frame, as the run measures them.
+
+    Both universes are first placed as the analyses image the trajectory
+    (:class:`_PlaceAsTheRun`): on raw coordinates trypsin's benzamidine sat
+    in another copy in 2,059 of 10,000 frames, 0.145 nm off the run's Rg.
+    RMSD over :data:`REFERENCE_RMSD_SELECTION` to frame ``ref_frame`` of
+    ``ref``, superposed; Rg over ``rg_selection``, mass-weighted about the
+    centre of mass. Returns the two arrays and in how many frames a unit
+    was moved (None where the Rg selection holds nothing but the
+    protein). It adds its placement to both universes' transformations,
+    which MDAnalysis allows once, so each universe serves one call."""
+    import numpy as np
+    from MDAnalysis.analysis import rms
+
+    group = u.select_atoms(rg_selection)
+    alpha = u.select_atoms(REFERENCE_RMSD_SELECTION)
+    placing = _PlaceAsTheRun(u, group, molecules, anchored)
+    u.trajectory.add_transformations(placing)
+    ref.trajectory.add_transformations(
+        _PlaceAsTheRun(ref, ref.select_atoms(REFERENCE_RMSD_SELECTION), molecules,
+                       anchored))
+    ref.trajectory[ref_frame]
+    reference = ref.select_atoms(REFERENCE_RMSD_SELECTION).positions.astype(np.float64)
+    masses = group.masses
+    rmsd_nm, rg_nm = [], []
+    for _ in u.trajectory:
+        # MDAnalysis's QCP superposition, centred, as `rms.RMSD` computes it.
+        rmsd_nm.append(rms.rmsd(alpha.positions.astype(np.float64), reference,
+                                center=True, superposition=True) / 10.0)
+        positions = group.positions.astype(np.float64)
+        centre_of_mass = (positions * masses[:, None]).sum(axis=0) / masses.sum()
+        squared = ((positions - centre_of_mass) ** 2).sum(axis=1)
+        rg_nm.append(float(np.sqrt((masses * squared).sum() / masses.sum())) / 10.0)
+    rmsd_nm = _zero_identical_frames(np.array(rmsd_nm), u, REFERENCE_RMSD_SELECTION,
+                                     reference.astype(np.float32))
+    moved = len(placing.moved) if len(group - placing.polymer) else None
+    return rmsd_nm, np.array(rg_nm), moved
+
+
+def recorded_rmsd(recorded: dict) -> tuple[str, int, bool]:
+    """The run's rmsd selection, reference frame and whether it superposed,
+    from its ``options.json``: the selection at the top, the analysis's own
+    options one level down under "options"."""
+    own = recorded.get("options") or {}
+    return (recorded.get("selection") or REFERENCE_RMSD_SELECTION,
+            int(own.get("ref", 0)), own.get("align", True) is not False)
+
+
+def recorded_rg_selection(recorded: dict) -> str:
+    """The run's Rg selection from its ``options.json``: None there is
+    `rg`'s default, every atom; with no record, the protein."""
+    return (recorded.get("selection") or "all") if recorded else "protein"
+
+
+def _same_atoms(top: Path, selection: str, u) -> tuple[int, int]:
+    """How many atoms ``selection`` takes in MDTraj, which the run reads it
+    with, and in MDAnalysis, which the reference does: their residue names
+    for `protein` differ (MDTraj's takes SEP, TPO, PTR and caps that
+    MDAnalysis's leaves out), and a selection read differently measures
+    different atoms."""
+    import mdtraj as md
+
+    return (len(md.load_topology(str(top)).select(selection)),
+            len(u.select_atoms(selection)))
+
+
+def cmd_observables(args):  # pragma: no cover - needs MDAnalysis and a finished run
     run_dir = Path(args.run_dir)
     manifest = load_manifest(run_dir)
     traj, top = trajectory_and_topology(run_dir, manifest)
-    mda, _ = _reference_tools()
-    import numpy as np
-    from MDAnalysis.analysis import rms
-    for name in ("rmsd", "rg"):
+    try:
+        import MDAnalysis as mda
+    except ImportError:
+        _reference_tools()  # raises, saying how to install them
+        raise
+
+    def options(name):
         opt = run_dir / "analysis" / name / "options.json"
-        if opt.exists():
-            print(f"[options] {name}: {opt.read_text().strip()}")
+        return json.loads(opt.read_text()) if opt.exists() else {}
+
+    run_rmsd_sel, ref_frame, aligned = recorded_rmsd(options("rmsd"))
+    rg_sel = recorded_rg_selection(options("rg"))
+    import warnings
+
+    # MDAnalysis announces a change to its DCD reader on every read.
+    warnings.filterwarnings("ignore", message="DCDReader currently makes independent",
+                            category=DeprecationWarning)
     u = mda.Universe(str(top), str(traj))
-    ref = mda.Universe(str(top), str(traj))
-    ref.trajectory[0]
-    R = rms.RMSD(u, ref, select="name CA").run()
-    rmsd_nm = R.results.rmsd[:, 2] / 10.0  # A -> nm to match our units
-    rg_sel = "protein"
-    opt = run_dir / "analysis" / "rg" / "options.json"
-    if opt.exists():
-        rec = json.loads(opt.read_text()).get("selection")
-        if rec:
-            rg_sel = rec
-            print(f"[rg] using the run's recorded selection: {rg_sel!r}")
-    rg_group = u.select_atoms(rg_sel)
-    rg_nm = np.array([rg_group.radius_of_gyration() / 10.0
-                      for _ in u.trajectory])
+    if ref_frame < 0:
+        ref_frame += len(u.trajectory)
+    comparable = {"rmsd": None, "rg": None}
+    if run_rmsd_sel != REFERENCE_RMSD_SELECTION:
+        comparable["rmsd"] = (f"the run's rmsd selected {run_rmsd_sel!r}; the reference "
+                              f"measures {REFERENCE_RMSD_SELECTION!r} only")
+    elif not aligned:
+        comparable["rmsd"] = "the run's rmsd was not superposed; the reference is superposed"
+    from fastmdxplora.setup.heterogens import WATER_NAMES
+
+    waters = " ".join(sorted(WATER_NAMES | {"SPC", "T3P", "T4P"}))
+    if len(u.select_atoms(f"({rg_sel}) and (resname {waters})")):
+        comparable["rg"] = (f"{rg_sel!r} includes water, which the run wraps into the "
+                            "box about the protein rather than placing beside it")
+    for name, sel in (("rmsd", REFERENCE_RMSD_SELECTION), ("rg", rg_sel)):
+        theirs, ours = _same_atoms(top, sel, u)
+        if theirs != ours and comparable[name] is None:
+            comparable[name] = (f"{sel!r} takes {theirs} atoms as the run reads it "
+                                f"(MDTraj) and {ours} in MDAnalysis")
+    print(f"[rmsd] run: {run_rmsd_sel!r}, frame {ref_frame}; reference: "
+          f"{REFERENCE_RMSD_SELECTION!r}, frame {ref_frame}")
+    print(f"[rg] run and reference: {rg_sel!r}")
+    import mdtraj as md
+
+    molecules = anchored = None
+    try:
+        topology = md.load_topology(str(top))
+        if topology.n_atoms == len(u.atoms):
+            molecules, anchored = run_molecules(topology)
+        else:
+            print(f"[molecules] MDTraj reads {topology.n_atoms} atoms and MDAnalysis "
+                  f"{len(u.atoms)}; the protein's chains are told apart by chain "
+                  "identifier instead of the run's molecules")
+    except Exception as exc:  # noqa: BLE001 -- any reason MDTraj cannot read it
+        print(f"[molecules] MDTraj could not read the topology ({exc}); the protein's "
+              "chains are told apart by chain identifier instead of the run's molecules")
+    rmsd_nm, rg_nm, moved = reference_observables(
+        u, mda.Universe(str(top), str(traj)), rg_sel, ref_frame, molecules, anchored)
+    if moved is not None and comparable["rg"] is None:
+        print(f"[rg] molecules other than the protein moved to its nearest periodic "
+              f"copy in {moved} of {len(rg_nm)} frames")
     for name, mine in (("rmsd", rmsd_nm), ("rg", rg_nm)):
         art = run_dir / "analysis" / name / f"{name}.dat"
         if not art.exists():
@@ -681,6 +983,9 @@ def cmd_observables(args):  # pragma: no cover - needs ProLIF/MDAnalysis and a f
             print(f"[skip] no {name} artifact found")
             continue
         print(f"[discovered] {name}: {art}")
+        if comparable[name]:
+            print(f"[{name}] NOT COMPARED: {comparable[name]}")
+            continue
         theirs = _numeric_column(art, prefer=name)
         n = min(len(mine), len(theirs))
         worst = float(abs(mine[:n] - theirs[:n]).max())

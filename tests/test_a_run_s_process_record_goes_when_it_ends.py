@@ -97,6 +97,8 @@ def test_a_study_run_here_leaves_no_record_of_this_process(tmp_path, monkeypatch
             seen.append((_records_of_this_process(Path(self.output_dir)), None))
             raise StudyError("refused", code="environment.workspace.run_going")
         monkeypatch.setattr(FastMDXplora, "_refuse_to_overwrite", refuse)
+    (root / "simulation").mkdir(parents=True, exist_ok=True)
+    (root / "simulation" / "production.dcd").write_bytes(b"1")
     study = FastMDXplora("1L2Y", output_dir=str(root))
     try:
         study.explore(include_phase=["analysis"])
@@ -114,6 +116,8 @@ def test_a_study_run_twice_here_is_found_running_both_times(tmp_path, monkeypatc
     seen: list = []
     monkeypatch.setattr(FastMDXplora, "_run_phase", _phase_that("finished", seen))
     monkeypatch.setattr(FastMDXplora, "_refuse_to_overwrite", lambda *a, **k: None)
+    (root / "simulation").mkdir(parents=True, exist_ok=True)
+    (root / "simulation" / "production.dcd").write_bytes(b"1")
     study = FastMDXplora("1L2Y", output_dir=str(root))
     study.explore(include_phase=["analysis"])
     study.analyze()
@@ -205,6 +209,8 @@ def test_a_gui_in_the_run_s_process_is_not_running_once_the_run_ends(tmp_path, m
         return PhaseResult(name=name, status="ok", output_dir=Path(self.output_dir) / name)
 
     monkeypatch.setattr(FastMDXplora, "_run_phase", phase)
+    (root / "simulation").mkdir(parents=True, exist_ok=True)
+    (root / "simulation" / "production.dcd").write_bytes(b"1")
     study = FastMDXplora("1L2Y", output_dir=str(root))
     gui = _runtime(root)
     # Made, not run: not a run going.
@@ -732,6 +738,8 @@ def test_a_stop_asked_of_one_run_is_not_said_of_the_next_run_here(tmp_path, monk
 
     monkeypatch.setattr(FastMDXplora, "_run_phase", phase)
     monkeypatch.setattr(FastMDXplora, "_refuse_to_overwrite", lambda *a, **k: None)
+    (root / "simulation").mkdir(parents=True, exist_ok=True)
+    (root / "simulation" / "production.dcd").write_bytes(b"1")
     study = FastMDXplora("1L2Y", output_dir=str(root))
     with pytest.raises(RunStopped):
         study.explore(include_phase=["simulation"])

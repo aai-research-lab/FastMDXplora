@@ -225,7 +225,8 @@ def test_cli_report_can_rerun_from_existing_output_without_system(tmp_path: Path
 def test_cli_single_phase_manifest_preserves_and_records_phase(tmp_path: Path) -> None:
     pdb = _make_pdb_stub(tmp_path)
     out = tmp_path / "run"
-    out.mkdir()
+    (out / "simulation").mkdir(parents=True)
+    (out / "simulation" / "production.dcd").write_bytes(b"1")
     (out / "manifest.json").write_text(json.dumps({
         "system": str(pdb),
         "phases": [{"name": "simulation", "status": "ok"}],
@@ -300,6 +301,9 @@ class _FakeDashboardSession:
         port: int = 8765,
     ) -> None:
         self.url = url
+        # A launch's keyed address, as a real session has (no key here).
+        self.keyed_url = url
+        self.key = None
         self.requested_port = requested_port
         self.port = port
         self.port_was_changed = requested_port != port
@@ -345,7 +349,7 @@ def test_cli_dashboard_starts_server_and_prints_url(tmp_path: Path, capsys) -> N
     text = capsys.readouterr().out
     assert "FastMDXplora GUI running at: http://127.0.0.1:8765" in text
     assert f"Watching output folder: {out}" in text
-    assert "Open this URL in your browser to monitor the run." in text
+    assert "Open the address with the key in your browser to monitor the run." in text
 
 
 def test_cli_explore_dashboard_does_not_read_missing_output_dir(
@@ -424,6 +428,9 @@ def test_cli_dashboard_uses_cli_output_path_for_other_phases(
     out = tmp_path / f"{command}_run"
     session = _FakeDashboardSession()
 
+    if command == "analyze":
+        (out / "simulation").mkdir(parents=True)
+        (out / "simulation" / "production.dcd").write_bytes(b"1")
     # A phase command runs through explore, which runs each phase by name.
     phase = {"simulate": "simulation", "analyze": "analysis", "report": "report"}[command]
     with patch(

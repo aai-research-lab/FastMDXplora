@@ -239,10 +239,14 @@ def reweighted_section(project_root: Path,
     lines.append(
         f"The weights carry {_rests_on(record)}." + explained + caution)
     if not converged:
+        from fastmdxplora.analysis.reweighted_averages import why_averages_are_provisional
+
+        why = why_averages_are_provisional(record)
         lines.append("")
         lines.append(
-            "_The bias had not converged when the run ended, so these are "
-            "approximate._")
+            f"_These averages are provisional: {why['short']}. What that means for "
+            "them is said below the table._"
+            if why["averages"] in (record.get("warnings") or []) else f"_{why['averages']}_")
     lines.append("")
 
     lines.append("| Quantity | Reweighted (equilibrium) | Biased trajectory | Change |")

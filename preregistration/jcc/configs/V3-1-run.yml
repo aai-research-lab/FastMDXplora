@@ -1,0 +1,17 @@
+# V3 arm 1: 5 ns at 298 K and 1 bar, density from the run's own record.
+output: runs/v3-1-tip3p
+systems:
+  - system: structures/water_box.pdb
+simulation:
+  platform: CUDA
+  setup_from: runs/v3-1-prepared
+  random_seed: 1
+  timestep_fs: 2.0
+  temperature_K: 298
+  pressure_bar: 1.0
+  nvt_duration_ns: 0.5
+  npt_duration_ns: 1
+  duration_ns: 5
+  save_selection: all
+analysis:
+  include: [thermodynamics]

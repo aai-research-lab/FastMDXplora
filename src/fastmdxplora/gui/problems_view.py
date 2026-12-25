@@ -177,6 +177,34 @@ def problems_payload(root: str | Path, *,
     return answer
 
 
+#: A plugin of OpenMM's that did not load, as the run logs it
+#: (`simulation.runner`): the platform its file is for, and OpenMM's reason.
+_PLUGIN_NOT_LOADED = re.compile(
+    r"a plugin did not load: (?:Error loading library )?(?:.*?/)?libOpenMM\w*?"
+    r"(?P<platform>CUDA|HIP|OpenCL)\w*\.(?:so|dylib)\S*?:?\s+(?P<why>.+)", re.IGNORECASE | re.DOTALL)
+_LIBRARY_MISSING = re.compile(r"(?P<needs>lib[\w.+-]+): cannot open shared object file")
+#: What brings the library each platform asks for.
+_BROUGHT_BY = {"libcuda.": "the NVIDIA driver", "libnvidia": "the NVIDIA driver",
+               "libamdhip": "AMD's ROCm"}
+
+
+def _plugins_said(platform: str, reasons: list[str]) -> str:
+    """Four lines naming a library each said one thing, which none said."""
+    whys: list[str] = []
+    for reason in reasons:
+        missing = _LIBRARY_MISSING.search(reason)
+        needs = missing["needs"] if missing else ""
+        brought = next((by for start, by in _BROUGHT_BY.items() if needs.startswith(start)), "")
+        why = (f"{needs}{f', which {brought} installs,' if brought else ''} was not found"
+               if needs else " ".join(reason.split()).rstrip("."))
+        if why not in whys:
+            whys.append(why)
+    one = len(reasons) == 1
+    return (f"{len(reasons)} OpenMM plugin{'' if one else 's'} for {platform} did not load: "
+            f"{'; '.join(whys)}. A run then uses another platform where one is there, unless "
+            f"{platform} was asked for; the CPU can be a hundred times slower than a graphics card.")
+
+
 def _number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -313,6 +341,12 @@ def _read_problems(root: Path, *, artifacts: list[dict[str, Any]] | None,
                 break
         items.append(item)
         return item
+
+    def warn(identifier: str, title: str, said: str, relative: str) -> None:
+        """What a run warned of, listed after the problems and counted
+        apart: its own words say what to do, where there is something."""
+        item = add(identifier, title, said, "", files=(relative,))
+        item.update(fix="", kind="warning")
 
     def unknown(relative: str, note: str, *, missing: bool = False) -> None:
         nonlocal troubled
@@ -518,12 +552,13 @@ def _read_problems(root: Path, *, artifacts: list[dict[str, Any]] | None,
             warned.add(said)
             if own_to_a_stop(said) or listed(said):
                 continue
-            add(f"warning:{len(warned)}", "Recorded run warning", said, NO_REMEDY,
-                files=(relative,))
+            warn(f"warning:{len(warned)}", "Recorded run warning", said, relative)
 
     # The warnings the study's log holds (setup growing the padding, for
     # one), each once, and none the narration already said.
     logged: set[str] = set()
+    #: OpenMM's plugins that did not load, one item for each platform.
+    plugins: dict[str, list[tuple[str, str]]] = {}
     for folder in [root, *pieces]:
         relative = (folder / LOG).relative_to(root).as_posix()
         text = text_of(relative, "the warnings it would hold are unknown."
@@ -535,8 +570,14 @@ def _read_problems(root: Path, *, artifacts: list[dict[str, Any]] | None,
             logged.add(said)
             if own_to_a_stop(said) or listed(said):
                 continue
-            add(f"log:{len(logged)}", "Warning in the study's log", said, NO_REMEDY,
-                files=(relative,))
+            plugin = _PLUGIN_NOT_LOADED.match(said)
+            if plugin:
+                plugins.setdefault(plugin["platform"], []).append((plugin["why"], relative))
+                continue
+            warn(f"log:{len(logged)}", "Warning in the study's log", said, relative)
+    for platform, failed in plugins.items():
+        warn(f"plugins:{platform}", f"OpenMM's {platform} platform did not load",
+             _plugins_said(platform, [why for why, _ in failed]), failed[0][1])
 
     _report_refusals(root, add, unknown, read)
     if _not_equilibrated(root, phases, add, unknown, notes, read):

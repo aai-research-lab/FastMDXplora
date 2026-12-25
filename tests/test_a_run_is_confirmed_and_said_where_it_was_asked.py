@@ -73,6 +73,11 @@ def ui():
         session.server.server_close()
 
 
+def _wait_ready(page):
+    page.wait_for_function("() => window.FastMDXAgentPanel && !window.FastMDXAgentPanel.waits",
+                           timeout=30000)
+
+
 def _send(page, text):
     # Enter sends nothing until the page has read its study and thread
     # (CI-774 L12): pressed sooner, the words stay in the box, unsent.
@@ -106,6 +111,82 @@ def test_a_run_not_plainly_asked_for_is_confirmed_with_a_button(ui) -> None:
     assert "Running version 1, started " in line and "Watch on the Overview" in line
     assert spent and not card_note.strip()
     assert ui.errors == []
+
+
+def _asked(ui) -> list[dict]:
+    """What is sent to the Agent from here on."""
+    sent: list[dict] = []
+    ui.page.on("request", lambda request: sent.append(json.loads(request.post_data or "{}"))
+               if "/api/agent/propose" in request.url and request.method == "POST" else None)
+    return sent
+
+
+def test_words_that_are_no_answer_are_no_and_are_sent(ui) -> None:
+    """A question typed while "Run it" and "Not now" stood was answered "Not
+    run." and never sent (Design & Review, 12-24)."""
+    page = ui.page
+    ui.replies += [CONFIG, {"ok": False, "action": "run", "where": "", "confirm": True},
+                   {"ok": False, "answer": "It is how far the mass lies from its centre."}]
+    _send(page, "chignolin for 2 ns")
+    page.wait_for_selector("#agent-thread .agent-study:not([hidden])")
+    _send(page, "go on then")
+    page.wait_for_selector("#agent-thread .agent-confirm")
+    sent = _asked(ui)
+    _send(page, "what is the radius of gyration?")
+    page.wait_for_selector("#agent-thread .agent-answer")
+    said = [" ".join(text.split()) for text in
+            page.locator("#agent-thread .agent-msg").all_inner_texts()]
+    at = next(i for i, text in enumerate(said) if "what is the radius of gyration?" in text)
+    assert "Not run." in said[at - 1] and "how far the mass" in said[at + 1]
+    [asked] = sent
+    assert asked["request"] == "what is the radius of gyration?"
+    # Told to it before the question, as declined: `agent/context.py`.
+    assert [turn["text"] for turn in asked["history"][-2:]] == ["DO: run", "Not run."]
+    assert ui.launches == []
+    assert page.locator("#agent-thread .agent-confirm-btn:not(:disabled)").count() == 0
+    # Read again, the thread says it so, and nothing is asked still.
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector("#agent-thread .agent-answer")
+    _wait_ready(page)
+    ui.replies.append({"ok": False, "answer": "Yes to what?"})
+    _send(page, "yes")
+    page.wait_for_function("() => /Yes to what/.test(document.getElementById('agent-thread').textContent)")
+    assert ui.launches == [] and ui.errors == []
+
+
+@pytest.mark.parametrize("no", ["no", "Not now.", "don't run it", "No, thanks", "stop it"])
+def test_a_plain_no_is_the_answer_alone(ui, no) -> None:
+    page = ui.page
+    ui.replies += [CONFIG, {"ok": False, "action": "run", "where": "", "confirm": True}]
+    _send(page, "chignolin for 2 ns")
+    page.wait_for_selector("#agent-thread .agent-study:not([hidden])")
+    _send(page, "go on then")
+    page.wait_for_selector("#agent-thread .agent-confirm")
+    sent = _asked(ui)
+    _send(page, no)
+    page.wait_for_function("() => /Not run\\./.test(document.getElementById('agent-thread').textContent)")
+    page.wait_for_timeout(300)
+    assert sent == [] and ui.launches == []
+
+
+def test_words_that_do_not_answer_a_stop_leave_the_run_going_and_are_sent(ui) -> None:
+    page = ui.page
+    ui.replies += [CONFIG, {"ok": False, "action": "run", "where": "", "confirm": False},
+                   {"ok": False, "action": "stop", "where": ""},
+                   {"ok": False, "answer": "It has 1 ns to go."}]
+    _send(page, "chignolin for 2 ns")
+    page.wait_for_selector("#agent-thread .agent-study:not([hidden])")
+    _send(page, "run it")
+    page.wait_for_selector("#agent-thread .agent-running")
+    _send(page, "end this one")
+    page.wait_for_selector("#agent-thread .agent-confirm")
+    sent = _asked(ui)
+    _send(page, "how long has it to go?")
+    page.wait_for_selector("#agent-thread .agent-answer")
+    thread = page.inner_text("#agent-thread")
+    assert [turn["text"] for turn in sent[0]["history"][-2:]] == ["DO: stop", "Not stopped."]
+    assert "Not stopped." in thread and "It has 1 ns to go." in thread
+    assert ui.stops == [] and ui.errors == []
 
 
 def test_a_plain_run_is_said_under_its_message_and_kept(ui) -> None:
@@ -237,7 +318,9 @@ def test_a_run_ended_can_run_again_and_one_going_is_not_run_twice(ui) -> None:
     "Running" and "run it" answered that it was running; after a reload while
     one ran, its Run started it again. The server's word decides."""
     page = ui.page
-    said = {"status": "running", "process_running": True}
+    # Nothing runs at first: a page told that a study does refuses "run it",
+    # until a poll tells it otherwise.
+    said = {"status": "idle", "process_running": False}
 
     def state(route):
         body = route.fetch().json()
@@ -249,8 +332,6 @@ def test_a_run_ended_can_run_again_and_one_going_is_not_run_twice(ui) -> None:
                    {"ok": False, "action": "run", "where": "", "confirm": False}]
     _send(page, "chignolin for 2 ns")
     page.wait_for_selector("#agent-thread .agent-study:not([hidden])")
-    said.update(status="idle", process_running=False)
-    page.wait_for_timeout(500)
     _send(page, "run it")
     page.wait_for_selector("#agent-thread .agent-running .agent-running-stop")
     # Asked again at once rather than at the page's next poll.

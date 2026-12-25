@@ -154,6 +154,15 @@ class TestTheDraft:
         page.wait_for_selector('#run-settings [data-setting="ph"] input')
         assert page.input_value('#run-settings [data-setting="ph"] input') == "6.5"
         assert page.input_value("#run-system").endswith("peptide.pdb")
+        with page.expect_response("**/api/config"):
+            page.click("#run-reset")
+        page.wait_for_timeout(500)
+        # Said past the check that passes, until the form is changed.
+        assert page.text_content("#run-note") == "Every setting is back to its default."
+        with page.expect_response("**/api/config"):
+            page.fill('#run-settings [data-setting="ph"] input', "6.0")
+            page.dispatch_event('#run-settings [data-setting="ph"] input', "change")
+        page.wait_for_function("() => document.getElementById('run-note').textContent === ''")
         page.click("#run-reset")
         page.wait_for_timeout(500)
         page.reload(wait_until="domcontentloaded")

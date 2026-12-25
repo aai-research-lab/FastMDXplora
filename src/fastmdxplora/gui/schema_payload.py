@@ -471,6 +471,7 @@ def _with_your_defaults(payload: dict[str, Any], defaults: Any) -> dict[str, Any
     def mark(field: dict[str, Any], block: str) -> None:
         dotted = f"{block}.{field['name']}"
         if dotted in given:
+            field["default_own"] = field["default"]
             field["default"] = _jsonable(given[dotted])
             field["default_from"] = name
 
@@ -484,6 +485,25 @@ def _with_your_defaults(payload: dict[str, Any], defaults: Any) -> dict[str, Any
         mark(field, "execution")
     payload["defaults_from"] = name
     return payload
+
+
+def defaults_there(folder: Any, workspace: Any) -> dict[str, Any] | None:
+    """What the results folder's own defaults file gives, where the run finds
+    another file from there than from the workspace (or none), for the form
+    to say its defaults by; None where they are the workspace's."""
+    from fastmdxplora.config.defaults_file import find_defaults, read_defaults
+    from fastmdxplora.config.loader import ConfigError
+
+    found = find_defaults(folder)
+    if found == find_defaults(workspace):
+        return None
+    try:
+        given = dict(read_defaults(found).settings()) if found is not None else {}
+    except (ConfigError, OSError):
+        # Refused, and the run with it: none of its values is one.
+        found, given = None, {}
+    return {"path": str(found or ""), "given": {name: _jsonable(value)
+                                                for name, value in given.items()}}
 
 
 def _when_chosen() -> str:

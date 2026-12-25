@@ -450,6 +450,10 @@ def prepare(config_path: str | Path, machine_name: str, *,
     # refused there, after the copy and the wait.
     loaded = load_config_file(str(config_path))
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    from fastmdxplora.config.recorded import leave_what_it_will_simulate
+
+    for read in (loaded, raw):
+        leave_what_it_will_simulate(read, source=config_path)
     for said, value in (("--partition", partition), ("--time", time_limit)):
         if value and not re.fullmatch(r"[A-Za-z0-9_.,:+-]{1,64}", value):
             raise StudyError(

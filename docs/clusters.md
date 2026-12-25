@@ -209,7 +209,9 @@ elsewhere in the message:
 curl -O https://files.rcsb.org/ligands/download/BNZ_ideal.sdf
 ```
 
-Pass it as `setup.ligand`. The file supplies the bonds and aromaticity a PDB
+Pass it as `setup.ligand`, with `setup.ligand_name: BNZ` so it is placed where
+the structure has it, and check that its protonation is the one you mean: an
+ideal file is usually the neutral form. The file supplies the bonds and aromaticity a PDB
 cannot express; where the pose comes from is `setup.ligand_pose`'s decision,
 and [the worked example](examples.md#a-protein-with-a-ligand) covers both
 directions.
@@ -242,10 +244,11 @@ whether the hardware is reachable at all.
 The run lists the platforms OpenMM found, and where one is missing says what is
 known about why. Three answers come up often:
 
-- **A library that would not load**, quoted from OpenMM: commonly
-  `libcuda.so.1: cannot open shared object file`, which means the NVIDIA driver
-  is not present. Correct on a head node with no GPU, and the reason to be on a
-  compute node.
+- **No NVIDIA driver** (`libcuda.so.1: cannot open shared object file`), said
+  once, at INFO. Correct on a laptop, or on a head node with no GPU, and there
+  it is the reason to be on a compute node. It is a warning where CUDA was
+  asked for, and where the computer has an NVIDIA GPU: a container started
+  without `--nv` sees the GPU and lacks the driver's library.
 - **The other vendor's plugins declining to load** (HIP libraries on an NVIDIA
   machine, CUDA on an AMD one) reported at INFO and harmless: the build carries
   both backends, and the one your hardware cannot use says so.
@@ -259,7 +262,7 @@ known about why. Three answers come up often:
   ```
 
   Worth putting in the job script rather than typing: without it every run is
-  silently on `Reference`.
+  refused.
 
 ---
 
@@ -320,13 +323,20 @@ ssh -L 8765:localhost:8765 cluster
 fastmdx gui --output runs/study
 ```
 
-Then open `http://localhost:8765` at home. Check your site's policy first; some
-clusters forbid listening sockets on compute nodes and expect this from a login
-node instead.
+Then open the address the GUI printed, as it is: it carries the launch's key,
+and anything without it is refused. In a batch job, whose output file other
+accounts can often read, the key is not printed: the output names the file in
+your settings folder (`gui-keys/<machine>-<port>.url`) that holds the address,
+one for each node a GUI runs on. Only where that file could not be written does
+the output hold the address with its key.
+Check your site's policy first; some clusters forbid listening sockets on
+compute nodes and expect this from a login node instead.
 
 **Do not run the GUI on a shared login node**: on a machine where other people
-hold shell accounts, `127.0.0.1` means every logged-in user, and there is no
-authentication. Take an interactive job and tunnel through the login node:
+hold shell accounts, `127.0.0.1` means every logged-in user. The key keeps
+their requests out, but a browser of yours on that machine can be sent, by
+any website, to a server of theirs there, and it sends the GUI's cookie
+with it. Take an interactive job and tunnel through the login node:
 
 ```bash
 salloc --gres=gpu:1 --time=4:00:00

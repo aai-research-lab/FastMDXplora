@@ -17,6 +17,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from tests._launch import keyed
+
 LOOK = """() => {
     const bell = document.getElementById('sb-notices');
     const box = document.getElementById('notices');
@@ -132,6 +134,7 @@ def _session(tmp_path, *, allow_control=True):
         runtime = DashboardRuntime(workspace_root=root, exploration_root=root, active_root=alpha)
         httpd = ThreadingHTTPServer(("127.0.0.1", 0),
                                     make_handler(alpha, runtime=runtime, allow_control=allow_control))
+        keyed(httpd)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
             yield f"http://127.0.0.1:{httpd.server_address[1]}"

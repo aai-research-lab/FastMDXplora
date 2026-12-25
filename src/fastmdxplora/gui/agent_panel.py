@@ -40,8 +40,10 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
     """
     from fastmdxplora.agent.models import (
         CACHE_FOR, PROVIDERS, ModelChoice, _takes_tools, default_model, load_choice,
-        model_path, save_cache_for, save_choice,
+        model_path, reads_newest, save_cache_for, save_choice,
     )
+
+    from fastmdxplora.credentials import shown_address
 
     if not payload.get("provider"):
         current = load_choice()
@@ -64,6 +66,8 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
             "providers": [
                 {"id": name, "label": spec["label"],
                  "default_model": default_model(name, live.get(name)),
+                 # Left empty with a key, the newest it lists is taken.
+                 "reads_newest": reads_newest(name),
                  "models": live.get(name) or list(spec.get("models") or ()),
                  "environment_variable": spec["env"],
                  "needs_url": not spec["url"],
@@ -73,8 +77,11 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
                  ]}
                 for name, spec in PROVIDERS.items()
             ],
-            # What is set, never the key.
-            "current": current.as_record() if current else None,
+            # What is set, never the key, nor a password an address saved
+            # by an earlier version holds.
+            "current": ({name: shown_address(value) if name == "base_url" else value
+                         for name, value in current.as_record().items()}
+                        if current else None),
             # Whether the server takes tool calls; once it has turned them
             # away, the Agent writes to it in plain text.
             "tool_use": _takes_tools() if current else None,
@@ -89,27 +96,62 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
                 "error": f"No provider called {provider!r}.",
                 "code": "config.option.not_permitted"}
 
-    base_url = str(payload.get("base_url") or "")
+    # An address only for a server without one of its own: one left in the
+    # page from an OpenAI-compatible server would take this provider's key.
+    base_url = ("" if PROVIDERS[provider]["url"]
+                else str(payload.get("base_url") or "").strip())
     if not PROVIDERS[provider]["url"] and not base_url:
         return {"ok": False,
                 "error": ("An OpenAI-compatible server needs a base URL, "
                           "such as http://localhost:11434/v1 for Ollama."),
                 "code": "config.option.missing_companion"}
 
-    model = str(payload.get("model") or default_model(provider))
-    if not model:
+    from fastmdxplora.agent.models import environment_key
+    from fastmdxplora.credentials import is_a_key, sendable, usable_address
+    from fastmdxplora.refusals import StudyError, refusal_of
+
+    try:
+        given = sendable(payload.get("api_key"), named="the key given")
+        base_url = usable_address(base_url)
+    except StudyError as exc:
+        found = refusal_of(exc)
+        return {"ok": False, "error": f"{found.message} Nothing is saved.",
+                "code": found.code}
+
+    model = str(payload.get("model") or "").strip()
+    if is_a_key(model, given):
+        return {"ok": False, "code": "environment.credentials.malformed",
+                "error": "What was given as the AI model's name looks like a key. Nothing is "
+                         "saved."}
+    if not model and not reads_newest(provider):
         return {"ok": False, "error": "An AI model name is needed.",
                 "code": "config.option.missing_companion"}
+    if not model:
+        # None named: the newest of the family the provider lists for the
+        # key given (or the one in the environment or stored), else
+        # refused with why: none is written in.
+        from fastmdxplora.agent.models import list_models, none_suggested, stored_key
+
+        try:
+            listed = list_models(ModelChoice(provider, "", base_url), key=given)
+        except Exception:  # noqa: BLE001 - a name can still be typed
+            listed = ()
+        model = default_model(provider, listed)
+        if not model:
+            known = bool(given or environment_key(provider)
+                         or stored_key(ModelChoice(provider, "", base_url)))
+            return {"ok": False,
+                    "error": none_suggested(provider, listed, key_known=known, plain=True),
+                    "code": "config.option.missing_companion"}
     cache = str(payload.get("cache_for") or "auto")
     if cache not in CACHE_FOR:
         return {"ok": False, "error": f"Keep the cache for {', '.join(CACHE_FOR)}.",
                 "code": "config.option.not_permitted"}
 
-    save_choice(ModelChoice(provider, model, base_url),
-                key=str(payload.get("api_key") or ""))
+    save_choice(ModelChoice(provider, model, base_url), key=given)
     save_cache_for(cache)
     # Ask the provider what it actually has, now that there is a key to ask
-    # with. The written list is what to show before this can be answered.
+    # with. Before it can be answered nothing is listed: none is written in.
     from fastmdxplora.agent.models import list_models
 
     try:
@@ -1277,11 +1319,12 @@ def _stopping_summary(root: Any) -> str:
         return ""
     import json
 
+    from fastmdxplora.batch.explorer import campaign_of
     from fastmdxplora.simulation.stopping import RECORD
 
     here = Path(root)
     # A replica's own folder is runs/<id>; the record is the study's.
-    for where in (here, here.parent.parent):
+    for where in (here, campaign_of(here) or here):
         try:
             record = json.loads((where / RECORD).read_text(encoding="utf-8"))
             break
@@ -1408,6 +1451,9 @@ def _config_the_run_used(root: Any) -> str:
         if not isinstance(config, dict):
             continue
         if decided:
+            from fastmdxplora.config.recorded import leave_what_it_will_simulate
+
+            leave_what_it_will_simulate(config, source=path)
             config = _what_was_decided(config)
         body = yaml.safe_dump(config, sort_keys=False, default_flow_style=False).strip()
         # A config that runs to pages is not something to paste into every
@@ -2631,6 +2677,12 @@ PREVIEW_LIMIT_BYTES = 200_000
 PREVIEW_KEEP_EACH_END = 80_000
 
 
+def _one_line_ending(text: str) -> str:
+    """Line endings as reading text in Python gives them: "\\r\\n" and a
+    lone "\\r" each one "\\n"."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def read_text_file(path: Any, *, within: Any = None,
                    limit: int = PREVIEW_LIMIT_BYTES) -> dict[str, Any]:
     """A text file, with what can be shown of it, and what it is.
@@ -2666,10 +2718,20 @@ def read_text_file(path: Any, *, within: Any = None,
         return {"ok": False, "error": f"Could not read {file.name}: {exc}"}
     digest = hashlib.sha256(raw).hexdigest()[:12]
     truncated = False
+    start_ends_mid_line = end_begins_mid_line = False
     keep = min(PREVIEW_KEEP_EACH_END, max(1, limit // 2))
     if len(raw) > limit:
-        head = raw[:keep].decode("utf-8", "replace")
-        tail = raw[-keep:].decode("utf-8", "replace")
+        # Whether the start's last line was cut short, and the end's first
+        # line is the rest of one: a reader of the text alone cannot tell a
+        # line cut just before its newline from a whole one.
+        start_ends_mid_line = raw[keep:keep + 1] not in (b"\n", b"\r")
+        end_begins_mid_line = raw[-keep - 1:-keep] not in (b"\n", b"\r")
+        # Each side's line endings made one before they are joined: a start
+        # cut between "\r" and "\n" kept its "\r", which the line below
+        # joined to the newline after it, and the start's last whole line
+        # read as cut.
+        head = _one_line_ending(raw[:keep].decode("utf-8", "replace"))
+        tail = _one_line_ending(raw[-keep:].decode("utf-8", "replace"))
         dropped = len(raw) - 2 * keep
         text = (head + f"\n\n[\u2026 {dropped:,} bytes from the middle of the file "
                        f"not shown \u2026]\n\n" + tail)
@@ -2680,13 +2742,15 @@ def read_text_file(path: Any, *, within: Any = None,
     # a file's \r\n, so on Windows the same report.md rendered one way on
     # the report page, which reads it as text, and another in the preview.
     # Size and digest stay those of the file as it is on disk.
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = _one_line_ending(text)
     if "\x00" in text[:4000]:
         return {"ok": False, "error": f"{file.name} looks binary; this reads text."}
     return {"ok": True, "name": file.name, "path": str(file),
             "suffix": file.suffix.lower().lstrip("."),
             "size": len(raw), "sha256": digest, "text": text,
-            "truncated": truncated, "lines": text.count("\n") + 1}
+            "truncated": truncated, "start_ends_mid_line": start_ends_mid_line,
+            "end_begins_mid_line": end_begins_mid_line,
+            "lines": text.count("\n") + 1}
 
 
 def read_attachment(path: Any) -> dict[str, Any]:

@@ -1484,7 +1484,7 @@ def test_data_files_are_summarised_without_plotting(tmp_path: Path) -> None:
     with pytest.raises(ValueError):
         _summarise_data_file(bad, "scatter")
 
-def test_analysis_view_hosts_sections_and_quick_actions(tmp_path: Path) -> None:
+def test_analysis_view_hosts_sections_and_no_quick_actions(tmp_path: Path) -> None:
     run = tmp_path / "run"
     run.mkdir()
     server, base_url = start_test_server(run)
@@ -1495,7 +1495,7 @@ def test_analysis_view_hosts_sections_and_quick_actions(tmp_path: Path) -> None:
         server.server_close()
 
     assert 'id="analysis-sections"' in html
-    assert 'id="analysis-quick-actions"' in html
+    assert 'id="analysis-quick-actions"' not in html
 
     import fastmdxplora.gui as gui_pkg
 
@@ -1504,6 +1504,11 @@ def test_analysis_view_hosts_sections_and_quick_actions(tmp_path: Path) -> None:
     )
     assert "function renderAnalysisSections(" in script
     assert "renderAnalysisSections(payload);" in script
+    assert "analysis-quick-actions" not in script
+
+    from fastmdxplora.gui.server import _report_panels
+
+    assert "quick_actions" not in _report_panels(run)
 
 
 def test_run_title_does_not_repeat_the_product_name(tmp_path: Path) -> None:
@@ -2829,8 +2834,7 @@ class TestStartingAnAnalysisFromThePage:
     def test_results_cannot_land_outside_the_workspace(self, tmp_path) -> None:
         """The GUI writes where it was started, not wherever it is told.
 
-        A name with .. in it is flattened rather than refused, so there is
-        nothing to reject: what matters is where the run actually lands.
+        A name that leads out is refused, with why, and nothing is written.
         """
         import pathlib
 
@@ -2838,9 +2842,8 @@ class TestStartingAnAnalysisFromThePage:
         try:
             started = runtime.launch_from_config(
                 self._analysis_state("../../somewhere_else"))
-            assert started["ok"]
-            landed = pathlib.Path(started["output"])
-            assert landed.is_relative_to(tmp_path), landed
+            assert not started["ok"] and "leads out of" in started["error"]
+            assert not (pathlib.Path(tmp_path).parent.parent / "somewhere_else").exists()
         finally:
             runtime.stop()
 

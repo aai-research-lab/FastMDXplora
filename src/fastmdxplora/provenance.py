@@ -30,6 +30,7 @@ honest rather than decorative.
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -266,6 +267,72 @@ def _entry_named_in(head: bytes) -> dict[str, str]:
     return {}
 
 
+def header_says(path: Path | str, simulated: Path | str | None = None) -> dict[str, Any]:
+    """What a PDB file's header says it holds: the molecules of the chains
+    the file still has, each with its organism, and the resolution. Of the
+    chains in ``simulated`` alone where that is given: a study of one chain
+    keeps the whole file. The file's own word, as :func:`_entry_named_in` is;
+    {} where it says nothing."""
+    from fastmdxplora import record_access
+
+    compound: list[str] = []
+    source: list[str] = []
+    resolution: float | None = None
+    chains: set[str] = set()
+    try:
+        with record_access.open_text(Path(path), encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("COMPND"):
+                    compound.append(line[10:80].strip())
+                elif line.startswith("SOURCE"):
+                    source.append(line[10:80].strip())
+                elif line.startswith("REMARK   2 RESOLUTION.") and resolution is None:
+                    try:
+                        resolution = float(line[23:30])
+                    except ValueError:
+                        pass
+                elif line.startswith("ATOM"):
+                    chains.add(line[21:22].strip())
+                elif line.startswith("ENDMDL"):
+                    break
+        if simulated is not None and record_access.is_file(Path(simulated)):
+            with record_access.open_text(Path(simulated), encoding="utf-8",
+                                         errors="replace") as handle:
+                chains &= {line[21:22].strip() for line in handle
+                           if line.startswith("ATOM")}
+    except OSError:
+        return {}
+
+    def fields(lines: list[str]) -> dict[str, dict[str, str]]:
+        found: dict[str, dict[str, str]] = {}
+        entry: dict[str, str] = {}
+        for part in " ".join(lines).split(";"):
+            key, colon, value = part.partition(":")
+            if not colon:
+                continue
+            key, value = key.strip().upper(), " ".join(value.split())
+            if key == "MOL_ID":
+                entry = found.setdefault(value, {})
+            else:
+                entry[key] = value
+        return found
+
+    organisms = fields(source)
+    molecules = []
+    for number, entry in fields(compound).items():
+        listed = {c.strip() for c in entry.get("CHAIN", "").split(",")}
+        if entry.get("MOLECULE") and listed & chains:
+            organism = organisms.get(number, {}).get("ORGANISM_SCIENTIFIC", "")
+            molecules.append({"name": entry["MOLECULE"],
+                              # A binomial alone is recased: "HIV-1" and a
+                              # strain's name are left as they are.
+                              "organism": (organism.capitalize()
+                                           if re.fullmatch(r"[A-Z]+ [A-Z]+", organism)
+                                           else organism)})
+    return {**({"molecules": molecules} if molecules else {}),
+            **({"resolution_A": resolution} if resolution else {})}
+
+
 def described_structure(record: dict[str, Any] | None) -> str | None:
     """One line a person can read, or None where there is nothing to say."""
     if not record:
@@ -362,6 +429,34 @@ def _charges_and_bias() -> dict[str, str | None]:
     return said
 
 
+#: The distribution a package is installed as, where that is not the name it
+#: is imported by.
+_DISTRIBUTIONS = {
+    "openff.toolkit": "openff-toolkit",
+    "sklearn": "scikit-learn",
+}
+
+
+def version_of(name: str, module: Any) -> str | None:
+    """The version of ``module``, imported as ``name``, or None."""
+    from importlib.metadata import PackageNotFoundError
+    from importlib.metadata import version as _distribution_version
+
+    version = getattr(module, "__version__", None)
+    if version is None:
+        # OpenMM keeps it on a submodule.
+        version = getattr(getattr(module, "version", None), "version", None)
+    if version is None:
+        # And PDBFixer carries no attribute at all, while deciding every
+        # protonation state in the run. The installed distribution knows
+        # even where the module does not.
+        try:
+            version = _distribution_version(_DISTRIBUTIONS.get(name, name))
+        except (PackageNotFoundError, ValueError):
+            return None
+    return str(version)
+
+
 def environment_record() -> dict[str, str | None]:
     """The versions of the packages that decide what a run reports.
 
@@ -381,7 +476,10 @@ def environment_record() -> dict[str, str | None]:
 
     A package absent from the run is reported as ``None`` rather than
     omitted, because "this run did not use RDKit" and "this manifest
-    forgot to say" are different statements.
+    forgot to say" are different statements. An installed package the run
+    did not load is ``None`` too: PROPKA is loaded only where setup works
+    out a ligand's protonation, so a study given its ligand as a file
+    records none.
     """
     import sys
 
@@ -391,27 +489,9 @@ def environment_record() -> dict[str, str | None]:
         if module is None:
             versions[name] = None
             continue
-        version = getattr(module, "__version__", None)
-        if version is None:
-            # OpenMM keeps it on a submodule.
-            version = getattr(getattr(module, "version", None),
-                              "version", None)
-        if version is None:
-            # And PDBFixer carries no attribute at all, while deciding
-            # every protonation state in the run. The installed
-            # distribution knows even where the module does not.
-            try:
-                from importlib.metadata import (
-                    PackageNotFoundError,
-                    version as _distribution_version,
-                )
-
-                version = _distribution_version(name.split(".")[0])
-            except (PackageNotFoundError, ImportError, ValueError):
-                version = None
         # "loaded, version unknown" stays distinguishable from "not
         # loaded", because the two say different things about a run.
-        versions[name] = str(version) if version is not None else "loaded"
+        versions[name] = version_of(name, module) or "loaded"
 
     # Beside the modules, the two programs they call. `am1bcc` names what
     # computed the charges (AmberTools or OpenEye), since the toolkit's

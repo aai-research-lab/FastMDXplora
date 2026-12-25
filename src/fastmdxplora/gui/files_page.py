@@ -34,10 +34,19 @@ from datetime import datetime, timezone
 from html import escape
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 from fastmdxplora.gui.sidebar_icons import ICONS as SIDEBAR_ICONS
-from fastmdxplora.study_files import FILTERS, PHASES, STORED, filter_of, kind_of, label_of, place
+from fastmdxplora.study_files import (
+    FILTERS,
+    PHASES,
+    STORED,
+    artifact_address,
+    filter_of,
+    kind_of,
+    label_of,
+    place,
+)
 
 __all__ = ["FOLDED", "Links", "files_model", "human_size", "render", "render_folders"]
 
@@ -45,7 +54,7 @@ __all__ = ["FOLDED", "Links", "files_model", "human_size", "render", "render_fol
 FOLDED = frozenset({"record", "previous", "scratch"})
 
 #: What a folded section's heading says of it besides its size.
-_PHASE_NOTE = {"previous": "one copy of each phase kept",
+_PHASE_NOTE = {"previous": "one copy of each phase saved",
                "scratch": "the Viewer's, written again when needed, and the live view's snapshots"}
 
 #: Analyses the study writes outside `analysis/`, by their folder.
@@ -386,7 +395,10 @@ def _tiles_of(root: Path, prefix: str, run: str, by_path: dict[str, dict[str, An
         if isinstance(frames, (int, float)) and frames > 0:
             said.append(f"{int(frames):,} frames")
             if isinstance(span, (int, float)) and span > 0:
-                said[-1] += f" over {_number(span)} ns"
+                # A length under 1 ns in ps, as every page says it: "100
+                # frames over 0.01 ns" was 10 ps.
+                said[-1] += (f" over {_number(span * 1000)} ps" if span < 1
+                             else f" over {_number(span)} ns")
                 if frames > 1:
                     said.append(f"one every {_number(span * 1000 / frames)} ps")
         if opens_with is not None:
@@ -546,7 +558,7 @@ class Links:
     def href(self, entry: dict[str, Any]) -> str:
         if self.here is not None:
             return self.here(entry["path"])
-        return entry.get("href") or f"/artifacts/{quote(entry['path'])}"
+        return entry.get("href") or artifact_address(entry["path"])
 
     def download(self, entry: dict[str, Any]) -> str:
         if self.here is not None:
@@ -785,7 +797,7 @@ def _toolbar(model: dict[str, Any], links: Links) -> str:
 
 #: The phases the bar of space shows, each in its own colour.
 _USAGE = (("setup", "Setup"), ("simulation", "Simulation"), ("analysis", "Analysis"),
-          ("report", "Report"), ("other", "Records and kept"), ("previous", "Set aside"),
+          ("report", "Report"), ("other", "Records and what is saved"), ("previous", "Set aside"),
           ("scratch", "Scratch"))
 
 
@@ -866,7 +878,10 @@ def _by_phase(model: dict[str, Any], links: Links, by_path: dict[str, dict[str, 
             if loose:
                 body.append('<div class="files-theme">The analyses\' record</div>')
                 body.extend(_row(e, links) for e in loose)
-            if not links.standalone and any(e["name"].endswith(".svg") for e in entries):
+            # The zip holds the study's own figures; each run's are in its
+            # analyses' zips, and with none of its own it answered 404.
+            if not links.standalone and any(e["name"].endswith(".svg") and
+                                            e["path"].startswith("analysis/") for e in entries):
                 extra = (f'<a class="ghost-btn files-sec-btn" href="/analysis-figures-svg.zip" '
                          f'download>{icon("download")} Every figure as SVG</a>')
             meta = escape(f'{len(model["analyses"])} analyses · ') + _meta(entries)

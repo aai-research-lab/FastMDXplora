@@ -42,6 +42,7 @@ from fastmdxplora.gui.server import (
     POSTS_ANSWERED_BEYOND_LOOPBACK,
     make_handler,
 )
+from tests._launch import keyed
 
 REFUSAL = {
     "ok": False,
@@ -79,6 +80,7 @@ def _serving(runtime: DashboardRuntime, *, allow_control: bool):
     handler = make_handler(runtime.workspace_root, runtime=runtime,
                            allow_control=allow_control)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{httpd.server_address[1]}"

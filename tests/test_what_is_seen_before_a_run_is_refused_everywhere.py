@@ -245,20 +245,24 @@ def test_python_is_given_the_same_check():
     assert caught.value.code == "setup.input.unrecognised"
 
 
+ANALYSED = {"systems": [{"id": "a", "system": "1L2Y"}], "analysis": {"include": ["rmsd"]}}
+
+
 def test_check_it_judges_the_study_your_defaults_make(tmp_path):
     """Check it judged the Config without your defaults, where the run and
-    check_study judge it with them: a selection your file gives that does
-    not parse was "Runs." here."""
+    check_study judge it with them: a production of 0 your file gives,
+    under a study that names an analysis, was "Runs." here."""
     from fastmdxplora.config.defaults_file import DEFAULTS_FILE, read_defaults
     from fastmdxplora.gui.config_builder import check_config_file
 
     yours = tmp_path / DEFAULTS_FILE
-    yours.write_text(f"analysis:\n  select_atoms: '{BAD}'\n", encoding="utf-8")
-    path = _write(tmp_path / "s.yml", {"systems": [{"id": "a", "system": "1L2Y"}]})
+    yours.write_text("simulation:\n  production_steps: 0\n", encoding="utf-8")
+    path = _write(tmp_path / "s.yml", ANALYSED)
+    assert check_config_file(str(path), to_run=True, base=tmp_path)["ok"] is True
     checked = check_config_file(str(path), to_run=True, base=tmp_path,
                                 defaults=read_defaults(yours))
     assert checked["ok"] is False, checked
-    assert checked["refusal"]["code"] == SELECTION[1]
+    assert checked["refusal"]["code"] == "config.option.conflicting"
 
 
 @pytest.mark.parametrize("phases, refused", [
@@ -290,14 +294,15 @@ def test_a_phase_list_written_as_one_string_is_read_as_a_list(wire, tmp_path, ph
 
 
 def test_a_refusal_your_defaults_make_names_them(wire, tmp_path, monkeypatch):
-    """A selection your file gives that does not parse was said as the
-    Config's own, which the person could not find in it."""
+    """What only your file makes wrong was said as the Config's own, which
+    the person could not find in it. A selection it gives that does not
+    parse is refused as the file is read, whatever the study."""
     from fastmdxplora.config.defaults_file import DEFAULTS_FILE, read_defaults
     from fastmdxplora.gui.config_builder import check_config_file
 
     yours = tmp_path / DEFAULTS_FILE
-    yours.write_text(f"analysis:\n  select_atoms: '{BAD}'\n", encoding="utf-8")
-    path = _write(tmp_path / "s.yml", {"systems": [{"id": "a", "system": "1L2Y"}]})
+    yours.write_text("simulation:\n  production_steps: 0\n", encoding="utf-8")
+    path = _write(tmp_path / "s.yml", ANALYSED)
     checked = check_config_file(str(path), to_run=True, base=tmp_path,
                                 defaults=read_defaults(yours))
     assert checked["ok"] is False
@@ -305,6 +310,11 @@ def test_a_refusal_your_defaults_make_names_them(wire, tmp_path, monkeypatch):
     wire, root = wire
     (root / DEFAULTS_FILE).write_text(yours.read_text(), encoding="utf-8")
     result = wire.request("tools/call", {"name": "check_study", "arguments": {
-        "config": "systems:\n  - system: 1L2Y\n"}})["result"]
+        "config": yaml.safe_dump(ANALYSED)}})["result"]
     said = result["content"][0]["text"]
     assert result["isError"] and "With your defaults" in said and DEFAULTS_FILE in said, said
+    (root / DEFAULTS_FILE).write_text(f"analysis:\n  select_atoms: '{BAD}'\n", encoding="utf-8")
+    result = wire.request("tools/call", {"name": "check_study", "arguments": {
+        "config": "systems:\n  - system: 1L2Y\n"}})["result"]
+    said = result["content"][0]["text"]
+    assert result["isError"] and str(root / DEFAULTS_FILE) in said and BAD in said, said

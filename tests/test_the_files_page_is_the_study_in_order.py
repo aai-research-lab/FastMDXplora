@@ -26,6 +26,7 @@ import pytest
 from fastmdxplora.gui.exploration import DashboardRuntime
 from fastmdxplora.gui.files_page import FOLDED, Links, files_model, render, render_folders
 from fastmdxplora.gui.server import _artifact_records, make_handler
+from tests._launch import keyed
 
 _PDB_SAVED = "".join(
     f"ATOM  {i:5d}  CA  ALA A{i:4d}       0.000   0.000   0.000  1.00  0.00           C\n"
@@ -92,7 +93,7 @@ def test_the_trajectory_comes_first_with_the_topology_it_is_read_with(study):
     trajectory = keys["trajectory"]
     assert trajectory["paths"] == ["simulation/production.dcd",
                                    "simulation/trajectory_topology.pdb"]
-    assert trajectory["what"] == "200 frames over 0.1 ns · one every 0.5 ps · 4 atoms, no water"
+    assert trajectory["what"] == "200 frames over 100 ps · one every 0.5 ps · 4 atoms, no water"
     assert trajectory["load"] == ('md.load("simulation/production.dcd", '
                                   'top="simulation/trajectory_topology.pdb")')
     assert keys["system"]["what"] == "8 atoms, solvated, with the force field as OpenMM built it"
@@ -201,6 +202,7 @@ def _serving(study: Path, *, allow_control: bool = True):
                                active_root=study)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0),
                                 make_handler(study, runtime=runtime, allow_control=allow_control))
+    keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{httpd.server_address[1]}"

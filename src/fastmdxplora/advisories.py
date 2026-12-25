@@ -19,6 +19,7 @@ doubting. Nothing here refuses anything.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -121,6 +122,20 @@ def _a_metal_in_a_site(structure: dict[str, Any],
     )
 
 
+def _sphere_setup_keeps(structure: dict[str, Any], settings: dict[str, Any]) -> float | None:
+    """The diameter of the sphere, in nm, about the atoms setup would keep of
+    the structure's file under these settings; None with no file to read."""
+    path = structure.get("path")
+    if not path:
+        return None
+    from fastmdxplora.setup.estimate import estimate_system
+
+    try:
+        return 2.0 * estimate_system(path, settings).radius_nm
+    except Exception:  # noqa: BLE001 - advice: what cannot be estimated is not judged by it
+        return None
+
+
 def _a_box_too_small_for_the_cutoff(structure: dict[str, Any],
                                     settings: dict[str, Any]) -> Advisory | None:
     """A cutoff longer than half the box means a particle sees its own image.
@@ -159,9 +174,11 @@ def _a_box_too_small_for_the_cutoff(structure: dict[str, Any],
     # padding, or twice the padding for a solute smaller than that, times the
     # shape's narrowest width per unit size. A capped alanine, 0.9 nm across
     # at 1.2 nm of padding, is a dodecahedron 1.70 nm at its narrowest, as
-    # measured. The longest extent stands in for the sphere, which is at
-    # least that wide, so this can only be kind to the box; the run computes
-    # it exactly.
+    # measured. The sphere is of what setup keeps of the file. The longest
+    # side stands in for it only where the file is not there to be read: the
+    # sphere is wider (0.6 nm for a 20-residue peptide 2.1 nm long), so a box
+    # setup built was said to be refused; and a crystal's water, which setup
+    # drops, made the side longer, so one too small went unsaid.
     from fastmdxplora.setup.prepare import (
         NARROWEST_WIDTH_PER_SIZE,
         NPT_CONTRACTION_MARGIN,
@@ -171,9 +188,14 @@ def _a_box_too_small_for_the_cutoff(structure: dict[str, Any],
 
     shape = str(settings.get("box_shape") or "dodecahedron").lower()
     factor = NARROWEST_WIDTH_PER_SIZE.get(shape, 1.0)
-    longest_nm = max(float(x) for x in extents) / 10.0
+    across_nm = _sphere_setup_keeps(structure, settings)
+    if across_nm is None:
+        across_nm = max(float(x) for x in extents) / 10.0
+    if across_nm <= 0.0:
+        # No coordinates were read of it (an mmCIF file): nothing to judge.
+        return None
     padding = float(padding)
-    across = factor * max(longest_nm + padding, 2.0 * padding)
+    across = factor * max(across_nm + padding, 2.0 * padding)
     wanted = 2.0 * float(cutoff) * NPT_CONTRACTION_MARGIN
     if across >= wanted:
         return None
@@ -182,10 +204,12 @@ def _a_box_too_small_for_the_cutoff(structure: dict[str, Any],
     grows = (sized_by_the_padding(grown_nm=grown, nonbonded_cutoff_nm=float(cutoff),
                                   box_shape=shape)
              or grown - padding <= 0.5)
+    # Up, for the figure said: set as advised, one rounded down warned again.
+    grown = math.ceil(grown * 100.0 - 1e-9) / 100.0
     return Advisory(
         setting="solvent_padding_nm",
         summary=(
-            f"{padding:g} nm of padding on a solute {longest_nm:.1f} nm across "
+            f"{padding:g} nm of padding on a solute {across_nm:.1f} nm across "
             f"makes a {shape} about {across:.2f} nm at its narrowest."),
         detail=(
             f"A {cutoff:g} nm cutoff needs the box's narrowest width to be more "
@@ -255,8 +279,10 @@ def _a_ligand_with_no_chemistry(structure: dict[str, Any],
             "are not in it, and the entry that would settle them is "
             "reachable only for a structure given by identifier."),
         remedy=(
-            "Supply the chemistry as an SDF or MOL2. Its coordinates do not "
-            "matter: the ligand is placed where this structure has it."),
+            "Supply the chemistry as an SDF or MOL2 (`setup.ligand`), with the "
+            "residue name the structure gives it (`setup.ligand_name`). The "
+            "file's coordinates do not matter then: the ligand is placed "
+            "where this structure has it. Its protonation does."),
     )
 
 
@@ -279,6 +305,10 @@ def _a_density_never_equilibrated(structure: dict[str, Any],
 
     npt = settings.get("npt_steps")
     if npt is None or int(npt) > 0:
+        return None
+    if settings.get("resume_from"):
+        # A continuation's box is its checkpoint's, which the run before it
+        # may have equilibrated, and an NPT stage on it is refused.
         return None
     if resolve_ensemble(settings) == "npt":
         # A barostat acts during production, so the density is equilibrated

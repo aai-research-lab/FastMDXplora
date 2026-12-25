@@ -185,10 +185,13 @@
     clear();
     shown = null;
     if (!pair) {
+      var paletteKeys = window.FastMDXKeys && window.FastMDXKeys.of("palette");
+      var paletteShortcut = paletteKeys && paletteKeys.length
+        ? paletteKeys.join(window.FastMDXKeys.mac ? "" : " ") : "\u2318K";
       byId("compare-said").textContent = "Two studies, or two runs, side by side.";
       say({ kind: "empty", title: "Nothing to compare yet",
             detail: "Choose two studies in All studies, two runs on a study's Overview, or Compare " +
-                    "with\u2026 in the palette (\u2318K)." });
+                    "with\u2026 in the palette (" + paletteShortcut + ")." });
       return Promise.resolve(null);
     }
     say({ kind: "loading", title: "Comparing\u2026" });
@@ -533,7 +536,8 @@
         return { r: { run: { run_id: i ? "second" : "first", label: side.said }, index: i },
                  series: { x: line.x, y: line.y, x_label: line.x_label } };
       });
-      runs.drawOverlay(chart, legend, drawn, { label: s.label, unit: s.unit }, 0, times);
+      runs.drawOverlay(chart, legend, drawn,
+                       { analysis: s.analysis, label: s.label, unit: s.unit }, 0, times);
       chart.setAttribute("data-drawn", "2");
     });
   }

@@ -891,7 +891,7 @@ def _backend_refusal(config: Mapping[str, Any]) -> dict[str, Any]:
     if not missing:
         return {}
     said = refused(MissingBackendError(missing))
-    return {"code": said["refusal"]["code"], **said}
+    return {"code": said["refusal"]["code"], "refused_for": "software", **said}
 
 
 def _json_mapping_or_yaml(path: Path) -> dict[str, Any]:
@@ -987,16 +987,65 @@ def _taken_back(config_path: Path | None, folder: Path, made: Path | None) -> No
             return
 
 
+class _LeadsOut(StudyError, RuntimeError):
+    """A results folder's relative name that leads out of the workspace."""
+
+    default_code = "config.option.not_permitted"
+
+
+def _folder_taken_said(output_dir: Path, *, hosted: bool = False) -> str | None:
+    """The refusal of a results folder no study can be started in: one that
+    holds something, or that cannot be made or written, or whose own
+    fastmdx-defaults.yml is wrong; None for any other. ``hosted``: that file
+    may be above the person's workspace, and is not told of."""
+    choose = "Choose a new output folder."
+    try:
+        if output_dir.is_file():
+            return f"Output folder is a file: {output_dir}. {choose}"
+        there = output_dir.exists()
+        if there and any(output_dir.iterdir()):
+            return (f"Output folder already exists and is not empty: {output_dir}. "
+                    "Choose a new output folder to start a new simulation.")
+        above = next((one for one in (output_dir, *output_dir.parents) if one.exists()), None)
+        if above is not None and not above.is_dir():
+            return f"Output folder cannot be made in {above}: that is a file. {choose}"
+        if above is not None and not os.access(above, os.W_OK | os.X_OK):
+            return (f"Output folder cannot be {'written' if there else f'made in {above}'}: "
+                    f"you may not write there. {choose}")
+    except OSError as exc:
+        return f"Output folder cannot be used: {output_dir} ({exc.strerror or exc}). {choose}"
+    if hosted:
+        return None
+    from fastmdxplora.config.defaults_file import defaults_for
+    from fastmdxplora.config.loader import ConfigError
+
+    try:
+        defaults_for(output_dir)
+    except ConfigError as wrong:
+        # The run reads it from there, and is refused for it.
+        return str(wrong)
+    except OSError:
+        return None
+    return None
+
+
+def _no_such_home_said(why: Exception) -> str:
+    """`~name/...` for an account that is not here, or a name that leads out."""
+    if isinstance(why, _LeadsOut):
+        return str(why)
+    return f"Output folder cannot be used: {why} Choose a new output folder."
+
+
 def _defaults_found_from(output_dir: Path) -> Any:
     """Your fastmdx-defaults.yml as `fastmdx explore --output` finds it for
     a run written into ``output_dir``; None where there is none, or where
-    it is wrong (the run says so, naming it)."""
+    it is wrong or cannot be read (the run says so, naming it)."""
     from fastmdxplora.config.defaults_file import defaults_for
     from fastmdxplora.config.loader import ConfigError
 
     try:
         return defaults_for(output_dir)
-    except ConfigError:
+    except (ConfigError, OSError):
         return None
 
 
@@ -1048,6 +1097,9 @@ class DashboardRuntime:
     #: The command within `completion_error` set as code (its round's).
     error_terminal: str = ""
     completion_error: str | None = None
+    #: `completion_error` is a start refused (its folder taken), not a run
+    #: that failed.
+    start_refused: bool = False
     data_stale: bool = False
     log_path: Path | None = None
     command: list[str] = field(default_factory=list)
@@ -1530,6 +1582,8 @@ class DashboardRuntime:
                 # with that round (`_refresh_process`).
                 "again_round": self.again_round if viewing_running else None,
                 "error": self.completion_error if viewing_running else None,
+                "error_is_a_start_refused": bool(viewing_running and self.start_refused
+                                                 and self.completion_error),
                 # The command within that error set as code (a rerun's round).
                 "error_terminal": (self.error_terminal
                                    if viewing_running and self.completion_error else ""),
@@ -1651,6 +1705,21 @@ class DashboardRuntime:
             return None
         return may_start(self._rule_folders(), None, walk=False).refused
 
+    def still_waits(self, config: Mapping[str, Any] | None,
+                    output_dir: Path | None) -> str | None:
+        """Whether a start refused for other work here (another window's run,
+        an AI app's, one being started, no room on a GPU) would be refused
+        for it now: why, or None."""
+        from fastmdxplora.runs_here import may_start, start_under_way
+
+        starting = start_under_way(*self._rule_folders())
+        if starting:
+            return starting
+        refused = self._others_running() or may_start(
+            self._rule_folders(), dict(config) if config else None, self.exploration_root,
+            walk=False, target=output_dir).refused
+        return str(refused["error"]) if refused else None
+
     def _spawn_now(self, command: list[str], output_dir: Path,
                    dashboard_url: str | None, *,
                    env: Mapping[str, str] | None = None,
@@ -1704,6 +1773,7 @@ class DashboardRuntime:
         self.process_finished_at = None
         self.process_returncode = None
         self.completion_error = None
+        self.start_refused = False
         self.stopped_here = False
         self.log_path = log_path
         self.command = command
@@ -1717,16 +1787,33 @@ class DashboardRuntime:
 
     def _output_folder(self, requested: str) -> Path | None:
         """Where a run named `requested` is written: an absolute path as it
-        is, a bare name beside the others this GUI made. Hosted, only inside
+        is, any other from the folder this GUI saves in. Hosted, only inside
         the workspace, a path shown as ``~/...`` included; None otherwise."""
         if self.hosting is not None:
             if requested.startswith("~") or Path(requested).is_absolute() or "/" in requested:
                 return self.hosting.inside(requested)
             return (self.exploration_root / _slug(requested)).resolve()
+        if "\0" in requested:
+            return None  # No folder can have the name.
         candidate = Path(requested).expanduser()
         if candidate.is_absolute():
             return candidate.resolve()
-        return (self.exploration_root / _slug(requested)).resolve()
+        if ".." in candidate.parts:
+            root = Path(self.exploration_root).resolve()
+            inside = (root / candidate).resolve()
+            if inside == root:
+                raise _LeadsOut(f"The results folder {requested} is {root} itself, where "
+                                "studies made here are saved. Name a folder in it.")
+            if root not in inside.parents:
+                # Never out of it by a relative name; written to a folder of
+                # another name in it, the form and the command said otherwise.
+                raise _LeadsOut(f"The results folder {requested} leads out of {root}, where "
+                                "studies made here are saved. Name a folder in it, or give "
+                                "the whole path.")
+            return inside
+        # As it is given, as the form and the command beside it say it:
+        # `runs/smoke` was written to `runs_smoke`, and `my study` to `my_study`.
+        return (self.exploration_root / candidate).resolve()
 
     def launch_from_config(
         self,
@@ -1749,6 +1836,7 @@ class DashboardRuntime:
                 return {
                     "ok": False,
                     "error": "A FastMDXplora workflow is already running.",
+                    "refused_for": "running",
                 }
             refused = self._others_running()
             if refused is not None:
@@ -1786,10 +1874,14 @@ class DashboardRuntime:
 
             requested = default_output_name(system_of(dict(source)))
         # A bare name is a folder beside the others this GUI made.
-        output_dir = self._output_folder(requested)
+        try:
+            output_dir = self._output_folder(requested)
+        except RuntimeError as exc:
+            return {"ok": False, "refused_for": "folder", "error": _no_such_home_said(exc)}
         if output_dir is None:
-            return {"ok": False,
-                    "error": "The output folder must be inside your workspace."}
+            return {"ok": False, "refused_for": "folder",
+                    "error": "No folder can have that name." if "\0" in requested
+                    else "The output folder must be inside your workspace."}
 
         # An output directory must be empty or absent, as `launch` and
         # `launch_existing_config` both already require. Two reasons, and
@@ -1807,17 +1899,15 @@ class DashboardRuntime:
         # The traversal guard in `_send_artifact` is correct and was
         # never the issue: it confines paths *within* the root, and the
         # root itself was the thing being chosen.
-        if output_dir.exists() and any(output_dir.iterdir()):
-            detail = (
-                f"Output folder already exists and is not empty: "
-                f"{output_dir}. Choose a new output folder to start a "
-                f"new simulation."
-            )
+        detail = _folder_taken_said(output_dir, hosted=self.hosting is not None)
+        if detail:
             self.data_stale = True
             self.completion_error = detail
+            self.start_refused = True
             return {
                 "ok": False,
                 "error": detail,
+                "refused_for": "folder",
                 "next_action": (
                     "Choose a new output folder; anything already there "
                     "was left untouched."
@@ -1829,11 +1919,27 @@ class DashboardRuntime:
                                config=dict(config) if config is not None else None,
                                defaults=_defaults_found_from(output_dir))
         if not prepared["ok"]:
-            return prepared
+            return {**prepared, "refused_for": "config"}
         # Refused here, before a process is spawned, when the chemistry
         # stack it needs is not installed: the phase would fail inside
         # the run with the same message, minutes later and off screen.
         written = _json_mapping_or_yaml(Path(prepared["config_path"]))
+        # Judged as the command line will judge it, before a process is
+        # spawned: a structure file not there, or an id no source could
+        # have, was launched and refused off screen, its folder left.
+        from fastmdxplora.gui.config_builder import check_config_file
+
+        checked = check_config_file(prepared["config_path"], to_run=True,
+                                    defaults=_defaults_found_from(output_dir),
+                                    base=self.exploration_root)
+        if not checked["ok"]:
+            _taken_back(Path(prepared["config_path"]), output_dir, made)
+            # Its code at the top, as the other refusals here carry it; the
+            # file it judged is gone.
+            said = {key: value for key, value in checked.items() if key != "path"}
+            code = (said.get("refusal") or {}).get("code")
+            return {**said, **({"code": code} if code else {}),
+                    "config_path": None, "command": None, "refused_for": "config"}
         environment_error = exploration_environment_error(written)
         if environment_error:
             # What this launch wrote taken back, so the same folder can be
@@ -1859,6 +1965,25 @@ class DashboardRuntime:
             "config_path": prepared["config_path"],
             **started,
         }
+
+    def folder_refused(self, source: Mapping[str, Any]) -> str | None:
+        """Why the form's Run is refused for its results folder, before it is
+        pressed; None where the folder is free, or a study is continued."""
+        try:
+            output_dir = self.folder_asked_for(source)
+        except RuntimeError as exc:
+            return _no_such_home_said(exc)
+        if output_dir is None:
+            return None
+        return _folder_taken_said(output_dir, hosted=self.hosting is not None)
+
+    def folder_asked_for(self, source: Mapping[str, Any]) -> Path | None:
+        """The results folder the form names; None where it names none, or a
+        study is continued."""
+        requested = str(dict(source).get("output") or "").strip()
+        if not requested or self._study_being_continued(source) is not None:
+            return None
+        return self._output_folder(requested)
 
     def _study_being_continued(self, source: Mapping[str, Any]) -> Path | None:
         """The study a config extends in place, where it does.
@@ -1907,7 +2032,7 @@ class DashboardRuntime:
         prepared = prepare_run(dict(state) if state else None, kept,
                                config=dict(config) if config is not None else None)
         if not prepared["ok"]:
-            return prepared
+            return {**prepared, "refused_for": "config"}
         self.data_stale = False
         started = self._spawn(prepared["command"], study, dashboard_url,
                               config_path=prepared["config_path"])
@@ -1939,16 +2064,16 @@ class DashboardRuntime:
             requested = default_output_name(system_of(source))
         output_dir = self._output_folder(requested)
         if output_dir is None or output_dir == self.hosting.workspace:
-            return {"ok": False,
+            return {"ok": False, "refused_for": "folder",
                     "error": "The results folder must be a new folder inside your workspace."}
         if output_dir.exists():
-            return {"ok": False,
+            return {"ok": False, "refused_for": "folder",
                     "error": f"{self.hosting.shown(output_dir)} is in your workspace already. "
                              "Give a new results folder."}
         source["output"] = requested
         built = config_yaml(source, full=bool(source.get("full")))
         if not built["ok"]:
-            return {"ok": False, "error": built["error"]}
+            return {"ok": False, "error": built["error"], "refused_for": "config"}
         output_dir.parent.mkdir(parents=True, exist_ok=True)
         for n in range(1, 1000):
             target = output_dir.parent / (f"{output_dir.name}.yml" if n == 1
@@ -1982,6 +2107,7 @@ class DashboardRuntime:
                 return {
                     "ok": False,
                     "error": "A FastMDXplora workflow is already running.",
+                    "refused_for": "running",
                 }
             refused = self._others_running()
             if refused is not None:
@@ -1996,9 +2122,12 @@ class DashboardRuntime:
         workspace's starting lock held."""
         from fastmdxplora.gui.config_builder import check_config_file
 
-        output_dir = self.output_of_existing_config(config_path, output)
+        try:
+            output_dir = self.output_of_existing_config(config_path, output)
+        except RuntimeError as exc:
+            return {"ok": False, "refused_for": "folder", "error": _no_such_home_said(exc)}
         if output_dir is None:
-            return {"ok": False,
+            return {"ok": False, "refused_for": "folder",
                     "error": "The output folder must be inside your workspace."}
         # Judged as the run will judge it: systems required, and with the
         # defaults the run will find where it writes.
@@ -2006,18 +2135,27 @@ class DashboardRuntime:
                                     defaults=_defaults_found_from(output_dir),
                                     base=self.exploration_root)
         if not checked["ok"]:
-            return checked
+            return {**checked, "refused_for": "config"}
 
         source = Path(checked["path"])
-        if output_dir.exists() and any(output_dir.iterdir()):
-            detail = f"Output folder already exists and is not empty: {output_dir}. Choose a new output folder to start a new simulation."
+        detail = _folder_taken_said(output_dir, hosted=self.hosting is not None)
+        if detail:
             self.data_stale = True
             self.completion_error = detail
+            self.start_refused = True
             return {
                 "ok": False,
                 "error": detail,
+                "refused_for": "folder",
                 "next_action": "Choose a new output folder; the previous run was preserved.",
             }
+        # Refused here when the chemistry stack it needs is not installed,
+        # as the form's Run is: the run failed in its first second and left
+        # its folder.
+        written = _json_mapping_or_yaml(source)
+        environment_error = exploration_environment_error(written)
+        if environment_error:
+            return {"ok": False, "error": environment_error, **_backend_refusal(written)}
         made = _made_by(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         self.data_stale = False
@@ -2103,6 +2241,7 @@ class DashboardRuntime:
         self.process_finished_at = None
         self.process_returncode = None
         self.completion_error = None
+        self.start_refused = False
         self.stopped_here = False
         self.log_path = Path(root) / "exploration.log"
         self.command = [str(a) for a in (record.get("argv") or [])]
@@ -2241,6 +2380,7 @@ class DashboardRuntime:
                 self.process_finished_at = None
                 self.process_returncode = None
                 self.completion_error = None
+                self.start_refused = False
                 self.stopped_here = False
                 self.log_path = None
                 self.command = []

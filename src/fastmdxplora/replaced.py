@@ -42,6 +42,29 @@ def outputs_of(root: Path, phase: str) -> list[Path]:
     return [path for path in found if _holds_something(path)]
 
 
+def phases_that_ran(study: Path) -> set[str]:
+    """The phases a study's folder holds output of: its own, that of any of
+    its runs, or the setup its runs share."""
+    from fastmdxplora.config.recorded import run_folders
+
+    study = Path(study)
+    roots = run_folders(study)
+    ran = {phase for phase in ORDER if any(outputs_of(root, phase) for root in roots)}
+    if roots != [study] and outputs_of(study / "shared_setup", "setup"):
+        ran.add("setup")
+    return ran
+
+
+def phases_kept(study: Path, plan: Iterable[str]) -> list[str]:
+    """The phases of a study that ran and that a run of ``plan`` leaves as
+    they are: those before the first it does. What follows that one is done
+    again or cleared (`make_way`)."""
+    ran = phases_that_ran(study)
+    planned = [ORDER.index(phase) for phase in ORDER if phase in set(plan)]
+    first = min(planned) if planned else len(ORDER)
+    return [phase for phase in ORDER[:first] if phase in ran]
+
+
 def _holds_something(path: Path) -> bool:
     if path.is_dir():
         return any(path.iterdir())
@@ -66,6 +89,15 @@ def analysis_finished(folder: Path) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     return record if isinstance(record, dict) else None
+
+
+def remove(path: Path) -> None:
+    """Remove what is at ``path``; of a link, the link and not what it names,
+    which `shutil.rmtree` refuses."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
 
 
 def make_way(root: Path, plan: Iterable[str], *, keep: bool,
@@ -93,37 +125,38 @@ def make_way(root: Path, plan: Iterable[str], *, keep: bool,
             # Only the analysis and its report: a setup or simulation run
             # again is saved whatever its analysis did.
             for path in found:
-                if path.is_dir():
-                    shutil.rmtree(path)
-                else:
-                    path.unlink()
+                remove(path)
             saved = (root / PREVIOUS / phase).exists()
             done = ("removed, as " + ("it" if phase == "analysis" else "the analysis")
                     + " did not finish"
                     + (f"; what {PREVIOUS}/{phase} holds is left as it is" if saved else ""))
         elif keep:
             where = root / PREVIOUS / phase
-            if where.exists():
-                shutil.rmtree(where)
-            where.parent.mkdir(exist_ok=True)
+            # All of it into the phase's own folder, and that moved whole,
+            # last: stopped between two moves and begun again, the rest took
+            # the place of what was moved, and that was lost.
             own = root / phase
-            if own in found:
-                own.rename(where)
-            else:
-                where.mkdir()
+            if own not in found:
+                # Found where it holds something, a stray file by its name too.
+                own.mkdir(exist_ok=True)
             for path in found:
                 if path != own:
-                    path.rename(where / path.name)
+                    path.rename(own / path.name)
+            remove(where)
+            where.parent.mkdir(exist_ok=True)
+            named = own.resolve()
+            own.rename(where)
+            if where.is_symlink() and not where.exists():
+                # A link relative to where it was.
+                where.unlink()
+                where.symlink_to(named)
             if record is not None:
                 (where / "phase_record.json").write_text(
                     json.dumps(record, indent=2), encoding="utf-8")
             done = f"saved in {PREVIOUS}/{phase}"
         else:
             for path in found:
-                if path.is_dir():
-                    shutil.rmtree(path)
-                else:
-                    path.unlink()
+                remove(path)
             done = "removed"
         if phase in planned:
             say(f"{phase}: what it wrote before is {done}.")

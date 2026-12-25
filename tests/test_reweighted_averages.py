@@ -212,6 +212,19 @@ class TestMultidimensionalMetadynamics:
         assert provenance["periodic"] == (True, True)
         assert provenance["largest_disagreement_with_plumed"] < 1e-6
 
+    @pytest.mark.parametrize("record, converged", [
+        # As recorded before a refusal over two variables was labelled.
+        ({"provisional": False, "refused": "cv2 never came back."}, False),
+        ({"provisional": True, "refused": "cv2 never came back."}, False),
+        ({"provisional": False, "refused": None}, True), ({}, False)])
+    def test_a_refused_surface_is_no_converged_bias(
+            self, tmp_path: Path, record, converged) -> None:
+        analysis = _write_2d_run(tmp_path)
+        (tmp_path / "simulation" / "metadynamics_surface.json").write_text(
+            json.dumps(record), encoding="utf-8")
+        weights, _ = weights_for_run(analysis, np.linspace(1.0, 30.0, 20))
+        assert weights.converged is converged
+
     def test_hills_and_colvar_dimensions_must_match(
             self, tmp_path: Path) -> None:
         analysis = _write_2d_run(tmp_path, colvar_dimensions=1)

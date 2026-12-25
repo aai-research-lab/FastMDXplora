@@ -41,6 +41,7 @@ Outputs
 from __future__ import annotations
 
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,12 @@ from fastmdxplora.setup.forcefields import (
     nonbonded_scheme,
     resolve_forcefield,
 )
-from fastmdxplora.setup.ligand import load_ligand, pose_by_policy
+from fastmdxplora.setup.ligand import (
+    _infer_net_charge,
+    charges_given,
+    load_ligand,
+    pose_by_policy,
+)
 from fastmdxplora.utils.logging import get_logger
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.refusals import MissingResultError
@@ -336,10 +342,11 @@ def _solvate_with_room_for_the_cutoff(
             return padding
         padding = grown
         logger.info(
-            "Box came out %.2f nm across, which is under twice the %.2f nm "
-            "cutoff. Re-solvating with %.2f nm padding so no particle sees "
-            "its own periodic image%s.",
-            smallest, nonbonded_cutoff_nm, padding,
+            "Box came out %.3f nm across, under the %.3f nm that twice the %.2f nm "
+            "cutoff needs with %.0f%% to spare for the barostat. Re-solvating with "
+            "%.2f nm padding so no particle sees its own periodic image%s.",
+            smallest, wanted, nonbonded_cutoff_nm,
+            100.0 * (NPT_CONTRACTION_MARGIN - 1.0), padding,
             " (the smallest box this cutoff allows for any solute this small)"
             if smallest_box else "",
         )
@@ -472,7 +479,7 @@ def _warn_metals_are_not_held(topology: Any, positions: Any) -> str | None:
     counted = ", ".join(f"{n}x{c}" if c > 1 else n
                         for n, c in sorted(Counter(in_a_site).items()))
     return (
-        f"{counted} sit in protein sites, and this force field holds them "
+        f"Metal ions in protein sites: {counted}. This force field holds them "
         "there with charge and Lennard-Jones terms alone. That is enough for "
         "a carboxylate cage and often not for a metal held by histidines: it "
         "can drift out of its site over a run, while the fold stays intact "
@@ -481,6 +488,71 @@ def _warn_metals_are_not_held(topology: Any, positions: Any) -> str | None:
         "dummy-atom model for it, and check the coordination at the end "
         "against the structure it started from."
     )
+
+
+def crystal_waters_removed(structure: str | Path, prepared: str | Path) -> list[dict[str, Any]]:
+    """The waters of the structure at each metal kept that the prepared solute
+    no longer has: ``[{"metal": "CA A:480", "waters": 2}]``.
+
+    Crystallographic water is removed and the box solvated afresh, so a
+    metal's own waters go with the rest: beta-trypsin's calcium (3PTB) has two
+    of its six oxygens from water, and lost both with nothing said. Read from
+    the two files, which share one frame. Empty where either cannot be read.
+    """
+    from fastmdxplora.setup.heterogens import COORDINATION_CUTOFF_A, WATER_NAMES
+
+    def read(path):
+        metals, oxygens = {}, {}
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("ENDMDL"):
+                    break
+                if not line.startswith(("ATOM", "HETATM")):
+                    continue
+                name = line[17:20].strip().upper()
+                key = (line[21].strip(), line[22:27].strip())
+                at = tuple(float(line[a:a + 8]) for a in (30, 38, 46))
+                if name in STRUCTURAL_METALS:
+                    metals.setdefault((name, *key), []).append(at)
+                elif name in WATER_NAMES and line[12:16].strip().upper().startswith("O"):
+                    oxygens.setdefault(key, []).append(at)
+        return metals, oxygens
+
+    try:
+        deposited, before = read(structure)
+        metals, after = read(prepared)
+    except (OSError, ValueError, IndexError):
+        return []
+
+    def near(at, oxygens):
+        return sum(any(sum((a - b) ** 2 for a, b in zip(at, place)) ** 0.5
+                       <= COORDINATION_CUTOFF_A for place in places)
+                   for places in oxygens.values())
+
+    found = []
+    for (name, chain, number), places in metals.items():
+        at = places[0]
+        homes = deposited.get((name, chain, number)) or []
+        if not any(max(abs(a - b) for a, b in zip(at, home)) <= 0.1 for home in homes):
+            continue  # a solute prepared elsewhere, perhaps in another frame
+        lost = near(at, before) - near(at, after)
+        if lost > 0:
+            found.append({"metal": f"{name} {chain}:{number}", "waters": lost})
+    return found
+
+
+def waters_removed_said(waters: list[dict[str, Any]]) -> str:
+    """The crystal waters a metal lost, in a sentence."""
+    from fastmdxplora.setup.heterogens import COORDINATION_CUTOFF_A
+
+    listed = " and ".join(f"{w['waters']} at {w['metal']}" for w in waters)
+    several = sum(int(w["waters"]) for w in waters) > 1
+    return (f"Crystal water{'s' if several else ''} within "
+            f"{COORDINATION_CUTOFF_A:g} A of a metal in the structure "
+            f"{'were' if several else 'was'} not kept ({listed}), and the box was "
+            "solvated afresh, so the site starts without that water. "
+            "Where setup repairs the structure, `setup.keep_water: true` keeps all "
+            "of its crystal water.")
 
 
 def prepare_system(
@@ -696,6 +768,7 @@ def prepare_system(
         force_field = membrane_forcefield_files(list(force_field), str(membrane).upper())
         lipid_parameters = lipid_parameter_file(force_field, str(membrane).upper())
     ligand_placements: list[dict[str, Any]] = []
+    metal_sites: dict[str, Any] | None = None
     if ligands:
         # Protein-ligand: load the ligand as an OpenFF Molecule, build a
         # SystemGenerator that combines the protein/water force field with
@@ -722,7 +795,10 @@ def prepare_system(
             # checked later against the file it was prepared from.
             placement: dict[str, Any] = {
                 "name": name, "copy": placed[name] + 1,
-                **_kept_in_the_study(path, output_dir)}
+                **_kept_in_the_study(path, output_dir),
+                "net_charge": _infer_net_charge(molecule),
+                "partial_charges": charges_given(molecule, sm_ff)}
+            placement.update(_chemistry_as_sdf(molecule, placement["file"], output_dir))
             # The chemistry comes from the supplied file and the pose from
             # the structure, where the structure has this residue. An ideal
             # SDF carries bond orders and an arbitrary geometry; using its
@@ -965,6 +1041,11 @@ def prepare_system(
         said = _warn_metals_are_not_held(
             modeller.topology, modeller.positions)
         if said:
+            waters = crystal_waters_removed(
+                Path(output_dir) / "input.pdb", prepared_path)
+            if waters:
+                said += " " + waters_removed_said(waters)
+            metal_sites = {"said": said, "crystal_waters_removed": waters}
             logger.warning("%s", said)
 
     # ----- 4. Parameterize: build the OpenMM System -----
@@ -1171,6 +1252,7 @@ def prepare_system(
         # Where each ligand's pose came from and, from the structure, which
         # of its atoms went where: None without ligands.
         "ligand_poses": ligand_placements if ligands else None,
+        "metal_sites": metal_sites,
         # Settings this phase decided for itself, under their config names,
         # for `resolved_config.yml` to carry. Named values rather than a
         # filtered copy of the parameters, so nothing private leaks in.
@@ -1436,8 +1518,8 @@ def _resolve_ligand_names(ligands, ligand_name) -> list[str]:
         # indistinguishable in the topology and in every later selection.
         raise StudyError(
             f"a single ligand name ({ligand_name!r}) was given for "
-            f"{len(ligands)} ligands. Give one name per ligand, or none to "
-            "take them from the file names."
+            f"{len(ligands)} ligands. Leave it out: several ligands take the first "
+            "three letters of their files' names (BEN_ideal.sdf is BEN)."
         , code="config.option.conflicting")
     else:
         # A single name across several ligands would make them
@@ -1650,6 +1732,41 @@ def _build_ligand_forcefield(force_field, small_molecule_ff, ligand_mols):
         molecules=list(ligand_mols),
     )
     return system_generator.forcefield, system_generator
+
+
+def _chemistry_as_sdf(molecule: Any, kept: str, setup_dir: str | Path) -> dict[str, Any]:
+    """The molecule read from a file other than an SDF, saved beside it as one.
+
+    A MOL2 states atom types, not formal charges, so whoever reads it decides
+    them again. The analyses read SDF, and guessed a MOL2 ligand's charge from
+    its coordinates (-1 for +1). This is the molecule that is parameterised.
+    Nothing, where it cannot be written: the analyses then say so.
+    """
+    if Path(kept).suffix.lower() == ".sdf":
+        return {}
+    folder = Path(setup_dir) / "ligands"
+    written: Path | None = None
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=folder, suffix=".sdf", delete=False) as handle:
+            written = Path(handle.name)
+        molecule.to_file(str(written), file_format="sdf")
+        written.chmod(0o644)
+        digest = _sha256_of(written)
+        target, number = folder / f"{Path(kept).stem}-read-by-setup.sdf", 1
+        # The same molecule saved by an earlier setup of this folder is it.
+        while target.exists() and _sha256_of(target) != digest:
+            number += 1
+            target = folder / f"{Path(kept).stem}-read-by-setup-{number}.sdf"
+        written.replace(target)
+    except Exception as exc:  # noqa: BLE001 - the record is not worth the setup
+        if written is not None:
+            written.unlink(missing_ok=True)
+        logger.warning("The chemistry read from %s could not be saved as an SDF for the "
+                       "analyses (%s).", Path(kept).name, exc)
+        return {}
+    return {"chemistry_file": target.relative_to(Path(setup_dir)).as_posix(),
+            "chemistry_sha256": digest}
 
 
 def _kept_in_the_study(path: str | Path, setup_dir: str | Path) -> dict[str, Any]:

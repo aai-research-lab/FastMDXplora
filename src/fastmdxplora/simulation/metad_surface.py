@@ -44,12 +44,19 @@ second run from a different seed, which is the quantity a `±` in a paper is
 read as. A run that never left one basin gives a narrow band for exactly that
 reason. Independent replicas are the honest route to the second number, and the
 calibration experiment exists to establish what the first is worth.
+
+**The hills summed are the hills PLUMED laid.** PLUMED cuts each hill to
+nothing where d2, the sum over the variables of (dx / sigma)^2 / 2, reaches
+6.25, and says in HILLS which shape it used. `sum_of_hills` is the one place
+the package evaluates that shape: the surface, its drift and convergence, and
+the reweighting all go through it.
 """
 
 from __future__ import annotations
 
+import math
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -59,6 +66,8 @@ from fastmdxplora.refusals import StudyError
 __all__ = [
     "Hills",
     "read_hills",
+    "sum_of_hills",
+    "hill_kernel_record",
     "surface_from_hills",
     "surface_from_hills_nd",
     "cumulative_surfaces",
@@ -126,6 +135,26 @@ CONVERGENCE_FROM_FRACTION = 0.5
 #: is read as structure in the surface.
 CONVERGENCE_BLOCKS = 5
 
+#: Where PLUMED ends a hill: the exponent d2 = sum (dx / sigma)^2 / 2 at and
+#: past which it adds nothing. In one variable that is 3.54 sigma.
+HILL_CUTOFF = 6.25
+
+#: The kernels HILLS can name, each as the (scale, shift) of
+#: ``scale * exp(-d2) + shift`` below the cutoff. A stretched Gaussian is 1 at
+#: its centre and reaches 0 at the cutoff; a plain one stops there from
+#: exp(-6.25), 0.2% of its height.
+_STRETCH = 1.0 / (1.0 - math.exp(-HILL_CUTOFF))
+HILL_KERNELS = {
+    "stretched-gaussian": (_STRETCH, -_STRETCH * math.exp(-HILL_CUTOFF)),
+    "gaussian": (1.0, 0.0),
+}
+
+#: How many hill-and-point pairs are held at once, and over how many points.
+#: The sum is taken in blocks of this size whatever the run's length, so its
+#: memory does not grow with the run; this size fits a processor's cache.
+_PAIRS_AT_ONCE = 1 << 15
+_POINTS_AT_ONCE = 256
+
 
 @dataclass(frozen=True)
 class Hills:
@@ -138,6 +167,9 @@ class Hills:
     #: (T + ΔT) / T. One means the run was not well-tempered, and the
     #: relationship between bias and free energy is a different one.
     bias_factor: float
+    #: The shape PLUMED says it laid (``kerneltype`` in HILLS), or None where
+    #: the file does not say.
+    kernel: "str | None" = None
 
     def __len__(self) -> int:
         return int(self.centre.shape[0])
@@ -170,14 +202,25 @@ def read_hills(path: str | Path) -> Hills:
     from the file rather than from an assumption about it. A file with no
     header is read by position as one variable, which is what such a file
     used to be.
+
+    The kernel is the header's ``#! SET kerneltype``. A restarted run writes
+    its header again; where the headers name different kernels, all are kept
+    in the name, which is then none that `HILL_KERNELS` holds.
     """
     fields: list[str] = []
+    kernels: list[str] = []
     rows: list[list[float]] = []
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
         if stripped.startswith("#") and "FIELDS" in stripped:
             after = stripped.split("FIELDS", 1)[1].split()
             fields = [name for name in after]
+            continue
+        if stripped.startswith("#!"):
+            words = stripped[2:].split()
+            if words[:2] == ["SET", "kerneltype"] and len(words) > 2:
+                if words[2] not in kernels:
+                    kernels.append(words[2])
             continue
         if not stripped or stripped.startswith("#"):
             continue
@@ -193,6 +236,7 @@ def read_hills(path: str | Path) -> Hills:
             "build from it."
         , code="simulation.bias.no_deposit")
 
+    kernel = " and ".join(kernels) or None
     width = min(len(row) for row in rows)
     table = np.array([row[:width] for row in rows], dtype=float)
 
@@ -207,6 +251,7 @@ def read_hills(path: str | Path) -> Hills:
             sigma=table[:, 2],
             height=table[:, 3],
             bias_factor=factor,
+            kernel=kernel,
         )
 
     n_dims = len(sigma_at)
@@ -233,7 +278,113 @@ def read_hills(path: str | Path) -> Hills:
         sigma=squeeze(sigma_at),
         height=table[:, height_at],
         bias_factor=factor,
+        kernel=kernel,
     )
+
+
+def hill_kernel_record(kernel: "str | None") -> dict[str, Any]:
+    """Which kernel HILLS named and which was summed, for the run's record."""
+    known = kernel in HILL_KERNELS
+    if known:
+        note = (
+            "Each hill is summed as PLUMED laid it: nothing where the "
+            f"exponent reaches {HILL_CUTOFF:g}"
+            + (", and scaled and shifted to end there at zero."
+               if kernel == "stretched-gaussian" else "."))
+    elif kernel is None:
+        note = ("HILLS does not say which kernel its hills have, so each is "
+                "summed as a whole Gaussian.")
+    else:
+        note = (f"HILLS names the kernel {kernel}, which is not one this "
+                "package sums, so each hill is summed as a whole Gaussian. "
+                "The sum can differ from PLUMED's own.")
+    return {
+        "kerneltype": kernel,
+        "summed_as": kernel if known else "whole gaussian",
+        "cutoff_exponent": HILL_CUTOFF if known else None,
+        "note": note,
+    }
+
+
+def sum_of_hills(
+    points: np.ndarray,
+    centres: np.ndarray,
+    sigmas: np.ndarray,
+    heights: np.ndarray,
+    *,
+    periodic: "Sequence[bool] | None" = None,
+    kernel: "str | None" = None,
+    laid: "np.ndarray | None" = None,
+) -> np.ndarray:
+    """The sum of the hills at each point, with the kernel PLUMED gave them.
+
+    ``points``, ``centres`` and ``sigmas`` have one column per variable. With
+    ``laid``, point ``i`` is given the first ``laid[i]`` hills alone, which
+    is what a frame felt when it was written.
+
+    With d2 the sum over the variables of (dx / sigma)^2 / 2:
+
+    * ``stretched-gaussian``, which PLUMED writes from version 2.8: 0 from
+      d2 = 6.25, and below it ``scale * exp(-d2) + shift`` with
+      ``scale = 1 / (1 - exp(-6.25))`` and ``shift = -scale * exp(-6.25)``,
+      so that the hill reaches 0 at the cutoff. On a run of 100,000 hills
+      this reproduced `plumed sum_hills` to every digit compared.
+    * ``gaussian``, which earlier versions write: ``exp(-d2)``, and 0 from
+      d2 = 6.25. That is the bias their METAD action applied. It has not been
+      compared here with a surface from such a version, whose `sum_hills`
+      takes the cutoff through the box of grid points it adds each hill to
+      (`KernelFunctions` gives the box): with two or more variables it can
+      also count a hill in that box's corners, where it is under 0.2% of its
+      height.
+    * No kernel named, or another: ``exp(-d2)`` everywhere.
+      `hill_kernel_record` says so in the run's record.
+
+    On a circle dx is taken the short way round, as PLUMED takes it, so a
+    hill counts once at each point. A hill deposited at +170 degrees is 15
+    degrees from a point at -175, not 345: taken straight it would add
+    nothing there, and the surface would have a wall where the coordinate is
+    continuous.
+    """
+    total = np.zeros(points.shape[0], dtype=float)
+    n_hills = centres.shape[0]
+    turn = 2.0 * np.pi
+    cut = HILL_KERNELS.get(kernel or "")
+    for first in range(0, points.shape[0], _POINTS_AT_ONCE):
+        rows = slice(first, first + _POINTS_AT_ONCE)
+        here = points[rows]
+        upto = n_hills if laid is None else min(n_hills, int(laid[rows].max()))
+        step = max(1, _PAIRS_AT_ONCE // here.shape[0])
+        for start in range(0, upto, step):
+            block = slice(start, min(start + step, upto))
+            exponent = np.zeros((here.shape[0], block.stop - start))
+            for dim in range(points.shape[1]):
+                away = here[:, dim, None] - centres[block, dim]
+                if periodic is not None and periodic[dim]:
+                    away -= turn * np.rint(away / turn)
+                away /= sigmas[block, dim]
+                away *= away
+                exponent += away
+            exponent *= -0.5
+            if cut is None:
+                shape = np.exp(exponent, out=exponent)
+            else:
+                inside = exponent > -HILL_CUTOFF
+                shape = np.exp(exponent, out=exponent)
+                scale, shift = cut
+                if shift:
+                    shape *= scale
+                    shape += shift
+                shape *= inside
+            if laid is not None:
+                shape *= np.arange(block.start, block.stop) < laid[rows, None]
+            total[rows] += shape @ heights[block]
+    return total
+
+
+def _as_columns(values: Any) -> np.ndarray:
+    """One column per variable, where one variable may be a plain list."""
+    array = np.asarray(values, dtype=float)
+    return array[:, None] if array.ndim == 1 else array
 
 
 def periodic_dimensions(
@@ -273,9 +424,13 @@ def bias_from_hills_nd(
     start: int = 0,
     upto: "int | None" = None,
     periodic: "tuple[bool, ...] | None" = None,
-    chunk: int = 512,
+    laid: "np.ndarray | None" = None,
 ) -> np.ndarray:
-    """Gaussian bias at N-dimensional points, with per-axis periodicity."""
+    """The bias at N-dimensional points, with per-axis periodicity.
+
+    ``laid`` gives each point its own number of hills, counted from the first
+    of the run; see `sum_of_hills`, which holds the arithmetic.
+    """
     coordinates = np.asarray(points, dtype=float)
     if coordinates.ndim != 2 or coordinates.shape[1] != hills.n_dims:
         raise StudyError(
@@ -295,27 +450,27 @@ def bias_from_hills_nd(
             f"{len(wrap)} entries."
         , code="simulation.bias.dimension_mismatch")
 
-    centres = np.asarray(hills.centre, dtype=float)
-    sigmas = np.asarray(hills.sigma, dtype=float)
-    if centres.ndim == 1:
-        centres = centres[:, None]
-        sigmas = sigmas[:, None]
-    amplitudes = (np.asarray(hills.height, dtype=float)
-                  if heights is None else np.asarray(heights, dtype=float))
+    block = slice(first, stop)
+    amplitudes = np.asarray(
+        hills.height if heights is None else heights, dtype=float)
+    return sum_of_hills(
+        coordinates, _as_columns(hills.centre)[block],
+        _as_columns(hills.sigma)[block], amplitudes[block], periodic=wrap,
+        kernel=getattr(hills, "kernel", None),
+        laid=None if laid is None else np.asarray(laid) - first)
 
-    bias = np.zeros(coordinates.shape[0], dtype=float)
-    for block_start in range(first, stop, chunk):
-        block = slice(block_start, min(block_start + chunk, stop))
-        exponent = np.zeros((coordinates.shape[0], centres[block].shape[0]))
-        for dim in range(hills.n_dims):
-            delta = (coordinates[:, dim][:, None]
-                     - centres[block][:, dim][None, :])
-            if wrap[dim]:
-                delta = (delta + np.pi) % (2.0 * np.pi) - np.pi
-            exponent += (
-                delta ** 2 / (2.0 * sigmas[block][:, dim][None, :] ** 2))
-        bias += (amplitudes[block][None, :] * np.exp(-exponent)).sum(axis=1)
-    return bias
+
+def _bias_along_one(
+    hills: Hills, grid: np.ndarray, *, start: int = 0, stop: int,
+    periodic: bool,
+) -> np.ndarray:
+    """The sum of hills ``start`` to ``stop`` of a one-variable run."""
+    block = slice(start, stop)
+    return sum_of_hills(
+        _as_columns(grid), _as_columns(hills.centre[block]),
+        _as_columns(hills.sigma[block]),
+        np.asarray(hills.height[block], dtype=float), periodic=(periodic,),
+        kernel=getattr(hills, "kernel", None))
 
 
 def surface_from_hills(
@@ -324,7 +479,8 @@ def surface_from_hills(
 ) -> np.ndarray:
     """The free energy on ``grid``, from the first ``upto`` hills.
 
-    The free energy is the negated sum of the Gaussians in HILLS, with no
+    The free energy is the negated sum of the hills in HILLS, each with the
+    kernel PLUMED gave it (`sum_of_hills`), with no
     rescaling for either tempering: for a well-tempered run PLUMED writes
     each height already multiplied by γ/(γ - 1), so the sum converges on -F
     as an untempered run's does (see the comment below).
@@ -334,22 +490,7 @@ def surface_from_hills(
     where the sum happened to start.
     """
     stop = len(hills) if upto is None else int(upto)
-    centres = hills.centre[:stop, None]
-    sigmas = hills.sigma[:stop, None]
-    heights = hills.height[:stop, None]
-
-    # On a circle the separation is measured the short way round. A hill
-    # deposited at +170 degrees is 15 degrees from a grid point at -175, not
-    # 345: computed straight, it contributes nothing there, and the surface
-    # grows an artificial wall exactly where the coordinate is continuous.
-    separation = grid[None, :] - centres
-    if periodic:
-        separation = np.remainder(separation + np.pi, 2.0 * np.pi) - np.pi
-
-    bias = np.sum(
-        heights * np.exp(-(separation ** 2) / (2.0 * sigmas ** 2)),
-        axis=0,
-    )
+    bias = _bias_along_one(hills, grid, stop=stop, periodic=periodic)
 
     # No rescaling, for either tempering. PLUMED multiplies the height it
     # deposits by y/(y-1) *before writing HILLS*, precisely so that summing
@@ -424,17 +565,8 @@ def cumulative_surfaces(
     surfaces: list[np.ndarray] = []
     start = 0
     for stop in cuts:
-        centres = hills.centre[start:stop, None]
-        sigmas = hills.sigma[start:stop, None]
-        heights = hills.height[start:stop, None]
-        separation = coordinates[None, :] - centres
-        if periodic:
-            separation = (
-                np.remainder(separation + np.pi, 2.0 * np.pi) - np.pi)
-        bias = bias + np.sum(
-            heights * np.exp(-(separation ** 2) / (2.0 * sigmas ** 2)),
-            axis=0,
-        )
+        bias = bias + _bias_along_one(
+            hills, coordinates, start=start, stop=stop, periodic=periodic)
         surface = -bias
         surfaces.append(surface - float(np.min(surface)))
         start = stop
@@ -559,6 +691,22 @@ def convergence_band(
     }
 
 
+def _whole(hills: Hills) -> "Hills | None":
+    """The same hills as whole Gaussians, to look for minima with.
+
+    A cut hill ends in a step (a plain Gaussian, 0.2% of its height) or a
+    kink (a stretched one), and the sum of many holds as many. `basins` takes
+    a point below its two neighbours for a minimum, so in the floor of a flat
+    well an edge can be one, and the "second basin" is then a tenth of a
+    radian from the first, in the same well. Whole Gaussians have no edges.
+    The surface reported, and all else measured on it, keeps the kernel. None
+    where the hills are summed whole already.
+    """
+    if hills.kernel not in HILL_KERNELS:
+        return None
+    return replace(hills, kernel=None)
+
+
 def basins(coordinate: np.ndarray, surface: np.ndarray,
            periodic: bool = False) -> tuple[float, float] | None:
     """The two deepest minima, which are the states a crossing goes between.
@@ -651,12 +799,11 @@ def surface_from_hills_nd(
     *,
     upto: int | None = None,
     periodic: "tuple[bool, ...] | None" = None,
-    chunk: int = 512,
 ) -> np.ndarray:
     """The free energy on a grid of two or more variables.
 
-    The same arithmetic as the one-dimensional case, with the Gaussian a
-    product over dimensions. Summed in chunks of hills because the direct
+    The same arithmetic as the one-dimensional case, with the exponent
+    summed over the variables. Summed in blocks because the direct
     form allocates one number per hill per grid point: a 200 by 200 grid
     and ten thousand hills is four hundred million floats, which is several
     gigabytes for an intermediate nobody reads.
@@ -676,7 +823,7 @@ def surface_from_hills_nd(
     shape = mesh[0].shape
     points = np.column_stack([m.ravel() for m in mesh])
     bias = bias_from_hills_nd(
-        hills, points, upto=stop, periodic=periodic, chunk=chunk)
+        hills, points, upto=stop, periodic=periodic)
 
     # As in one dimension: the stored heights already carry y/(y-1), so the
     # sum is the free energy and no rescaling belongs here.
@@ -692,7 +839,6 @@ def cumulative_surfaces_nd(
     blocks: int = CONVERGENCE_BLOCKS,
     from_fraction: float = CONVERGENCE_FROM_FRACTION,
     periodic: "tuple[bool, ...] | None" = None,
-    chunk: int = 512,
 ) -> "tuple[list[int], list[np.ndarray]]":
     """`cumulative_surfaces` over two or more variables.
 
@@ -716,8 +862,7 @@ def cumulative_surfaces_nd(
     start = 0
     for stop in cuts:
         bias = bias + bias_from_hills_nd(
-            hills, points, start=start, upto=stop,
-            periodic=periodic, chunk=chunk)
+            hills, points, start=start, upto=stop, periodic=periodic)
         free = (-bias).reshape(shape)
         surfaces.append(free - float(np.min(free)))
         start = stop
@@ -867,7 +1012,10 @@ def compute_surface(
     span = highest - lowest
     low_edge = lowest + 0.25 * span
     high_edge = highest - 0.25 * span
-    two_basins = basins(grid, surface, periodic=periodic)
+    smooth = _whole(hills)
+    two_basins = basins(
+        grid, surface if smooth is None else surface_from_hills(
+            smooth, grid, periodic=periodic), periodic=periodic)
 
     crossed: int | None = None
     if colvar_values is not None and colvar_values.size:
@@ -879,9 +1027,11 @@ def compute_surface(
             crossed = recrossings(sampled, low=low_edge, high=high_edge)
 
     evidence: dict[str, Any] = {
+        # Found on the hills summed whole; see `_whole`.
         "basins": (None if two_basins is None
                    else [float(x) for x in two_basins]),
         "hills": len(hills),
+        "hill_kernel": hill_kernel_record(hills.kernel),
         "bias_factor": hills.bias_factor,
         "first_hill_height_kjmol": first,
         "last_hill_height_kjmol": last,
@@ -1005,6 +1155,109 @@ def compute_surface(
     }
 
 
+@dataclass(frozen=True)
+class WhyProvisional:
+    """Why a surface is provisional, and what that means for what is read
+    from the run: ``short`` for a caption, ``reasons`` in full, ``averages``
+    for the reweighted averages, ``quoting`` for the surface itself."""
+
+    short: str
+    reasons: str
+    averages: str
+    quoting: str = ("Do not quote a barrier height, or a free energy difference between "
+                    "basins, from it.")
+
+
+NOT_CONVERGED = WhyProvisional(
+    "the bias had not converged", "",
+    "The bias had not converged when the run ended, so these averages "
+    "are approximate. The c(t) offset is applied and corrects the "
+    "growth of the bias with time, but it is computed from a surface "
+    "that is still filling, and a shape that is still moving cannot "
+    "give an exact offset. They are worth reading and not worth "
+    "quoting to three figures.")
+
+NOT_JUDGED = WhyProvisional(
+    "convergence was not judged", "",
+    "Whether the bias had converged was not judged, so treat these averages "
+    "as approximate.")
+
+_TOO_FEW_CROSSINGS = WhyProvisional(
+    "the barrier was crossed too few times", "",
+    "The barrier was crossed too few times, so the relative weight of the "
+    "states on either side of it is poorly known, and so is any average "
+    "that differs between them. Do not quote these averages as results.")
+
+#: Each kind of reason, most telling first: what its text holds, as
+#: `compute_surface` and `compute_surface_2d` write it, and what is said of
+#: it. Every reason they give is one of these.
+_KINDS: tuple[tuple[tuple[str, ...], WhyProvisional], ...] = (
+    (("hills are still arriving", "the surface moved",
+      "hills have not flattened", "the surface is still moving"), NOT_CONVERGED),
+    # The count, which "whether the system crossed" (no trajectory) has not.
+    (("time(s), against",), _TOO_FEW_CROSSINGS),
+    (("trajectory of the collective variable was not available",
+      "no trajectory of the variable was given"),
+     WhyProvisional(
+         "the variable's trajectory was not available", "",
+         "Whether the system crossed between its states more than once is not "
+         "known, so treat these averages as approximate.")),
+    (("hill widths",),
+     WhyProvisional(
+         "a variable was barely explored", "",
+         "A biased variable was barely explored, so states along it may have "
+         "been missed. These averages describe only the region that was "
+         "sampled.")),
+    (("Every hill was deposited at the same value",),
+     WhyProvisional(
+         "a variable did not move", "",
+         "A biased variable did not move, so these averages describe only the "
+         "place where it stayed.")),
+    # Of two variables, one can have its states sampled where the other has one.
+    (("the surface has a single minimum, so there is no second state to cross to and no "
+      "barrier along it",),
+     WhyProvisional(
+         "a variable shows a single minimum", "",
+         "Along at least one of the two variables the surface has a single "
+         "minimum, so nothing shows whether another state along it was missed.",
+         "Read no barrier along such a variable from it.")),
+    (("the surface has a single minimum",),
+     WhyProvisional(
+         "the surface has a single minimum", "",
+         "The surface has a single minimum, so nothing shows whether another "
+         "state was missed. These averages describe the one that was sampled.",
+         "It shows one state: read no barrier and no second state from it.")),
+)
+
+
+def why_provisional(record: Any) -> WhyProvisional | None:
+    """Why the surface of a record (`metadynamics_surface.json`) is
+    provisional; None where it is not.
+
+    Each page and file said "the bias had not converged" whatever the reason,
+    beside a refusal that named another: a barrier crossed once, or a surface
+    with one minimum. A record with neither reason nor refusal is an earlier
+    version's, which said that of every one.
+    """
+    record = record if isinstance(record, dict) else {}
+    refused = str(record.get("refused") or "")
+    if not refused and not record.get("provisional"):
+        return None
+    if not refused:
+        return replace(NOT_CONVERGED, reasons=NOT_CONVERGED.short)
+    reasons = refused.split("\n\n")[0]
+    for opening in ("This run does not support a free energy surface:",
+                    "This surface is not converged:"):
+        reasons = reasons.removeprefix(opening)
+    reasons = " ".join(reasons.split()).rstrip(".")
+    kinds = [said for held, said in _KINDS if any(phrase in reasons for phrase in held)]
+    kind = kinds[0] if kinds else NOT_JUDGED
+    if kind is NOT_CONVERGED and _TOO_FEW_CROSSINGS in kinds:
+        # Both: the first alone read as the milder of the two.
+        kind = replace(kind, averages=f"{kind.averages} {_TOO_FEW_CROSSINGS.averages}")
+    return replace(kind, reasons=reasons or kind.short)
+
+
 def compute_surface_2d(
     hills_path: str | Path,
     colvar_values: "np.ndarray | None" = None,
@@ -1067,6 +1320,10 @@ def compute_surface_2d(
     earlier = surface_from_hills_nd(
         hills, grid, upto=int(len(hills) * 0.75), periodic=periodic)
 
+    smooth = _whole(hills)
+    for_basins = (surface if smooth is None else surface_from_hills_nd(
+        smooth, grid, periodic=periodic))
+
     # Cut once, marginalised per dimension below. The marginal is a log of a
     # sum of exponentials, so it cannot be taken after averaging surfaces:
     # each cut has to be integrated in its own right.
@@ -1111,7 +1368,10 @@ def compute_surface_2d(
              for cut in later],
             judged=judged, hills_at=cuts)
 
-        two_basins = basins(grid[dim], profile, periodic=periodic[dim])
+        two_basins = basins(
+            grid[dim],
+            marginal_profile(for_basins, dim, temperature_K=temperature_K),
+            periodic=periodic[dim])
         crossed: int | None = None
         if sampled is not None and sampled.shape[0]:
             values = sampled[:, dim]
@@ -1202,6 +1462,7 @@ def compute_surface_2d(
 
     evidence = {
         "hills": len(hills),
+        "hill_kernel": hill_kernel_record(hills.kernel),
         "bias_factor": hills.bias_factor,
         "first_hill_height_kjmol": first,
         "last_hill_height_kjmol": last,
@@ -1213,6 +1474,9 @@ def compute_surface_2d(
 
     return {
         "surface": surface,
+        # As in one dimension: a surface refused is a snapshot of one still
+        # filling, and what reads the record is told so.
+        "provisional": bool(reasons),
         "axes": [axis.tolist() for axis in grid],
         "evidence": evidence,
         "refused": (None if not reasons else

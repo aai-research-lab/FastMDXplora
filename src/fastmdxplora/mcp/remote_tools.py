@@ -29,6 +29,7 @@ from typing import Any, NoReturn
 from fastmdxplora.mcp.tools import (
     Context,
     ToolError,
+    _continued,
     _plan_lines,
     _unused,
     _went_ahead,
@@ -152,7 +153,7 @@ def start_on_machine(ctx: Context, file: Path, config: dict[str, Any], plan_id: 
                for name, source in sending.inputs.files.items()]
     message = "\n".join([
         f"Send the study in {ctx.workspace.shown(file)} to {machine} and run it there?",
-        *_plan_lines(config),
+        *_plan_lines(config, _continued(ctx, config)),
         f"Runs in: {sending.installation.path[:200]} on {machine}"
         f" ({'SLURM' if sending.scheduler == 'slurm' else 'a detached process'})",
         *(["Sent with it:", *travels] if travels else []),
