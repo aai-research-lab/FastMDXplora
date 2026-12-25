@@ -254,6 +254,17 @@ class TestTheWorkerTakesWork(unittest.TestCase):
         self.assertEqual(report.ran, 0)
         self.assertIn("budget", report.stopped_because)
 
+    def test_a_chain_the_budget_refuses_is_not_left_waiting(self):
+        # The budget refuses the first segment, so the rest can never be
+        # released: they are abandoned, as after any other failure, not
+        # left blocked on a parent that will never finish.
+        self.queue.set_budget("small", hours=1)
+        self.queue.submit("small", "simulate", {"system": "a"},
+                          estimate_s=5 * 3600, segments=4)
+        self.assertIsNone(self.queue.claim("small"))
+        counts = self.queue.summary("small")["jobs"]
+        self.assertEqual(counts, {"failed": 1, "abandoned": 3})
+
     def test_an_interrupt_is_recorded_before_it_propagates(self):
         # A job left RUNNING would hold its estimate against the campaign's
         # allowance for good, so the record has to happen even on the way
@@ -300,6 +311,22 @@ class TestThePiecesAddUpToTheStudy(unittest.TestCase):
                 pieces = self.plan(self.config, segments=segments)
                 self.assertEqual(sum(p.steps for p in pieces),
                                  int(100 * 1e6 / 4))
+
+    def test_the_queue_runs_the_production_the_runner_would(self):
+        # The queue writes the steps it planned into each segment, so a
+        # count of its own ran another study: by default a million steps,
+        # 4 ns at 4 fs where the runner runs 2; and 666,666 at 1.5 fs.
+        from fastmdxplora.simulation.runner import plan_stages
+
+        for simulation in ({"timestep_fs": 4}, {"timestep_fs": 1},
+                           {"timestep_fs": 1.5, "duration_ns": 1}, {}):
+            with self.subTest(**simulation):
+                config = dict(self.config, simulation=simulation)
+                runner = plan_stages(duration_ns=simulation.get("duration_ns"),
+                                     timestep_fs=simulation.get("timestep_fs", 2.0),
+                                     nvt_steps=None, npt_steps=None, production_steps=None)
+                pieces = self.plan(config, segments=1)
+                self.assertEqual(sum(p.steps for p in pieces), runner["production_steps"])
 
     def test_only_the_first_segment_equilibrates(self):
         # A segment that re-equilibrated would throw away the production it

@@ -2091,6 +2091,10 @@ def _start_dashboard_for_command(args: argparse.Namespace, output_dir: Path):
 
     print("FastMDXplora GUI running at: "
           f"{address_said(session.url, session.keyed_url, session.key, sys.stdout)}")
+    if getattr(args, "dashboard_open_browser", False):
+        from fastmdxplora.gui.launch_key import open_in_browser
+
+        open_in_browser(session.keyed_url)
     if session.port_was_changed:
         print(
             f"Requested port {session.requested_port} was busy, "
