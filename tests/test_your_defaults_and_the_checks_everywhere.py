@@ -5,6 +5,7 @@ form says (the reviews of batch-1227, 12-23)."""
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 
@@ -14,6 +15,8 @@ import yaml
 from fastmdxplora.config.defaults_file import DEFAULTS_FILE, read_defaults
 from fastmdxplora.gui.config_builder import config_yaml
 
+#: The home folder the browser is installed under, which ``lab`` changes.
+HOME = os.environ.get("HOME", "")
 ATOM = "ATOM  {:5d}  {:<3s} GLY A{:4d}    {:8.3f}{:8.3f}{:8.3f}  1.00  0.00           {}\n"
 
 
@@ -195,7 +198,11 @@ def form(lab, monkeypatch):
     monkeypatch.setattr(preview, "_platform", lambda requested, precision: ("CPU", precision))
     monkeypatch.chdir(lab)
     session = start_dashboard_session(output=str(lab), host="127.0.0.1", port=0, home_mode=True)
-    with sync_api.sync_playwright() as pw:
+    playing = sync_api.sync_playwright()
+    with monkeypatch.context() as at_home:
+        at_home.setenv("HOME", HOME)
+        pw = playing.__enter__()
+    try:
         browser = pw.chromium.launch()
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.set_default_timeout(30000)
@@ -210,7 +217,9 @@ def form(lab, monkeypatch):
 
         yield opened
         browser.close()
-    session.server.shutdown()
+    finally:
+        playing.__exit__(None, None, None)
+        session.server.shutdown()
 
 
 def test_the_page_s_preview_and_changes_are_of_the_run(lab, form) -> None:
