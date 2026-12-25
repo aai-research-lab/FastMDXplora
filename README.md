@@ -17,7 +17,8 @@
 
 [**Quick start**](https://fastmdxplora.readthedocs.io/en/stable/first_study.html) ·
 [**Agent**](https://fastmdxplora.readthedocs.io/en/stable/agent.html) ·
-[**Cite**](#citation)
+[**Cite**](#citation) ·
+[**First issues**](https://github.com/aai-research-lab/FastMDXplora/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20first%20issue%22)
 
 </div>
 
@@ -177,7 +178,12 @@ decide numbers. A run directory is readable by somebody who was not there.
 
 ## Contributing
 
-Contributions welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). Each
+New to the project? [Browse unassigned first issues](https://github.com/aai-research-lab/FastMDXplora/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20first%20issue%22).
+You can test how the CLI formats progress messages, check how folder names
+are built or improve a guide without a GPU or a background in molecular dynamics.
+Check the issue comments and linked pull requests before starting.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and testing. Each
 contributor signs the [Contributor License Agreement](CLA.md) once. FastMDXplora
 follows the [Contributor Covenant](CODE_OF_CONDUCT.md).
 
