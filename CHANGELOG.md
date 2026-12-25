@@ -66,6 +66,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A folder asked for in All studies while another was being read is listed.
+  It was answered with the other's list, so a folder typed as the page opened
+  showed the workspace's studies.
+
 - "Scattering 73.3 times what their own errors predict" gave a ratio of
   variances as a scatter; replicas and segments are now said to scatter 8.6
   times as far. The verdicts are the same.
