@@ -906,11 +906,13 @@ class FastMDXplora:
 
             # A study's own record, given back as a Config: run again, as the
             # command line runs it.
+            planned = phases_planned(
+                {"include_phase": include} if include is not None else
+                {"exclude_phase": exclude} if exclude is not None else config)
             if Path(self._config_path).name == RECORDED and drop_what_no_run_used(
                     config, Path(self._config_path).parent,
-                    carrying_on="simulation" in phases_planned(
-                        {"include_phase": include} if include is not None else
-                        {"exclude_phase": exclude} if exclude is not None else config)):
+                    carrying_on="simulation" in planned,
+                    analysing="analysis" in planned):
                 self._config_data = config
         continued = study_to_continue(config)
         if continued is not None:

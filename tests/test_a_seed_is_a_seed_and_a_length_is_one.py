@@ -148,8 +148,92 @@ class TestAStudyThatAlreadyRanWithOne:
         config = self._record()
         drop_what_no_run_used(config, pathlib.Path("."), analysing=False)
         kept = config["analysis"]["options"]["sasa"]
-        assert kept == {AS_RECORDED: {"probe_radius": 1.4, "mode": "total"}}
-        validate_config(config, require_systems=True)
+        assert kept == {"mode": "total", AS_RECORDED: {"probe_radius": 1.4}}
+        validate_config({**config, "include_phase": ["report"]}, require_systems=True)
+        with pytest.raises(ConfigError, match="probe_radius"):
+            validate_config(config, require_systems=True)
+
+    def test_what_was_kept_still_stops_the_analyses_until_corrected(self):
+        import pathlib
+
+        from fastmdxplora.config.recorded import drop_what_no_run_used
+
+        config = self._record()
+        drop_what_no_run_used(config, pathlib.Path("."), analysing=False)
+        with pytest.raises(ConfigError, match="probe_radius"):
+            drop_what_no_run_used(config, pathlib.Path("."), analysing=True)
+        config["analysis"]["options"]["sasa"]["probe_radius"] = 0.2
+        drop_what_no_run_used(config, pathlib.Path("."), analysing=True)
+        assert config["analysis"]["options"]["sasa"] == {"mode": "total", "probe_radius": 0.2}
+
+    def test_every_door_to_the_analyses_refuses_it(self, tmp_path):
+        """Each ran them at 0.14, with 1.4 in the record of what was found."""
+        import argparse
+
+        import yaml
+
+        from fastmdxplora import FastMDXplora
+        from fastmdxplora.batch.explorer import _not_begun_as_recorded
+        from fastmdxplora.cli.main import _build_explore_config, _build_parser
+        from fastmdxplora.gui.config_builder import check_config_file
+        from fastmdxplora.simulation.resume import _before_extending, _runs_what_is_refused
+
+        again = ["analysis", "report"]
+        record = {**self._record(), "include_phase": again}
+        path = tmp_path / "resolved_config.yml"
+        path.write_text(yaml.safe_dump(record), encoding="utf-8")
+
+        def typed(*phases) -> argparse.Namespace:
+            return _build_parser().parse_args(
+                ["explore", "-c", str(path), "--include-phase", *phases])
+
+        with pytest.raises(ConfigError, match="the record says so"):
+            _build_explore_config(typed(*again))
+        _build_explore_config(typed("report"))
+        with pytest.raises(ConfigError, match="the record says so"):
+            FastMDXplora(config=str(path), output_dir=str(tmp_path)).explore(include_phase=again)
+        assert "probe_radius" in check_config_file(str(path), to_run=True)["error"]
+        assert check_config_file(str(path))["ok"]
+        assert "probe_radius" in _runs_what_is_refused(tmp_path, record, simulating=False)
+        assert _runs_what_is_refused(tmp_path, record, analysing=False) is None
+        assert "probe_radius" in _before_extending(tmp_path)[1]["error"]
+        run = str(tmp_path / "runs" / "a")
+        assert "probe_radius" in _not_begun_as_recorded(record, run, again, None)
+        assert _not_begun_as_recorded(record, run, ["report"], None) is None
+
+    def test_a_swept_one_is_read_and_reported_but_not_analysed(self, tmp_path):
+        """A finished study that swept it could not be resumed or reported.
+        Its runs' folders are named for it, so it is not corrected in place."""
+        import yaml
+
+        from fastmdxplora.config.recorded import RECORDED, study_config
+
+        study = {"systems": [{"system": "x.pdb"}], "sweep": {"analysis.options": [
+            {"sasa": {"probe_radius": 1.4}}, {"sasa": {"probe_radius": 0.14}}]}}
+        (tmp_path / RECORDED).write_text(yaml.safe_dump(study), encoding="utf-8")
+        assert study_config(tmp_path, ["report"])["sweep"] == study["sweep"]
+        validate_config(study, require_systems=True, carried_on=True)
+        validate_config(study, require_systems=True, phases=["report"])
+        with pytest.raises(ConfigError, match="in a new folder"):
+            study_config(tmp_path, ["analysis"])
+
+    def test_which_analyses_run_is_both_blocks_and_the_call(self, tmp_path):
+        """An entry's setting for one the study leaves out, and `analyze
+        --analyses rg`, were each refused for an analysis nothing runs."""
+        import yaml
+
+        from fastmdxplora.config.recorded import RECORDED, study_config
+
+        def held(study, **asked):
+            (tmp_path / RECORDED).write_text(yaml.safe_dump(study), encoding="utf-8")
+            return study_config(tmp_path, ["analysis"], **asked)
+
+        own = {"options": {"sasa": {"probe_radius": 1.4}}}
+        assert held({"analysis": {"include": ["rg"]},
+                     "systems": [{"system": "x.pdb", "analysis": own}]})
+        assert held(self._record(), asked={"include": ["rg"]})
+        with pytest.raises(ConfigError):
+            held(self._record(), asked={"include": ["sasa"]})
 
     def test_analysing_again_refuses(self):
         import pathlib
@@ -272,7 +356,7 @@ def test_a_companion_no_run_supplies_is_asked_for_now(options, said):
     study has to say, and saying so after the simulation is too late."""
     with pytest.raises(ConfigError) as refused:
         validate_config({"systems": [{"system": "x.pdb"}],
-                         "analysis": {"options": options}},
+                         "analysis": {"include": list(options), "options": options}},
                         require_systems=True)
     assert said in str(refused.value)
 
@@ -474,9 +558,21 @@ class TestWhichBlockSaysWhatRuns:
         with pytest.raises(ConfigError, match="selection_a"):
             validate_config({
                 "systems": [{"system": "x.pdb"}],
-                "analysis": {"options": {
+                "analysis": {"include": ["pair_distance"], "options": {
                     "pair_distance": {"measure": "min"}}}},
                 require_systems=True)
+
+    def test_one_run_only_where_named_is_not_asked_for_what_it_needs(self):
+        """A config the form wrote in full, a block for every analysis, was
+        refused for the pair of a distance it does not measure."""
+        from pathlib import Path
+
+        from fastmdxplora.config.recorded import drop_what_no_run_used
+
+        study = {"systems": [{"system": "x.pdb"}],
+                 "analysis": {"options": {"pair_distance": {"measure": "com"}}}}
+        validate_config(study, require_systems=True)
+        assert not drop_what_no_run_used(study, Path("."), analysing=True)
 
     def test_an_include_written_as_one_name(self):
         from fastmdxplora.config.loader import _it_would_run

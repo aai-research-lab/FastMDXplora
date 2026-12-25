@@ -81,6 +81,9 @@ def a_value_other_than_the_default(block: str, name: str) -> Any:
     if (block, name) == ("setup", "ligand"):
         # One that is there: a ligand's file that is not is refused.
         return str(Path(__file__).parent / "data/ligands_real/FAD_ideal.sdf")
+    if (block, name) == ("simulation", "plumed"):
+        # Held to its own settings, and its script to being there.
+        return {"enabled": True, "script": str(Path(__file__))}
     if (block, name) == ("simulation", "stop_when"):
         # Of one run: without this it asks for replicas the study has not.
         return {**f.example, "independent_starts": "not_required"}

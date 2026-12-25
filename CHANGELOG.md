@@ -97,8 +97,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   have, a companion it needs) now happens while the config file is read. A
   setting the run supplies for itself, such as a ligand's residue name, is
   not asked for there. A record of a study that already ran with such a
-  value is read and reported on; running its analyses again is refused,
-  since they would give numbers under a setting the study never used.
+  value is read, reported on and resumed where nothing is left to run;
+  running its analyses again is refused, by whichever command, a resume and
+  an extension included, since they would give numbers under a setting the
+  study never used. The value is corrected in the study's record, or, where
+  the study sweeps it, in a copy of the record run in a new folder.
 
 - A biased setting whose value would stop the run, or quietly change what it
   does, is refused where the file is read, and a record of a study that ran

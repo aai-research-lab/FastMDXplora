@@ -1130,6 +1130,14 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
             option="systems", requires=["systems"],
         )
 
+    # A study read, reported or carried on is not held to what its analyses
+    # recorded: a swept value names its runs' folders, and a reading keeps
+    # beside its settings what this release refuses. Each run is held to it.
+    from fastmdxplora.simulation.stopping import phases_of
+
+    analysed = not (as_record or carried_on or set(
+        phases_of(data) if phases is None else phases) <= {"report"})
+
     # Validate batch keys (systems / sweep) via the batch layer.
     if data.get("systems") is not None or data.get("sweep") is not None:
         from fastmdxplora.batch.sweep import (
@@ -1149,9 +1157,10 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
                 data["systems"],
                 study_analysis=data.get("analysis")
                 if isinstance(data.get("analysis"), dict) else None,
-                being_built=being_built, as_record=as_record)
+                being_built=being_built, as_record=as_record, analysed=analysed)
         if isinstance(data.get("sweep"), dict):
-            _check_sweep_values(data["sweep"], data.get("systems"), data)
+            _check_sweep_values(data["sweep"], data.get("systems"), data,
+                                analysed=analysed)
 
     # Validate the execution block (parallelism settings)
     if data.get("execution") is not None:
@@ -1232,7 +1241,7 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
         _check_analysis_names(analysis)
         _check_analysis_options(
             analysis, context="analysis",
-            as_record=as_record or being_built,
+            as_record=as_record or being_built, analysed=analysed,
             # An entry's `options` replaces the study's for that analysis,
             # so a study block every entry replaces is read by no run and
             # is not held to what a complete block needs.
@@ -1516,7 +1525,7 @@ def _check_the_hills_have_a_width(block: dict[str, Any]) -> None:
 def _check_system_entries(entries: list[Any], *,
                           study_analysis: dict[str, Any] | None = None,
                           being_built: bool = False,
-                          as_record: bool = False) -> None:
+                          as_record: bool = False, analysed: bool = True) -> None:
     """Each `systems` entry held to what a top-level block is held to.
 
     ``study_analysis`` is the study's own analysis block, whose `include`
@@ -1568,7 +1577,7 @@ def _check_system_entries(entries: list[Any], *,
                 _check_analysis_names(block)
                 _check_analysis_options(
                     {**(study_analysis or {}), **block}, context=context,
-                    as_record=as_record or being_built)
+                    as_record=as_record or being_built, analysed=analysed)
 
 
 def _same_value(a: Any, b: Any) -> bool:
@@ -1578,7 +1587,8 @@ def _same_value(a: Any, b: Any) -> bool:
 
 
 def _check_sweep_values(sweep: dict[str, Any], systems: Any,
-                        data: dict[str, Any] | None = None) -> None:
+                        data: dict[str, Any] | None = None, *,
+                        analysed: bool = True) -> None:
     """Each value an axis takes held to its setting's type, choices and
     bounds; no value given twice; no axis a system entry also sets; no axis
     whose other spelling the study also gives, which one of the two would
@@ -1622,7 +1632,8 @@ def _check_sweep_values(sweep: dict[str, Any], systems: Any,
                     study = (data or {}).get("analysis")
                     _check_analysis_options(
                         {**(study if isinstance(study, dict) else {}),
-                         "options": value}, context=context)
+                         "options": value}, context=context,
+                        as_record=not analysed)
         for i, value in enumerate(values):
             if any(_same_value(value, earlier) for earlier in values[:i]):
                 raise ConfigError(
@@ -1694,10 +1705,12 @@ def _analyses_every_entry_gives(data: dict[str, Any]) -> frozenset[str]:
 
 
 def _check_analysis_options(analysis: dict[str, Any], *, context: str,
-                            as_record: bool = False,
+                            as_record: bool = False, analysed: bool = True,
                             replaced: "frozenset[str]" = frozenset()) -> None:
     """Refuse options for an analysis that does not exist, and an option an
-    analysis has no name for. Checked when the analysis phase starts as
+    analysis has no name for. What a reading of a record kept is read with
+    the rest where the study is ``analysed``: left out, the analysis would
+    run without it. Checked when the analysis phase starts as
     well; here, so a misspelling is said before the simulation it would
     otherwise wait for."""
     options = analysis.get("options")
@@ -1752,7 +1765,10 @@ def _check_analysis_options(analysis: dict[str, Any], *, context: str,
             # for one it leaves out is carried along and read by nothing,
             # and refusing the study for it would stop a study that is
             # right.
-            _read_as_the_analysis_reads_them(str(name), given, context=context)
+            kept = given.get(AS_RECORDED_IN_A_BLOCK) if analysed else None
+            _read_as_the_analysis_reads_them(
+                str(name), {**(kept if isinstance(kept, dict) else {}), **given},
+                context=context, named=bool(analysis.get("include")))
 
 
 #: Where a reading of a record keeps what it took out, inside the block it
@@ -1784,7 +1800,7 @@ def _it_would_run(name: str, analysis: dict[str, Any]) -> bool:
 
 
 def _read_as_the_analysis_reads_them(name: str, given: dict[str, Any], *,
-                                     context: str) -> None:
+                                     context: str, named: bool = True) -> None:
     """The analysis's own reading of its settings, while the config is read.
 
     Each analysis checks what it is given as it is built -- a mode it does
@@ -1797,7 +1813,9 @@ def _read_as_the_analysis_reads_them(name: str, given: dict[str, Any], *,
 
     A setting the run supplies for itself is not asked for here: a ligand
     analysis is given the ligand's name by setup, so a block that names
-    none is not refused for that.
+    none is not refused for that. Nor is one a study runs only where its
+    `include` names it (a pair distance), where it is not ``named``: a config
+    written in full holds a block for every analysis.
     """
     from fastmdxplora.refusals import StudyError
 
@@ -1814,7 +1832,8 @@ def _read_as_the_analysis_reads_them(name: str, given: dict[str, Any], *,
                if key != AS_RECORDED_IN_A_BLOCK})
     except StudyError as refusal:
         if (refusal.refusal.code == "analysis.option.missing_companion"
-                and _THE_RUN_SUPPLIES in str(refusal)):
+                and (_THE_RUN_SUPPLIES in str(refusal)
+                     or not named and getattr(cls, "requires_naming", False))):
             # The ligand's residue name comes from setup, so a block that
             # names none is not refused while the config is read. A
             # companion nothing supplies -- a pair distance's two

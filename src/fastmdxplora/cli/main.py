@@ -1840,11 +1840,13 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
             # Simulating from the record is carrying the study on, not
             # reading it: a value this release refuses is refused, as the
             # resume refuses it, rather than taken out and the default used.
-            drop_what_no_run_used(
-                config, Path(args.config).parent,
-                carrying_on="simulation" in phases_planned(
-                    {"include_phase": args.include} if args.include else
-                    {"exclude_phase": args.exclude} if args.exclude else config))
+            planned = phases_planned(
+                {"include_phase": args.include} if args.include else
+                {"exclude_phase": args.exclude} if args.exclude else config)
+            drop_what_no_run_used(config, Path(args.config).parent,
+                                  carrying_on="simulation" in planned,
+                                  analysing="analysis" in planned,
+                                  asked=_analyses_asked(args))
         its_output = config.get("output")
     else:
         recorded = _the_study_s_config(args)
@@ -2010,6 +2012,12 @@ def _with_your_defaults(config: dict[str, Any], args: argparse.Namespace) -> dic
     return filled_config
 
 
+def _analyses_asked(args: argparse.Namespace) -> dict[str, Any]:
+    """The analyses the flags name, or leave out, in place of the study's."""
+    return {key: given for key in ("include", "exclude")
+            if (given := getattr(args, f"analyze__{key}", None))}
+
+
 def _the_study_s_config(args: argparse.Namespace) -> dict[str, Any] | None:
     """The config of the study the --output folder holds, where no system is
     given: the one it recorded, or, for a study that recorded none, the
@@ -2025,7 +2033,8 @@ def _the_study_s_config(args: argparse.Namespace) -> dict[str, Any] | None:
         from fastmdxplora.config.loader import validate_config
 
         try:
-            config = study_config(study, getattr(args, "include", None))
+            config = study_config(study, getattr(args, "include", None),
+                                  asked=_analyses_asked(args))
         except ConfigError as exc:
             raise ConfigError(
                 f"the settings {study / RECORDED} recorded cannot be run "

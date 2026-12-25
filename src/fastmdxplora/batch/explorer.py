@@ -1414,20 +1414,21 @@ def _not_begun_as_recorded(options: dict[str, Any], run_out: str,
                            include: list[str] | None,
                            exclude: list[str] | None) -> str | None:
     """Why a run of a resumed study that never began is not run: a biased
-    value this release refuses, its own, a sweep's or the study's. None
-    where it holds none, or nothing is simulated."""
+    value or an analysis setting this release refuses, its own, a sweep's or
+    the study's. None where no phase it runs would use one."""
     import copy
 
     from fastmdxplora.config.before_run import phases_planned
     from fastmdxplora.config.loader import ConfigError
     from fastmdxplora.config.recorded import drop_what_no_run_used
 
-    if "simulation" not in phases_planned({"include_phase": include,
-                                           "exclude_phase": exclude}):
-        return None
+    planned = phases_planned({"include_phase": include, "exclude_phase": exclude})
     try:
-        drop_what_no_run_used({"simulation": copy.deepcopy(options.get("simulation"))},
-                              Path(run_out).parent.parent, carrying_on=True)
+        drop_what_no_run_used({phase: copy.deepcopy(options.get(phase))
+                               for phase in ("simulation", "analysis")},
+                              Path(run_out).parent.parent, quietly=True,
+                              carrying_on="simulation" in planned,
+                              analysing="analysis" in planned)
     except ConfigError as exc:
         return str(exc)
     return None
