@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a crash, an incorrect result, or unexpected behavior in FastMDXplora.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report will be public. Remove API keys, private paths, and unpublished data from commands, logs, and screenshots.
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Describe what you expected and what you saw instead. For an incorrect result, include the values and units if available.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: |
+        Include the command, a short Python example, or the steps you took in the GUI.
+        If the problem depends on a particular input, give a public example or the smallest example you can share.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Paste the output of `fastmdx info`. If that command fails, include your operating system, Python version, and how you installed FastMDXplora.
+      render: text
+  - type: textarea
+    id: traceback
+    attributes:
+      label: Error message and traceback
+      description: If there was an error, paste the full message and traceback after removing sensitive information.
+      render: text
