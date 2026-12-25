@@ -312,3 +312,25 @@ def test_end_to_end_console_plus_file(fresh_logger, tmp_path: Path, capsys):
     for h in log.handlers:
         h.flush()
     assert "hello world" in log_path.read_text(encoding="utf-8")
+
+
+def test_pretty_console_does_not_override_explicit_plain_file(
+    fresh_logger, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("FASTMDX_LOG_STYLE", "pretty")
+    log = setup_console()
+    log_path = tmp_path / "plain.log"
+    attach_file_logger(log_path, style="plain")
+    assert isinstance(_owned_console_handler(log).formatter, _PrettyFormatter)
+    [file_handler] = _owned_file_handlers(log)
+    assert isinstance(file_handler.formatter, _PlainISOFormatter)
+    try:
+        log.info("synthetic plain log sample")
+        file_handler.flush()
+        text = log_path.read_text(encoding="utf-8")
+        assert text.count("synthetic plain log sample") == 1
+        assert "\x1b[" not in text
+        assert re.search(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}", text)
+    finally:
+        log.removeHandler(file_handler)
+        file_handler.close()
