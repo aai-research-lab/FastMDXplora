@@ -191,6 +191,9 @@
         document.body.classList.remove("study-switching");
         state.addressKnown = false;
         state.addressRecheck = true;
+        // A status asked before the page was left says where the server
+        // was then: only one asked from now says what it has open.
+        state.pollApplied = pollsAsked + 1;
         schedulePoll(0);
       }
     });

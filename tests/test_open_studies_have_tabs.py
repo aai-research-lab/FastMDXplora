@@ -270,9 +270,13 @@ def test_a_page_shown_again_on_back_saves_no_page_under_the_study_the_server_has
         # The server moved to the second study by the address typed in the
         # page left; then the page held is shown again, as on Back.
         with page.expect_navigation():
-            page.evaluate("""async (path) => {
-                await fetch('/api/explore/switch', {method: 'POST', headers: {'content-type': 'application/json'},
-                                                     body: JSON.stringify({folder: path})});
+            page.evaluate("""(path) => {
+                // Asked and answered in one step: a page the browser holds
+                // reads nothing while the server moves.
+                const move = new XMLHttpRequest();
+                move.open('POST', '/api/explore/switch', false);
+                move.setRequestHeader('content-type', 'application/json');
+                move.send(JSON.stringify({folder: path}));
                 window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
             }""", str(site["studies"][1]))
         _active(page, site["keys"][0])
@@ -281,6 +285,42 @@ def test_a_page_shown_again_on_back_saves_no_page_under_the_study_the_server_has
         _active(page, site["keys"][1])
         assert page.url.endswith("#overview")
         assert page.errors == []
+    finally:
+        page.context.close()
+
+
+def test_a_status_asked_before_the_page_was_shown_again_is_not_applied(browser, site):
+    """A status read before the server moved, answered after the page is
+    shown again: taken as the server's, the page's own study was not opened
+    again, and the page went over to the other study."""
+    page = _open(browser, site)
+    try:
+        page.evaluate("""() => {
+            const real = window.fetch;
+            window.__held = [];
+            window.__hold = true;
+            window.fetch = async (...asked) => {
+                const answer = await real(...asked);
+                if (window.__hold && String(asked[0]).includes('/api/status')) {
+                    await new Promise((free) => window.__held.push(free));
+                }
+                return answer;
+            };
+        }""")
+        page.wait_for_function("window.__held.length > 0", timeout=60000)
+        with page.expect_navigation(url=lambda url: site["keys"][0] in url, wait_until="commit",
+                                    timeout=60000):
+            page.evaluate("""(path) => {
+                const move = new XMLHttpRequest();
+                move.open('POST', '/api/explore/switch', false);
+                move.setRequestHeader('content-type', 'application/json');
+                move.send(JSON.stringify({folder: path}));
+                window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+                window.__hold = false;
+                window.__held.forEach((free) => free());
+            }""", str(site["studies"][1]))
+        _active(page, site["keys"][0])
+        assert page.evaluate("fetch('/api/status').then(r => r.json()).then(s => s.study)") == site["keys"][0]
     finally:
         page.context.close()
 

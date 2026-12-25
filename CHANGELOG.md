@@ -66,6 +66,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A page of the GUI shown again on Back opens its own study again. A status
+  asked before the page was left and answered after it came back was taken as
+  the server's, and the page went over to the study open elsewhere.
 - `simulation.random_seed: 0` ran differently every time while the record
   said it would repeat. OpenMM reads 0 as a request to choose a seed rather
   than as one, so a seed is drawn, recorded and said, as setup's own is: a
