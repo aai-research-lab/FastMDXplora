@@ -239,10 +239,14 @@ class TestEveryDeclarationOfTheFloorAgrees:
         major, minor = _declared_python_floor()
         floor = f"{major}.{minor}"
         assert f"python>={floor}" in (ROOT / "environment.yml").read_text(encoding="utf-8")
-        assert f"python-{floor}%2B" in (ROOT / "README.md").read_text(encoding="utf-8")
+        spec = _pyproject()["project"]["requires-python"]
+        ceiling = re.search(r"<\s*(\d+)\.(\d+)", spec)
+        assert ceiling is not None, spec
+        last = f"{ceiling.group(1)}.{int(ceiling.group(2)) - 1}"
+        assert f"python-{floor}--{last}" in (ROOT / "README.md").read_text(encoding="utf-8")
         for doc in ("docs/installation.md", "docs/api.md"):
             assert f"Python {floor} to " in (ROOT / doc).read_text(encoding="utf-8"), doc
-        assert f"Python ≥ {floor}." in (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+        assert f"Python {floor} through {last}." in (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
 
 
 class TestTheTestExtraHoldsWhatTheTestsImport:

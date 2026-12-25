@@ -6,13 +6,22 @@ improvements, and code.
 
 ## Getting started
 
+Use **Python 3.10 through 3.13** (the package requires `>=3.10, <3.14`).
+Check the interpreter before creating the environment; for example:
+
+```bash
+python3.12 -c "import sys; assert (3, 10) <= sys.version_info[:2] < (3, 14), 'Use Python 3.10 through 3.13'; print(sys.version)"
+```
+
+The commands below use that supported interpreter.
+
 ```bash
 # Clone the repository
 git clone https://github.com/aai-research-lab/FastMDXplora.git
 cd FastMDXplora
 
 # Create and activate a virtual environment
-python -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 
 # Install in editable mode with development dependencies
@@ -101,7 +110,7 @@ environment for it.
 
 ## Coding conventions
 
-- **Python ≥ 3.10.** Use modern type hints and the standard library where possible.
+- **Python 3.10 through 3.13.** Use modern type hints and the standard library where possible.
 - **`src/` layout.** All package code lives under `src/fastmdxplora/`.
 - **Docstrings.** Public functions and classes get NumPy-style docstrings.
 - **Tests required for new functionality.** Smoke tests at minimum; full
