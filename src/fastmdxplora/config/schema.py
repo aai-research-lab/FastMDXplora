@@ -1045,10 +1045,8 @@ ANALYSIS = PhaseSchema(
               choices=("solute", "protein", "ligand", "all"),
               example="solute"),
         Field("saving_interval_ps", float, None,
-              "Picoseconds between saved source frames, before analysis "
-              "stride. Used when the format has no usable timestamps; its "
-              "own timestamps take precedence, and a fixed interval cannot "
-              "represent a variable-step run.",
+              "Picoseconds per saved frame before stride, if file lacks "
+              "times; not variable-step.",
               example=50.0,
               minimum=0,
               exclusive_minimum=True),
