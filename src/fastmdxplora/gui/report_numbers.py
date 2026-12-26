@@ -529,7 +529,9 @@ def trace_number(said: str, unit: str, records: Any, *, counts: str = "",
             candidates = [record["value"]]
         for value in candidates:
             near, _exact = _rounds_to(value, said, decimals)
-            if near:
+            if near or (counts == "samples"
+                        # Cut to one decimal, as `independent_samples_said` says it.
+                        and f"{math.floor(value * 10) / 10:.1f}" == said.replace(",", "")):
                 rank = (int(about), int(said_of), named,
                         int(bool(said_unit) and record_unit == said_unit))
                 found.append((rank, {**record, "as_said": value}))

@@ -423,9 +423,8 @@ def _recorded(root: Path, name: str, found: dict[str, Any], biased: bool,
         why = "No mean was recorded."
     elif error is None and why is None:
         if samples is not None and samples < RESOLVED_SAMPLES:
-            # Counted as every page counts them: 9.5 is "about 9", not 10.
-            count = independent_samples_said(samples, about=True)
-            why = (f"{count[:1].upper()}{count[1:]}, fewer than the "
+            count_said = independent_samples_said(samples, about=True)
+            why = (f"{count_said.capitalize()}, fewer than the "
                    f"{RESOLVED_SAMPLES:g} an error bar needs.")
         else:
             why = "No error bar was recorded."
@@ -464,7 +463,7 @@ def _recorded(root: Path, name: str, found: dict[str, Any], biased: bool,
         # one beside "Determined: no" for a mean this version withholds.
         "value": value, "error": error if determined else None, "unit": unit,
         "said": said, "determined": determined, "why": why,
-        "samples": _samples(samples),
+        "samples": samples,
         "from_frame": discard, "of_frames": n, "from_ns": from_ns,
         "reweighted": False, "constant": constant,
         # Withheld by this version from a mean an earlier version's rules
@@ -486,16 +485,6 @@ def _recorded(root: Path, name: str, found: dict[str, Any], biased: bool,
                           else withheld_code(found)),
         **_noted(found, findings, why=why, unit=unit),
     }
-
-
-def _samples(count: float | None) -> int | None:
-    """Independent samples as the table's column gives them, by the one rule
-    every page says them by (`statistics.independent_samples_said`): 9.5 was
-    shown as 10 beside "not determined: 9.5 independent samples ... Below
-    10", where every other page says 9."""
-    from fastmdxplora.statistics import independent_samples_whole
-
-    return independent_samples_whole(count) if count is not None else None
 
 
 def _not_read(root: Path, path: Path) -> dict[str, Any]:
@@ -529,7 +518,7 @@ def _reweighted(name: str, item: dict[str, Any], found: dict[str, Any] | None) -
     return {
         "value": value, "error": error, "unit": unit, "said": said,
         "determined": determined, "why": why,
-        "samples": _samples(samples),
+        "samples": samples,
         "from_frame": None, "of_frames": None, "from_ns": None, "reweighted": True,
         "constant": False, "judged_earlier": False, "withheld_since": False,
         # Over every frame, as the reweighting weighs them: its own note.

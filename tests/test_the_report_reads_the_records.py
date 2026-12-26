@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 import yaml
 
-from fastmdxplora.statistics import mean_record, with_its_error
+from fastmdxplora.statistics import independent_samples_said, mean_record, with_its_error
 
 
 def _ar1(n: int, seed: int, phi: float = 0.95, sigma: float = 0.05) -> np.ndarray:
@@ -91,7 +91,7 @@ def _said_in_its_report(run: Path) -> str:
 
 def _as_recorded(record: dict) -> str:
     return (f"{with_its_error(record['mean'], record['standard_error'])} nm, from "
-            f"{record['effective_samples']:.0f} independent samples after discarding "
+            f"{independent_samples_said(record['effective_samples'])} after discarding "
             f"{record['discard']:,} frames")
 
 
@@ -452,11 +452,36 @@ def _traced(root: Path, said: str) -> list[dict]:
 
 
 def test_the_fewest_independent_samples_are_traced_to_their_record(thermostatted):
-    (number,) = _traced(thermostatted, "13")
-    assert number["traced"], number
-    assert number["record"]["key"] == "findings.thermodynamics.potential_energy.effective_samples"
+    found = _traced(thermostatted, "12.8")
+    assert found and all(number["traced"] for number in found), found
+    assert {number["record"]["key"] for number in found} == {
+        "findings.thermodynamics.potential_energy.effective_samples"}
     text = (thermostatted / "report" / "report.md").read_text(encoding="utf-8")
-    assert "fewest: potential energy, 13 independent samples" in text
+    assert "fewest: potential energy, 12.8 independent samples" in text
+
+
+def test_a_count_said_cut_short_is_traced_to_its_record(thermostatted):
+    from fastmdxplora.report.document import _convergence_section
+
+    options = thermostatted / "analysis" / "thermodynamics" / "options.json"
+    record = json.loads(options.read_text(encoding="utf-8"))
+    record["findings"]["thermodynamics"]["potential_energy"]["effective_samples"] = 12.87
+    options.write_text(json.dumps(record), encoding="utf-8")
+    (thermostatted / "report" / "report.md").write_text(
+        "# Report\n\n" + _convergence_section(thermostatted), encoding="utf-8")
+
+    found = _traced(thermostatted, "12.8")
+    assert found and all(number["traced"] for number in found), found
+    assert {number["record"]["key"] for number in found} == {
+        "findings.thermodynamics.potential_energy.effective_samples"}
+
+    # Neither is the cut count: a minus sign, or a second decimal it was not cut to.
+    with (thermostatted / "report" / "report.md").open("a", encoding="utf-8") as report:
+        report.write("\n\nThe potential energy has \u221212.8 independent samples."
+                     "\n\nThe potential energy has 12.80 independent samples.\n")
+    for said in ("\u221212.8", "12.80"):
+        found = _traced(thermostatted, said)
+        assert found and not any(number["traced"] for number in found), found
 
 
 def test_the_mean_temperature_in_the_checks_is_traced_to_its_record(thermostatted):
