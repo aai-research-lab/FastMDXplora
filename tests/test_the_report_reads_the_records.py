@@ -460,6 +460,22 @@ def test_the_fewest_independent_samples_are_traced_to_their_record(thermostatted
     assert "fewest: potential energy, 12.8 independent samples" in text
 
 
+def test_a_count_said_cut_short_is_traced_to_its_record(thermostatted):
+    from fastmdxplora.report.document import _convergence_section
+
+    options = thermostatted / "analysis" / "thermodynamics" / "options.json"
+    record = json.loads(options.read_text(encoding="utf-8"))
+    record["findings"]["thermodynamics"]["potential_energy"]["effective_samples"] = 12.87
+    options.write_text(json.dumps(record), encoding="utf-8")
+    (thermostatted / "report" / "report.md").write_text(
+        "# Report\n\n" + _convergence_section(thermostatted), encoding="utf-8")
+
+    found = _traced(thermostatted, "12.8")
+    assert found and all(number["traced"] for number in found), found
+    assert {number["record"]["key"] for number in found} == {
+        "findings.thermodynamics.potential_energy.effective_samples"}
+
+
 def test_the_mean_temperature_in_the_checks_is_traced_to_its_record(thermostatted):
     found = _traced(thermostatted, "298.0 K")
     assert found and all(number["traced"] for number in found), found
