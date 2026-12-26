@@ -475,6 +475,14 @@ def test_a_count_said_cut_short_is_traced_to_its_record(thermostatted):
     assert {number["record"]["key"] for number in found} == {
         "findings.thermodynamics.potential_energy.effective_samples"}
 
+    # Neither is the cut count: a minus sign, or a second decimal it was not cut to.
+    with (thermostatted / "report" / "report.md").open("a", encoding="utf-8") as report:
+        report.write("\n\nThe potential energy has \u221212.8 independent samples."
+                     "\n\nThe potential energy has 12.80 independent samples.\n")
+    for said in ("\u221212.8", "12.80"):
+        found = _traced(thermostatted, said)
+        assert found and not any(number["traced"] for number in found), found
+
 
 def test_the_mean_temperature_in_the_checks_is_traced_to_its_record(thermostatted):
     found = _traced(thermostatted, "298.0 K")
