@@ -61,29 +61,31 @@ def test_the_run_menu_stays_open_while_runs_move_and_the_table_keeps_the_keyboar
         page.wait_for_selector("#overview-runs:not([hidden]) .overview-runs-open")
         page.click(".page[data-page=overview] .place-run")
         page.wait_for_selector(".place-menu-item:focus")
-        page.evaluate("""() => {
+        # Set and read in one step: a poll of the study's own records coming
+        # between the two puts the run back to completed.
+        menu = page.evaluate("""() => {
             const d = window.FastMDXDashboard;
             const next = d.state.appState;
             next.runs[0].state = 'running';
             next.runs[0].fraction = 0.42;
             d.applyAppState(next);
+            return [window.FastMDXPlace.menuOpen(),
+                document.activeElement.className,
+                document.querySelectorAll('.place-menu-item .place-menu-said')[1].textContent];
         }""")
-        menu = page.evaluate("""() => [window.FastMDXPlace.menuOpen(),
-            document.activeElement.className,
-            document.querySelectorAll('.place-menu-item .place-menu-said')[1].textContent]""")
         page.keyboard.press("Escape")
         # The runs table, drawn again, keeps the run the keyboard is on.
         page.locator(".overview-runs-open").nth(1).focus()
-        page.evaluate("""() => {
+        table = page.evaluate("""() => {
             const s = window.FastMDXOverviewRuns;
             return fetch('/api/runs-compared').then((r) => r.json()).then((d) => {
                 d.runs[1].production_ns = 0.123;
                 s.show(d);
+                return [document.activeElement.className,
+                    document.activeElement.closest('.overview-runs-row').dataset.run,
+                    document.querySelector('.overview-runs-row:nth-child(2) td:nth-child(3)').textContent];
             });
         }""")
-        table = page.evaluate("""() => [document.activeElement.className,
-            document.activeElement.closest('.overview-runs-row').dataset.run,
-            document.querySelector('.overview-runs-row:nth-child(2) td:nth-child(3)').textContent]""")
         return menu, table
 
     menu, table = _serve(sweep, look)
