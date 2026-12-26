@@ -452,11 +452,11 @@ def _traced(root: Path, said: str) -> list[dict]:
 
 
 def test_the_fewest_independent_samples_are_traced_to_their_record(thermostatted):
-    (number,) = _traced(thermostatted, "13")
+    (number,) = _traced(thermostatted, "12.8")
     assert number["traced"], number
     assert number["record"]["key"] == "findings.thermodynamics.potential_energy.effective_samples"
     text = (thermostatted / "report" / "report.md").read_text(encoding="utf-8")
-    assert "fewest: potential energy, 13 independent samples" in text
+    assert "fewest: potential energy, 12.8 independent samples" in text
 
 
 def test_the_mean_temperature_in_the_checks_is_traced_to_its_record(thermostatted):

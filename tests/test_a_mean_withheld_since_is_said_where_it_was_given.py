@@ -49,9 +49,11 @@ def _table_as_rows(overview: dict) -> list[list[str]]:
     if node is None:
         pytest.skip("no node")
     script = (STATIC / "analysis-page.js").read_text(encoding="utf-8")
-    start = script.index("  function tableAsRows(")
-    function = script[start:script.index("\n  }\n", start) + 4]
-    probe = (f"var overview = {json.dumps(overview)};\n{function}\n"
+    functions = []
+    for name in ("sampleCount", "tableAsRows"):
+        start = script.index(f"  function {name}(")
+        functions.append(script[start:script.index("\n  }\n", start) + 4])
+    probe = (f"var overview = {json.dumps(overview)};\n" + "\n".join(functions) + "\n"
              "console.log(JSON.stringify(tableAsRows()));")
     said = subprocess.run([node, "-e", probe], capture_output=True, text=True, check=True)
     return json.loads(said.stdout)
@@ -75,12 +77,14 @@ def test_the_analysis_table_says_its_samples_as_every_page_does(root):
     from fastmdxplora.statistics import independent_samples_said
 
     (root / "analysis" / "rmsd" / "options.json").write_text(json.dumps({"findings": {"mean": {
-        **EARLIER, "effective_samples": 9.5, "standard_error": None}}}), encoding="utf-8")
-    row = next(r for r in overview_of(root, include_time=False)["rows"]
-               if r["analysis"] == "rmsd")
-    assert independent_samples_said(9.5) == "9 independent samples"
-    assert row["mean"]["samples"] == 9
-    assert row["mean"]["why"].startswith("About 9 independent samples, fewer than the 25")
+        **EARLIER, "effective_samples": 9.99, "standard_error": None}}}), encoding="utf-8")
+    overview = overview_of(root, include_time=False)
+    row = next(r for r in overview["rows"] if r["analysis"] == "rmsd")
+    assert independent_samples_said(9.99) == "9.9 independent samples"
+    assert row["mean"]["samples"] == 9.99
+    assert row["mean"]["why"].startswith("About 9.9 independent samples, fewer than the 25")
+    downloaded = next(row for row in _table_as_rows(overview) if row[0] == "RMSD")
+    assert downloaded[7] == "9.9"
 
 
 def test_the_report_says_so_under_the_figure_an_earlier_version_plotted(root):
