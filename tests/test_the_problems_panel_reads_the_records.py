@@ -413,8 +413,8 @@ def test_an_undetermined_mean_shows_the_sampling_its_record_asks_for(tmp_path):
 
 @pytest.mark.parametrize("lower_bound, said", [
     (True, "The run is too short to resolve its own correlation time, so its estimate of "
-           "fewer than one independent sample is an upper bound. At least 1640 further frames, about "
-           "65.6 ps more (as long again, or to 25 samples at one every 67 frames if "
+           "fewer than one independent sample is an upper bound. At least 1640 further frames, "
+           "about 65.6 ps more (as long again, or to 25 samples at one every 67 frames if "
            "that is longer), then estimate again."),
     (False, "fewer than one independent sample of the 25 needed. At one every 67 frames, that is "
             "1640 further frames, about 65.6 ps more."),

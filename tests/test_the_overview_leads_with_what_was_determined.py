@@ -666,12 +666,13 @@ def test_under_one_independent_sample_is_said_so(tmp_path, monkeypatch) -> None:
 
 
 @pytest.mark.parametrize(("samples", "expected"), [
+    (0.5, "fewer than one independent sample"),
     (9.501928863580078, "9.5 independent samples"),
     (9.99, "9.9 independent samples"),
 ])
 def test_fractional_independent_samples_stay_finite_and_below_ten(
         tmp_path, samples, expected) -> None:
-    """The displayed count keeps its fractional value and cannot cross 10."""
+    """A fractional count stays below 10 and the tile gives the longer-run advice."""
     pytest.importorskip("playwright.sync_api")
     from fastmdxplora.gui.analysis_overview import overview_of
     from fastmdxplora.statistics import _summary

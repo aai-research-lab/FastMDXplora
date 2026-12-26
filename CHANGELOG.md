@@ -66,6 +66,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Overview tiles advise a longer run when a withheld mean has fewer than
+  one independent sample.
+
 - "Scattering 73.3 times what their own errors predict" gave a ratio of
   variances as a scatter; replicas and segments are now said to scatter 8.6
   times as far. The verdicts are the same.

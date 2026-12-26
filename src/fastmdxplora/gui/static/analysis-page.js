@@ -77,6 +77,10 @@
     return value == null ? "−" : Number(value).toLocaleString("en-US");
   }
 
+  function sampleCount(value) {
+    return Math.floor(value * 10) / 10;
+  }
+
   /* ------------------------------------------------------------------ */
   /* The index                                                          */
   /* ------------------------------------------------------------------ */
@@ -250,7 +254,7 @@
       '<td class="analysis-results-frames mono" data-label="Frames averaged">' + escapeHTML(frames) +
         (from ? '<span class="analysis-results-from">' + escapeHTML(from) + "</span>" : "") + "</td>" +
       '<td class="analysis-results-samples mono" data-label="Independent samples">' +
-        escapeHTML(quantity.samples == null ? "—" : count(Math.floor(quantity.samples * 10) / 10)) + "</td>" +
+        escapeHTML(quantity.samples == null ? "—" : count(sampleCount(quantity.samples))) + "</td>" +
       statusCell(status.key, status.said, quantity.why) + "</tr>";
   }
 
@@ -415,7 +419,7 @@
         rows.push([row.title, q.key === "mean" ? "Mean" : q.label,
           q.value == null ? "" : String(q.value), q.error == null ? "" : String(q.error),
           q.unit || "", q.of_frames == null ? "" : String(q.of_frames - (q.from_frame || 0)),
-          q.from_ns == null ? "" : String(q.from_ns), q.samples == null ? "" : String(q.samples),
+          q.from_ns == null ? "" : String(q.from_ns), q.samples == null ? "" : String(sampleCount(q.samples)),
           q.unavailable ? "not read" : q.determined ? "yes" : "no", q.why || "", q.noted || ""]);
       });
     });
