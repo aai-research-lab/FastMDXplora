@@ -326,6 +326,8 @@ def _generated_options(phase: str, written: list[tuple]) -> list[tuple]:
             options["choices"] = list(field.choices)
         if field.type is list:
             options["nargs"] = "+"
+            # Keep VALUE for lists with choices too. Listing all 31 choices
+            # for analysis include or exclude would flood the help.
             options["metavar"] = "VALUE"
             # Each item as the config file would read it, so `--execution-devices
             # 0 1` is a list of numbers and `--setup-chains A B` of names. Read
@@ -661,6 +663,8 @@ def _study_level_args(p: argparse.ArgumentParser) -> None:
             options["choices"] = list(field.choices)
         options["type"] = _parser_for(field.type)
         if not field.choices:
+            # With accepted values, argparse's own {a,b,c} says more than
+            # TEXT does.
             options["metavar"] = _METAVAR.get(options["type"], "VALUE")
         study.add_argument("--" + name.replace("_", "-"), **options)
 

@@ -52,6 +52,7 @@ FIXED_CHOICES = [
     ("analyze", "--figure-colours", "figure_colours", "greyscale",
      "{colour,greyscale,both}"),
     ("explore", "--agent", "agent", "assisted", "{assisted,autonomous,unvalidated}"),
+    ("explore", "--execution-mode", "execution__mode", "parallel", "{sequential,parallel}"),
     ("explore", "--simulate-ensemble", "simulate__ensemble", "nvt", "{npt,nvt}"),
     ("explore", "--analyze-figure-colours", "analyze__figure_colours", "greyscale",
      "{colour,greyscale,both}"),
