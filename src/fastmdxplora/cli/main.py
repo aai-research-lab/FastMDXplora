@@ -160,6 +160,7 @@ _ANALYSIS_OPTIONS: list[tuple[str, str, dict[str, Any]]] = [
         "help": "Topology file (default: simulation/topology.pdb)."}),
     ("ligand-resname", "ligand_resname", {"type": str, "metavar": "NAME",
         "help": "Ligand residue name for ligand-aware analyses."}),
+    # Keep NAME here: listing the schema's 31 choices for both flags would flood the help.
     ("analyses", "include", {"nargs": "+", "metavar": "NAME",
         "help": "Subset of analyses to run (e.g. rmsd rmsf rg). Default: all."}),
     ("exclude-analyses", "exclude", {"nargs": "+", "metavar": "NAME",
@@ -326,8 +327,6 @@ def _generated_options(phase: str, written: list[tuple]) -> list[tuple]:
             options["choices"] = list(field.choices)
         if field.type is list:
             options["nargs"] = "+"
-            # Keep VALUE for lists with choices too. Listing all 31 choices
-            # for analysis include or exclude would flood the help.
             options["metavar"] = "VALUE"
             # Each item as the config file would read it, so `--execution-devices
             # 0 1` is a list of numbers and `--setup-chains A B` of names. Read
