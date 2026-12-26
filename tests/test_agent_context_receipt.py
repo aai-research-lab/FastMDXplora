@@ -68,9 +68,24 @@ def test_a_text_reply_keeps_each_prompt_as_it_went(tmp_path):
                               tools=Toolbox(extra=(current_view_tool({"study": str(study)}),)))
     receipt = proposal.receipt.as_record()
 
-    assert [entry["prompt"] for entry in receipt["sent"]] == prompts
+    as_it_went = [entry["prompt"] for entry in receipt["sent"]] == prompts
+    assert as_it_went, [len(prompt) for prompt in prompts]
     assert "read_study" in prompts[1]
     assert receipt["sha256"] == digest_of(receipt) and len(receipt["sha256"]) == 64
+
+
+def test_a_prompt_naming_a_study_far_down_is_kept_whole(tmp_path):
+    """The prompt had grown to the most kept of one text: a study in a long
+    path had the middle of its prompt left out of the receipt."""
+    study = _study(tmp_path / ("a" * 200) / ("b" * 200) / "study")
+    complete, prompts = _model("USE: current_view", "SAY: No findings yet.")
+    proposal = propose_config("What is in the active view?", complete,
+                              tools=Toolbox(extra=(current_view_tool({"study": str(study)}),)))
+    receipt = proposal.receipt.as_record()
+    # Compared as yes or no: a prompt printed whole is a line too long for a log.
+    assert not receipt["truncated"]
+    whole = receipt["sent"][1]["prompt"] == prompts[1]
+    assert whole, len(prompts[1])
 
 
 def test_a_reply_by_tool_calls_keeps_the_system_once_and_each_turns_new_messages(tmp_path):
