@@ -181,6 +181,8 @@ class TestLoadTrajectory:
     @pytest.mark.parametrize("multiple", [False, True])
     def test_planning_reads_the_first_frame(self, tmp_path, synthetic_traj, extension, multiple,
                                            monkeypatch):
+        if extension == "h5":
+            pytest.importorskip("tables")  # mdtraj reads .h5 with PyTables
         synthetic_traj.unitcell_lengths = np.tile([5.0, 5.0, 5.0], (synthetic_traj.n_frames, 1))
         synthetic_traj.unitcell_angles = np.tile([90.0, 90.0, 90.0], (synthetic_traj.n_frames, 1))
         source = tmp_path / f"first.{extension}"
