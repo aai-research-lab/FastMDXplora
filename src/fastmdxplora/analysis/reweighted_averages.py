@@ -35,7 +35,6 @@ from fastmdxplora.analysis.plotting import new_figure, save_figure, colour
 from fastmdxplora.analysis.reweight import (
     KB_KJ_PER_MOL_K,
     Weights,
-    bias_at_each_frame,
     reweighted_estimate,
     weighted_mean,
     weighted_standard_deviation,
@@ -263,18 +262,19 @@ def felt_bias(hills: Any, heights: np.ndarray, *, times: Any, values: Any,
     hundred and forty-five, and summed straight it feels none of that hill --
     so its weight ignores the bias that was actually there.
 
-    Done by summing the plain calculation over the coordinate's periodic
-    images rather than by teaching the weighting maths about circles. A
-    periodic Gaussian is the sum over images, so this is not an approximation
-    of the right answer, it is the right answer; and with a hill width of a
-    fifth of a radian the next image sits eighteen widths away and contributes
-    1e-70, so one image either side is the whole of it. `reweight.py` holds
-    generic weighting arithmetic and PLUMED's conventions belong here.
+    Each hill is counted once, at its nearest image, with the kernel HILLS
+    names for it: that is the bias PLUMED applied. A hill PLUMED cuts reaches
+    3.54 widths, so with a width of a fifth of a radian no other image could
+    reach the frame.
     """
-    frames = np.asarray(values, dtype=float)
-    if getattr(hills, "n_dims", 1) > 1:
-        from fastmdxplora.simulation.metad_surface import bias_from_hills_nd
+    from fastmdxplora.simulation.metad_surface import (
+        bias_from_hills_nd, sum_of_hills)
 
+    frames = np.asarray(values, dtype=float)
+    # The hills laid at or before each frame.
+    laid = np.searchsorted(
+        hills.time_ps, np.asarray(times, dtype=float), side="right")
+    if getattr(hills, "n_dims", 1) > 1:
         if frames.ndim != 2 or frames.shape[1] != hills.n_dims:
             raise StudyError(
                 f"The hills hold {hills.n_dims} biased variables but frame "
@@ -282,22 +282,14 @@ def felt_bias(hills: Any, heights: np.ndarray, *, times: Any, values: Any,
             , code="simulation.bias.dimension_mismatch")
         wrap = tuple(periodic) if not isinstance(periodic, bool) else (
             (periodic,) * hills.n_dims)
-        frame_times = np.asarray(times, dtype=float)
-        total = np.zeros(frames.shape[0], dtype=float)
-        for index, (when, where) in enumerate(zip(frame_times, frames)):
-            laid = int(np.searchsorted(hills.time_ps, when, side="right"))
-            total[index] = bias_from_hills_nd(
-                hills, where[None, :], heights=heights, upto=laid,
-                periodic=wrap)[0]
-        return total
+        return bias_from_hills_nd(
+            hills, frames, heights=heights, periodic=wrap, laid=laid)
 
-    shifts = (-2.0 * np.pi, 0.0, 2.0 * np.pi) if periodic else (0.0,)
-    total = np.zeros(frames.size, dtype=float)
-    for shift in shifts:
-        total += bias_at_each_frame(
-            hills.time_ps, hills.centre, hills.sigma, heights,
-            frame_times_ps=times, frame_values=frames + shift)
-    return total
+    return sum_of_hills(
+        frames[:, None], np.asarray(hills.centre, dtype=float)[:, None],
+        np.asarray(hills.sigma, dtype=float)[:, None], heights,
+        periodic=(bool(periodic),), kernel=getattr(hills, "kernel", None),
+        laid=laid)
 
 
 def c_of_t(hills: Any, times_ps: np.ndarray, temperature_K: float,
@@ -327,6 +319,8 @@ def c_of_t(hills: Any, times_ps: np.ndarray, temperature_K: float,
         wrap = tuple(periodic) if not isinstance(periodic, bool) else (
             (periodic,) * hills.n_dims)
         return _c_of_t_nd(hills, times_ps, temperature_K, periodic=wrap)
+
+    from fastmdxplora.simulation.metad_surface import sum_of_hills
 
     kT = KB_KJ_PER_MOL_K * float(temperature_K)
     order = np.argsort(hills.time_ps)
@@ -375,14 +369,10 @@ def c_of_t(hills: Any, times_ps: np.ndarray, temperature_K: float,
     for index, stop in enumerate(upto):
         if stop > cursor:
             block = slice(cursor, stop)
-            separation = grid[None, :] - centres[block, None]
-            if periodic:
-                separation = np.remainder(
-                    separation + np.pi, 2.0 * np.pi) - np.pi
-            bias += np.sum(
-                heights[block, None] * np.exp(
-                    -(separation ** 2) / (2.0 * sigmas[block, None] ** 2)),
-                axis=0)
+            bias += sum_of_hills(
+                grid[:, None], centres[block, None], sigmas[block, None],
+                heights[block], periodic=(bool(periodic),),
+                kernel=getattr(hills, "kernel", None))
             cursor = int(stop)
         offsets[index] = kT * (
             log_integral(scale_numerator * bias / kT)
@@ -415,6 +405,7 @@ def _c_of_t_nd(
         sigma=np.asarray(hills.sigma, dtype=float)[order],
         height=np.asarray(hills.height, dtype=float)[order],
         bias_factor=float(hills.bias_factor),
+        kernel=getattr(hills, "kernel", None),
     )
     heights = deposited_heights(hills)[order]
 
@@ -489,7 +480,8 @@ def weights_for_run(
     is a sum of narrow Gaussians that interpolation would badly misstate
     between rows.
     """
-    from fastmdxplora.simulation.metad_surface import read_hills
+    from fastmdxplora.simulation.metad_surface import (
+        hill_kernel_record, read_hills)
 
     provenance: dict[str, Any] = {"applies": False, "reason": None}
 
@@ -578,17 +570,25 @@ def weights_for_run(
     # Whether the surface converged is already judged by the simulation phase,
     # and judging it a second time here by a different rule would let a run
     # be converged in the report and provisional in the analyses.
+    from fastmdxplora.simulation.metad_surface import (
+        NOT_CONVERGED, NOT_JUDGED, why_provisional)
+
     converged = False
+    why = NOT_JUDGED
     surface = _find(output_dir, "metadynamics_surface.json")
     if surface is not None:
         try:
             record = json.loads(surface.read_text(encoding="utf-8"))
-            converged = not bool(record.get("provisional", True))
+            # A record written before a refusal of more than one variable was
+            # labelled provisional says it was not, beside the refusal.
+            converged = not (record.get("refused") or record.get("provisional", True))
+            why = why_provisional(record) or NOT_JUDGED
         except (OSError, json.JSONDecodeError):
             converged = False
 
     weights = weights_from_bias(
-        corrected, temperature_K=temperature, converged=converged)
+        corrected, temperature_K=temperature, converged=converged,
+        why="" if why.short == NOT_CONVERGED.short else why.short)
 
     # The weights are a function of the collective variable, so they are
     # correlated in time as it is, and Kish's count treats every frame as
@@ -617,6 +617,7 @@ def weights_for_run(
         "applies": True,
         "reason": None,
         "hills": len(hills),
+        "hill_kernel": hill_kernel_record(hills.kernel),
         "bias_factor": hills.bias_factor,
         # PLUMED's column label is whatever the script called it -- "cv" --
         # which tells a reader nothing about what was biased. The configured
@@ -629,6 +630,8 @@ def weights_for_run(
         # A bias converges; `settled` is what runs already on disk carry.
         "converged": converged,
         "settled": converged,
+        "why_provisional": None if converged else {
+            "short": why.short, "averages": why.averages},
         "estimator": "Tiwary-Parrinello c(t)",
         "c_of_t_range_kjmol": [float(np.min(offset)), float(np.max(offset))],
         "effective_sample_size": weights.effective_sample_size,
@@ -696,8 +699,10 @@ def frame_series(result: Any, spec: tuple[str | None, str],
     return series
 
 
-def frame_labels(result: Any, n_frames: int) -> dict[str, np.ndarray]:
-    """Per-frame categorical labels an analysis reported, keyed by method.
+def frame_labels(result: Any, n_frames: int | None) -> dict[str, np.ndarray]:
+    """Per-frame categorical labels an analysis reported, keyed by method:
+    one for each of ``n_frames``, or of any number where it is None (the
+    frames they are of then read by :func:`labelled_frames`).
 
     Clustering returns a mapping of method name to labels because it runs
     several and they disagree in useful ways; a single array is accepted too
@@ -719,7 +724,7 @@ def frame_labels(result: Any, n_frames: int) -> dict[str, np.ndarray]:
             array = np.asarray(values).ravel()
         except (TypeError, ValueError):
             continue
-        if array.size != n_frames or array.ndim != 1:
+        if array.ndim != 1 or (n_frames is not None and array.size != n_frames):
             continue
         # Labels, not measurements: a float column would make every frame its
         # own category and produce a table with one row per frame.
@@ -727,6 +732,69 @@ def frame_labels(result: Any, n_frames: int) -> dict[str, np.ndarray]:
             continue
         labels[str(method)] = array
     return labels
+
+
+def labelled_frames(result: Any, n_frames: int, n_labels: int
+                    ) -> tuple["np.ndarray | None", str]:
+    """The frames, of the ``n_frames`` analysed, that ``n_labels`` labels are
+    of, and why where they cannot be said: from the analysis's own record
+    of the frames it read (``findings.frames`` in its ``options.json``: its
+    first frame and stride, as clustering at most ``max_frames`` records
+    them), else every frame where there is one label for each.
+
+    Labels of every k-th frame were left out of the reweighting where they
+    were not one per frame, so a biased run of more than 5,000 frames,
+    which clustering strides by default, had no reweighted populations and
+    nothing said so."""
+    first, stride, read = 0, 1, False
+    path = getattr(result, "options_path", None)
+    if path is not None:
+        try:
+            found = json.loads(Path(path).read_text(encoding="utf-8"))
+            frames = (found.get("findings") or {}).get("frames") or {}
+        except (OSError, ValueError, AttributeError):
+            frames = None
+        if isinstance(frames, dict) and frames:
+            given_first, given_stride = frames.get("first_frame", 0), frames.get("stride", 1)
+            if not all(isinstance(v, int) and not isinstance(v, bool)
+                       for v in (given_first, given_stride)) or given_first < 0 \
+                    or given_stride < 1:
+                return None, (f"its record of the frames it read gives first frame "
+                              f"{given_first!r} and stride {given_stride!r}")
+            first, stride, read = given_first, given_stride, True
+    expected = -(-(n_frames - first) // stride) if n_frames > first else 0
+    if n_labels != expected:
+        where = ("its record of the frames it read" if read
+                 else "no record of the frames it read")
+        every = f"every {_ordinal(stride)} frame" if stride > 1 else "every frame"
+        return None, (f"{n_labels:,} labels, where {where} gives {expected:,} of the "
+                      f"{n_frames:,} frames analysed ({every} from frame {first:,})")
+    return first + stride * np.arange(n_labels), ""
+
+
+def _ordinal(k: int) -> str:
+    """2nd, 3rd, 11th."""
+    if 10 <= k % 100 <= 20:
+        return f"{k}th"
+    return f"{k}{({1: 'st', 2: 'nd', 3: 'rd'}).get(k % 10, 'th')}"
+
+
+def weights_of_frames(weights: Weights, frames: np.ndarray) -> "Weights | None":
+    """The weights of ``frames`` alone, normalised to sum to their count,
+    with their own weight-concentration effective frames; None where a
+    frame has no weight that can be read (past the weights, or not finite
+    and positive)."""
+    values = np.asarray(weights.values, dtype=float)
+    frames = np.asarray(frames, dtype=np.int64)
+    if frames.size == 0 or frames.min() < 0 or frames.max() >= values.size:
+        return None
+    chosen = values[frames]
+    total = float(np.sum(chosen))
+    if not np.all(np.isfinite(chosen)) or np.any(chosen < 0) or total <= 0:
+        return None
+    chosen = chosen * (chosen.size / total)
+    effective = float(np.sum(chosen) ** 2 / np.sum(chosen ** 2))
+    return Weights(chosen, effective, weights.converged, weights.note)
 
 
 def populations(labels: np.ndarray, weights: Weights) -> list[dict[str, Any]]:
@@ -876,7 +944,8 @@ def reweight_results(
             "shift_percent": (
                 100.0 * (corrected - raw) / raw if raw != 0 else float("nan")),
         }
-        for key in ("not_a_measurement", "refusal", "is_a_floor", "note"):
+        for key in ("not_a_measurement", "refusal", "is_a_floor", "note",
+                    "spread_factor"):
             if key in estimate:
                 item[key] = estimate[key]
         # Over every frame, as the reweighting weighs them all.
@@ -890,25 +959,52 @@ def reweight_results(
         quantities.append(item)
 
     occupancies: list[dict[str, Any]] = []
+    # Labels whose frames, or whose frames' weights, cannot be read: said by
+    # name, never given a fraction unweighted.
+    refused: list[dict[str, Any]] = []
     for name, result in results.items():
         if getattr(result, "status", None) != "ok":
             continue
         if not getattr(registry.get(name), "reweightable_populations", False):
             continue
-        for method, labels in frame_labels(result, n_frames).items():
-            rows = populations(labels, weights)
+        for method, labels in frame_labels(result, None).items():
+            frames, why = labelled_frames(result, n_frames, labels.size)
+            own = weights_of_frames(weights, frames) if frames is not None else None
+            if own is None:
+                why = why or ("a frame it labelled has no weight that can be read "
+                              f"among the {len(weights.values):,} weights")
+                refused.append({
+                    "analysis": name, "method": method,
+                    "code": "analysis.data.absent",
+                    "said": (f"{name} ({method}) is not reweighted: {why}. Its "
+                             "populations stand as counts over the biased frames.")})
+                continue
+            rows = populations(labels, own)
             if len(rows) < 2:
                 # One state is not a population: nothing was distinguished,
                 # and a table saying it was visited all of the time before and
                 # after reweighting tells a reader nothing.
                 continue
-            occupancies.append({
+            entry: dict[str, Any] = {
                 "analysis": name,
                 "method": method,
                 "states": rows,
-            })
+            }
+            if frames.size != n_frames:
+                stride = int(frames[1] - frames[0]) if frames.size > 1 else 1
+                entry.update(
+                    first_frame=int(frames[0]), stride=stride,
+                    n_frames_labelled=int(frames.size),
+                    weight_concentration_effective_frames=own.effective_sample_size,
+                    said=(f"Weighted by each labelled frame's own weight: "
+                          f"{frames.size:,} of the {n_frames:,} frames, every "
+                          + (f"{_ordinal(stride)} frame" if stride > 1 else "frame")
+                          + f" from frame {int(frames[0]):,}, "
+                          f"{own.effective_sample_size:.0f} weight-concentration "
+                          "effective frames among them."))
+            occupancies.append(entry)
 
-    if not quantities and not occupancies:
+    if not quantities and not occupancies and not refused:
         logger.debug("Bias found but no analysis reported a per-frame scalar.")
         return None
 
@@ -932,14 +1028,10 @@ def reweight_results(
             f"so they hold {independent_samples_said(independent, about=True)}. No "
             "error is given on these reweighted averages; a longer run is "
             "what fixes it.")
-    if not weights.converged:
-        warnings.append(
-            "The bias had not converged when the run ended, so these averages "
-            "are approximate. The c(t) offset is applied and corrects the "
-            "growth of the bias with time, but it is computed from a surface "
-            "that is still filling, and a shape that is still moving cannot "
-            "give an exact offset. They are worth reading and not worth "
-            "quoting to three figures.")
+    why = None if weights.converged else (
+        provenance.get("why_provisional") or why_averages_are_provisional({}))
+    if why:
+        warnings.append(why["averages"])
     if not provenance.get("temperature_from_record"):
         warnings.append(
             f"No production temperature was recorded, so the weights assume "
@@ -966,9 +1058,11 @@ def reweight_results(
         "usable_fraction": weights.usable_fraction,
         "converged": weights.converged,
         "settled": weights.converged,
+        "why_provisional": why,
         "provenance": provenance,
         "quantities": quantities,
         "populations": occupancies,
+        "populations_refused": refused,
         "populations_caveat": (
             "The clustering was performed on the biased frames, so the "
             "states themselves are shaped by where the bias sent the system. "
@@ -987,8 +1081,10 @@ def reweight_results(
             "frames divided by the larger statistical inefficiency of the "
             "collective variable and the quantity; the standard error is a "
             "paired block bootstrap over values and weights, in blocks of "
-            "twice that inefficiency, and is withheld below 10 independent "
-            "samples or where the run is shorter than 25 inefficiencies."),
+            "three times that inefficiency, its spread widened for what "
+            "blocks miss (`spread_factor`), and is withheld below 10 "
+            "independent samples or where the run is shorter than 25 "
+            "inefficiencies."),
     }
 
     directory = Path(output_dir) / "reweighted"
@@ -1004,6 +1100,18 @@ def reweight_results(
     return record
 
 
+def why_averages_are_provisional(record: dict[str, Any]) -> dict[str, str]:
+    """Why, in a few words (`short`) and as said of the averages. A record
+    of an earlier version gives no reason, and said of every one that the
+    bias had not converged."""
+    from fastmdxplora.simulation.metad_surface import NOT_CONVERGED
+
+    recorded = record.get("why_provisional")
+    if isinstance(recorded, dict) and recorded.get("short") and recorded.get("averages"):
+        return recorded
+    return {"short": NOT_CONVERGED.short, "averages": NOT_CONVERGED.averages}
+
+
 def _write_table(record: dict[str, Any], path: Path) -> None:
     lines = [
         "# Averages over a metadynamics trajectory, before and after "
@@ -1013,7 +1121,7 @@ def _write_table(record: dict[str, Any], path: Path) -> None:
         f"independent samples {record.get('independent_samples', float('nan')):.1f}",
     ]
     if not record.get("converged", record.get("settled")):
-        lines.append("# provisional: the bias had not converged")
+        lines.append(f"# provisional: {why_averages_are_provisional(record)['short']}")
     lines.append("# analysis raw_mean raw_std reweighted_mean "
                  "reweighted_std shift_percent reweighted_standard_error")
     for item in record["quantities"]:
@@ -1066,7 +1174,7 @@ def _plot(record: dict[str, Any], path: Path) -> None:
                + independent_samples_said(record.get("independent_samples", ess),
                                           about=True))
     if not record.get("converged", record.get("settled")):
-        caption += "; provisional, the bias had not converged"
+        caption += f"\nprovisional: {why_averages_are_provisional(record)['short']}"
     ax.set_xlabel(f"Change from the biased average (%)\n{caption}")
 
     margin = max([abs(s) for s in shifts] + [1.0]) * 0.45

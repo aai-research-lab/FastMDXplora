@@ -60,7 +60,7 @@ followed to the file it came from, and its Config run again.
 | What the run recorded | energies, the live record the Overview plots, the cost, how the run ended | the final and minimised states, the checkpoint, the logs |
 | The analyses | every analysis's numbers, options and figures (PNG) | the figures as SVG, the clusters' medoids as structures |
 | The report | `report.md` and the pictures it shows | the PDF, the slides and the standalone page |
-| Kept from the Viewer | saved views, named selections, scenes | movies |
+| Saved from the Viewer | saved views, named selections, scenes | movies |
 
 ### A study of several runs
 
@@ -83,7 +83,7 @@ simulated a system prepared elsewhere: the study's own shared one
 whatever the package: the system as OpenMM built it (`system.xml`, which the
 run finds it by, from its SHA-256), the state it starts from, its topology and
 its setup record (`setup_parameters.json`, with the ligand's chemistry beside
-it). A system kept outside the study, or in a folder of it a shared study leaves
+it). A system saved outside the study, or in a folder of it a shared study leaves
 out (one whose name begins with a dot, one set aside such as `previous/`, a
 run's folder the record of runs does not name), is carried once, however many runs used it, in `prepared/<name>/`,
 named from the folder the runs name it by (`prepared/preparation/` where that
@@ -129,7 +129,7 @@ carried the same way.
   earlier deposits (`deposit/`), the project bundle, which is a copy of the
   rest, and any file or folder whose name begins with a dot.
 
-A file or folder of the study kept as a link (a trajectory linked to scratch,
+A file or folder of the study saved as a link (a trajectory linked to scratch,
 say) is never packed, and keeps the study back (`environment.share.not_finished`,
 naming each): shared without it, the study would be opened missing what it
 leads to. Put the files it leads to in its place (or remove one that leads
@@ -223,7 +223,7 @@ included. A request that makes a draft or a new version is asked again
 only after a 429, which Zenodo gives before doing anything. A new draft is
 asked for under a title of its own (`FastMDXplora: sharing <study>
 (<eight letters and digits>)`, the study's folder name in plain letters,
-replaced by the study's title once it is filled in), kept in `shared_to.json` first. Where the answer to making it is lost
+replaced by the study's title once it is filled in), saved in `shared_to.json` first. Where the answer to making it is lost
 once the request had gone (a 5xx, a connection cut while waiting for the
 answer, or an answer naming another draft or record), your drafts are
 looked through for that title for up to about two
@@ -250,10 +250,13 @@ version of the same record, or a draft asked for and its answer lost), is refuse
 `shared_to.json` to share it as a study of its own; a study moved, or the same
 folder reached by another path (a container's bind mount, say), goes on with
 its draft or record. Not told apart: a copy made before its `shared_to.json`
-named its folder (as every one written by 2.6.0 or before this release), and a
+named its folder (as every one written by 2.6.0 or earlier), and a
 copy of a study moved since it last shared (neither folder is the one named),
-and a copy whose original's folder this account may not look into.
-To share a copy as a study of its own, delete its `shared_to.json` first.
+a copy whose original's folder this account may not look into, and the
+other copies of a folder whose `shared_to.json` was moved by hand into one of
+them (taken as the study moved).
+To share a copy as a study of its own, delete its `shared_to.json` first; to
+go on with the record, share the study from the folder it was shared from.
 
 It needs a Zenodo token in `ZENODO_TOKEN` (`ZENODO_SANDBOX_TOKEN` for
 `--share-to zenodo-sandbox`) with the **deposit:write** scope, made under
@@ -537,6 +540,7 @@ The packing list of the demo study, cut to one file of each kind:
 | `environment.share.not_a_study` | Opening: an archive that cannot be read or is no zip, no packing list, not RO-Crate 1.2, not this profile, or a profile version this release does not know. Sharing: a study's record of runs names no run, or a run by a name that is no folder's. |
 | `environment.share.unsafe` | A member outside the folder, a link or a device, or more unpacked than the limit. |
 | `environment.share.too_large` | The archive is over the download limit, or the disk it is opened into has no room for it. |
+| `environment.share.unwritable` | The folder it is written to or opened into cannot be written: no permission, or a read-only disk. |
 | `environment.share.unverified` | A file missing, of another size or SHA-256, or not listed; or the archive not the one Zenodo recorded. |
 | `environment.service.unreachable` | Zenodo could not be reached, refused the token, or did not answer as it documents, still after five tries where it said to ask again. |
 | `environment.service.unusable_response` | Zenodo holds what a share cannot take as its own: two drafts under the title it asked for one with (delete all but one); a draft of a new version there already, or one changed since it was begun (publish or delete it); an edit saved on the published record and not published (publish or discard it); or a `.zip` on the draft the study did not put there (delete it, or keep it in a record of its own); or an answer for the study's draft or record that is neither (share again later); or the draft deleted on Zenodo during the share (share again, and a new one is made). |

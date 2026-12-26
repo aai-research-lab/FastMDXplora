@@ -40,8 +40,8 @@ results back. What it runs there is the same `fastmdx explore --config`.
 ## Installing where there is no network
 
 Many clusters have no route to PyPI or conda-forge. FastMDXplora is pure
-Python; what is awkward to install is the layer underneath it — OpenMM, PLUMED,
-MDTraj, PDBFixer — and that layer is often already there, because it is what
+Python; what is awkward to install is the layer underneath it (OpenMM, PLUMED,
+MDTraj, PDBFixer) and that layer is often already there, because it is what
 everybody else on the machine needs too.
 
 **Look before building anything.**
@@ -59,7 +59,7 @@ build into a five-minute install.
 ```bash
 python -c "
 for m in ('openmm','mdtraj','pdbfixer','sklearn','pandas','matplotlib',
-          'scipy','yaml','pptx','PIL','numpy'):
+          'scipy','yaml','pptx','PIL','numpy','markdown','threadpoolctl'):
     try:
         __import__(m); print(f'  {m:12} present')
     except ImportError:
@@ -67,18 +67,21 @@ for m in ('openmm','mdtraj','pdbfixer','sklearn','pandas','matplotlib',
 python --version
 ```
 
-**Fetch only those**, on a machine with a network, built for the target — not
+**Fetch only those**, on a machine with a network, built for the target, not
 for your laptop, which is very likely a different architecture:
 
 ```bash
-pip download fastmdxplora python-pptx --no-deps \
-  --platform manylinux2014_x86_64 --python-version 39 \
+pip download fastmdxplora python-pptx markdown threadpoolctl --no-deps \
+  --platform manylinux2014_x86_64 --python-version 311 \
   --only-binary=:all: -d wheels
 tar czf wheels.tgz wheels
 ```
 
+`--python-version` is the target's (`python --version` above, 3.10 to 3.13,
+written without the dot), and the list is what it reported missing.
+
 `--no-deps` matters. Without it pip re-resolves the whole tree and fails on
-packages that have no wheel — MDTraj among them — even where the requirement is
+packages that have no wheel (MDTraj among them) even where the requirement is
 already satisfied on the target.
 
 **Install on top of the site environment**, so OpenMM and PLUMED are taken from
@@ -86,7 +89,7 @@ it rather than replaced:
 
 ```bash
 tar xzf wheels.tgz
-pip install --user --no-index --find-links=wheels fastmdxplora python-pptx
+pip install --user --no-index --find-links=wheels fastmdxplora python-pptx markdown threadpoolctl
 ```
 
 Where `--user` is not allowed, a virtual environment layered over the site one
@@ -141,7 +144,7 @@ target's platform and Python version. That is the brittle part, and it is why
 the second way exists.
 
 **Take an image.** One is attached to each release, built from
-`container/fastmdx.def` and carrying the whole stack — OpenMM with CUDA and
+`container/fastmdx.def` and carrying the whole stack: OpenMM with CUDA and
 PLUMED, MDTraj, PDBFixer, the OpenFF toolkit, AmberTools, and FastMDXplora
 itself, all resolved by one solver so the versions are the ones the packaging
 chose. It is about 1.3 GB:
@@ -152,7 +155,7 @@ apptainer test fastmdx-2.5.6.sif
 ```
 
 (Substitute the version you mean.) `apptainer test` runs the check built into
-the image — the version, the simulation stack, the ligand path — so a truncated
+the image (the version, the simulation stack, the ligand path) so a truncated
 copy announces itself before a queue does. Copy the one file across, and:
 
 ```bash
@@ -160,7 +163,7 @@ apptainer exec --nv fastmdx.sif fastmdx explore --config study.yml
 ```
 
 `--nv` passes the GPU through. Without it the run falls back to the CPU
-platform — which it will say, and which is worth reading rather than
+platform, which it will say, and which is worth reading rather than
 discovering from the timing.
 
 The image carries its own OpenMM, so `OPENMM_PLUGIN_DIR` is set inside it and
@@ -169,7 +172,7 @@ whatever the host has does not apply.
 Building it yourself needs a machine that is x86-64 Linux **and** has a
 network, which a laptop usually is not and a cluster usually does not. The
 image installs FastMDXplora from conda-forge, so the release has to have
-reached the feedstock — an hour or so after a tag, sometimes longer:
+reached the feedstock: an hour or so after a tag, sometimes longer:
 
 ```bash
 apptainer build --fakeroot fastmdx.sif container/fastmdx.def
@@ -199,14 +202,16 @@ The path is read from where `fastmdx` was run, not from the Config that names
 it.
 
 A ligand needs the same treatment. With a local structure there is no entry to
-look its chemistry up in, so the run is refused — with the exact fetch to run
+look its chemistry up in, so the run is refused, with the exact fetch to run
 elsewhere in the message:
 
 ```bash
 curl -O https://files.rcsb.org/ligands/download/BNZ_ideal.sdf
 ```
 
-Pass it as `setup.ligand`. The file supplies the bonds and aromaticity a PDB
+Pass it as `setup.ligand`, with `setup.ligand_name: BNZ` so it is placed where
+the structure has it, and check that its protonation is the one you mean: an
+ideal file is usually the neutral form. The file supplies the bonds and aromaticity a PDB
 cannot express; where the pose comes from is `setup.ligand_pose`'s decision,
 and [the worked example](examples.md#a-protein-with-a-ligand) covers both
 directions.
@@ -222,7 +227,7 @@ Platform         CUDA (mixed precision)
 ```
 
 `CPU` there on a machine with a GPU means something is wrong, and so does
-`Reference` anywhere — that is OpenMM's correctness implementation, perhaps a
+`Reference` anywhere: that is OpenMM's correctness implementation, perhaps a
 hundred times slower than the others. A run on it finishes and is correct, so
 nothing else will tell you.
 
@@ -239,12 +244,13 @@ whether the hardware is reachable at all.
 The run lists the platforms OpenMM found, and where one is missing says what is
 known about why. Three answers come up often:
 
-- **A library that would not load**, quoted from OpenMM — commonly
-  `libcuda.so.1: cannot open shared object file`, which means the NVIDIA driver
-  is not present. Correct on a head node with no GPU, and the reason to be on a
-  compute node.
-- **The other vendor's plugins declining to load** — HIP libraries on an NVIDIA
-  machine, CUDA on an AMD one — reported at INFO and harmless: the build carries
+- **No NVIDIA driver** (`libcuda.so.1: cannot open shared object file`), said
+  once, at INFO. Correct on a laptop, or on a head node with no GPU, and there
+  it is the reason to be on a compute node. It is a warning where CUDA was
+  asked for, and where the computer has an NVIDIA GPU: a container started
+  without `--nv` sees the GPU and lacks the driver's library.
+- **The other vendor's plugins declining to load** (HIP libraries on an NVIDIA
+  machine, CUDA on an AMD one) reported at INFO and harmless: the build carries
   both backends, and the one your hardware cannot use says so.
 - **Nothing found and nothing failed**, which means nothing was tried. OpenMM
   loads its platforms from a directory fixed when it was built, and a relocated
@@ -256,7 +262,7 @@ known about why. Three answers come up often:
   ```
 
   Worth putting in the job script rather than typing: without it every run is
-  silently on `Reference`.
+  refused.
 
 ---
 
@@ -280,7 +286,7 @@ Write to a filesystem the compute nodes can see. Scratch is usually faster than
 a home directory and usually not backed up, which matters for a trajectory you
 cannot cheaply reproduce.
 
-**A study of many runs schedules itself — on one node.** Umbrella sampling
+**A study of many runs schedules itself: on one node.** Umbrella sampling
 expands into one run per window, and a sweep across systems into one run each;
 both go through the same machinery:
 
@@ -317,13 +323,20 @@ ssh -L 8765:localhost:8765 cluster
 fastmdx gui --output runs/study
 ```
 
-Then open `http://localhost:8765` at home. Check your site's policy first; some
-clusters forbid listening sockets on compute nodes and expect this from a login
-node instead.
+Then open the address the GUI printed, as it is: it carries the launch's key,
+and anything without it is refused. In a batch job, whose output file other
+accounts can often read, the key is not printed: the output names the file in
+your settings folder (`gui-keys/<machine>-<port>.url`) that holds the address,
+one for each node a GUI runs on. Only where that file could not be written does
+the output hold the address with its key.
+Check your site's policy first; some clusters forbid listening sockets on
+compute nodes and expect this from a login node instead.
 
-**Do not run the GUI on a shared login node** — on a machine where other people
-hold shell accounts, `127.0.0.1` means every logged-in user, and there is no
-authentication. Take an interactive job and tunnel through the login node:
+**Do not run the GUI on a shared login node**: on a machine where other people
+hold shell accounts, `127.0.0.1` means every logged-in user. The key keeps
+their requests out, but a browser of yours on that machine can be sent, by
+any website, to a server of theirs there, and it sends the GUI's cookie
+with it. Take an interactive job and tunnel through the login node:
 
 ```bash
 salloc --gres=gpu:1 --time=4:00:00
@@ -348,7 +361,7 @@ fastmdx gui --output ~/runs/study
 
 Everything needed to repeat a study is in its output directory:
 `resolved_config.yml`, the prepared and solvated structures, the serialised
-system and state, the trajectory, the analyses and the report — with
+system and state, the trajectory, the analyses and the report, with
 `manifest.json` recording what happened and on what.
 
 `report/project_bundle.zip` gathers the parts worth sending to somebody else,
@@ -357,4 +370,6 @@ thing to bring home if the trajectory is too large to move.**
 
 A [Manifest](manifest.md) written on a cluster records that machine's absolute
 paths. Reading `output_dir` literally after an `rsync` is what fails; use
-`find_artifact`, which re-roots them under the directory you actually have.
+`find_artifact` from `fastmdxplora.validation.cross_tool` (see
+[the Manifest](manifest.md)), which re-roots them under the directory you
+actually have.

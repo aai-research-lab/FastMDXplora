@@ -39,7 +39,8 @@ class TestFromPython:
     def _asked(self, monkeypatch, answer):
         asked = []
 
-        def extend(study, *, total_ns=None, more_ns=None, analyse=True):
+        def extend(study, *, total_ns=None, more_ns=None, analyse=True,
+                   checkpoint_interval_steps=None):
             asked.append((pathlib.Path(study), total_ns, more_ns))
             return answer
 
@@ -73,12 +74,18 @@ class TestFromPython:
 
     def test_a_dry_run_says_what_it_would_do_and_runs_nothing(self, monkeypatch) -> None:
         root = _study(done_steps=50_000, finished=False)
+        # Its frames counted, as the run counts them before it extends.
+        sidecar = root / "simulation" / "checkpoint.chk.json"
+        sidecar.write_text(json.dumps({**json.loads(sidecar.read_text(encoding="utf-8")),
+                                       "trajectory_interval_steps": 1000}), encoding="utf-8")
+        monkeypatch.setattr("fastmdxplora.analysis.joining.frames_missing", lambda *_: None)
         asked = self._asked(monkeypatch, {"ok": True})
         [result] = FastMDXplora(config_data={
             "simulation": {"resume_from": str(root), "duration_ns": 0.5}}).explore(dry_run=True)
         assert asked == []
         assert result.status == "planned"
-        assert "production done 0.100 ns of 0.500 ns planned" in result.message
+        assert ("by 400 ps, to 500 ps of production in all (100 ps is there)"
+                in result.message), result.message
 
 
 try:

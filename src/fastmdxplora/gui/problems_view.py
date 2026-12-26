@@ -95,7 +95,10 @@ _HEALTH_REMEDIES = {TEMPERATURE_EXPLANATION: TEMPERATURE_REMEDY}
 
 
 def admitted_for_problems(root: Path) -> Callable[[Path], bool]:
-    """The study's public files, and the run's own process record.
+    """The study's public files, the run's own process record, and the
+    study's lock (`resume.CARRYING_ON_FILE`), by which a resume carrying it
+    on is told from a study owing its analysis: refused, it was said "Not
+    read" on the Overview of every study a resume had carried on.
 
     The process record (`RUN_PROCESS_FILE`) is hidden, so the public rule
     refuses it, and without it a run whose record says it is going cannot
@@ -108,6 +111,7 @@ def admitted_for_problems(root: Path) -> Callable[[Path], bool]:
     from fastmdxplora import record_access
     from fastmdxplora.gui.server import _private, _public_records
     from fastmdxplora.orchestrator import RUN_PROCESS_FILE
+    from fastmdxplora.simulation.resume import CARRYING_ON_FILE
 
     public = _public_records(root)
 
@@ -121,11 +125,14 @@ def admitted_for_problems(root: Path) -> Callable[[Path], bool]:
                 or (len(parts) == 2 and parts[0].startswith("segment-")
                     and not _private(parts[:1]))):
             return True
+        if parts == (CARRYING_ON_FILE,):
+            return True
         if not public(path):
             return False
         try:
             # Where it leads, as the held read found it (`record_access`).
-            return record_access.resolved(path).name != RUN_PROCESS_FILE
+            return record_access.resolved(path).name not in (RUN_PROCESS_FILE,
+                                                             CARRYING_ON_FILE)
         except (OSError, RuntimeError):
             return False
 
@@ -168,6 +175,34 @@ def problems_payload(root: str | Path, *,
                           "confined to the study's allowed files: "
                           + ", ".join(sorted(scope.denied)) + "."]}
     return answer
+
+
+#: A plugin of OpenMM's that did not load, as the run logs it
+#: (`simulation.runner`): the platform its file is for, and OpenMM's reason.
+_PLUGIN_NOT_LOADED = re.compile(
+    r"a plugin did not load: (?:Error loading library )?(?:.*?/)?libOpenMM\w*?"
+    r"(?P<platform>CUDA|HIP|OpenCL)\w*\.(?:so|dylib)\S*?:?\s+(?P<why>.+)", re.IGNORECASE | re.DOTALL)
+_LIBRARY_MISSING = re.compile(r"(?P<needs>lib[\w.+-]+): cannot open shared object file")
+#: What brings the library each platform asks for.
+_BROUGHT_BY = {"libcuda.": "the NVIDIA driver", "libnvidia": "the NVIDIA driver",
+               "libamdhip": "AMD's ROCm"}
+
+
+def _plugins_said(platform: str, reasons: list[str]) -> str:
+    """Four lines naming a library each said one thing, which none said."""
+    whys: list[str] = []
+    for reason in reasons:
+        missing = _LIBRARY_MISSING.search(reason)
+        needs = missing["needs"] if missing else ""
+        brought = next((by for start, by in _BROUGHT_BY.items() if needs.startswith(start)), "")
+        why = (f"{needs}{f', which {brought} installs,' if brought else ''} was not found"
+               if needs else " ".join(reason.split()).rstrip("."))
+        if why not in whys:
+            whys.append(why)
+    one = len(reasons) == 1
+    return (f"{len(reasons)} OpenMM plugin{'' if one else 's'} for {platform} did not load: "
+            f"{'; '.join(whys)}. A run then uses another platform where one is there, unless "
+            f"{platform} was asked for; the CPU can be a hundred times slower than a graphics card.")
 
 
 def _number(value: Any) -> float | None:
@@ -307,6 +342,12 @@ def _read_problems(root: Path, *, artifacts: list[dict[str, Any]] | None,
         items.append(item)
         return item
 
+    def warn(identifier: str, title: str, said: str, relative: str) -> None:
+        """What a run warned of, listed after the problems and counted
+        apart: its own words say what to do, where there is something."""
+        item = add(identifier, title, said, "", files=(relative,))
+        item.update(fix="", kind="warning")
+
     def unknown(relative: str, note: str, *, missing: bool = False) -> None:
         nonlocal troubled
         troubled = troubled or not missing
@@ -391,9 +432,11 @@ def _read_problems(root: Path, *, artifacts: list[dict[str, Any]] | None,
         refusal = phase.get("refusal")
         code = str(refusal.get("code") or "") if isinstance(refusal, dict) else ""
         said = str(phase["status"]).lower()
-        carried = phase.get("carried_on_from")
+        carried = phase.get("carried_on_from") or phase.get("stopped_at_its_end")
         if isinstance(carried, dict):
-            # A stop that was carried on and joined (`resume._production_carried_on`).
+            # A stop that was carried on and joined (`resume._production_carried_on`),
+            # or one at its last step said whole by its resume
+            # (`resume._its_stop_at_its_end_said_whole`): its own words.
             earlier = carried.get("refusal")
             stop_said(carried.get("message"),
                       earlier.get("message") if isinstance(earlier, dict) else None)
@@ -509,12 +552,13 @@ def _read_problems(root: Path, *, artifacts: list[dict[str, Any]] | None,
             warned.add(said)
             if own_to_a_stop(said) or listed(said):
                 continue
-            add(f"warning:{len(warned)}", "Recorded run warning", said, NO_REMEDY,
-                files=(relative,))
+            warn(f"warning:{len(warned)}", "Recorded run warning", said, relative)
 
     # The warnings the study's log holds (setup growing the padding, for
     # one), each once, and none the narration already said.
     logged: set[str] = set()
+    #: OpenMM's plugins that did not load, one item for each platform.
+    plugins: dict[str, list[tuple[str, str]]] = {}
     for folder in [root, *pieces]:
         relative = (folder / LOG).relative_to(root).as_posix()
         text = text_of(relative, "the warnings it would hold are unknown."
@@ -526,8 +570,14 @@ def _read_problems(root: Path, *, artifacts: list[dict[str, Any]] | None,
             logged.add(said)
             if own_to_a_stop(said) or listed(said):
                 continue
-            add(f"log:{len(logged)}", "Warning in the study's log", said, NO_REMEDY,
-                files=(relative,))
+            plugin = _PLUGIN_NOT_LOADED.match(said)
+            if plugin:
+                plugins.setdefault(plugin["platform"], []).append((plugin["why"], relative))
+                continue
+            warn(f"log:{len(logged)}", "Warning in the study's log", said, relative)
+    for platform, failed in plugins.items():
+        warn(f"plugins:{platform}", f"OpenMM's {platform} platform did not load",
+             _plugins_said(platform, [why for why, _ in failed]), failed[0][1])
 
     _report_refusals(root, add, unknown, read)
     if _not_equilibrated(root, phases, add, unknown, notes, read):

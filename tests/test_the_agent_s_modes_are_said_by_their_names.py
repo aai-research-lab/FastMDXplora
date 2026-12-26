@@ -42,9 +42,9 @@ def test_a_link_to_ranger_s_section_reaches_it():
 def test_the_cli_page_names_the_modes():
     text = (DOCS / "cli.md").read_text(encoding="utf-8")
     assert "| `--assisted` | *(default)* | Seeker (built-in, assisted): draft it and stop |" in text
-    assert ("| `--autonomous` | — | Ranger (built-in, autonomous): draft it and run it. "
+    assert ("| `--autonomous` | off | Ranger (built-in, autonomous): draft it and run it. "
             "**Requires `--budget-hours`** |") in text
-    assert ("| `--unvalidated` | — | Outside the schema, not one of the modes: marks the "
+    assert ("| `--unvalidated` | off | Outside the schema, not one of the modes: marks the "
             "output as having gone outside the schema |") in text
 
 
@@ -69,8 +69,8 @@ def test_the_help_names_the_modes():
 
 def test_the_rest_of_the_agent_page_says_the_modes_by_their_names():
     text = " ".join((DOCS / "agent.md").read_text(encoding="utf-8").split())
-    assert ("the mode by its name and its two words (**Seeker: built-in, assisted** or "
-            "**Ranger: built-in, autonomous**), which opens the Agent's settings") in text
+    assert ("the mode by its name (**Seeker** or **Ranger**), what it is and does said on "
+            "hover, which opens the Agent's settings") in text
     assert "A Ranger (`autonomous`) Config that carries its own `budget_hours`" in text
     assert "a Ranger (`autonomous`) run still needs its budget" in text
     assert "is what Seeker (`assisted`) promises" in text

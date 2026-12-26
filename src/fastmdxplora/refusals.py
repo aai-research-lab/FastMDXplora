@@ -285,7 +285,7 @@ CODES: tuple[Code, ...] = (
     Code("environment.service.unreachable",
          "An external service did not answer.",
          Kind.ENVIRONMENTAL, Disclosure.NOTHING, retryable=True,
-         detail_keys=("url",)),
+         detail_keys=("url", "step")),
     Code("environment.service.unusable_response",
          "An external service answered with something unreadable.",
          Kind.ENVIRONMENTAL, Disclosure.NOTHING, retryable=True,
@@ -293,7 +293,7 @@ CODES: tuple[Code, ...] = (
     Code("environment.service.busy",
          "The GUI was preparing other trajectory frames, and this one waited its "
          "turn too long.",
-         Kind.ENVIRONMENTAL, Disclosure.NOTHING, retryable=True),
+         Kind.ENVIRONMENTAL, Disclosure.NOTHING, since="2.6.1", retryable=True),
     Code("environment.service.machine_unreachable",
          "A machine did not answer over SSH.",
          Kind.ENVIRONMENTAL, Disclosure.NOTHING, retryable=True,
@@ -314,8 +314,12 @@ CODES: tuple[Code, ...] = (
          "What was fetched as the demo study is not the one this release expects.",
          Kind.ENVIRONMENTAL, Disclosure.NOTHING),
     Code("environment.share.not_finished",
-         "A study asked to be shared is running, stopped short, or is a study of "
-         "several runs.",
+         "A study asked to be shared is running or stopped short, a run of it "
+         "did not finish, its prepared system is not found or is another one "
+         "now, a file of it is a link or cannot be read, something a reader "
+         "needs is missing (an author, a topology, its resolved Config), it "
+         "carries another study's share record, or it is being shared "
+         "already.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION),
     Code("environment.share.unscrubbed",
          "A file of a study being shared still names its folder, a home folder or "
@@ -332,6 +336,10 @@ CODES: tuple[Code, ...] = (
     Code("environment.share.too_large",
          "A shared study's archive is over the download limit.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION),
+    Code("environment.share.unwritable",
+         "A folder a shared study is written to or opened into cannot be written: no "
+         "permission, or a disk mounted read-only.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2", detail_keys=("path",)),
     Code("environment.share.unverified",
          "A file of a shared study is missing, unlisted, or not the size or SHA-256 "
          "its packing list gives.",
@@ -343,7 +351,7 @@ CODES: tuple[Code, ...] = (
     Code("environment.path.not_saved",
          "A record of the study could not be saved: its writer failed, as on "
          "a full disk.",
-         Kind.ENVIRONMENTAL, Disclosure.ACTION),
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.1"),
     Code("environment.budget.absent",
          "An unattended run was asked for with no ceiling on what it may "
          "spend.",
@@ -409,6 +417,31 @@ CODES: tuple[Code, ...] = (
     Code("environment.model.unset",
          "No AI model has been chosen, so there is nothing to ask.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION),
+    Code("environment.model.unknown",
+         "The provider has no AI model of the name chosen for this key: it may have "
+         "been retired or renamed, or, on a server of one's own, not be loaded.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("url", "model")),
+    Code("environment.model.address",
+         "The AI server's address cannot be used: it does not start with http:// or "
+         "https://, holds a password, a space or a ?, or its server sends requests on to "
+         "another one. A password in it is not shown.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2"),
+    Code("environment.credentials.refused",
+         "The provider refused the key: not one it accepts, or one without access to "
+         "the AI model chosen, or it does not answer from this country.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("url",)),
+    Code("environment.credentials.no_credit",
+         "The account the key belongs to has no credit left, or has "
+         "reached a spending limit.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("url",)),
+    Code("environment.credentials.malformed",
+         "What was given as a key or token is more than one, or cannot be sent: a line "
+         "break or a space inside it, quotes around it, \"Bearer\" before it. It is not "
+         "shown.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2"),
     Code("environment.credentials.absent",
          "No API key for the chosen provider, in the environment or stored.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION,
@@ -430,7 +463,7 @@ CODES: tuple[Code, ...] = (
     Code("environment.platform.unavailable",
          "The requested compute platform did not load or did not run.",
          Kind.ENVIRONMENTAL, Disclosure.ACTION,
-         detail_keys=("requested", "available")),
+         detail_keys=("requested", "available", "step")),
 
     # -- setup: structure ---------------------------------------------------
     Code("setup.input.unrecognised",
@@ -474,6 +507,21 @@ CODES: tuple[Code, ...] = (
          "An mmCIF file with no atoms mmCIF can name.",
          Kind.SEMANTIC, Disclosure.ACTION,
          detail_keys=("path",)),
+    Code("setup.structure.residue_unreplaceable",
+         "A residue bonded into a chain is neither one the force fields "
+         "describe nor one with a standard equivalent to put in its place.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("residues",)),
+    Code("setup.structure.modification_not_replaced",
+         "A modified residue of a chain is to be left as it is, and nothing "
+         "then keeps it: the removal takes it and leaves a hole in the chain.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("residues",)),
+    Code("setup.structure.modification_replaced",
+         "Replacing a modified residue by its standard equivalent would "
+         "change the charge or the chemistry the study is about.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("residues",)),
     Code("setup.structure.chain_unknown",
          "A chain was named that the structure does not hold.",
          Kind.STRUCTURAL, Disclosure.PERMITTED_VALUES,
@@ -543,16 +591,43 @@ CODES: tuple[Code, ...] = (
          detail_keys=("path", "count")),
     Code("setup.ligand.names_collide",
          "Two molecules in the ligand files would share one residue name.",
-         Kind.SEMANTIC, Disclosure.FIELD_ONLY,
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.1",
          detail_keys=("names", "option")),
     Code("setup.ligand.too_many_molecules",
          "The ligand files hold more molecules than there are residue names.",
-         Kind.SEMANTIC, Disclosure.FIELD_ONLY,
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.1",
          detail_keys=("option",)),
     Code("setup.ligand.pose_unavailable",
          "The pose policy asked for a source that does not hold one.",
          Kind.SEMANTIC, Disclosure.FIELD_ONLY,
          detail_keys=("policy", "reason")),
+    Code("setup.ligand.place_unsaid",
+         "A supplied ligand is named for no residue of the structure, which "
+         "holds a ligand none is named for: whether they are one, or the "
+         "file's own coordinates are meant, is not said.",
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.2",
+         detail_keys=("resname", "structure_ligands", "option")),
+    Code("setup.ligand.chemistry_needed",
+         "A local structure holds ligands, and their chemistry can be looked "
+         "up only for a structure given by PDB identifier.",
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.2",
+         detail_keys=("components", "option")),
+    Code("setup.ligand.atoms_unmatched",
+         "The structure's residue is not the ligand file's molecule: its "
+         "heavy atoms do not match the file's by element and bond.",
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.1",
+         detail_keys=("resname", "file_atoms", "structure_atoms", "option")),
+    Code("setup.ligand.stereo_mismatch",
+         "The structure holds another stereoisomer of the ligand file's "
+         "molecule.",
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.1",
+         detail_keys=("resname", "atoms", "option")),
+    Code("setup.ligand.hydrogens_overlap",
+         "A hydrogen from the ligand file, built on the structure's pose, "
+         "still overlaps an atom three or more bonds away after its rotor's "
+         "scan.",
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.1",
+         detail_keys=("resname", "atoms", "option")),
     Code("setup.ligand.clash",
          "The ligand pose overlaps the protein beyond the threshold.",
          Kind.SEMANTIC, Disclosure.FIELD_ONLY,
@@ -577,7 +652,7 @@ CODES: tuple[Code, ...] = (
     Code("setup.system.mass_not_positive",
          "The system built gives an atom a mass at or below zero, as a "
          "repartitioned hydrogen mass too large for its heavy atom does.",
-         Kind.SEMANTIC, Disclosure.NOTHING, since="2.7",
+         Kind.SEMANTIC, Disclosure.NOTHING, since="2.6.1",
          detail_keys=("atoms", "hydrogen_mass_amu")),
     Code("setup.membrane.orientation_unchecked",
          "A bilayer was asked for and the protein's orientation relative to "
@@ -599,6 +674,11 @@ CODES: tuple[Code, ...] = (
          "NaN in every packing tried.",
          Kind.SEMANTIC, Disclosure.FIELD_ONLY,
          detail_keys=("lipid", "seeds")),
+    Code("setup.membrane.pores_unprobed",
+         "OpenMM's own packing could not be run up to its relaxation on the "
+         "patch cleared of the lipids in a protein's pores, so the patch is "
+         "not used and the bilayer is packed from the lipid's name.",
+         Kind.ENVIRONMENTAL, Disclosure.NOTHING, since="2.6.1"),
 
     # -- simulation: collective variables -----------------------------------
     Code("simulation.cone.unmeasured",
@@ -688,6 +768,11 @@ CODES: tuple[Code, ...] = (
          "or nothing has been written for a day.",
          Kind.ENVIRONMENTAL, Disclosure.NOTHING, retryable=True,
          detail_keys=("ended_by",)),
+    Code("simulation.round.join_failed",
+         "A stopping rule's round whose extension ran to its end and failed as "
+         "it was joined: its piece is whole, and is joined again once what the "
+         "join refused is put right.",
+         Kind.SEMANTIC, Disclosure.NOTHING, since="2.6.1"),
     Code("simulation.resume.checkpoint_truncated",
          "A checkpoint that is not the whole file that was written.",
          Kind.SEMANTIC, Disclosure.FIELD_ONLY,
@@ -717,7 +802,8 @@ CODES: tuple[Code, ...] = (
          "again, which throws away its velocities and makes the continuation "
          "a new run from a snapshot rather than the same trajectory.",
          Kind.SEMANTIC, Disclosure.ACTION,
-         detail_keys=("path", "stage", "step", "minimize", "nvt_steps", "npt_steps")),
+         detail_keys=("path", "stage", "step", "minimize", "nvt_steps", "npt_steps",
+                      "written")),
     Code("simulation.resume.interval_differs",
          "Segments written at different frame spacings, so a joined "
          "trajectory would change the time a frame represents partway.",
@@ -734,6 +820,24 @@ CODES: tuple[Code, ...] = (
          "other.",
          Kind.SEMANTIC, Disclosure.ACTION,
          detail_keys=("path", "written_fs", "requested_fs")),
+    Code("simulation.resume.frames_missing",
+         "A piece of a study holds fewer frames than its run recorded, its "
+         "trajectory file cut short or gone since, so nothing can be joined "
+         "after it without a jump.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("path",)),
+    Code("simulation.resume.ensemble_differs",
+         "A production checkpoint was to be continued in another ensemble "
+         "than the one that wrote it, with none stated: an NPT run carried "
+         "on at constant volume.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("path", "written", "resolved")),
+    Code("simulation.resume.setting_differs",
+         "A config extending a study stated settings that are not the "
+         "study's: an extension is more of the same study, and would have "
+         "run without them.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("path", "settings")),
     Code("simulation.run.unstable",
          "The integration produced a non-finite state.",
          Kind.SEMANTIC, Disclosure.NOTHING,
@@ -741,7 +845,7 @@ CODES: tuple[Code, ...] = (
     Code("simulation.run.engine_failed",
          "A step stopped on an error that is not a non-finite state: a "
          "reporter's setting, or the engine's own error.",
-         Kind.SEMANTIC, Disclosure.NOTHING, since="2.7",
+         Kind.SEMANTIC, Disclosure.NOTHING, since="2.6.1",
          detail_keys=("stage", "error")),
 
     # -- analysis -----------------------------------------------------------
@@ -791,8 +895,10 @@ CODES: tuple[Code, ...] = (
          detail_keys=("analysis", "needs")),
     Code("analysis.memory.matrix_too_large",
          "The frames' pairwise matrix, and the copies clustering or MDS makes "
-         "of it, would not fit in the memory this process can take.",
-         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.7",
+         "of it, or under an address-space limit what the libraries and "
+         "figures map besides, would not fit in the memory this process can "
+         "take.",
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.1",
          detail_keys=("frames", "bytes_needed", "bytes_available", "stride")),
     Code("analysis.data.not_this_system",
          "The prepared system found where a run's record points is not the "
@@ -801,11 +907,11 @@ CODES: tuple[Code, ...] = (
          detail_keys=("recorded", "found")),
     Code("analysis.frame.outside",
          "A trajectory frame named by its number is not in the trajectory.",
-         Kind.SEMANTIC, Disclosure.FIELD_ONLY),
+         Kind.SEMANTIC, Disclosure.FIELD_ONLY, since="2.6.1"),
     Code("analysis.frame.changed",
          "The trajectory a frame was named in has changed since: extended, "
          "joined or written again.",
-         Kind.ENVIRONMENTAL, Disclosure.ACTION),
+         Kind.ENVIRONMENTAL, Disclosure.ACTION, since="2.6.1"),
 
     # -- analysis: not enough to answer with --------------------------------
     # The family this software exists to take seriously. Separated from
@@ -822,7 +928,7 @@ CODES: tuple[Code, ...] = (
          detail_keys=("needed", "found")),
     Code("analysis.sampling.no_variance",
          "The quantity does not vary over the trajectory, so there is "
-         "nothing to decompose.",
+         "nothing to decompose, nor a spread to put an error on.",
          Kind.INSUFFICIENT, Disclosure.NOTHING,
          detail_keys=("analysis",)),
     Code("analysis.sampling.too_few_independent",
@@ -843,10 +949,10 @@ CODES: tuple[Code, ...] = (
          Kind.INSUFFICIENT, Disclosure.FIELD_ONLY,
          detail_keys=("frames", "drift_in_spread", "trend_in_errors", "needed")),
     Code("analysis.sampling.drifting",
-         "The segment means move in order across the run, so it had not "
+         "The segment means support a trend across the run, so it had not "
          "equilibrated at the scale of the whole run.",
          Kind.INSUFFICIENT, Disclosure.FIELD_ONLY,
-         detail_keys=("drift_p", "heterogeneity", "span", "segments")),
+         detail_keys=("drift_p", "heterogeneity", "span", "segments", "drift_test")),
     Code("analysis.sampling.not_equilibrated",
          "No equilibrated region was detected, so there is nothing to "
          "average over.",
@@ -856,7 +962,7 @@ CODES: tuple[Code, ...] = (
     # -- batch and report ---------------------------------------------------
     Code("batch.manifest.invalid",
          "A batch manifest does not hold a JSON object.",
-         Kind.STRUCTURAL, Disclosure.FIELD_ONLY),
+         Kind.STRUCTURAL, Disclosure.FIELD_ONLY, since="2.6.1"),
     Code("batch.sweep.invalid",
          "A parameter sweep that does not describe a set of runs.",
          Kind.STRUCTURAL, Disclosure.FIELD_ONLY,
@@ -1423,13 +1529,20 @@ class RunStopped(BaseException):
         self.signal_name = signal_name
 
     def as_error(self) -> "StudyError":
+        from fastmdxplora.simulation.runner import (run_again_argv, run_again_before_its_price,
+                                                    run_again_cwd)
+
+        # A budget's setup stage: a resume ran setup alone and read it finished.
+        again = run_again_before_its_price()
         return StudyError(
             f"The run was stopped by {self.signal_name} outside production, "
-            "before it finished; `fastmdx resume` runs again the phase it "
-            "was in.",
+            f"before it finished; {again or '`fastmdx resume` runs again the phase it was in'}.",
             code="simulation.run.stopped",
             details={"signal": self.signal_name, "step": None,
-                     "checkpoint_on_frame": False})
+                     "checkpoint_on_frame": False,
+                     **({"run_again": again, "run_again_argv": run_again_argv(),
+                         "run_again_cwd": run_again_cwd()}
+                        if again else {})})
 
 
 def refusal_of(value: Any) -> Refusal:

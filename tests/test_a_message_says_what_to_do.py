@@ -73,7 +73,7 @@ class TestARefusalToLookUpChemistry:
         component's pose is arbitrary and the structure's is used."""
         source = (Path("src/fastmdxplora/setup/pipeline.py")
                   .read_text(encoding="utf-8"))
-        assert "coordinates are idealised and " in source
+        assert "idealised and do not matter" in source
 
 
 class TestALigandGivenAResidueName:

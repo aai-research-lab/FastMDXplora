@@ -450,6 +450,10 @@ def prepare(config_path: str | Path, machine_name: str, *,
     # refused there, after the copy and the wait.
     loaded = load_config_file(str(config_path))
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
+    from fastmdxplora.config.recorded import leave_what_it_will_simulate
+
+    for read in (loaded, raw):
+        leave_what_it_will_simulate(read, source=config_path)
     for said, value in (("--partition", partition), ("--time", time_limit)):
         if value and not re.fullmatch(r"[A-Za-z0-9_.,:+-]{1,64}", value):
             raise StudyError(
@@ -1943,7 +1947,10 @@ def _only_files_and_folders(arrived: Path) -> list[str]:
                     mode = entry.lstat().st_mode
                 except OSError:
                     continue
-                if stat.S_ISREG(mode) and name.casefold() in theirs:
+                # And a temporary a stamp of such a record left beside it
+                # (`orchestrator._put_in_place`), cut by a kill.
+                if stat.S_ISREG(mode) and (name.casefold() in theirs or (
+                        name.startswith(RUN_PROCESS_FILE + ".") and name.endswith(".tmp"))):
                     entry.unlink(missing_ok=True)
                     continue
                 if name.casefold() == defaults and not stat.S_ISDIR(mode):

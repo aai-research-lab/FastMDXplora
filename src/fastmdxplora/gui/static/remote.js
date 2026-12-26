@@ -720,7 +720,10 @@
       asking(job, "Asking " + job.machine + "…",
         ask("GET", "/api/remote/job?job=" + encodeURIComponent(job.name)), function (got) {
           if (!got.ok) return { said: forThePage(got.error || "It could not be asked.") };
-          var at = new Date().toLocaleTimeString();
+          var choice = byId("setting-time-format");
+          var twelve = !!choice && choice.value === "12h";
+          var at = new Date().toLocaleTimeString([], { hour: twelve ? "numeric" : "2-digit",
+            minute: "2-digit", second: "2-digit", hour12: twelve });
           return { job: got.job, said: "Asked at " + at + ". A machine is asked at most "
             + "every 30 s, so this answer may be up to 30 s old." };
         }, "ask");
@@ -730,12 +733,15 @@
     return row;
   }
 
-  /* A moment recorded in UTC, as this computer's clock says it. */
+  /* A moment recorded in UTC, as this computer's clock says it, in the
+   * 12 or 24 hours of Settings' Time choice ("3:47 PM" or "15:47"). */
   function localTime(iso) {
     var when = new Date(String(iso));
     if (isNaN(when.getTime())) return String(iso);
+    var choice = byId("setting-time-format");
+    var twelve = !!choice && choice.value === "12h";
     return when.toLocaleString([], { year: "numeric", month: "short", day: "numeric",
-      hour: "2-digit", minute: "2-digit" });
+      hour: twelve ? "numeric" : "2-digit", minute: "2-digit", hour12: twelve });
   }
 
   /* Text with its commands, between backticks, set as code: a command's
@@ -903,6 +909,13 @@
     if (window.FastMDXDashboard && window.FastMDXDashboard.on) {
       window.FastMDXDashboard.on("navigate", function (detail) {
         refresh(detail && detail.page);
+      });
+      // Read again once an old tab is let go on: refused meanwhile, the
+      // machines "could not be read" until another page was opened.
+      window.FastMDXDashboard.on("key-there", function () {
+        var open = document.querySelector("section.page:not([hidden])");
+        // Read as they are: left alone, with the machine picked among them.
+        if (open && unread) refresh(open.getAttribute("data-page"));
       });
     }
     var shown = document.querySelector("section.page:not([hidden])");

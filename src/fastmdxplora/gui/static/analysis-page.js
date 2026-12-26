@@ -266,18 +266,22 @@
         : key === "running" ? "Being analysed" : (row.message || "");
       if (key === "result" && row.finding) {
         // The image check: its finding as a sentence, its paragraph a
-        // click away.
+        // click away. A clustering of every k-th frame: that, and its image
+        // note under it, as any profile's.
         return '<tr data-analysis="' + escapeHTML(row.analysis) + '" data-status="' + key + '">' +
           '<th scope="row" class="analysis-results-name">' + nameLink(row) + "</th>" +
           '<td colspan="3" class="analysis-results-other analysis-results-finding">' +
           (row.finding_why && row.finding_why !== row.finding
             ? "<details><summary>" + escapeHTML(row.finding) + "</summary><p>" +
               escapeHTML(row.finding_why) + "</p></details>"
-            : escapeHTML(row.finding)) + "</td>" +
+            : escapeHTML(row.finding)) + notedHtml(row) + "</td>" +
           statusCell(key, said, "") + "</tr>";
       }
       // A failure's first sentence in the row; the chip opens to the rest.
-      var cut = what.search(/[.:]\s/);
+      // A sentence ends at a full stop: cut at a colon, "instantiation
+      // failed: <why>" read only "instantiation failed:" in the row. A
+      // stop after a short form ("e.g. ") does not end it.
+      var cut = what.search(/(?<!\b(?:[eE]\.g|[iI]\.e|[aA]pprox|vs|cf))\.\s/);
       var plain = key === "result" || key === "running" || key === "unread";
       var head = plain || cut < 0 ? what : what.slice(0, cut + 1);
       var rest = plain || cut < 0 ? "" : what.slice(cut + 1).trim();
@@ -571,16 +575,22 @@
             (Math.round(eq.effective_samples) === 1 ? "." : "s.")));
     }
     // As the table above says it (`recorded.said`, the server's): an error
-    // only where the record stands behind it.
+    // only where the record stands behind it. Its note joined after a full
+    // stop where it is a sentence (the drift note), after a semicolon where
+    // it is a clause (the image note), as the chart caption joins it:
+    // "; With 3 segments" was said.
+    var beside = function (noted) {
+      return !noted ? "" : (/^[A-Z]/.test(noted) ? ". " : "; ") + noted;
+    };
     if (recorded.mean != null && recorded.standard_error != null) {
       parts.push("Recorded mean " + (recorded.said ||
         format(recorded.mean) + " \u00b1 " + format(recorded.standard_error) + unit) +
-        (recorded.noted ? "; " + recorded.noted : "") + ".");
+        beside(recorded.noted) + ".");
     } else if (recorded.mean != null) {
       var why = recorded.not_a_measurement || eq.withheld;
       parts.push("Recorded mean " + (recorded.said || format(recorded.mean) + unit) +
         ", not determined" + (why ? ": " + firstSentence(why) : "") +
-        (recorded.noted ? "; " + recorded.noted : "") + ".");
+        beside(recorded.noted) + ".");
     }
     if (recorded.start_shared_with_replicas) {
       parts.push("The recorded mean starts where the study's replicas equilibrate together, at frame " +
@@ -877,6 +887,64 @@
   window.addEventListener("dashboard:run-changed", function () {
     overviewKey = ""; overview = null; convergence = {};
   });
+
+  /* For the Agent: the section of the Analysis page being read, the last
+   * one scrolled to its reading line (`readingLine`), else the first in the
+   * window, else the one the address names; its heading, and the analysis its
+   * first figure is from. Where to look, never what is so (`current_view`,
+   * `agent/tools.py`). */
+  /* How far below the window's top a section is read from: 160 px, moved
+   * down to the window's foot over the last window's height of scrolling,
+   * so the last sections, which cannot reach the top, are read as they come
+   * up (and still once the page reflows a few pixels short of its end). */
+  function readingLine() {
+    // The column scrolls; at a phone's width the page does, by the body.
+    var scrollers = [document.querySelector(".main"), document.scrollingElement, document.body];
+    var height = window.innerHeight;
+    for (var i = 0; i < scrollers.length; i++) {
+      var s = scrollers[i];
+      if (s && s.scrollHeight > s.clientHeight + 1) {
+        var left = Math.max(0, s.scrollHeight - s.scrollTop - s.clientHeight);
+        if (left >= height) return 160;
+        return 160 + (height - 160) * (1 - left / height);
+      }
+    }
+    return 160;
+  }
+  function sectionInView() {
+    var page = document.querySelector('.page[data-page="analysis"]');
+    if (!page || page.hidden) return null;
+    var line = readingLine();
+    var reading = null, first = null;
+    page.querySelectorAll(".analysis-section").forEach(function (section) {
+      if (section.hidden) return;
+      var top = section.getBoundingClientRect().top;
+      if (top <= line) reading = section;
+      else if (!first && top < window.innerHeight) first = section;
+    });
+    if (reading || first) return reading || first;
+    var dash = (window.FastMDXDashboard && window.FastMDXDashboard.state) || {};
+    var named = dash.activePlace ? byId("analysis-section-" + dash.activePlace) : null;
+    return named && !named.hidden ? named : null;
+  }
+  window.FastMDXPageHints = window.FastMDXPageHints || {};
+  window.FastMDXPageHints.analysis = function () {
+    var section = sectionInView();
+    if (!section) return null;
+    var hints = {};
+    var title = section.querySelector(".analysis-section-title");
+    var words = title ? title.textContent.replace(/\s+/g, " ").trim() : "";
+    if (words) hints.section = words.slice(0, 200);
+    // The analysis it is of where its figures are all of one; a section of
+    // several (Other, From the report) names none.
+    var names = {};
+    section.querySelectorAll("[data-analysis]").forEach(function (card) {
+      names[card.getAttribute("data-analysis")] = true;
+    });
+    var only = Object.keys(names);
+    if (only.length === 1 && only[0]) hints.analysis = only[0].slice(0, 200);
+    return Object.keys(hints).length ? hints : null;
+  };
 
   window.FastMDXAnalysisPage = {
     sectionsRendered: sectionsRendered,

@@ -28,6 +28,10 @@ UNDESCRIBED = {
     "systems": [{"system": "1UBQ"}, {"system": "2LZM"}],
 }
 
+#: Atom selections whose schema gives no example: the Config Builder refuses
+#: one MDTraj cannot read.
+SELECTIONS = {"restrain": "protein and name CA"}
+
 INTERFACES = ("cli", "cli_command", "python_script", "gui", "resolved_config")
 
 #: Settings that decide which runs a study has -- listed runs, or windows an
@@ -66,6 +70,8 @@ def a_value_other_than_the_default(block: str, name: str) -> Any:
     that is dropped cannot pass by coming back as the default."""
     if block == "(study)":
         return UNDESCRIBED[name]
+    if name in SELECTIONS:
+        return SELECTIONS[name]
     f = field(block, name)
     default = f.default
     if (block, name) == ("setup", "constraints"):

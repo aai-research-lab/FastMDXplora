@@ -1,12 +1,12 @@
 """What can be refused about a study before anything is built.
 
 The validator judges each setting against the schema; it does not open a
-file or parse a selection. Two things a person writes can be found wrong
+file or parse a selection. Three things a person writes can be found wrong
 without building anything, and were found only when setup or an analysis
 reached them, after the time it took to get there: a system setup cannot
 read (a structure file that is not there, a name that is neither a file nor
-a PDB ID, a sequence this software cannot build), and a selection MDTraj
-cannot parse.
+a PDB ID, a sequence this software cannot build), an analysis named that the
+simulation would leave nothing for, and a selection MDTraj cannot parse.
 
 One check, said the same way by every door a study comes through:
 `fastmdx explore` (a dry run and a run alike, before anything is written),
@@ -132,8 +132,10 @@ def _is_selection_key(key: str) -> bool:
 def selections_in(config: dict[str, Any]) -> list[tuple[str, str]]:
     """Every MDTraj selection a config writes, with the setting it is in:
     the analyses' own, each analysis's selection options in
-    `analysis.options`, the atoms the trajectory keeps, the same in each
-    system entry's blocks.
+    `analysis.options`, the atoms the trajectory saves, the atoms each
+    restraint holds (`simulation.restrain`, short form or blocks), the same
+    in each system entry's blocks, and each value a `sweep` axis gives one
+    of these.
 
     An analysis option is read as a selection by its name (`selection`,
     `..._selection`, `selection_...`), and not where its value is that
@@ -145,9 +147,15 @@ def selections_in(config: dict[str, Any]) -> list[tuple[str, str]]:
     def blocks(where: str, holder: dict[str, Any]) -> None:
         analysis = holder.get("analysis")
         if isinstance(analysis, dict):
-            for key in ("select_atoms", "selection"):
-                if isinstance(analysis.get(key), str):
-                    found.append((f"{where}analysis.{key}", analysis[key]))
+            given = {key: analysis[key] for key in ("select_atoms", "selection")
+                     if isinstance(analysis.get(key), str)}
+            if len(given) == 2 and len(set(given.values())) == 1:
+                # One setting with two names, and reading the config writes
+                # it under both (`loader._mirror`): judged once, by the name
+                # the schema and the form have.
+                del given["selection"]
+            for key, value in given.items():
+                found.append((f"{where}analysis.{key}", value))
             options = analysis.get("options")
             if isinstance(options, dict):
                 for name, given in options.items():
@@ -160,20 +168,144 @@ def selections_in(config: dict[str, Any]) -> list[tuple[str, str]]:
                             continue
                         found.append((f"{where}analysis.options.{name}.{key}", value))
         simulation = holder.get("simulation")
-        if isinstance(simulation, dict) and isinstance(simulation.get("save_selection"), str):
+        if (isinstance(simulation, dict) and isinstance(simulation.get("save_selection"), str)
+                # Every atom, as the runner reads it: MDTraj has no `ALL` nor `*`.
+                and simulation["save_selection"].strip().lower() not in ("all", "*")):
             found.append((f"{where}simulation.save_selection", simulation["save_selection"]))
+        if isinstance(simulation, dict) and simulation.get("restrain") not in (None, ""):
+            from fastmdxplora.simulation.restraints import restraint_selections
+
+            for within, selection in restraint_selections(simulation["restrain"]):
+                found.append((f"{where}simulation.restrain{within}", selection))
 
     blocks("", config)
     for entry in config.get("systems") or []:
         if isinstance(entry, dict):
             blocks(f"systems[{entry.get('id') or entry.get('system')}].", entry)
+    sweep = config.get("sweep")
+    if isinstance(sweep, dict):
+        # Each value an axis takes, read as the block it sets in a run, and
+        # named by the axis and its place there: `sweep.simulation.restrain[2]`.
+        for axis, values in sweep.items():
+            phase, _, option = str(axis).partition(".")
+            if not option:
+                continue
+            for number, value in enumerate(
+                    values if isinstance(values, (list, tuple)) else [values], start=1):
+                holder: dict[str, Any] = {}
+                inner = holder.setdefault(phase, {})
+                *outer, last = option.split(".")
+                for key in outer:
+                    inner = inner.setdefault(key, {})
+                inner[last] = value
+                start = len(found)
+                blocks("", holder)
+                found[start:] = [(f"sweep.{axis}[{number}]{setting[len(str(axis)):]}", given)
+                                 for setting, given in found[start:]]
     return found
+
+
+def _refuse_analyses_with_nothing_to_read(config: dict[str, Any]) -> None:
+    """Refuse an analysis named (`analysis.include`) that the study's own
+    simulation would leave nothing for: any of them after a production of 0,
+    which ran and ended well with none of them done; and `water_sites` where
+    the frames are saved without water, the default, which failed once the
+    whole simulation had run.
+
+    Judged only where the run itself writes the trajectory it analyses, and
+    not where a sweep varies what decides it. Of other water analyses nothing is said:
+    whether an `rdf` reads water is in its selections."""
+    from fastmdxplora.config.loader import _split_on_commas, over
+    from fastmdxplora.simulation.lengths import DEFAULT_TIMESTEP_FS
+    from fastmdxplora.simulation.runner import plan_stages
+
+    if not {"simulation", "analysis"} <= set(phases_planned(config)):
+        return
+    sweep = config.get("sweep")
+    swept = {str(axis) for axis in sweep} if isinstance(sweep, dict) else set()
+    if swept & {"analysis.include", "analysis.trajectory", "simulation.resume_from"}:
+        return
+
+    def block(holder: Any, phase: str) -> dict[str, Any]:
+        found = holder.get(phase) if isinstance(holder, dict) else None
+        return found if isinstance(found, dict) else {}
+
+    for entry in config.get("systems") or []:
+        analysis = over("analysis", block(config, "analysis"), block(entry, "analysis"))
+        simulation = over("simulation", block(config, "simulation"), block(entry, "simulation"))
+        named = _split_on_commas(analysis.get("include")) or []
+        if not named or analysis.get("trajectory") or simulation.get("resume_from"):
+            continue
+        steps = plan_stages(
+            duration_ns=simulation.get("duration_ns"),
+            timestep_fs=float(simulation.get("timestep_fs") or DEFAULT_TIMESTEP_FS),
+            nvt_steps=None, npt_steps=None,
+            production_steps=simulation.get("production_steps"))["production_steps"]
+        if steps == 0 and not swept & {"simulation.production_steps",
+                                       "simulation.duration_ns"}:
+            raise ConfigError(
+                f"This study names analyses ({', '.join(map(str, named))}) and runs no "
+                "production, so there would be no frame to analyse. Give it a "
+                "production length, or leave `analysis.include` out to equilibrate only.",
+                code="config.option.conflicting",
+                options=["analysis.include", "simulation.production_steps"])
+        # Given as null, every atom is saved.
+        if ("water_sites" in named and "simulation.save_selection" not in swept
+                and simulation.get("save_selection", "not water") == "not water"):
+            raise ConfigError(
+                "`water_sites` reads the water in the frames, and the frames are saved "
+                "without it (`simulation.save_selection: not water`, the default), so it "
+                "would fail once the simulation had run. Set `simulation.save_selection: "
+                "all`, or leave `water_sites` out.",
+                code="config.option.conflicting",
+                options=["analysis.include", "simulation.save_selection"])
+
+
+def refuse_another_s_trajectory(config: dict[str, Any], *,
+                                phases: list[str] | None = None) -> None:
+    """Refuse a study that simulates and names another trajectory to analyse.
+
+    It simulated, then said of its own run what it had measured in the
+    other's frames. Not judged where a sweep varies the trajectory, nor of a
+    study that only equilibrates, which has no frames of its own."""
+    from fastmdxplora.config.loader import over
+    from fastmdxplora.config.recorded import _is_now, the_study_that_ran
+
+    planned = phases_planned(config) if phases is None else phases
+    if not {"simulation", "analysis"} <= set(planned):
+        return
+    if "analysis.trajectory" in {str(axis) for axis in config.get("sweep") or {}}:
+        return
+
+    def settings(entry: Any, phase: str) -> dict[str, Any]:
+        found = [holder.get(phase) if isinstance(holder, dict) else None
+                 for holder in (config, entry)]
+        return over(phase, *(one if isinstance(one, dict) else {} for one in found))
+
+    entries = config.get("systems")
+    for entry in entries if isinstance(entries, list) and entries else [{}]:
+        named = settings(entry, "analysis").get("trajectory")
+        simulation = settings(entry, "simulation")
+        lengths = [simulation.get(key) for key in ("production_steps", "duration_ns")]
+        if 0 in lengths and not any(lengths):
+            continue
+        home = the_study_that_ran(named)
+        if home is not None and _is_now(home, config.get("output")):
+            continue  # What it will simulate, by its name.
+        if named:
+            raise ConfigError(
+                f"This study simulates, and `analysis.trajectory` names another trajectory "
+                f"to analyse, {named}. Take `analysis.trajectory` and `analysis.topology` "
+                "out to analyse what the study simulates, or leave the simulation out "
+                "(`include_phase: [analysis, report]`) to analyse that file.",
+                code="config.option.conflicting",
+                options=["analysis.trajectory", "include_phase"])
 
 
 def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None) -> None:
     """Raise, as a Config error, what can be found wrong before anything is
-    built: a system setup will read and cannot, and a selection MDTraj
-    cannot parse.
+    built: a system setup will read and cannot, an analysis named that would
+    have nothing to read, and a selection MDTraj cannot parse.
 
     ``base`` is the folder a run starts in, which a relative structure path
     is read from; with none, only what needs no folder is checked.
@@ -187,6 +319,9 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None)
         if refusal is not None:
             raise refusal
 
+    refuse_another_s_trajectory(config)
+    _refuse_analyses_with_nothing_to_read(config)
+
     found = selections_in(config)
     if not found:
         return
@@ -197,8 +332,11 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None)
         try:
             empty.select(selection)
         except Exception as exc:  # noqa: BLE001 - MDTraj's parser says why
+            # The file may have it under its other name.
+            other = (" (`selection` is the same setting)"
+                     if setting.endswith("analysis.select_atoms") else "")
             raise ConfigError(
-                f"{setting}: {selection!r} is not an MDTraj selection ({exc}). "
+                f"{setting}{other}: {selection!r} is not an MDTraj selection ({exc}). "
                 "Write it in MDTraj's selection language, for example "
                 "'protein and name CA'; `fastmdx select` shows what one matches.",
                 code="config.option.not_permitted", option=setting,

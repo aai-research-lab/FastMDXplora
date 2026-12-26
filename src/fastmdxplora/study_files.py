@@ -14,9 +14,18 @@ from __future__ import annotations
 
 import re
 from pathlib import PurePosixPath
+from urllib.parse import quote
 
-__all__ = ["FILTERS", "KINDS", "PHASES", "STORED", "filter_of", "is_scratch", "kind_of",
+__all__ = ["FILTERS", "KINDS", "PHASES", "STORED", "artifact_address", "filter_of", "is_scratch", "kind_of",
            "label_of", "place"]
+
+
+def artifact_address(path: str) -> str:
+    """The address the GUI serves a study's file at, from its path in the
+    study. Written as it is, a folder named `10% glycerol #2` was read as an
+    escape and a place on a page, and its files were not found."""
+    return "/artifacts/" + quote(path, errors="surrogateescape")
+
 
 #: The phases in the order a study runs, then what is kept beside them.
 PHASES: tuple[tuple[str, str], ...] = (

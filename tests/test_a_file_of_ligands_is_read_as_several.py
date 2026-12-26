@@ -290,15 +290,22 @@ class TestSetupHandsPreparationOneMoleculePerFile:
         assert parameters["ligand_name"] == ["AAA", "L01"]
         assert parameters["_reinstated_heterogens"] == ["AAA", "L01"]
 
+    def _refused(self, tmp_path, monkeypatch, **options) -> list[str]:
+        """The refusal, which was a note beside an exit of 0."""
+        from fastmdxplora.setup.ligand import LigandError
+
+        with pytest.raises(LigandError) as caught:
+            self._run(tmp_path, monkeypatch, **options)
+        assert refusal_of(caught.value).code == "setup.ligand.place_unsaid"
+        return [str(caught.value)]
+
     def test_a_molecule_not_named_for_the_structure_s_ligand_is_said(
             self, tmp_path, monkeypatch) -> None:
         ben = ("HETATM  100  C1  BEN B 401       1.000   1.000   1.000"
                "  1.00  0.00           C\n")
         src = _write(tmp_path / "set.sdf",
                      SDF.format(title="benzamidine") + SDF.format(title="ATP"))
-        self._run(tmp_path, monkeypatch, structure_extra=ben, ligand=str(src))
-        notes = self._parameters(tmp_path)["notes"]
-        said = [n for n in notes if "take their poses from the file" in n]
+        said = self._refused(tmp_path, monkeypatch, structure_extra=ben, ligand=str(src))
         assert said and "holds BEN" in said[0] and "L01, ATP take" in said[0]
 
     @staticmethod
@@ -314,19 +321,24 @@ class TestSetupHandsPreparationOneMoleculePerFile:
         for code in ("SAH", "7VF"):
             (tmp_path / code).mkdir()
             src = _write(tmp_path / "set.sdf", SDF.format(title=code) + SDF.format(title="XYZ"))
-            self._run(tmp_path / code, monkeypatch, structure_extra=self._hetatm(code),
-                      ligand=str(src))
-            notes = self._parameters(tmp_path / code)["notes"]
-            said = [n for n in notes if "from the file" in n]
+            if code == "SAH":
+                # Named among the polymer's residues, so nothing judges it
+                # a ligand: said in a note, as before.
+                self._run(tmp_path / code, monkeypatch, structure_extra=self._hetatm(code),
+                          ligand=str(src))
+                said = [n for n in self._parameters(tmp_path / code)["notes"]
+                        if "from the file" in n]
+            else:
+                said = self._refused(tmp_path / code, monkeypatch,
+                                     structure_extra=self._hetatm(code), ligand=str(src))
             assert said and f"holds {code}" in said[0]
             assert f"A title cannot name {code}" in said[0]
             assert f"({code}.sdf)" in said[0] and "as its title" not in said[0]
 
     def test_one_molecule_takes_its_pose(self, tmp_path, monkeypatch) -> None:
         src = _write(tmp_path / "set.sdf", SDF.format(title="benzamidine") + SDF.format(title="BEN"))
-        self._run(tmp_path, monkeypatch,
-                  structure_extra=self._hetatm("BEN") + self._hetatm("ATP"), ligand=str(src))
-        said = [n for n in self._parameters(tmp_path)["notes"] if "from the file" in n]
+        said = self._refused(tmp_path, monkeypatch, ligand=str(src),
+                             structure_extra=self._hetatm("BEN") + self._hetatm("ATP"))
         assert said and "holds ATP" in said[0] and "L01 takes its pose" in said[0]
         assert "the structure's ATP, give it" in said[0]
 

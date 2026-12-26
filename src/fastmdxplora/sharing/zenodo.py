@@ -31,6 +31,7 @@ named for the person to delete, and one the person made is never taken.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import html
 import http.client
@@ -47,7 +48,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from fastmdxplora.sharing import ShareRefused, said_size
+from fastmdxplora.credentials import read_from_its_server, redacted, sendable
+from fastmdxplora.refusals import StudyError
+from fastmdxplora.sharing import UNWRITABLE, ShareRefused, said_size
 
 __all__ = ["SHARED_TO", "SITES", "TRIES", "archive_of", "base_url", "draft", "record_of",
            "wait_before"]
@@ -330,6 +333,15 @@ def _zenodo_s(answer: str, code: int) -> bool:
                                              or bool(said_back.get("message")))
 
 
+def _as_sent(token: str, named: str = "the Zenodo token") -> str:
+    """``token`` as a header can hold it, refused unshown where it cannot."""
+    try:
+        return sendable(token, named=named)
+    except StudyError as exc:
+        why = str(exc)
+    raise ShareRefused(why, code="environment.credentials.malformed")
+
+
 def _call(method: str, url: str, *, token: str = "", body: Any = None,
           upload: Path | None = None, missing_ok: bool = False,
           said: Callable[[str], None] | None = None, tries: int = TRIES,
@@ -338,8 +350,8 @@ def _call(method: str, url: str, *, token: str = "", body: Any = None,
     Zenodo says to (:data:`AGAIN`) or could not be reached; refused, naming
     what Zenodo said, where it does not answer as it documents."""
     headers = {"User-Agent": _AGENT, "Accept": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
+    # For Zenodo alone, wherever it may send the request on to.
+    secret = {"Authorization": f"Bearer {_as_sent(token)}"} if token else {}
     sent: bytes | None = None
     if body is not None:
         sent = json.dumps(body).encode("utf-8")
@@ -358,9 +370,9 @@ def _call(method: str, url: str, *, token: str = "", body: Any = None,
         try:
             # Zenodo answers an upload once it has kept the file, which for
             # gigabytes takes longer than an answer otherwise does.
-            with urllib.request.urlopen(request, timeout=timeout or (
-                    TIMEOUT_S if upload is None else UPLOAD_TIMEOUT_S)) as answer:
-                text = answer.read().decode("utf-8", errors="replace")
+            text = read_from_its_server(request, secret, timeout=timeout or (
+                TIMEOUT_S if upload is None else UPLOAD_TIMEOUT_S)).decode(
+                    "utf-8", errors="replace")
             break
         except urllib.error.HTTPError as exc:
             if missing_ok and exc.code in (404, 410):
@@ -382,7 +394,8 @@ def _call(method: str, url: str, *, token: str = "", body: Any = None,
                        exc.headers, said)
                 continue
             try:
-                answered = exc.read().decode("utf-8", errors="replace")[:400]
+                answered = redacted(exc.read().decode("utf-8", errors="replace"),
+                                    [token])[:400]
             except (OSError, http.client.HTTPException):
                 # The answer's own words cut short: said without them.
                 answered = ""
@@ -985,19 +998,23 @@ def _not_a_copy(study: Path, kept: dict[str, Any]) -> None:
             same, theirs = False, {}
         both = named & _named_in(theirs) if not same else set()
         if both:
-            # The draft or record itself where both name it, before its concept.
-            where, key, which = min((b.split(":", 2) for b in both),
-                                    key=lambda b: _SAID_FIRST.index(b[1]))
-            named_as = {"id": f"the draft or record {which}", "record": f"the record {which}",
-                        "asked_as": f'the draft asked for as "{which}"',
-                        "concept": f"versions of the record {which}"}[key]
+            # Named as that one is shared now: its draft or record, else the
+            # title its draft was asked for under, else its record's concept.
+            where = sorted(b.split(":", 1)[0] for b in both)[0]
+            entry = theirs.get(where) if isinstance(theirs.get(where), dict) else {}
+            named_as = (f"the draft or record {entry['id']}" if entry.get("id")
+                        else f"the record {entry['record']}" if entry.get("record")
+                        else f'the draft asked for as "{entry["asked_as"]}"'
+                        if entry.get("asked_as")
+                        else f"a version of the record {entry.get('concept')}")
+            # (No way is said for this one to carry on that one's record: two
+            # copies of it would each take it.)
             raise ShareRefused(
                 f"{study / SHARED_TO} is the one of the study at {there}, copied with it: "
-                f"both name {named_as} on {where}, and sharing this "
-                f"one would write over that one's. To share this study as one of its own, "
-                f"delete {study / SHARED_TO} and share again; to go on with that one, share "
-                "it from its own folder (or, for this one to carry on its draft or record instead, "
-                f"move {there / SHARED_TO} over {study / SHARED_TO}).", code="environment.share.not_finished",
+                f"that one is shared as {named_as} on {where}, and sharing this one "
+                f"would write over it. To share this study as one of its own, delete "
+                f"{study / SHARED_TO} and share again; to go on with that one, share it from "
+                "its own folder.", code="environment.share.not_finished",
                 path=str(study / SHARED_TO))
     kept["folder"] = here
 
@@ -1006,9 +1023,6 @@ def _not_a_copy(study: Path, kept: dict[str, Any]) -> None:
 # the title a draft was asked for under (its answer lost), the title its
 # first draft was asked for under (kept through every version), its concept's.
 _NAMED = ("id", "record", "asked_as", "asked_first", "concept")
-# Named in a refusal in this order: what the person finds on Zenodo first (a
-# title asked for is the draft's only until the share describes it).
-_SAID_FIRST = ("id", "record", "concept", "asked_as")
 
 
 def _named_in(kept: dict[str, Any]) -> set[str]:
@@ -1038,7 +1052,17 @@ def _keep(study: Path, kept: dict[str, Any], *, found_again: bool = True) -> Non
         temporary.write_text(json.dumps(kept, indent=2) + "\n", encoding="utf-8")
         os.replace(temporary, study / SHARED_TO)
     except OSError as exc:
-        temporary.unlink(missing_ok=True)
+        # On a read-only disk even taking away a file not there is refused.
+        with contextlib.suppress(OSError):
+            temporary.unlink(missing_ok=True)
+        if exc.errno in UNWRITABLE:
+            raise ShareRefused(
+                f"{study / SHARED_TO}, where the study saves the record it is shared as, could "
+                f"not be written: the study's folder cannot be written ({exc.strerror}). Make it "
+                "writable and share again" + (": a draft on Zenodo made for it is found and "
+                                              "finished then, not made again." if found_again
+                                              else "."),
+                code="environment.share.unwritable", path=str(study / SHARED_TO)) from exc
         if exc.errno not in (errno.ENOSPC, errno.EDQUOT):
             raise
         raise ShareRefused(
@@ -1100,7 +1124,7 @@ def _draft(study: Path, archive: Path, *, site: str, pack: Callable[[str], dict[
     changed, files they added, a draft of a new version they began are
     never written over or taken; where the study cannot tell, it leaves
     them and says so."""
-    token = os.environ.get(TOKENS[site], "")
+    token = _as_sent(os.environ.get(TOKENS[site], ""), f"the token in {TOKENS[site]}")
     if not token:
         raise ShareRefused(
             f"--share-to {site} needs a Zenodo token in {TOKENS[site]}, made at "

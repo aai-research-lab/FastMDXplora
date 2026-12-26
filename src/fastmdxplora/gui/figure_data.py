@@ -110,7 +110,34 @@ def figure_payload(root: str | Path, figure: str) -> dict[str, Any]:
         # Cached matrix values retain source identities; whether those frames
         # belong to the currently played trajectory is live study metadata.
         payload = dict(payload, linked=_linked(root))
+    if found["matrix"] or found["cluster"]:
+        # Said below the chart, as below the figure: the clustering took
+        # every k-th frame (`max_frames`), and a count of 5,000 frames read
+        # as the whole of a run of 10,000.
+        note = cluster_stride_said(root, the_map=bool(found["matrix"]))
+        if note:
+            payload = dict(payload, figure_note=note)
     return {"ok": True, "figure": figure, **payload}
+
+
+def cluster_stride_said(root: Path, the_map: bool = False) -> str:
+    """That the clustering took every k-th frame, and what clusters every
+    frame, as its record says it (``findings.populations.said``, and for
+    the map ``findings.matrix.stride_said``), without the record's code
+    marks, which a page showed as they are; "" where it clustered every
+    frame, or its record does not say."""
+    try:
+        record = json.loads(_records.read_text(root / "analysis" / "cluster" / "options.json",
+                                               encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    findings = record.get("findings") if isinstance(record, dict) else None
+    counted = findings.get("populations") if isinstance(findings, dict) else None
+    said = counted.get("said") if isinstance(counted, dict) else None
+    mapped = findings.get("matrix") if isinstance(findings, dict) else None
+    if the_map and isinstance(mapped, dict) and mapped.get("stride_said"):
+        said = mapped["stride_said"]
+    return str(said).replace("`", "") if said else ""
 
 
 # ---------------------------------------------------------------------------
@@ -367,6 +394,9 @@ def _hierarchy(root: Path, method: str) -> dict[str, Any] | None:
         "groups": [groups[int(merge)] for merge in laid["color_list"]],
         "leaves": len(laid["leaves"]), "frames": n, "truncated": truncated,
         "cut": cut, "x_label": "Frame", "y_label": "Distance",
+        # The merges' heights are the linkage's distance: RMSD, or Ward's
+        # distance between the points, in nm either way.
+        "unit": "nm",
     }
 
 
@@ -594,7 +624,32 @@ def _projection(root: Path, method: str) -> dict[str, Any] | None:
         "x": x, "y": y, "t": t, "t_label": t_label, "frames": frames,
         "axes": _axes_of(root, method), "unit": unit, "linked": _linked(root),
         "thinned": len(rows) if len(keep) < len(rows) else None,
+        "figure_note": _mds_refused(root),
     }
+
+
+def _mds_refused(root: Path) -> str:
+    """The methods refused for memory beside a projection that ran, one
+    short line each (:func:`fastmdxplora.analysis.dimred.refused_notes`):
+    the card carried each refusal's whole text, the cgroup's path in it, a
+    paragraph under the figure. The whole text is in the record and the
+    report. A record of MDS refused alone (``mds_refused``, before each
+    method was recorded) is said as MDS's matrix."""
+    from fastmdxplora.analysis.dimred import refused_notes
+
+    try:
+        record = json.loads(_records.read_text(root / "analysis" / "dimred" / "options.json",
+                                               encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    findings = record.get("findings") if isinstance(record, dict) else None
+    if not isinstance(findings, dict):
+        return ""
+    refused = findings.get("methods_refused")
+    refused = dict(refused) if isinstance(refused, dict) else {}
+    if isinstance(findings.get("mds_refused"), dict) and "mds" not in refused:
+        refused = {"mds": {}, **refused}
+    return "\n".join(refused_notes(refused))
 
 
 def _landscape(root: Path, method: str) -> dict[str, Any] | None:
@@ -702,6 +757,9 @@ def _thermodynamics(root: Path) -> dict[str, Any] | None:
         return None
     record = _findings(root, "thermodynamics").get("thermodynamics")
     record = record if isinstance(record, dict) else {}
+    # Withheld as every page reads it: an earlier version's verdict too.
+    from fastmdxplora.statistics import withheld_reason
+
     bars = []
     for row in _table(path):
         key = str(row.get("observable") or "")
@@ -710,7 +768,7 @@ def _thermodynamics(root: Path) -> dict[str, Any] | None:
             continue
         samples = _number(row.get("effective_samples"))
         entry = record.get(key) if isinstance(record.get(key), dict) else {}
-        if entry.get("not_a_measurement") or not math.isfinite(error):
+        if withheld_reason(entry) or not math.isfinite(error):
             # Not determined, as the table above it says: no error to plot.
             # The card plotted one for every mean the table called not
             # determined, its note saying otherwise.
@@ -731,7 +789,7 @@ def _thermodynamics(root: Path) -> dict[str, Any] | None:
     apart = [f"{_OBSERVABLES.get(k, k)}: held constant by the run, not sampled"
              if "value" in v else f"{_OBSERVABLES.get(k, k)}: not determined"
              for k, v in record.items()
-             if isinstance(v, dict) and v.get("not_a_measurement")
+             if isinstance(v, dict) and withheld_reason(v)
              and _OBSERVABLES.get(k, k) not in [b["label"] for b in bars]]
     if not bars and not apart:
         return None

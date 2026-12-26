@@ -102,6 +102,11 @@ class TestOnTheField:
         assert page.evaluate(
             "() => document.activeElement.closest('.builder-field')?.dataset.setting") == "ph"
         assert page.locator("#run-settings .builder-field.is-refused").count() == 1
+        # The form drawn again (the structure read a moment later): the field
+        # kept its words and lost its mark, about 1 time in 6 here.
+        page.evaluate("() => window.FastMDXRun.renderSettings()")
+        assert page.locator(field).count() == 1
+        assert page.locator(f"{field} .builder-refusal").count() == 1
 
     def test_a_change_to_it_takes_the_refusal_away(self, page):
         page.fill('#run-settings [data-setting="ph"] input', "7")

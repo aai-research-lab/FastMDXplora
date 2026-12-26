@@ -212,6 +212,19 @@ class TestMultidimensionalMetadynamics:
         assert provenance["periodic"] == (True, True)
         assert provenance["largest_disagreement_with_plumed"] < 1e-6
 
+    @pytest.mark.parametrize("record, converged", [
+        # As recorded before a refusal over two variables was labelled.
+        ({"provisional": False, "refused": "cv2 never came back."}, False),
+        ({"provisional": True, "refused": "cv2 never came back."}, False),
+        ({"provisional": False, "refused": None}, True), ({}, False)])
+    def test_a_refused_surface_is_no_converged_bias(
+            self, tmp_path: Path, record, converged) -> None:
+        analysis = _write_2d_run(tmp_path)
+        (tmp_path / "simulation" / "metadynamics_surface.json").write_text(
+            json.dumps(record), encoding="utf-8")
+        weights, _ = weights_for_run(analysis, np.linspace(1.0, 30.0, 20))
+        assert weights.converged is converged
+
     def test_hills_and_colvar_dimensions_must_match(
             self, tmp_path: Path) -> None:
         analysis = _write_2d_run(tmp_path, colvar_dimensions=1)
@@ -922,6 +935,8 @@ class TestKishIsNotTheIndependentCount:
         sd = float(np.std(values))
         g = (1 + phi) / (1 - phi)
         assert error == pytest.approx(sd * np.sqrt(g / n), rel=0.25)
+        # How much the bootstrap's spread was widened, saved beside it.
+        assert 1.0 < item["spread_factor"] < 1.2
         table = (analysis / "reweighted" / "reweighted_averages.dat").read_text()
         assert "reweighted_standard_error" in table
         assert "independent samples" in table
@@ -952,3 +967,25 @@ class TestTheEstimateCountsTheSlowerSeries:
         slow[17] = np.nan
         _count, g = independent_samples(weights, slow)
         assert g > 20.0
+
+
+class TestTheRecordSaysHowTheErrorWasMade:
+    """The record's own `method` said blocks of twice the inefficiency and no
+    widening after the bootstrap moved to blocks of three and widened its
+    spread; a reader rebuilding the error from it got one about 10% small."""
+
+    def _record(self, tmp_path: Path, frames: int = 50):
+        analysis = _write_run(tmp_path)
+        rng = np.random.default_rng(4)
+        return reweight_results(
+            {"rmsd": _Result(0.2 + 0.01 * rng.normal(size=frames))},
+            {"rmsd": _Cls((None, "RMSD (nm)"))},
+            n_frames=frames, frame_times_ps=np.linspace(1.0, 200.0, frames),
+            output_dir=analysis)
+
+    def test_the_method_names_blocks_of_three_and_the_widening(
+            self, tmp_path: Path) -> None:
+        method = self._record(tmp_path)["method"]
+        assert "three times that inefficiency" in method
+        assert "`spread_factor`" in method
+        assert "twice" not in method

@@ -66,7 +66,7 @@ def _drive(tmp_path, monkeypatch, capsys, *, outcome, argon=1e-9):
                         lambda config: SimpleNamespace(allowed=True, method="checkpoint",
                                                        qualification=""))
     code = _the_script().main(["1UBQ", "--output", str(tmp_path / "shakedown"),
-                               "--platform", "CPU", "--ns", "0.01", "--segments", "3",
+                               "--platform", "CPU", "--ns", "0.03", "--segments", "3",
                                "--nvt-steps", "200", "--npt-steps", "200"])
     return code, capsys.readouterr().out
 

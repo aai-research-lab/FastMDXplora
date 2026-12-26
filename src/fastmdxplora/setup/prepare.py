@@ -41,6 +41,7 @@ Outputs
 from __future__ import annotations
 
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,12 @@ from fastmdxplora.setup.forcefields import (
     nonbonded_scheme,
     resolve_forcefield,
 )
-from fastmdxplora.setup.ligand import load_ligand, pose_by_policy
+from fastmdxplora.setup.ligand import (
+    _infer_net_charge,
+    charges_given,
+    load_ligand,
+    pose_by_policy,
+)
 from fastmdxplora.utils.logging import get_logger
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.refusals import MissingResultError
@@ -336,10 +342,11 @@ def _solvate_with_room_for_the_cutoff(
             return padding
         padding = grown
         logger.info(
-            "Box came out %.2f nm across, which is under twice the %.2f nm "
-            "cutoff. Re-solvating with %.2f nm padding so no particle sees "
-            "its own periodic image%s.",
-            smallest, nonbonded_cutoff_nm, padding,
+            "Box came out %.3f nm across, under the %.3f nm that twice the %.2f nm "
+            "cutoff needs with %.0f%% to spare for the barostat. Re-solvating with "
+            "%.2f nm padding so no particle sees its own periodic image%s.",
+            smallest, wanted, nonbonded_cutoff_nm,
+            100.0 * (NPT_CONTRACTION_MARGIN - 1.0), padding,
             " (the smallest box this cutoff allows for any solute this small)"
             if smallest_box else "",
         )
@@ -472,7 +479,7 @@ def _warn_metals_are_not_held(topology: Any, positions: Any) -> str | None:
     counted = ", ".join(f"{n}x{c}" if c > 1 else n
                         for n, c in sorted(Counter(in_a_site).items()))
     return (
-        f"{counted} sit in protein sites, and this force field holds them "
+        f"Metal ions in protein sites: {counted}. This force field holds them "
         "there with charge and Lennard-Jones terms alone. That is enough for "
         "a carboxylate cage and often not for a metal held by histidines: it "
         "can drift out of its site over a run, while the fold stays intact "
@@ -481,6 +488,71 @@ def _warn_metals_are_not_held(topology: Any, positions: Any) -> str | None:
         "dummy-atom model for it, and check the coordination at the end "
         "against the structure it started from."
     )
+
+
+def crystal_waters_removed(structure: str | Path, prepared: str | Path) -> list[dict[str, Any]]:
+    """The waters of the structure at each metal kept that the prepared solute
+    no longer has: ``[{"metal": "CA A:480", "waters": 2}]``.
+
+    Crystallographic water is removed and the box solvated afresh, so a
+    metal's own waters go with the rest: beta-trypsin's calcium (3PTB) has two
+    of its six oxygens from water, and lost both with nothing said. Read from
+    the two files, which share one frame. Empty where either cannot be read.
+    """
+    from fastmdxplora.setup.heterogens import COORDINATION_CUTOFF_A, WATER_NAMES
+
+    def read(path):
+        metals, oxygens = {}, {}
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if line.startswith("ENDMDL"):
+                    break
+                if not line.startswith(("ATOM", "HETATM")):
+                    continue
+                name = line[17:20].strip().upper()
+                key = (line[21].strip(), line[22:27].strip())
+                at = tuple(float(line[a:a + 8]) for a in (30, 38, 46))
+                if name in STRUCTURAL_METALS:
+                    metals.setdefault((name, *key), []).append(at)
+                elif name in WATER_NAMES and line[12:16].strip().upper().startswith("O"):
+                    oxygens.setdefault(key, []).append(at)
+        return metals, oxygens
+
+    try:
+        deposited, before = read(structure)
+        metals, after = read(prepared)
+    except (OSError, ValueError, IndexError):
+        return []
+
+    def near(at, oxygens):
+        return sum(any(sum((a - b) ** 2 for a, b in zip(at, place)) ** 0.5
+                       <= COORDINATION_CUTOFF_A for place in places)
+                   for places in oxygens.values())
+
+    found = []
+    for (name, chain, number), places in metals.items():
+        at = places[0]
+        homes = deposited.get((name, chain, number)) or []
+        if not any(max(abs(a - b) for a, b in zip(at, home)) <= 0.1 for home in homes):
+            continue  # a solute prepared elsewhere, perhaps in another frame
+        lost = near(at, before) - near(at, after)
+        if lost > 0:
+            found.append({"metal": f"{name} {chain}:{number}", "waters": lost})
+    return found
+
+
+def waters_removed_said(waters: list[dict[str, Any]]) -> str:
+    """The crystal waters a metal lost, in a sentence."""
+    from fastmdxplora.setup.heterogens import COORDINATION_CUTOFF_A
+
+    listed = " and ".join(f"{w['waters']} at {w['metal']}" for w in waters)
+    several = sum(int(w["waters"]) for w in waters) > 1
+    return (f"Crystal water{'s' if several else ''} within "
+            f"{COORDINATION_CUTOFF_A:g} A of a metal in the structure "
+            f"{'were' if several else 'was'} not kept ({listed}), and the box was "
+            "solvated afresh, so the site starts without that water. "
+            "Where setup repairs the structure, `setup.keep_water: true` keeps all "
+            "of its crystal water.")
 
 
 def prepare_system(
@@ -695,6 +767,8 @@ def prepare_system(
 
         force_field = membrane_forcefield_files(list(force_field), str(membrane).upper())
         lipid_parameters = lipid_parameter_file(force_field, str(membrane).upper())
+    ligand_placements: list[dict[str, Any]] = []
+    metal_sites: dict[str, Any] | None = None
     if ligands:
         # Protein-ligand: load the ligand as an OpenFF Molecule, build a
         # SystemGenerator that combines the protein/water force field with
@@ -715,6 +789,16 @@ def prepare_system(
         placed = _Counter()
         for path, name, charge in zip(ligands, names, charges):
             molecule = load_ligand(path, name=name, net_charge=charge)
+            # What the setup record keeps of each ligand's placement: the
+            # file by path and content, and from the structure the mapping of
+            # its atoms and the stereochemistry checked, so a study can be
+            # checked later against the file it was prepared from.
+            placement: dict[str, Any] = {
+                "name": name, "copy": placed[name] + 1,
+                **_kept_in_the_study(path, output_dir),
+                "net_charge": _infer_net_charge(molecule),
+                "partial_charges": charges_given(molecule, sm_ff)}
+            placement.update(_chemistry_as_sdf(molecule, placement["file"], output_dir))
             # The chemistry comes from the supplied file and the pose from
             # the structure, where the structure has this residue. An ideal
             # SDF carries bond orders and an arbitrary geometry; using its
@@ -729,9 +813,11 @@ def prepare_system(
                 # input.pdb does not turn a deliberate pose into silence.
                 molecule, said = pose_by_policy(
                     molecule, original, name, policy=ligand_pose,
-                    copy=placed[name])
+                    copy=placed[name], record=placement)
             else:
                 molecule, said = molecule, None
+                placement.update({"pose": "file", "why": "no structure"})
+            ligand_placements.append(placement)
             placed[name] += 1
             if said:
                 logger.info("%s", said)
@@ -791,6 +877,8 @@ def prepare_system(
         from fastmdxplora.setup.membrane import (
             LIPIDS,
             check_chains_point_the_same_way,
+            clear_the_pores,
+            fill_the_pores,
             place_for_membrane,
         )
 
@@ -831,6 +919,37 @@ def prepare_system(
         # evaluation took over a second there, so a thousand steps take
         # twenty minutes.
         slow = any("charmm" in str(name).lower() for name in (force_field or []))
+        # A lipid OpenMM leaves inside a pore of the protein can only be
+        # enclosed by the protein's wall cutting through it as the protein
+        # grows back; 2POR's packings ran away on exactly those lipids. They
+        # are removed from the patch before it is packed, and the pores
+        # filled with water after. A protein with no lipid in a pore is
+        # packed from the lipid's name, as before.
+        pores = clear_the_pores(modeller.topology, modeller.positions, lipid,
+                                padding_nm=solvent_padding_nm, center_z_nm=0.0)
+        def lipids(n: int) -> str:
+            return f"{n} {lipid} lipid" + ("" if n == 1 else "s")
+
+        if pores.fallback:
+            logger.warning(
+                "The protein's pores would start with %s in them, and the "
+                "patch without them could not be shown to land where OpenMM's "
+                "own tiling puts it (%s), so the bilayer is packed from OpenMM's "
+                "patch as it is, with those lipids in.",
+                lipids(sum(pores.pore_lipids)), pores.fallback)
+        elif pores.patch is not None:
+            logger.info(
+                "Removed %s from the protein's pores (%d and %d per leaflet), "
+                "and %d more, spread far from the protein, from the other "
+                "leaflet so the leaflets stay equal: a lipid in a pore could "
+                "only be enclosed by the protein cutting through it as OpenMM "
+                "grows the protein back. %s",
+                lipids(sum(pores.pore_lipids)), *pores.pore_lipids,
+                sum(pores.balancing_lipids),
+                "The pores they were in are filled with water once the bilayer "
+                "is packed, where lined as water's are." if pores.to_fill else
+                "The pores they were in are lined as a lipid's site is, and are "
+                "left without water.")
         logger.info(
             "Packing the %s bilayer round the protein: OpenMM tiles its patch, "
             "removes the lipids the protein overlaps, and relaxes the rest "
@@ -842,6 +961,7 @@ def prepare_system(
                 modeller,
                 ff,
                 lipid,
+                lipid_type=pores.patch,
                 membraneCenterZ=0.0 * unit.nanometer,
                 minimumPadding=solvent_padding_nm * unit.nanometer,
                 positiveIon=ion_positive,
@@ -871,13 +991,26 @@ def prepare_system(
             # reaches a component the force field cannot describe before
             # createSystem does, as solvation does.
             raise _explain_unparameterized(exc, ff, modeller.topology) from exc
+        cleared = pores.patch is not None
+        waters = fill_the_pores(modeller, ff, pores.to_fill) if cleared else 0
         n_atoms_solvated = modeller.topology.getNumAtoms()
         membrane_record.update(_bilayer_built(modeller, unit))
         membrane_record.update(packed)
+        membrane_record["pore_lipids_removed"] = (
+            list(pores.pore_lipids) if cleared else [0, 0])
+        membrane_record["pore_balancing_lipids_removed"] = (
+            list(pores.balancing_lipids) if cleared else [0, 0])
+        membrane_record["pore_waters_added"] = waters
+        if cleared:
+            membrane_record["pore_regions_left_dry"] = pores.left_dry
+        if pores.fallback:
+            membrane_record["pore_lipids_left_in"] = sum(pores.pore_lipids)
         logger.info(
-            "Membrane system: %d atoms, %d %s lipids (%d and %d per leaflet).",
+            "Membrane system: %d atoms, %d %s lipids (%d and %d per leaflet)%s.",
             n_atoms_solvated, membrane_record["lipids"], lipid,
-            *membrane_record["lipids_per_leaflet"])
+            *membrane_record["lipids_per_leaflet"],
+            (f", {waters} water{'' if waters == 1 else 's'} added in the protein's "
+             "pores") if cleared else "")
     else:
         try:
             try:
@@ -908,6 +1041,11 @@ def prepare_system(
         said = _warn_metals_are_not_held(
             modeller.topology, modeller.positions)
         if said:
+            waters = crystal_waters_removed(
+                Path(output_dir) / "input.pdb", prepared_path)
+            if waters:
+                said += " " + waters_removed_said(waters)
+            metal_sites = {"said": said, "crystal_waters_removed": waters}
             logger.warning("%s", said)
 
     # ----- 4. Parameterize: build the OpenMM System -----
@@ -1111,6 +1249,10 @@ def prepare_system(
         # around it: the lipid, how many, per leaflet, and the fitted
         # thickness the placement found. None for a box of water.
         "membrane": membrane_record,
+        # Where each ligand's pose came from and, from the structure, which
+        # of its atoms went where: None without ligands.
+        "ligand_poses": ligand_placements if ligands else None,
+        "metal_sites": metal_sites,
         # Settings this phase decided for itself, under their config names,
         # for `resolved_config.yml` to carry. Named values rather than a
         # filtered copy of the parameters, so nothing private leaks in.
@@ -1138,8 +1280,12 @@ def prepare_system(
 
 
 #: Packings tried before a bilayer is refused. Each draws its own seed, so
-#: one that blew up is not repeated; three cost three packings, which for
-#: 2POR on a CPU is about 40 minutes.
+#: one that blew up is not repeated. One packing of 2POR took 716 to 735 s
+#: on one CPU thread and its whole setup 832 to 840 s (2026-11-14, the
+#: other core busy), so the corpus's 1800 s budget fits a second packing
+#: and not a third. With the lipids removed from its pores 2POR packed on
+#: the first attempt with every packing seed tried; the retry is the safety
+#: net, not the fix.
 PACKING_ATTEMPTS = 3
 
 #: How a packing that ran away says so: OpenMM's NaN, or Python's on
@@ -1190,8 +1336,8 @@ def _seeded_packing(seed: int):
     return seeded()
 
 
-def _pack_the_bilayer(modeller: Any, ff: Any, lipid: str,
-                      **packing: Any) -> dict[str, Any]:
+def _pack_the_bilayer(modeller: Any, ff: Any, lipid: str, *,
+                      lipid_type: Any = None, **packing: Any) -> dict[str, Any]:
     """Pack the bilayer, seeded from setup's stream, trying again on a NaN.
 
     The relaxation grows the protein back from half its width through the
@@ -1202,6 +1348,11 @@ def _pack_the_bilayer(modeller: Any, ff: Any, lipid: str,
     so the packing, and any packing tried again, repeats with the rest of
     the preparation. A failed packing leaves the Modeller as it was: OpenMM
     writes the bilayer to it only once the relaxation is done.
+
+    ``lipid_type`` is the patch to pack from, where the lipids in the
+    protein's pores were removed from it
+    (:func:`fastmdxplora.setup.membrane.clear_the_pores`); without
+    one, OpenMM tiles its own patch of ``lipid``.
 
     Returns what the record keeps: the seed the bilayer was packed with
     (None where OpenMM's integrator could not be seeded) and how many
@@ -1215,7 +1366,9 @@ def _pack_the_bilayer(modeller: Any, ff: Any, lipid: str,
         tried.append(seed)
         try:
             with _seeded_packing(seed) as made:
-                modeller.addMembrane(ff, lipidType=lipid, **packing)
+                modeller.addMembrane(
+                    ff, lipidType=lipid if lipid_type is None else lipid_type,
+                    **packing)
         except Exception as exc:  # noqa: BLE001 - OpenMM's own exception type
             # A runaway reaches the caller two ways: OpenMM's own "Particle
             # coordinate is NaN" during the relaxation, or, where the
@@ -1365,8 +1518,8 @@ def _resolve_ligand_names(ligands, ligand_name) -> list[str]:
         # indistinguishable in the topology and in every later selection.
         raise StudyError(
             f"a single ligand name ({ligand_name!r}) was given for "
-            f"{len(ligands)} ligands. Give one name per ligand, or none to "
-            "take them from the file names."
+            f"{len(ligands)} ligands. Leave it out: several ligands take the first "
+            "three letters of their files' names (BEN_ideal.sdf is BEN)."
         , code="config.option.conflicting")
     else:
         # A single name across several ligands would make them
@@ -1579,6 +1732,83 @@ def _build_ligand_forcefield(force_field, small_molecule_ff, ligand_mols):
         molecules=list(ligand_mols),
     )
     return system_generator.forcefield, system_generator
+
+
+def _chemistry_as_sdf(molecule: Any, kept: str, setup_dir: str | Path) -> dict[str, Any]:
+    """The molecule read from a file other than an SDF, saved beside it as one.
+
+    A MOL2 states atom types, not formal charges, so whoever reads it decides
+    them again. The analyses read SDF, and guessed a MOL2 ligand's charge from
+    its coordinates (-1 for +1). This is the molecule that is parameterised.
+    Nothing, where it cannot be written: the analyses then say so.
+    """
+    if Path(kept).suffix.lower() == ".sdf":
+        return {}
+    folder = Path(setup_dir) / "ligands"
+    written: Path | None = None
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=folder, suffix=".sdf", delete=False) as handle:
+            written = Path(handle.name)
+        molecule.to_file(str(written), file_format="sdf")
+        written.chmod(0o644)
+        digest = _sha256_of(written)
+        target, number = folder / f"{Path(kept).stem}-read-by-setup.sdf", 1
+        # The same molecule saved by an earlier setup of this folder is it.
+        while target.exists() and _sha256_of(target) != digest:
+            number += 1
+            target = folder / f"{Path(kept).stem}-read-by-setup-{number}.sdf"
+        written.replace(target)
+    except Exception as exc:  # noqa: BLE001 - the record is not worth the setup
+        if written is not None:
+            written.unlink(missing_ok=True)
+        logger.warning("The chemistry read from %s could not be saved as an SDF for the "
+                       "analyses (%s).", Path(kept).name, exc)
+        return {}
+    return {"chemistry_file": target.relative_to(Path(setup_dir)).as_posix(),
+            "chemistry_sha256": digest}
+
+
+def _kept_in_the_study(path: str | Path, setup_dir: str | Path) -> dict[str, Any]:
+    """The ligand file as the study keeps it: copied into ``ligands/`` of
+    the setup folder (once, where setup did not write it there itself), so
+    the study holds the chemistry it was prepared from wherever the file
+    it was given goes. Recorded by its place in the setup folder and its
+    SHA-256, with where it came from."""
+    import shutil
+
+    source = Path(path).expanduser()
+    folder = Path(setup_dir) / "ligands"
+    digest = _sha256_of(source)
+    try:
+        if source.resolve().parent == folder.resolve():
+            kept = source
+        else:
+            folder.mkdir(parents=True, exist_ok=True)
+            kept = folder / source.name
+            number = 1
+            # A file of that name already kept, and not this one: another.
+            while kept.exists() and _sha256_of(kept) != digest:
+                number += 1
+                kept = folder / f"{source.stem}-{number}{source.suffix}"
+            if not kept.exists():
+                shutil.copyfile(source, kept)
+    except OSError:
+        return {"file": str(source), "source": str(source), "sha256": digest}
+    here, home = kept.resolve(), Path(setup_dir).resolve()
+    return {"file": here.relative_to(home).as_posix() if here.is_relative_to(home)
+            else str(kept),
+            "source": str(source), "sha256": _sha256_of(kept)}
+
+
+def _sha256_of(path: str | Path) -> str | None:
+    """A file's SHA-256, or None where it cannot be read."""
+    import hashlib
+
+    try:
+        return hashlib.sha256(Path(path).expanduser().read_bytes()).hexdigest()
+    except OSError:
+        return None
 
 
 def _add_ligand_to_modeller(omm, modeller, ligand_mol, ligand_name="LIG") -> None:

@@ -60,6 +60,53 @@ class TestAnIntegratorWithNoThermostatIsRefused:
         _check(_simulation(integrator=name))
 
 
+class TestAFrictionOfZeroIsRefused:
+    """Langevin dynamics at a friction of 0 is Verlet's: a "300 K" water box
+    sat at 197 to 201 K through equilibration and production, and the
+    Methods said "at 300 K with a friction coefficient of 0"."""
+
+    @pytest.mark.parametrize("settings", [
+        {}, {"integrator": "langevin_middle"}, {"integrator": "langevin"},
+        {"integrator": "variable_langevin"}])
+    def test_in_the_config(self, settings):
+        """With no integrator named too: the default is a Langevin one."""
+        with pytest.raises(ConfigError, match="no thermostat") as caught:
+            _check(_simulation(friction_per_ps=0, **settings))
+        refusal = caught.value.refusal
+        assert refusal.code == "config.option.out_of_range"
+        assert refusal.details["option"] == "friction_per_ps"
+        assert "300 K asked for" in str(caught.value)
+
+    def test_in_a_direct_call(self):
+        with pytest.raises(ValueError, match="no thermostat"):
+            check_integrator("langevin_middle", temperature_K=300.0,
+                             friction_per_ps=0.0, timestep_fs=2.0)
+
+    @pytest.mark.parametrize("friction", [0.01, 1, 5.0])
+    def test_a_friction_above_zero_is_not(self, friction):
+        _check(_simulation(friction_per_ps=friction))
+
+    def test_a_swept_friction_names_its_run(self):
+        config = _simulation()
+        config["sweep"] = {"simulation.friction_per_ps": [0, 1]}
+        with pytest.raises(ConfigError, match="Run .*own settings.*no thermostat"):
+            _check(config)
+
+    def test_a_swept_temperature_is_not_blamed(self):
+        config = _simulation(friction_per_ps=0)
+        config["sweep"] = {"simulation.temperature_K": [300, 310]}
+        with pytest.raises(ConfigError) as caught:
+            _check(config)
+        assert not str(caught.value).startswith("Run ")
+
+    def test_an_older_study_s_record_still_reads(self):
+        validate_config(_simulation(friction_per_ps=0), as_record=True)
+
+    def test_brownian_is_told_its_own_floor(self):
+        with pytest.raises(ConfigError, match="friction of at least"):
+            _check(_simulation(integrator="brownian", friction_per_ps=0))
+
+
 class TestBrownianDynamicsIsDampedEnoughForItsStep:
 
     def test_the_floor_is_the_step_bound(self):

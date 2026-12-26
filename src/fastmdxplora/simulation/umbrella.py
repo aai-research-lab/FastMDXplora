@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import math
+import warnings
 from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Any
@@ -54,6 +55,7 @@ __all__ = [
     "plan_windows",
     "windows_as_sweep",
     "collect_samples",
+    "wall_bias_by_window",
     "wall_bias_where_the_bound_state_is",
     "overlap_between",
     "compute_pmf",
@@ -399,6 +401,8 @@ class Window:
     index: int
     centre: float
     force_constant: float
+    #: What the config runs it at, where the plan is read from one.
+    temperature_K: float | None = None
 
     def plumed_lines(self, cv_lines: list[str], *,
                      colvar: str = "COLVAR", restart: bool = False,
@@ -821,11 +825,14 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
     parallelism and per-GPU pinning come from the code that already does
     those things.
 
-    Returns the config unchanged where there is no umbrella block.
+    Returns the config unchanged where there is no umbrella block, and where
+    it is one window's own, as that window's record holds it: read as a
+    window set with no centres, a window begun could not be carried on.
     """
     simulation = config.get("simulation") or {}
     spec = simulation.get("umbrella")
-    if not spec:
+    if not spec or (isinstance(spec, dict) and spec.get("centre") is not None
+                    and spec.get("index") is not None):
         return config
 
     if config.get("systems") and len(config["systems"]) > 1:
@@ -836,6 +843,8 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
             "separate studies so each has its own windows and its own "
             "overlap check."
         , code="config.option.conflicting")
+
+    from fastmdxplora.config.loader import over
 
     plan = plan_windows(spec)
     base = dict(config.get("systems", [{}])[0]) if config.get("systems") else {}
@@ -856,8 +865,7 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
         # the windows do not.
         merged = {k: v for k, v in simulation.items()
                   if k not in ("umbrella", "steered")}
-        merged.update(entry.get("simulation") or {})
-        entry["simulation"] = merged
+        entry["simulation"] = over("simulation", merged, entry.get("simulation"))
         entry["simulation"]["umbrella"] = dict(
             {k: v for k, v in spec.items()
              if k not in ("centres", "centers", "from", "to", "n_windows")},
@@ -885,7 +893,12 @@ def plan_from_expanded(config: dict[str, Any]) -> UmbrellaPlan | None:
 
     Returns ``None`` where this is not an umbrella study.
     """
+    from fastmdxplora.config.schema import SIMULATION
+
     systems = config.get("systems") or []
+    # The study's own, which each window's block is laid over: one that comes
+    # from the person's defaults is there alone.
+    study_s = (config.get("simulation") or {}).get("temperature_K")
     windows = []
     variable = ""
     fraction = 0.2
@@ -910,6 +923,8 @@ def plan_from_expanded(config: dict[str, Any]) -> UmbrellaPlan | None:
             index=int(block.get("index", len(windows))),
             centre=float(block["centre"]),
             force_constant=float(block["force_constant"]),
+            temperature_K=float(entry["simulation"].get("temperature_K") or study_s
+                                or SIMULATION.get("temperature_K").default),
         ))
     if len(windows) < 2:
         return None
@@ -1009,8 +1024,8 @@ def windows_run_otherwise(directories: "dict[int, Any]",
     centre and force constant the plan gives it. A window that ran with
     another, because the config was edited after it ran, would be unbiased
     by the wrong spring and the free energy shifted by the difference, with
-    nothing on the curve to show it. A window that recorded nothing is not
-    judged.
+    nothing on the curve to show it. One that ran at another temperature
+    sampled another ensemble. A window that recorded nothing is not judged.
     """
     return [said for _, said in windows_off_the_plan(directories, plan)]
 
@@ -1043,7 +1058,27 @@ def windows_off_the_plan(directories: "dict[int, Any]",
                 f"window {index} ran at {centre:g}{at} with {force:g} "
                 f"{spring_unit(plan.collective_variable)}, and the config gives "
                 f"it {window.centre:g}{at} with {window.force_constant:g}"))
+            continue
+        ran_at = _temperature_it_ran_at(directory)
+        if (ran_at is not None and window.temperature_K is not None
+                and not math.isclose(ran_at, window.temperature_K, rel_tol=1e-9)):
+            differ.append((int(index),
+                f"window {index} ran at {ran_at:g} K, and the config gives it "
+                f"{window.temperature_K:g} K"))
     return differ
+
+
+def _temperature_it_ran_at(directory: Any) -> float | None:
+    """The temperature a window's simulation recorded, None where it did not."""
+    import json
+    from pathlib import Path
+
+    try:
+        record = json.loads((Path(directory) / "simulation" / "simulation_parameters.json")
+                            .read_text(encoding="utf-8"))
+        return float(record["parameters"]["temperature_K"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 #: The unit each variable is measured in: lengths in nm, angles in rad, and
@@ -1068,55 +1103,123 @@ def spring_unit(variable: Any) -> str:
     return f"kJ/mol/{unit}^2" if unit else "kJ/mol"
 
 
-def wall_bias_where_the_bound_state_is(
-    directories: "dict[int, Any]", plan: "UmbrellaPlan",
-    bound_below: float, *, equilibration_fraction: float | None = None,
-) -> float | None:
-    """How hard the cone's wall pushed where the bound state is.
+def wall_bias_by_window(
+    directories: "dict[int, Any]", plan: "UmbrellaPlan", *,
+    equilibration_fraction: float | None = None,
+) -> "list[dict[str, Any]] | None":
+    """How hard the cone's wall pushed in each window, after equilibration.
 
     The correction for running inside a cone assumes the bound pose fits
     within it: the bulk state gives up ``4 pi / Omega`` of room and the bound
     state gives up nothing. A wall that bites in the bound windows has taken
     part of the population the binding integral is over, and no analytic term
-    puts that back -- so the assumption is measured here, from the column the
+    puts that back -- so the assumption is read here, from the column the
     run writes for it, rather than assumed.
 
-    Returns None where no window recorded one, which is every study that ran
-    without a cone and every study that ran before the column existed.
+    One row per window, ``{"window", "centre", "bias_kjmol", "nearest_nm",
+    "coordinate_nm", "frame_bias_kjmol"}``, over the frames of production left
+    after equilibration (the same frames `collect_samples` takes): the
+    coordinate and the wall's bias frame by frame (NaN for a frame whose bias
+    is not written, or not a number), so that `binding.binding_free_energy`
+    can judge the wall over the frames in the bound range alone, in every
+    window that sampled it, wherever the window was centred (one held just
+    outside a steep well is pulled into it); ``nearest_nm`` the smallest
+    coordinate; ``bias_kjmol`` the mean over every frame whose bias was read,
+    for callers that take one number per window. The coordinate is read
+    whether or not the bias column is there. A window with no COLVAR or no
+    frames left has NaN and None, and empty frames, so that it is named as
+    not read rather than passed over.
+    Returns None where no window recorded the column, which is every study
+    that ran without a cone and every study that ran before the column
+    existed.
     """
     from pathlib import Path
 
     fraction = (plan.equilibration_fraction if equilibration_fraction is None
                 else float(equilibration_fraction))
-    inside = {w.index for w in plan.windows if w.centre <= bound_below}
-    carried: list[float] = []
+    centres = {w.index: float(w.centre) for w in plan.windows}
+    carried: list[dict[str, Any]] = []
+    recorded = False
     for index, directory in sorted(directories.items()):
-        if index not in inside:
+        if index not in centres:
             continue
         colvar = Path(directory) / "simulation" / "COLVAR"
-        if not colvar.is_file():
-            continue
         names: list[str] = []
-        rows: list[float] = []
-        for line in colvar.read_text(encoding="utf-8").splitlines():
-            if line.startswith("#"):
-                if "FIELDS" in line and not names:
-                    names = line.split("FIELDS")[1].split()
-                continue
-            if not line.strip() or "cone.bias" not in names:
-                continue
-            parts = line.split()
-            column = names.index("cone.bias")
-            if len(parts) > column:
+        rows: list[tuple[float, float, float]] = []
+        if colvar.is_file():
+            for line in colvar.read_text(encoding="utf-8").splitlines():
+                if line.startswith("#"):
+                    if "FIELDS" in line and not names:
+                        names = line.split("FIELDS")[1].split()
+                    continue
+                if not line.strip():
+                    continue
+                # The coordinate is read whether or not the bias is there, so
+                # a window that sampled the bound range is known to have, and
+                # one with no bias to show for it is named, not passed over.
+                parts = line.split()
+                column = (names.index("cone.bias") if "cone.bias" in names
+                          else None)
+                if len(parts) < 2:
+                    continue
                 try:
-                    rows.append(float(parts[column]))
+                    time, where = float(parts[0]), float(parts[1])
                 except ValueError:
                     continue
-        if rows:
-            kept = np.asarray(rows)[int(len(rows) * fraction):]
-            if kept.size:
-                carried.append(float(np.mean(kept)))
-    return max(carried) if carried else None
+                try:
+                    bias = (float(parts[column])
+                            if column is not None and len(parts) > column
+                            else float("nan"))
+                except ValueError:
+                    bias = float("nan")
+                rows.append((time, where, bias))
+        recorded = recorded or "cone.bias" in names
+        table = np.asarray(rows, dtype=float).reshape(-1, 3)
+        table = table[production_begins_at(table[:, 0]):]
+        table = table[int(len(table) * fraction):]
+        read = np.isfinite(table[:, 2])
+        carried.append({
+            "window": int(index), "centre": centres[index],
+            "bias_kjmol": (float(np.mean(table[read, 2])) if read.any()
+                           else float("nan")),
+            "nearest_nm": (float(np.nanmin(table[:, 1]))
+                           if len(table) and np.isfinite(table[:, 1]).any()
+                           else None),
+            # Frame by frame, so the wall can be judged over the frames in
+            # the bound range alone: a window that touched it once is mostly
+            # elsewhere, and its mean over the whole run is not the wall where
+            # the bound state is.
+            "coordinate_nm": table[:, 1].copy(),
+            "frame_bias_kjmol": table[:, 2].copy()})
+    return carried if recorded else None
+
+
+def wall_bias_where_the_bound_state_is(
+    directories: "dict[int, Any]", plan: "UmbrellaPlan",
+    bound_below: float, *, equilibration_fraction: float | None = None,
+) -> float | None:
+    """The largest of `wall_bias_by_window` over windows centred at or below
+    ``bound_below``, or None where none of them recorded the column.
+
+    For callers that fix the bound range before the curve is read.
+    The binding free energy is better given `wall_bias_by_window` whole: it
+    then judges every window that sampled the range up to the cutoff the
+    integral uses, which a range fixed beforehand (1.25 times the minimum,
+    say) can fall short of. A window in that range whose bias could not be
+    read is named in the log and makes the answer NaN, which
+    `binding.binding_free_energy` refuses, rather than being passed over.
+    """
+    rows = wall_bias_by_window(directories, plan,
+                               equilibration_fraction=equilibration_fraction)
+    inside = [row for row in rows or () if row["centre"] <= bound_below]
+    unread = [row["window"] for row in inside
+              if np.isnan(row["bias_kjmol"])]
+    if unread:
+        logger.warning(
+            "The cone's wall bias could not be read in window(s) %s, which "
+            "hold the bound state.", ", ".join(str(w) for w in unread))
+        return float("nan")
+    return max((row["bias_kjmol"] for row in inside), default=None)
 
 
 def collect_samples(
@@ -1908,11 +2011,34 @@ def closure_gap(coordinate: Any, energy: Any) -> float | None:
     return abs(float(values[-1] - values[0]))
 
 
+#: Resamples needed, holding a free energy in both bins, before a rise's
+#: error is read off their spread rather than off the two bins' errors.
+BARRIER_RESAMPLES_NEEDED = 20
+
+#: The chance, over the whole curve, that its noise alone gives a barrier.
+#: One peak at a time it was the chance per peak, and the highest of sixty
+#: noisy bins read above the lowest stood clear of twice its own error on
+#: every one of twenty flat turns at 90 frames a window.
+BARRIER_FALSE_RATE = 0.05
+
+
+def _sidak_multiplier(pairs: int, rate: float = BARRIER_FALSE_RATE) -> float:
+    """How many errors a rise must clear when any of ``pairs`` rises could
+    have been the one chosen, each judged on its own: the normal quantile
+    at Sidak's per-rise chance, 1 - (1 - rate)^(1 / pairs)."""
+    from statistics import NormalDist
+
+    each = 1.0 - (1.0 - rate) ** (1.0 / max(1, int(pairs)))
+    return float(NormalDist().inv_cdf(1.0 - each))
+
+
 def describe_pmf(coordinate: Any, energy: Any,
                  covered: tuple[float, float] | None = None,
                  *, periodic: bool = False,
                  errors: Any = None,
-                 closed: bool | None = None) -> dict[str, Any]:
+                 closed: bool | None = None,
+                 resamples: Any = None,
+                 unit: str | None = None) -> dict[str, Any]:
     """The numbers a reader wants from a curve, computed once, here.
 
     Reading these by hand is how the curve gets misread. The grid spans
@@ -1946,7 +2072,37 @@ def describe_pmf(coordinate: Any, energy: Any,
     judged from where the samples reached, a partial arc whose outer tails
     wrapped read as a full turn, and its minimum moved into the arc no
     window held. Left out, the turn is closed only where the slice covered
-    (or the whole curve, with nothing covered named) spans it.
+    (or the whole curve, with nothing covered named) spans it. Bins at -pi
+    and at +pi, both given, are one place and are read as one bin, their
+    mean; a turn's grid from :func:`compute_pmf` has its seam on the edge
+    between its first and last bins instead.
+
+    **The peaks are judged as a family.** The barrier quoted is the
+    highest of the curve's peaks, so its noise is that of the largest rise
+    the noise makes anywhere on the curve, not that of one rise. Each rise
+    must clear its own error times a multiplier set so that a curve with no
+    barrier quotes one about :data:`BARRIER_FALSE_RATE` of the time: the
+    95th percentile, over the bootstrap's resampled curves (``resamples``,
+    the rows `compute_pmf` saves as ``resample_curves_kjmol``), of the
+    largest of every rise's departure from the curve's own over that rise's
+    error (the max statistic). A rise's error is its spread over the
+    resamples where at least :data:`BARRIER_RESAMPLES_NEEDED` hold both
+    bins, which no zero moves; else the two bins' standard errors together,
+    with Sidak's multiplier over every pair of bins; else none, and the
+    2.5 kJ/mol margin is the whole test. ``barrier_judged_by`` says how
+    the barrier quoted (or the highest peak refused) was judged,
+    ``barrier_multiplier`` the multiplier, and ``barrier_error_kjmol`` the
+    error of the barrier as reported, its rise above the lowest point.
+
+    **A peak within its error is refused, not flagged**, since a number in
+    ``barrier_kjmol`` is quoted and a flag beside it is not. It is named in
+    ``within_error`` with its rise, that rise's error and what it needed;
+    where no barrier is left ``barrier_refused`` says why, and where a
+    refused peak is the curve's highest point ``highest_kjmol`` is null
+    and ``highest_withheld`` says why, so its height is not quoted as a
+    barrier either. Where a higher peak was refused and a lower one stands,
+    ``barrier_note`` says so. ``unit`` is the coordinate's, for the
+    positions in those sentences.
     """
     coordinate = np.asarray(coordinate, dtype=float)
     energy = np.asarray([np.nan if v is None else float(v) for v in energy],
@@ -1959,9 +2115,19 @@ def describe_pmf(coordinate: Any, energy: Any,
         error = np.asarray([], dtype=float)
     if error.shape != energy.shape:
         error = np.full(energy.shape, np.nan)
+    try:
+        rows = np.asarray(
+            [[np.nan if v is None else float(v) for v in row]
+             for row in (resamples if resamples is not None else [])],
+            dtype=float)
+    except (TypeError, ValueError):
+        rows = np.empty((0, energy.size))
+    if rows.ndim != 2 or rows.shape[1] != energy.size:
+        rows = np.empty((0, energy.size))
     empty = {"barrier_kjmol": None, "barrier_at": None, "covered": None,
              "minima": [], "highest_kjmol": None, "highest_at": None,
-             "highest_is_an_end": None}
+             "highest_is_an_end": None, "barrier_error_kjmol": None,
+             "barrier_judged_by": None, "within_error": []}
     if coordinate.size == 0 or not np.any(np.isfinite(energy)):
         return empty
 
@@ -1983,6 +2149,21 @@ def describe_pmf(coordinate: Any, energy: Any,
         return empty
 
     where, values, spread = coordinate[inside], energy[inside], error[inside]
+    resampled = rows[:, inside]
+    # -pi and +pi, both on the grid, are one place: the mean of the two is
+    # its free energy, and the bins beside each end are its neighbours. Read
+    # as two, the place had itself for a neighbour, and a peak or a well
+    # there was judged against its own copy.
+    if closed and where.size > 3:
+        step = float(np.median(np.diff(where)))
+        if float(where[-1] - where[0]) >= 2.0 * np.pi - 0.5 * step:
+            values = np.append(0.5 * (values[0] + values[-1]), values[1:-1])
+            spread = np.append(np.nanmean(spread[[0, -1]])
+                               if np.isfinite(spread[[0, -1]]).any() else np.nan,
+                               spread[1:-1])
+            resampled = np.column_stack([0.5 * (resampled[:, 0] + resampled[:, -1]),
+                                     resampled[:, 1:-1]])
+            where = where[:-1]
     values = values - float(np.min(values))
     top = int(np.argmax(values))
     n = values.size
@@ -2008,34 +2189,133 @@ def describe_pmf(coordinate: Any, energy: Any,
         and (closed or values[i] < neighbours(i)[1])
     ]
 
-    def stands(i: int) -> bool:
-        """Whether peak ``i`` stands above the lowest point on each side by
-        the fixed margin and by twice the error of the difference."""
+    # Every rise's error from the resamples, and the max statistic: for
+    # each resample, the largest departure of any rise from the curve's own
+    # over that rise's error. Under the bootstrap a resample stands to the
+    # curve as the curve to the truth, so on a curve with no barrier the
+    # curve's own largest rise over its error falls below this statistic's
+    # 95th percentile 95 times in 100.
+    pair_error = np.full((n, n), np.nan)
+    pair_count = np.zeros((n, n), dtype=int)
+    multiplier = None
+    if len(resampled) >= BARRIER_RESAMPLES_NEEDED:
+        largest = np.full(len(resampled), -np.inf)
+        for i in range(n):
+            rise = resampled[:, [i]] - resampled
+            held = np.isfinite(rise)
+            count = held.sum(axis=0)
+            safe = np.where(held, rise, 0.0)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                mean = safe.sum(axis=0) / count
+                spread_i = np.sqrt(np.where(held, (rise - mean) ** 2, 0.0)
+                                   .sum(axis=0) / (count - 1))
+            usable = (count >= BARRIER_RESAMPLES_NEEDED) & (spread_i > 0)
+            usable[i] = False
+            pair_count[i] = count
+            pair_error[i] = np.where(usable, spread_i, np.nan)
+            if usable.any():
+                departure = (rise[:, usable] - (values[i] - values[usable])) \
+                    / spread_i[usable]
+                departure = np.where(np.isfinite(departure), departure, -np.inf)
+                largest = np.maximum(largest, departure.max(axis=1))
+        reached = largest[np.isfinite(largest)]
+        if reached.size >= BARRIER_RESAMPLES_NEEDED:
+            multiplier = float(np.quantile(reached, 1.0 - BARRIER_FALSE_RATE,
+                                           method="higher"))
+    fallback = _sidak_multiplier(n * (n - 1))
+
+    def rise_error(i: int, side: int) -> "tuple[float, str | None, float]":
+        """The error of ``values[i] - values[side]``, what it was read from,
+        and the multiplier it is judged by: the resamples' spread of that
+        difference with the max statistic's multiplier, where enough hold
+        both bins (it carries no zero's noise, which every bin's error
+        does); else the two bins' errors together, with Sidak's; else none.
+        An error not computed counts as none, not as the other's."""
+        if multiplier is not None and np.isfinite(pair_error[i, side]):
+            return (float(pair_error[i, side]),
+                    f"the rise's spread over {int(pair_count[i, side])} "
+                    "resamples", multiplier)
+        if np.isfinite(spread[i]) or np.isfinite(spread[side]):
+            return (float(np.hypot(np.nan_to_num(spread[i]),
+                                   np.nan_to_num(spread[side]))),
+                    "the two bins' standard errors", fallback)
+        return 0.0, None, 0.0
+
+    def judged(i: int) -> dict[str, Any]:
+        """Peak ``i`` against the lowest point on each side (on a closed turn
+        the lowest point anywhere), as it fares on the side it stands least
+        above: its rise there, that rise's error, and what it needed, the
+        fixed margin or the multiplier times the error, whichever is more."""
         if closed:
-            low = int(np.argmin(values))
-            sides = [low]
+            sides = [int(np.argmin(values))]
         else:
-            sides = [int(np.argmin(values[:i])), i + 1 + int(np.argmin(values[i + 1:]))]
+            sides = [int(np.argmin(values[:i])),
+                     i + 1 + int(np.argmin(values[i + 1:]))]
+        worst: dict[str, Any] | None = None
         for side in sides:
             rise = float(values[i] - values[side])
-            # An error not measured counts as none, not as the other's.
-            noise = float(np.hypot(np.nan_to_num(spread[i]),
-                                   np.nan_to_num(spread[side])))
-            needed = max(BARRIER_PROMINENCE_KJMOL, 2.0 * noise)
-            if rise < needed:
-                return False
-        return True
+            noise, source, times = rise_error(i, side)
+            needed = max(BARRIER_PROMINENCE_KJMOL, times * noise)
+            if worst is None or rise - needed < worst["rise_kjmol"] - worst["needed_kjmol"]:
+                worst = {"at": float(where[i]), "rise_kjmol": rise,
+                         "error_kjmol": noise if source else None,
+                         "needed_kjmol": needed, "error_from": source,
+                         "multiplier": times if source else None}
+        assert worst is not None
+        return worst
 
-    peaks = [i for i in range(n)
-             if neighbours(i) is not None
-             and values[i] > neighbours(i)[0] and values[i] >= neighbours(i)[1]
-             and stands(i)]
+    candidates = {i: judged(i) for i in range(n)
+                  if neighbours(i) is not None
+                  and values[i] > neighbours(i)[0] and values[i] >= neighbours(i)[1]}
+    peaks = [i for i, got in candidates.items()
+             if got["rise_kjmol"] >= got["needed_kjmol"]]
+    # Cleared the margin and not its error: said, so a hump the noise can
+    # make is seen and not quoted. Below the margin a bump is a plateau's
+    # bin-to-bin scatter and is not listed.
+    refused_at = [i for i, got in candidates.items()
+                  if BARRIER_PROMINENCE_KJMOL <= got["rise_kjmol"] < got["needed_kjmol"]]
+    within = sorted((candidates[i] for i in refused_at),
+                    key=lambda got: -got["rise_kjmol"])
     barrier = max(peaks, key=lambda i: values[i]) if peaks else None
-    return {
+    barrier_error = None
+    if barrier is not None:
+        noise, source, _ = rise_error(barrier, int(np.argmin(values)))
+        barrier_error = noise if source else None
+    place = f" {unit}" if unit else ""
+
+    # How the barrier quoted was judged, or the highest peak refused; with
+    # neither, what a peak would have been judged by.
+    shown = (candidates[barrier] if barrier is not None
+             else within[0] if within else None)
+    source = shown["error_from"] if shown is not None else (
+        "the rise's spread over the resamples" if multiplier is not None
+        else "the two bins' standard errors" if np.isfinite(spread).any()
+        else None)
+    times = shown["multiplier"] if shown is not None else (
+        multiplier if multiplier is not None
+        else fallback if np.isfinite(spread).any() else None)
+    if source is None or times is None:
+        judged_by = (f"{BARRIER_PROMINENCE_KJMOL} kJ/mol alone: no error was "
+                     "computed for the curve")
+    elif source.startswith("the rise's spread"):
+        judged_by = (f"{times:.2f} times its rise's error, from {source}: the "
+                     "95th percentile over the bootstrap's resampled curves of "
+                     "the largest rise the noise makes anywhere on the curve, "
+                     f"over its error; and at least {BARRIER_PROMINENCE_KJMOL} kJ/mol")
+    else:
+        judged_by = (f"{times:.2f} times its rise's error, from {source}, "
+                     f"Sidak's multiplier over the curve's {n * (n - 1)} "
+                     f"rises; and at least {BARRIER_PROMINENCE_KJMOL} kJ/mol")
+    withheld = top in refused_at
+    said: dict[str, Any] = {
         "barrier_kjmol": None if barrier is None else float(values[barrier]),
         "barrier_at": None if barrier is None else float(where[barrier]),
-        "highest_kjmol": float(values[top]),
-        "highest_at": float(where[top]),
+        "barrier_error_kjmol": barrier_error,
+        "barrier_judged_by": judged_by,
+        "barrier_multiplier": times if source is not None else None,
+        "within_error": within,
+        "highest_kjmol": None if withheld else float(values[top]),
+        "highest_at": None if withheld else float(where[top]),
         "highest_is_an_end": bool(not closed and top in (0, n - 1)),
         "covered": [float(where.min()), float(where.max())],
         "minima": sorted(minima, key=lambda m: m["free_energy_kjmol"]),
@@ -2050,6 +2330,88 @@ def describe_pmf(coordinate: Any, energy: Any,
         "closure_gap_kjmol": (closure_gap(coordinate, energy)
                               if periodic else None),
     }
+    if withheld:
+        said["highest_withheld"] = (
+            f"The highest point, {values[top]:.1f} kJ/mol at "
+            f"{where[top]:.3g}{place}, is a peak refused as a barrier (see "
+            "`within_error`), so its height is not given here either.")
+    if barrier is None and within:
+        first = within[0]
+        said["barrier_refused"] = (
+            f"The highest peak, {first['rise_kjmol']:.1f} kJ/mol at "
+            f"{first['at']:.3g}{place}, stands less than "
+            f"{first['multiplier']:.2f} times its error "
+            f"({first['error_kjmol']:.1f} kJ/mol) above the lowest point "
+            "beside it, so it is not called a barrier: the sampling's noise "
+            "alone makes a peak that size somewhere on a curve this long. "
+            "Sampling longer in the windows there narrows the error.")
+    elif barrier is not None and any(values[i] > values[barrier] for i in refused_at):
+        higher = max(refused_at, key=lambda i: values[i])
+        said["barrier_note"] = (
+            f"A higher peak, {values[higher]:.1f} kJ/mol at "
+            f"{where[higher]:.3g}{place}, was refused as within its error (see "
+            "`within_error`); the barrier given is the highest that stands.")
+    return said
+
+
+def resamples_on_the_curve(rows: Any, free_energy: Any, mean_force: Any) -> Any:
+    """The bootstrap's resampled curves of A(r) moved onto W(r), each by the
+    same W - A as the curve, bin by bin (2kT ln r and W's zero), so a
+    resample departs from W as it departs from A. ``rows`` as they are
+    where there is no W."""
+    if rows is None or mean_force is None:
+        return rows
+    a = np.asarray([np.nan if v is None else float(v) for v in free_energy], dtype=float)
+    w = np.asarray([np.nan if v is None else float(v) for v in mean_force], dtype=float)
+    try:
+        moved = np.asarray([[np.nan if v is None else float(v) for v in row]
+                            for row in rows], dtype=float)
+    except (TypeError, ValueError):
+        return None
+    if moved.ndim != 2 or moved.shape[1] != a.size:
+        return None
+    return moved + (w - a)[None, :]
+
+
+def the_barrier_in_a_line(record: Any) -> str | None:
+    """The barrier a `pmf.json` gives, or that it was refused and why, in
+    one line, for the console and the comparison report; None where the
+    record has no curve described."""
+    if not isinstance(record, dict) or record.get("refused"):
+        return None
+    summary = record.get("summary")
+    if not isinstance(summary, dict) or "barrier_kjmol" not in summary:
+        return None
+    variable = (record.get("plan") or {}).get("collective_variable")
+    unit = "nm" if variable in SHELL_COORDINATES else variable_unit(variable)
+    place = f" {unit}" if unit else ""
+    curve = ("W(r)" if summary.get("read_off") == "potential_of_mean_force_kjmol"
+             else "the free energy")
+    barrier = summary.get("barrier_kjmol")
+    if isinstance(barrier, (int, float)) and not isinstance(barrier, bool):
+        error = summary.get("barrier_error_kjmol")
+        spread = (f" +/- {error:.1f}" if isinstance(error, (int, float))
+                  and not isinstance(error, bool) else "")
+        said = (f"{barrier:.1f}{spread} kJ/mol at {summary.get('barrier_at'):.3g}"
+                f"{place}, on {curve}")
+        if not spread:
+            said += (f" (no error computed; judged by the "
+                     f"{BARRIER_PROMINENCE_KJMOL} kJ/mol margin alone)")
+        elif summary.get("barrier_zero"):
+            # No direction claimed: the curve's zero puts a barrier high and
+            # a bin's width puts a narrow one low (a 20 kJ/mol escape
+            # barrier came out 19.43 +/- 0.15), each by about its error or
+            # more.
+            said += (", its error from sampling only (the zero and the bins' "
+                     "width can each move it by about that much)")
+        if summary.get("barrier_note"):
+            said += "; a higher peak was refused as within its error"
+        return said + "."
+    refused = summary.get("barrier_refused")
+    if refused:
+        return "none given. " + str(refused).split(", so it is not called")[0] + "."
+    return (f"none: no peak on {curve} stands {BARRIER_PROMINENCE_KJMOL} kJ/mol "
+            "above its lowest point on each side.")
 
 
 def displacement(values: Any, centre: float, periodic: bool) -> np.ndarray:
@@ -2094,6 +2456,27 @@ WHAM_TOLERANCE_KJMOL = 1e-6
 #: answer is finished. It is now high enough that reaching it means the
 #: iteration is not converging rather than that it ran out of room.
 WHAM_MAX_ITERATIONS = 100_000
+
+
+#: Said in the record beside a PMF's band and beside a barrier read off it.
+#: The figure is from `validation.pmf_coverage` on known profiles (a median
+#: over the bins between the window centres, 0.68); see docs/validation.md.
+#: It was 0.8 (0.81) with blocks of 2g and no widening: the offset is the
+#: same, and the error it is read in is wider.
+THE_CURVE_SITS_HIGH = (
+    "The curve is zeroed at its lowest bin, which noise puts low, so the "
+    "curve sits about 0.7 of its error high.")
+
+#: Said in the record beside a barrier. The curve's zero puts a barrier
+#: high and a bin's width puts a narrow one low: a 20 kJ/mol escape
+#: barrier came out 19.43 to 19.87, each +/- 0.15 to 0.23, so no direction
+#: is claimed. `validation.pmf_coverage` reads the curve, not barriers.
+A_BARRIER_CLAIMS_NO_DIRECTION = (
+    "The curve is zeroed at its lowest bin, which noise puts low, so the "
+    "curve sits about 0.7 of its error high; a barrier read off it also "
+    "carries the bins' width, which puts a narrow one low, so no direction "
+    "is claimed for a barrier: its error is from sampling only, and the "
+    "zero and the bins' width can each move it by about that much.")
 
 
 def _split_off_the_derived(
@@ -2159,6 +2542,29 @@ def _bias_over_each_bin(windows: "list[Window]", edges: np.ndarray,
         rows.append(kT * (least - np.log(
             np.mean(np.exp(-(reduced - least[:, None])), axis=1))))
     return np.array(rows)
+
+
+def _the_curves_named(radial: bool, temperature_K: float) -> dict[str, str]:
+    """Each curve `pmf.json` saves, what it is and what reads it."""
+    if not radial:
+        return {"free_energy_kjmol": (
+            "The free energy along the coordinate, -kT ln P(x), in kJ/mol, "
+            "zero at its lowest bin; plotted, and the barrier and minima are "
+            "read off it.")}
+    kt = KB_KJ * temperature_K
+    return {
+        "free_energy_kjmol": (
+            "A(r) = -kT ln P(r), the free energy of the distance's "
+            "distribution, in kJ/mol against r in nm, zero at its lowest bin; "
+            "the room in a shell, 4 pi r^2, is in it. The binding free energy "
+            "and the next study's design read this one."),
+        "potential_of_mean_force_kjmol": (
+            f"W(r) = A(r) + 2kT ln r, kT = {kt:.4f} kJ/mol at "
+            f"{temperature_K:g} K, in kJ/mol, zero at its lowest bin between "
+            "the outermost windows' centres; flat "
+            "where the two centres no longer interact. Plotted, and the "
+            "barrier and minima are read off it."),
+    }
 
 
 def compute_pmf(
@@ -2354,6 +2760,16 @@ def compute_pmf(
             highest = min(highest, max(w.centre for w in ordered))
             if highest <= lowest:
                 highest = float(everything.max())
+        # A turn the windows tile is the whole circle, -pi to pi, whatever
+        # the samples reached: its first and last bins then meet at the
+        # seam, on the edge between them, and are as wide as the rest. From
+        # the samples' own extremes the two ends stopped short of +-pi by
+        # however far each went, the seam fell inside neither bin and the
+        # gap across it was wider than a bin.
+        if periodic and turn_is_tiled(min(w.centre for w in ordered),
+                                      max(w.centre for w in ordered),
+                                      len(ordered), [w.centre for w in ordered]):
+            lowest, highest = -np.pi, np.pi
         edges = np.linspace(lowest, highest, bins + 1)
     centres = 0.5 * (edges[:-1] + edges[1:])
 
@@ -2422,6 +2838,9 @@ def compute_pmf(
             "energy to report. Check that the windows ran and that the "
             "coordinate they biased is the one being histogrammed."
         , code="simulation.windows.no_sampling")
+    # The bin the curve reads 0 at, which each bootstrap resample is set to
+    # zero at too (below).
+    anchor = int(np.nanargmin(pmf))
     pmf -= np.nanmin(pmf)
 
     # Along a distance between two centres the curve above is the free
@@ -2431,10 +2850,20 @@ def compute_pmf(
     # wants the potential of mean force, W(r) = A(r) + 2kT ln r, flat once
     # the two no longer interact, and a depth or barrier read off A instead
     # moves with the range the windows spanned by 2kT ln(r2 / r1).
+    #
+    # W is zero at its lowest bin between the outermost windows' centres.
+    # Beyond them a bin is read from one window's tail, and the bin at the
+    # end of the grid holds the extreme sample by construction, so it reads
+    # low: a free particle's W, zeroed there, sat 2.7 kJ/mol above a dip at
+    # the inner end that read as a contact well.
     mean_force = None
     if shell and bool(np.all(centres > 0.0)):
         mean_force = pmf + 2.0 * kT * np.log(centres)
-        if np.any(np.isfinite(mean_force)):
+        between = ((centres >= min(w.centre for w in ordered))
+                   & (centres <= max(w.centre for w in ordered)))
+        if np.any(np.isfinite(mean_force[between])):
+            mean_force -= np.nanmin(mean_force[between])
+        elif np.any(np.isfinite(mean_force)):
             mean_force -= np.nanmin(mean_force)
 
     # `null` rather than a number: the coordinate exists and the free energy
@@ -2499,6 +2928,17 @@ def compute_pmf(
     uncertainty = None
     derived = None
     if bootstrap_resamples:
+        # Resamples with nothing in the curve's lowest bin, counted for the
+        # record.
+        unzeroed = [0]
+        # Every curve the statistic is called on, the real one first
+        # (`block_bootstrap` calls it once on the data, then once per
+        # resample), and what `also` gave on each. The binding free energy's
+        # bulk check reads the tail's departures off these, since a per-bin
+        # error holds the zero's noise, which cancels in a departure.
+        curves: list[np.ndarray] = []
+        extras: list[float] = []
+
         def _curve(drawn: dict[int, np.ndarray]) -> np.ndarray:
             inner = compute_pmf(
                 drawn, plan, temperature_K=temperature_K, bins=bins,
@@ -2507,19 +2947,32 @@ def compute_pmf(
             values = np.array(
                 [np.nan if v is None else v
                  for v in inner["pmf"]["free_energy_kjmol"]], dtype=float)
+            # Each resample comes back zeroed at its own lowest bin, and noise
+            # puts that bin low, so every resample sat above the curve and the
+            # band's middle a further half an error above it (on known
+            # profiles, `validation.pmf_coverage`). Set to zero at the
+            # curve's own lowest bin instead, the band is of the curve as it
+            # is reported. A resample with nothing in that bin cannot be put
+            # on the curve's zero and is left out of the band (NaN).
+            if np.isnan(values[anchor]):
+                unzeroed[0] += 1
+            values = values - values[anchor]
+            curves.append(values)
             if also is None:
                 return values
             # Carried as one more element of the same array, because
             # `block_bootstrap` treats an array element-wise and this costs
             # nothing beyond the WHAM solve already done for the curve. Split
-            # off again below.
+            # off again below. It reads the resample as it came, since what
+            # it reads (a binding free energy, a barrier) is a difference
+            # along the curve and does not move with the zero.
             try:
                 extra = also(inner["pmf"]["coordinate"],
                              inner["pmf"]["free_energy_kjmol"])
             except (ValueError, ZeroDivisionError, KeyError, TypeError):
                 extra = None
-            return np.append(values,
-                             np.nan if extra is None else float(extra))
+            extras.append(np.nan if extra is None else float(extra))
+            return np.append(values, extras[-1])
 
         uncertainty = block_bootstrap(
             {w.index: samples[w.index] for w in ordered}, _curve,
@@ -2527,8 +2980,57 @@ def compute_pmf(
         ).as_dict()
         if also is not None:
             uncertainty, derived = _split_off_the_derived(uncertainty)
+            # Only resamples that gave a number make the interval, so they
+            # are counted apart from those that did not.
+            given = np.isfinite(np.asarray(extras[1:], dtype=float))
+            derived["resamples_with_a_number"] = int(given.sum())
+            derived["resamples_without_a_number"] = int((~given).sum())
+        # One row per resample, the real curve left out; None where a
+        # resample had nothing in a bin, as the curve itself writes one.
+        # Widened about their mean by the factor the error was
+        # (`uncertainty.spread_factor`), so a rise judged against the rows
+        # is judged against the spread the error says.
+        rows = np.asarray(curves[1:], dtype=float).reshape(len(curves) - 1, -1)
+        widen = float(uncertainty.get("spread_factor") or 1.0)
+        if widen != 1.0 and rows.size:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                middle = np.nanmean(rows, axis=0)
+            rows = middle + widen * (rows - middle)
+        uncertainty["resample_curves_kjmol"] = [
+            [float(v) if np.isfinite(v) else None for v in row]
+            for row in rows]
         if uncertainty["note"]:
             logger.info("Free-energy uncertainty: %s", uncertainty["note"])
+        # Where the band is zero wide, and what the curve's own zero does.
+        # The offset is said, not corrected.
+        uncertainty["zeroed_at"] = float(centres[anchor])
+        uncertainty["resamples_left_out"] = int(unzeroed[0])
+        uncertainty["zero"] = THE_CURVE_SITS_HIGH
+
+    # Barriers and minima are read off W(r) along a distance between centres
+    # and off the free energy elsewhere. Off A(r) a radial curve's highest
+    # point is the wall at the first window and its depths move with the
+    # range the windows spanned, by 2kT ln(r2 / r1). The rises on W are
+    # judged against W's resamples, A's rows moved onto W as the curve was:
+    # judged against A's rows, every departure carried 2kT ln(r_i / r_j),
+    # the family's multiplier came out at 11 to 48 in place of about 4, and
+    # a real 5 kJ/mol escape barrier was refused as noise.
+    summary = describe_pmf(
+        centres, free_energy if mean_force is None else mean_force,
+        covered, periodic=periodic,
+        errors=None if uncertainty is None else uncertainty.get("standard_error"),
+        resamples=(None if uncertainty is None else resamples_on_the_curve(
+            uncertainty.get("resample_curves_kjmol"), free_energy, mean_force)),
+        closed=periodic and turn_is_tiled(covered[0], covered[1], len(ordered),
+                                          [w.centre for w in ordered]),
+        unit="nm" if shell else variable_unit(getattr(plan, "collective_variable", None)))
+    summary["read_off"] = ("potential_of_mean_force_kjmol" if mean_force is not None
+                           else "free_energy_kjmol")
+    # Which curve the resamples judging the rises were moved onto.
+    summary["resamples_on"] = summary["read_off"]
+    if uncertainty is not None and summary.get("barrier_kjmol") is not None:
+        summary["barrier_zero"] = A_BARRIER_CLAIMS_NO_DIRECTION
 
     return {
         "pmf": {"coordinate": centres.tolist(), "free_energy_kjmol": free_energy,
@@ -2540,18 +3042,17 @@ def compute_pmf(
                     None if mean_force is None else
                     [None if np.isnan(v) else float(v) for v in mean_force]),
                 "form": ("distribution" if mean_force is not None
-                         else "coordinate")},
+                         else "coordinate"),
+                # What each curve is and who reads it, said in the record so
+                # a reader of the file does not take one for the other.
+                "curves": _the_curves_named(mean_force is not None,
+                                            float(temperature_K))},
         # The spread of whatever `also` measured, from the same resamples.
         "derived": derived,
         "covered": [float(covered[0]), float(covered[1])],
         # Read off W(r) where there is one, so a depth or barrier does not
         # carry the shell's entropy.
-        "summary": describe_pmf(
-            centres, free_energy if mean_force is None else mean_force,
-            covered, periodic=periodic,
-            errors=None if uncertainty is None else uncertainty.get("standard_error"),
-            closed=periodic and turn_is_tiled(covered[0], covered[1], len(ordered),
-                                              [w.centre for w in ordered])),
+        "summary": summary,
         "unsampled_bins": unsampled,
         "overlaps": overlaps,
         # Both carried whether or not they refused anything. A reader asking

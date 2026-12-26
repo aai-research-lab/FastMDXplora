@@ -1032,6 +1032,32 @@ button {
                            max-height: calc(100% - 152px); }
 }
 
+/* Ask about...: on the canvas's free corner, dark in every scheme, as the
+   overlay is. */
+.chip-btn.viewer-ask {
+    --text-primary: #f5f5f7;
+    --text-secondary: #c4c4ca;
+    /* Its hover and focus read on it, as the scene notice's do. */
+    --accent-white: #f5f5f7;
+    --accent: var(--accent-d);
+    --accent-text: var(--accent-d);
+    --accent-soft: var(--accent-soft-d);
+    --border-primary: color-mix(in srgb, #f5f5f7 16%, transparent);
+    position: absolute;
+    top: 14px;
+    left: 14px;
+    z-index: 3;
+    background: rgba(5, 5, 5, 0.82);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+}
+.chip-btn.viewer-ask:hover { background: rgba(30, 30, 32, 0.9); }
+.viewer-ask[hidden] { display: none; }
+@media (max-width: 560px) {
+    /* Below the overlay, which takes the canvas's width there. */
+    .chip-btn.viewer-ask { top: auto; bottom: 14px; left: auto; right: 14px; }
+}
+
 /* The colour bar of a per-residue result, on the canvas: dark in every
    scheme, as the overlay is. */
 .viewer-legend {
@@ -1509,12 +1535,6 @@ button {
 /* ============================================================ */
 /* Analysis cards                            */
 /* ============================================================ */
-.quick-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-bottom: 18px;
-}
 /* What the analyses determined, one table (analysis-page.js). */
 .analysis-results { margin-bottom: 20px; padding: 16px 18px; }
 .analysis-results[hidden] { display: none; }
@@ -3152,18 +3172,43 @@ a.settings-item:hover { background: var(--background-soft); color: var(--text-pr
     height: 100vh;
     overflow: hidden;
 }
+/* The head never wider than the panel: the close button keeps its size and
+   its place at the end, and the tabs that do not fit go to More
+   (side-panel-head.js). At the panel's least width (280px) the close
+   button was pushed off its edge. */
 .side-panel-tabs {
     display: flex; align-items: center; gap: 4px;
     min-height: var(--top-bar-height);
     padding: 0 12px; border-bottom: 1px solid var(--border-subtle);
+    flex-wrap: nowrap; overflow: hidden; min-width: 0;
 }
 .side-tab {
     padding: 6px 12px; border-radius: 5px; border: none; background: transparent;
     color: var(--text-muted); font-weight: 500; font-size: var(--text-sm); font-family: inherit; cursor: pointer;
+    flex: none; white-space: nowrap;
 }
 .side-tab.active { background: var(--background-soft); color: var(--text-primary); }
-.side-panel-spacer { flex: 1; }
-.side-collapse { padding: 4px 8px; font-size: var(--text-2xs); }
+.side-tab[hidden] { display: none; }
+.side-tab-more {
+    padding: 6px 10px; border-radius: 5px; border: none; background: transparent; flex: none;
+    color: var(--text-muted); font-weight: 500; font-size: var(--text-sm); font-family: inherit; cursor: pointer;
+}
+.side-tab-more[hidden] { display: none; }
+.side-tab-more[aria-expanded="true"], .side-tab-more:hover { background: var(--background-soft); color: var(--text-primary); }
+.side-panel-spacer { flex: 1; min-width: 0; }
+.side-collapse { padding: 4px 8px; font-size: var(--text-2xs); flex: none; }
+.side-tab-more-menu {
+    position: absolute; top: var(--top-bar-height); right: 12px; z-index: 45; /* top set on opening */
+    display: flex; flex-direction: column; min-width: 140px; padding: 4px;
+    background: var(--background-elevated); border: 1px solid var(--border-primary);
+    border-radius: 6px; box-shadow: var(--shadow-modal);
+}
+.side-tab-more-menu[hidden] { display: none; }
+.side-tab-more-item {
+    padding: 6px 10px; border: none; border-radius: 4px; background: transparent; text-align: left;
+    color: var(--text-secondary); font: inherit; font-size: var(--text-sm); cursor: pointer;
+}
+.side-tab-more-item:hover, .side-tab-more-item:focus-visible { background: var(--background-soft); color: var(--text-primary); }
 .side-expand {
     position: fixed; right: 0; top: 50%; transform: translateY(-50%);
     padding: 10px 6px; border: 1px solid var(--border-primary); border-right: none;
@@ -3272,6 +3317,8 @@ a.settings-item:hover { background: var(--background-soft); color: var(--text-pr
 }
 .side-preview-body > .file-code, .side-preview-body > .file-view { flex: 0 0 auto; }
 .side-preview-note { font-size: var(--text-xs); color: var(--text-muted); }
+.side-preview-not-loaded { padding: 8px 10px; margin-bottom: 8px; color: var(--text-secondary);
+    border-left: 3px solid var(--accent-orange); line-height: 1.45; }
 
 /* ===========================================================================
    The study, in the sidebar.
@@ -3997,7 +4044,15 @@ body.sidebar-collapsed .sidebar-expand { display: inline-flex; }
 .tree-val.null { color: var(--text-muted); font-style: italic; }
 /* The table, for CSV and friends: sortable, header stays. */
 .file-table th { cursor: pointer; user-select: none; }
+.file-table-sort { all: unset; cursor: pointer; }
+.file-table-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .file-table th.sorted { color: var(--accent-text); }
+.file-table th[aria-sort="ascending"] .file-table-sort::after { content: " \2191" / ""; }
+.file-table th[aria-sort="descending"] .file-table-sort::after { content: " \2193" / ""; }
+.file-table-gap td { text-align: center; color: var(--text-muted); font-style: italic; }
+.file-table-notes { margin: 0 0 8px; font-size: var(--text-xs); color: var(--text-muted); }
+.file-table-notes summary { cursor: pointer; }
+.file-table-notes pre { margin: 4px 0 0; max-height: 6.5em; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); }
 /* A Markdown file rendered in the preview uses the report's own styles. */
 .side-preview-body .report-document { font-size: var(--text-sm); }
 
@@ -4711,8 +4766,13 @@ html[data-fixes="some"] .sidebar-progress[data-run="failed"] .sidebar-fix { disp
         background: transparent;
     }
     .brand-product { font-size: var(--text-xl); }
-    .sidebar-study { padding: 0; border-bottom: none; flex: 1; min-width: 0; }
-    .sidebar-study .study-name { font-size: var(--text-sm); }
+    /* The study's state said whole ("Interrupted" was cut to "Interrupte"
+       at 390 px): the card is at least as wide as its state, never its
+       name, which gives way to it (cut short, it no longer pushed the
+       account button to a row of its own). */
+    .sidebar-study { padding: 0; border-bottom: none; flex: 1; min-width: min-content; }
+    .sidebar-study .study-name { font-size: var(--text-sm); width: 0; min-width: 100%; }
+    .sidebar-study-card .status-text { flex: none; }
     .sidebar-foot { position: static; margin: 0; background: transparent; }
     .sidebar-account-text, .sidebar-account-caret { display: none; }
     .sidebar .sidebar-nav {
@@ -5018,6 +5078,11 @@ html[data-fixes="some"] .sidebar-progress[data-run="failed"] .sidebar-fix { disp
 .agent-cite:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .agent-cite-value { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-secondary); }
 .agent-cite.is-withheld .agent-cite-value { color: var(--text-muted); }
+/* A chip that wraps reads from its left edge; its image note on a line of
+   its own, after the value and its verdict. */
+.agent-cite { flex-wrap: wrap; text-align: left; max-width: 100%; }
+.agent-cite.is-noted { border-radius: 12px; }
+.agent-cite-note { flex-basis: 100%; font-size: var(--text-xs); color: var(--text-muted); }
 .analysis-card.is-cited { outline: 2px solid var(--accent); outline-offset: 3px; }
 .agent-plan dt { color: var(--text-muted); }
 .agent-plan dd { margin: 0; color: var(--text-primary); }
@@ -5303,6 +5368,7 @@ html[data-fixes="some"] .sidebar-progress[data-run="failed"] .sidebar-fix { disp
 .fix-why { color: var(--text-primary); }
 .fix-where { font-weight: 600; }
 .fix-fix, .fix-price { color: var(--text-secondary); }
+.fix-cwd { color: var(--text-secondary); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .fix-command {
     margin: 2px 0 0;
     padding: 6px 8px;
@@ -5582,6 +5648,7 @@ html[data-fixes="some"] .sidebar-progress[data-run="failed"] .sidebar-fix { disp
 .study-folder-name { display: block; overflow: hidden; white-space: nowrap; }
 /* A Copy in words ticks before them, or where its icon is (icons.js). */
 .copy-tick { flex: none; margin-right: 4px; vertical-align: -3px; }
+.copy-tick-hidden { display: none !important; }
 .study-folder.is-ticked { display: flex; align-items: center; }
 .study-folder.is-ticked > .study-folder-name { flex: 1; min-width: 0; }
 .sidebar .sidebar-pages { padding-top: 4px; }
@@ -5695,6 +5762,10 @@ html[data-page="viewer"] .page-shell { --shell-pad-bottom: 0px; padding-bottom: 
     .sidebar .sidebar-brand .brand-product { font-size: var(--text-lg); }
     .sidebar .sidebar-account-gear { display: none; }
     .sidebar .sidebar-foot .sidebar-account { padding: 4px; }
+}
+@media (max-width: 480px) {
+    /* A phone's header holds the study's state whole beside its buttons. */
+    .sidebar { column-gap: 8px; }
 }
 
 /* ===========================================================================
@@ -6138,8 +6209,8 @@ body.agent-beside .nav-beside { color: var(--accent-text); }
                     text-transform: uppercase; letter-spacing: 0.06em; }
 .studies-sort { border: none; background: none; padding: 0; color: inherit; font: inherit;
                 letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
-.studies-sort[data-dir="down"]::after { content: " \2193"; }
-.studies-sort[data-dir="up"]::after { content: " \2191"; }
+.studies-sort[data-dir="down"]::after { content: " \2193" / ""; }
+.studies-sort[data-dir="up"]::after { content: " \2191" / ""; }
 .studies-name { white-space: normal; min-width: 180px; }
 .studies-name-text { display: block; padding: 0; border: none; background: none; cursor: pointer;
                      color: var(--text-primary); font: inherit; font-weight: 600; text-align: left; }

@@ -24,8 +24,8 @@ apart:
 
 | | |
 |---|---|
-| `resolved_config.yml` | **What was asked for.** A valid Config carrying every setting the run used, defaults included. Give it back to `fastmdx explore --config` to run the study again — see [Reproducing a run](config.md#reproducing-a-run) |
-| `manifest.json` | **What happened.** Every phase, artifact and refusal, plus the exact software stack the run used — [The FastMDXplora Manifest](manifest.md) |
+| `resolved_config.yml` | **What was asked for.** A valid Config carrying every setting the run used, defaults included. Give it back to `fastmdx explore --config` to run the study again: see [Reproducing a run](config.md#reproducing-a-run) |
+| `manifest.json` | **What happened.** Every phase, artifact and refusal, plus the exact software stack the run used: [The FastMDXplora Manifest](manifest.md) |
 | `analysis/<name>/options.json` | **What one analysis did.** Its selection, every option including the defaults, the findings, and the format of the file beside it |
 
 **The trajectory holds the solute, not the box.** `simulation.save_selection`
@@ -33,22 +33,22 @@ defaults to `not water`, because water is nine tenths of a solvated system and
 nine tenths of the file: a 20 ns run of a small protein is about 740 MB with it
 and under 80 without. What is saved comes with `trajectory_topology.pdb`, the
 topology that matches it, and the whole system stays in `setup/`. Set it to
-`all` where the solvent is the subject — the water-site analysis needs it and
+`all` where the solvent is the subject: the water-site analysis needs it and
 says so rather than reporting an empty result.
 
 ---
 
 ## Open these first
 
-**`report/report.pdf`** — the study written up: a methods paragraph you can
+**`report/report.pdf`**: the study written up: a methods paragraph you can
 paste into a manuscript, the figures, and a section saying what the run does
 and does not support, with the checks it was held to each marked passed,
 failed or not judged (and why).
 
-**`analysis/rmsd/rmsd.png`** — the first question about any trajectory: has the
+**`analysis/rmsd/rmsd.png`**: the first question about any trajectory: has the
 structure equilibrated, or is it still moving?
 
-**`setup/setup_parameters.json`** — what was decided about your structure
+**`setup/setup_parameters.json`**: what was decided about your structure
 before any dynamics ran. Every non-standard residue, every protonation call. If
 a result surprises you, the explanation is usually here.
 
@@ -112,7 +112,7 @@ quantity but not to pin it.
 converged, a potential of mean force across windows that do not overlap, a
 binding free energy from a run that never reached bulk: each is refused by name
 rather than reported. A refusal is the most informative thing this software
-produces, and it always says what would settle the question.
+produces, and it always says what would answer the question.
 
 ### Not enough data is a refusal too
 
@@ -120,7 +120,7 @@ A mean over a trajectory is not determined until two things are known about
 it: whether the system had stopped changing by the time averaging started, and
 how many independent observations the average rests on. Where either is
 unresolved, the mean is withheld and the withholding says which condition it
-was — `analysis.sampling.correlation_unresolved`,
+was: `analysis.sampling.correlation_unresolved`,
 `analysis.sampling.too_few_frames`, `analysis.sampling.drifting`.
 
 The companion question is how much further the run would have to go, and it has
@@ -137,7 +137,7 @@ from fastmdxplora.statistics import sampling_shortfall
 
 print(sampling_shortfall(rmsd_series, target_independent=10, frame_interval_ns=0.01))
 # 8.7 independent samples of the 10 needed. At one every 54 frames,
-# that is 72 further frames, about 0.72 ns more.
+# that is 72 further frames, about 720 ps more.
 ```
 
 One caveat the function states and this repeats: where the frames in hand are
@@ -172,7 +172,7 @@ curve is read against the error the package records. Fewer than ten finite
 values give a reason and no numbers.
 
 Averages taken on a biased run are corrected back to equilibrium where the bias
-allows, and labelled as biased where it does not —
+allows, and labelled as biased where it does not:
 [Averages on a biased run](analyses.md#averages-on-a-biased-run).
 
 ---
@@ -182,10 +182,10 @@ allows, and labelled as biased where it does not —
 The detail that changes a number lives with the analysis rather than here, so
 there is one place to correct when it changes:
 
-- **What each analysis computes**, and the choices that move it — cutoffs,
+- **What each analysis computes**, and the choices that move it: cutoffs,
   switching functions, alignment sets, atom typing:
   [The FastMDXplora analyses](analyses.md).
-- **Protein–ligand interactions**, which carry the most criteria and the most
+- **Protein-ligand interactions**, which carry the most criteria and the most
   ways to disagree with another tool:
   [Protein-ligand interactions](interactions.md).
 - **Free energy** from umbrella sampling, metadynamics or steered pulling, and
@@ -218,8 +218,8 @@ runs/campaign/
     └── trend_rmsd.png       only where a numeric sweep axis other than the seed exists
 ```
 
-Four per-frame quantities are overlaid — RMSD, radius of gyration, the fraction
-of native contacts Q, and total SASA — and only where at least two runs
+Four per-frame quantities are overlaid (RMSD, radius of gyration, the fraction
+of native contacts Q, and total SASA) and only where at least two runs
 produced them.
 
 Runs are compared on the means their own analyses recorded: over the frames
@@ -269,8 +269,13 @@ each join:
 The naive number is not merely imprecise. It is confidently wrong, with a
 standard error on it that says otherwise.
 
-The report finds the joins itself, so this is handled for you where
-FastMDXplora joined the run. Doing it by hand:
+When FastMDXplora loads a joined trajectory, its sidecar supplies the joins;
+these follow stride and frame selection. Analyses use them to withhold an
+error if the segment means resolve a drift, and the report reads that saved
+verdict. Thermodynamic analyses use each energy column's own segment rows.
+This additional guard leaves the existing single-series estimate unchanged
+when it does not find a drift; full per-segment pooling is available through
+`summarise_segments`. Doing that by hand:
 
 ```python
 from fastmdxplora.analysis.joining import joins_beside
@@ -283,11 +288,44 @@ pooled, why = summarise_segments(rmsd_series, joins_beside("scaffold-3.dcd"))
 piece, so nothing has to branch on whether a run was segmented.
 
 **Drift and scatter are not the same thing.** Segment means that disagree *in
-no order* say the per-segment errors are too small; the mean stands and its
+no order* say that the per-segment errors are too small or that the segments sit
+at different values, unless chance alone could do it; the mean stands and its
 error should be read as a lower bound. Segment means that *climb or fall* say
-the system had not equilibrated at the scale of the whole run — that is a refusal,
+the system had not equilibrated at the scale of the whole run: that is a refusal,
 `analysis.sampling.drifting`, and the remedy is a longer run rather than more
 pooling.
+
+With **three or four contributing segments**, the test fits a weighted
+straight-line trend against where each segment mean sits in time (the centre
+frame of the frames it averages), using each segment mean's own standard
+error. The slope must be significant at 0.05 against those errors where the
+line's residuals are consistent with them; a jump or unordered offsets can have
+a large fitted slope too, so where the residuals are not, the errors do not
+judge the slope. The slope must also
+be significant against the means' own scatter about an unweighted line
+(Student's t on k - 2 degrees of freedom): with one or two residual degrees of
+freedom the errors cannot be checked, and offsets between segments larger than
+their errors, in no order, were otherwise called a trend in 12% to 40% of runs.
+At three segments this asks for a nearly straight line, so a real trend is
+called less often than at four (see the counts).
+With **five or more segments**, the existing order-permutation test is used.
+Fewer than three segments give no drift test. The pooled record and a drift
+refusal identify the method in `drift_test`, and a withheld mean's record
+saves its refusal's code (`withheld_code`), by which the report and the
+Overview tell a mean still drifting from one withheld for other reasons.
+
+Where a line fails its fit check, the short-run test's `drift_p` is the
+scatter's alone. A mean of three or four segments not called drifting has not
+been shown stationary: its record saves `drift_unseen`, and every page says
+beside the mean how large a steady drift the segments tested could miss, in
+its own units, first segment to last: worked out when the record is written
+for the tested segments' own errors and centres in time (41 times the error
+of their pooled mean for three equal pieces, 16 for four, about that for
+pieces of unequal length with equal errors, more where their errors differ), times the means' scatter about the line where it exceeds
+their errors, or, where fewer than three of its segments
+could be tested, that drift between them was not tested. Substantial unexplained scatter still qualifies the
+error as a lower bound. See the [method, assumptions and fixed synthetic
+checks](short-segment-drift.md) for the formulas and validation counts.
 
 ```
 equilibrated  mean=10.005 het=0.7   drift_p=0.30   qualified=False
@@ -316,6 +354,6 @@ Segmenting a run in the first place is in
 
 ## See also
 
-- **[The FastMDXplora Manifest](manifest.md)** — the record of what happened
-- **[The FastMDXplora analyses](analyses.md)** — every analysis, and what changes it
-- **[FastMDXplora refusals](refusals.md)** — reading a refusal, by hand or from a program
+- **[The FastMDXplora Manifest](manifest.md)**: the record of what happened
+- **[The FastMDXplora analyses](analyses.md)**, every analysis, and what changes it
+- **[FastMDXplora refusals](refusals.md)**: reading a refusal, by hand or from a program

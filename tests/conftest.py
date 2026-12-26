@@ -63,6 +63,24 @@ def _logging_state_is_restored():
 
 
 @pytest.fixture(autouse=True)
+def _a_stop_is_heard_as_before():
+    """What a stop does is given back after each test: a test that runs a
+    pool worker's start in this process, or the command line to its end,
+    left the next to be ended by its own SIGTERM, or deaf to its Ctrl-C."""
+    import signal
+    import sys
+
+    before = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
+    yield
+    for number, handler in before.items():
+        if handler is not None and signal.getsignal(number) != handler:
+            signal.signal(number, handler)
+    runner = sys.modules.get("fastmdxplora.simulation.runner")
+    if runner is not None:
+        runner._IN_A_POOL_WORKER = False
+
+
+@pytest.fixture(autouse=True)
 def _a_test_closes_the_figures_it_opens():
     """Figures a test opened and left open are closed after it, as
     matplotlib's own suite does. Only the test's own: one left open before
@@ -115,12 +133,12 @@ def _no_run_outlives_the_test_that_started_it(monkeypatch):
         try:
             os.killpg(process.pid, signal.SIGTERM)
             process.wait(timeout=10)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):  # gone, or (macOS) zombies
             continue
         except Exception:  # noqa: BLE001 - it must not outlive the suite either way
             try:
                 os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
+            except (ProcessLookupError, PermissionError):
                 pass
 
 
@@ -141,7 +159,118 @@ def pytest_configure(config):
     root = tempfile.mkdtemp(prefix="fastmdx-suite-")
     os.environ["FASTMDXPLORA_CONFIG_DIR"] = os.path.join(root, "settings")
     os.environ["FASTMDXPLORA_CACHE_DIR"] = os.path.join(root, "cache")
+    _OUTSIDE.lay_out(os.path.join(root, "asks-outside"))
     _pathlib_calls_what_a_test_patches()
+
+
+class _Outside:
+    """Stand-ins for the programs whose only work is asking another host.
+
+    A test that ran the real script `fastmdx remote` sends a machine asked
+    conda.anaconda.org each time, through the `curl` of whatever computer
+    ran the suite, and what the machine was found to have then depended on
+    that computer's network. Each stand-in answers as its program does
+    without a network, and writes down that it was asked.
+    """
+
+    #: Each program and what it exits with when it cannot reach a host.
+    EXITS = {"curl": 6, "wget": 4, "ssh": 255, "scp": 255, "sftp": 255}
+
+    def lay_out(self, root):
+        import os
+        import shutil
+
+        self.asked = os.path.join(root, "asked")
+        #: The PATH the suite was started with, and with the stand-ins first.
+        #: A worker of a parallel run starts from its parent's environment,
+        #: so the first process to change PATH says what it was.
+        self.open = os.environ.setdefault("FASTMDX_SUITE_PATH",
+                                          os.environ.get("PATH", os.defpath))
+        #: Every copy of each program this computer has where one is looked
+        #: for: an environment's own comes first on PATH, and a test's PATH
+        #: laid out from /usr/bin holds the other.
+        places = [*self.open.split(os.pathsep), "/usr/local/bin", "/usr/bin", "/bin"]
+        self.real = {name: {os.path.realpath(found) for place in places if place
+                            if (found := shutil.which(name, path=place))}
+                     for name in self.EXITS}
+        #: A folder for each, so one can stand in without the others.
+        self.folders = {}
+        for name, code in self.EXITS.items():
+            folder = os.path.join(root, name)
+            os.makedirs(folder)
+            stand_in = os.path.join(folder, name)
+            with open(stand_in, "w", encoding="utf-8") as handle:
+                handle.write(f"#!/bin/sh\nprintf '%s\\n' \"{name} $*\" >> '{self.asked}'\n"
+                             f"exit {code}\n")
+            os.chmod(stand_in, 0o755)
+            self.folders[name] = folder
+        self.closed = os.pathsep.join([*self.folders.values(), self.open])
+        os.environ["PATH"] = self.closed
+
+    def guarded(self, path):
+        """``path`` with a stand-in before each program of this computer it
+        would find, or None where it finds none. A stand-in of the test's
+        own is found first and left alone."""
+        import os
+        import shutil
+
+        needed = []
+        for name, copies in self.real.items():
+            found = shutil.which(name, path=path)
+            if found and os.path.realpath(found) in copies:
+                needed.append(self.folders[name])
+        return os.pathsep.join([*needed, path]) if needed else None
+
+    def calls(self):
+        """What was asked since the last look."""
+        import os
+
+        try:
+            with open(self.asked, encoding="utf-8", errors="replace") as handle:
+                said = handle.read().splitlines()
+            os.unlink(self.asked)
+        except FileNotFoundError:
+            return []
+        return said
+
+
+_OUTSIDE = _Outside()
+
+
+@pytest.fixture(autouse=True)
+def _no_test_starts_a_program_that_asks_outside(request, monkeypatch):
+    """A test whose program asks another host fails, saying what was asked.
+
+    `_Outside` puts its stand-ins first on PATH for every test but those
+    marked ``network``. A test that gives a program a PATH of its own
+    holding this computer's `curl` is given the stand-in before it too: the
+    machine the remote tests lay out from /usr/bin held it, which is how
+    the suite came to ask. A test that needs an answer lays out a `curl` of
+    its own (`test_a_machine_is_inspected_before_it_is_used`)."""
+    if request.node.get_closest_marker("network"):
+        yield
+        return
+    import functools
+    import os
+    import subprocess
+
+    started = subprocess.Popen.__init__
+
+    @functools.wraps(started)
+    def start(self, *args, **kwargs):
+        given = kwargs.get("env")
+        path = _OUTSIDE.guarded((os.environ if given is None else given).get("PATH", ""))
+        if path is not None:
+            kwargs["env"] = {**(os.environ if given is None else given), "PATH": path}
+        return started(self, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", start)
+    yield
+    calls = _OUTSIDE.calls()
+    if calls:
+        pytest.fail(f"{request.node.nodeid} asked outside: " + "; ".join(calls)
+                    + ". Give it a stand-in of its own, or mark it `network`.",
+                    pytrace=False)
 
 
 def _pathlib_calls_what_a_test_patches():
@@ -229,3 +358,162 @@ def _this_computer_reads_no_gpu(monkeypatch):
     from fastmdxplora import gpu_here
 
     monkeypatch.setattr(gpu_here, "nvidia_smi_here", lambda: False)
+
+
+@pytest.fixture(autouse=True)
+def _no_test_asks_a_hosted_ai_provider(monkeypatch):
+    """No test reads a person's AI key or asks a hosted provider. Saving a
+    choice or opening Settings asks the provider for its list, so tests
+    that only meant to save one sent their stand-in key to Anthropic, and
+    on a computer with ANTHROPIC_API_KEY set they sent that key, and read a
+    live list where they expected the written one. Each provider's key
+    variable is unset here, and a request to a hosted provider's address is
+    refused as if it could not be reached. Tests of what a provider answers
+    serve it from 127.0.0.1 or stand in for ``urlopen`` themselves."""
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    from fastmdxplora.agent.models import PROVIDERS
+
+    hosts = set()
+    for spec in PROVIDERS.values():
+        monkeypatch.delenv(spec["env"], raising=False)
+        addresses = [spec.get("url"), spec.get("models_url")]
+        addresses += [example[1] for example in spec.get("examples", ())]
+        for address in addresses:
+            host = urllib.parse.urlsplit(address or "").hostname
+            if host and host != "localhost":
+                hosts.add(host)
+    real = urllib.request.urlopen
+
+    def urlopen(request, *args, **kwargs):
+        url = getattr(request, "full_url", request)
+        host = urllib.parse.urlsplit(str(url)).hostname
+        if host in hosts:
+            raise urllib.error.URLError(f"a test asked {host}, which no test asks")
+        return real(request, *args, **kwargs)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+
+def _loopback_key(url: str):
+    """The launch key of a GUI this process serves at ``url``, where ``url``
+    is on loopback; None otherwise."""
+    from urllib.parse import urlsplit
+
+    from fastmdxplora.gui import launch_key
+
+    parts = urlsplit(str(url))
+    if parts.hostname not in ("127.0.0.1", "localhost", "::1") or not parts.port:
+        return None
+    return launch_key.for_port(parts.port)
+
+
+_NO_KEY = ("If this is a GUI on one's own machine, it has no launch key here: "
+           "start it with start_test_server or start_dashboard_session, or wrap a "
+           "server built with make_handler in tests._launch.keyed(server). A hosted "
+           "GUI has none and asks for its proxy's secret instead.")
+
+
+def _on_loopback(url: str) -> bool:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(str(url))
+    return parts.hostname in ("127.0.0.1", "localhost", "::1") and bool(parts.port)
+
+
+@pytest.fixture(autouse=True)
+def _each_test_s_launches_end_with_it():
+    """A key a test's server was given is not sent to a later server that
+    happens to get the same port."""
+    from fastmdxplora.gui import launch_key
+
+    with launch_key._live_lock:
+        before = dict(launch_key._live)
+    yield
+    with launch_key._live_lock:
+        launch_key._live.clear()
+        launch_key._live.update(before)
+
+
+#: Whether the running test is marked ``no_launch_key``, set before any of its
+#: fixtures, so a fixture of its class or module sees it too.
+_KEYLESS = {"now": False}
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item):
+    import os
+
+    _KEYLESS["now"] = item.get_closest_marker("no_launch_key") is not None
+    # Before any fixture, so one of a class or module is held to it too.
+    os.environ["PATH"] = (_OUTSIDE.open if item.get_closest_marker("network")
+                          else _OUTSIDE.closed)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _a_test_holds_the_key_of_the_gui_it_started():
+    """A request a test makes to a GUI it started carries that launch's key,
+    as a person's browser does after opening the address the GUI printed.
+
+    With `urllib`, a request to a GUI this process serves on loopback gets
+    the `X-FastMDX-Key` header. A Playwright page that goes to such a GUI
+    gets the launch's cookie first, unless the address already holds the
+    key, so the real hand-over is what a test of it sees. Nothing in the
+    product is switched off. `http.client`, `requests`, async Playwright and
+    `context.request` before any `goto` send nothing; a test of the refusal
+    itself is marked ``no_launch_key``. How to start a GUI in a test is in
+    `tests/_launch.py`.
+
+    For the whole session: a page opened by a fixture of a class or module is
+    opened before any fixture of one test."""
+    import urllib.error
+    import urllib.request
+
+    from fastmdxplora.gui.launch_key import KEY_HEADER, KEY_PARAMETER
+
+    opened = urllib.request.OpenerDirector.open
+
+    def open_with_the_key(self, fullurl, *args, **kwargs):
+        url = fullurl.full_url if isinstance(fullurl, urllib.request.Request) else fullurl
+        if _KEYLESS["now"]:
+            return opened(self, fullurl, *args, **kwargs)
+        key = _loopback_key(url)
+        if key is None:
+            try:
+                return opened(self, fullurl, *args, **kwargs)
+            except urllib.error.HTTPError as refusal:
+                if refusal.code == 403 and _on_loopback(url) and hasattr(refusal, "add_note"):
+                    refusal.add_note(_NO_KEY)
+                raise
+        if not isinstance(fullurl, urllib.request.Request):
+            fullurl = urllib.request.Request(fullurl)
+        if not fullurl.has_header(KEY_HEADER.capitalize()):
+            fullurl.add_header(KEY_HEADER, key.key)
+        return opened(self, fullurl, *args, **kwargs)
+
+    try:
+        from playwright.sync_api._generated import Page
+    except ImportError:  # pragma: no cover - the browser tests skip then
+        Page = None
+    went = Page.goto if Page else None
+
+    def goto_with_the_cookie(self, url, *args, **kwargs):
+        key = None if _KEYLESS["now"] else _loopback_key(url)
+        if key is not None:
+            from urllib.parse import parse_qs, urlsplit
+
+            parts = urlsplit(str(url))
+            if KEY_PARAMETER not in parse_qs(parts.query):
+                self.context.add_cookies([{
+                    "name": key.cookie_name, "value": key.key,
+                    "url": f"{parts.scheme}://{parts.netloc}/",
+                    "httpOnly": True, "sameSite": "Lax"}])
+        return went(self, url, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(urllib.request.OpenerDirector, "open", open_with_the_key)
+        if Page:
+            patched.setattr(Page, "goto", goto_with_the_cookie)
+        yield

@@ -414,10 +414,10 @@ def test_an_undetermined_mean_shows_the_sampling_its_record_asks_for(tmp_path):
 @pytest.mark.parametrize("lower_bound, said", [
     (True, "The run is too short to resolve its own correlation time, so its 0.5 "
            "independent samples are an upper bound. At least 1640 further frames, about "
-           "0.0656 ns more (as long again, or to 25 samples at one every 67 frames if "
+           "65.6 ps more (as long again, or to 25 samples at one every 67 frames if "
            "that is longer), then estimate again."),
     (False, "0.5 independent samples of the 25 needed. At one every 67 frames, that is "
-            "1640 further frames, about 0.0656 ns more."),
+            "1640 further frames, about 65.6 ps more."),
 ])
 def test_a_shortfall_is_said_in_its_records_own_words(tmp_path, lower_bound, said):
     # Radius of gyration in a real 4 ps run of tri-alanine: a floor asks for
@@ -433,6 +433,53 @@ def test_a_shortfall_is_said_in_its_records_own_words(tmp_path, lower_bound, sai
     items = problems_payload(tmp_path)["items"]
     assert [item["fix"] for item in items] == [said]
     assert "should give" not in items[0]["fix"]
+
+
+@pytest.mark.parametrize("more_ns, said", [
+    (0.72, "720 ps"), (2.5, "2.5 ns"), (999.6, "999.6 ns"),
+    (1500.0, "1500 ns"), (12345.6, "12350 ns"),
+])
+def test_a_shortfall_s_length_is_never_said_in_powers_of_ten(more_ns, said):
+    from fastmdxplora.statistics import Shortfall
+
+    text = str(Shortfall(target=25.0, have=0.5, inefficiency=67.0,
+                         more_frames=1640, more_ns=more_ns))
+    assert text.endswith(f"1640 further frames, about {said} more."), text
+    assert "e+0" not in text
+
+
+def test_openmm_s_plugins_with_no_driver_are_one_warning_and_no_problem(tmp_path):
+    """A healthy run on a computer with no NVIDIA driver had four problems,
+    each a library's name with "No remedy is recorded."."""
+    _write(tmp_path, "manifest.json", {"phases": [{"name": "setup", "status": "ok"}]})
+    _status(tmp_path, "completed")
+    where = "/opt/miniforge3/envs/fastmdx/lib/plugins"
+    _logged(tmp_path, *[(logging.WARNING, (
+        f"  a plugin did not load: Error loading library {where}/libOpenMM{name}.so: "
+        "libcuda.so.1: cannot open shared object file: No such file or directory"))
+        for name in ("CUDA", "RPMDCUDA", "DrudeCUDA", "AmoebaCUDA")],
+        (logging.WARNING, "The padding was grown to 1.55 nm."))
+    items = problems_payload(tmp_path)["items"]
+    assert [(item["kind"], item["fix"], item["reason"]) for item in items] == [
+        ("warning", "", "The padding was grown to 1.55 nm."),
+        ("warning", "", "4 OpenMM plugins for CUDA did not load: libcuda.so.1, which the NVIDIA "
+                        "driver installs, was not found. A run then uses another platform where "
+                        "one is there, unless CUDA was asked for; the CPU can be a hundred times "
+                        "slower than a graphics card.")]
+    assert items[1]["title"] == "OpenMM's CUDA platform did not load"
+    # Every reason is said, once each, and one platform is one item.
+    _logged(tmp_path, *[(logging.WARNING, f"  a plugin did not load: Error loading library {line}")
+                        for line in (
+        f"{where}/libOpenMMCUDA.so: /lib/libm.so.6: version `GLIBC_2.38' not found",
+        f"{where}/libOpenMMOpenCL.dylib: dlopen({where}/libOpenMMOpenCL.dylib, 0x0009): Library "
+        "not loaded: @rpath/libOpenCL.1.dylib",
+        f"{where}/libOpenMMPmeCPU.so: libfftw3f.so.3: cannot open shared object file")])
+    found = {item["title"]: item["reason"] for item in problems_payload(tmp_path)["items"]}
+    assert "5 OpenMM plugins for CUDA" in found["OpenMM's CUDA platform did not load"]
+    assert "GLIBC_2.38' not found" in found["OpenMM's CUDA platform did not load"]
+    assert "libOpenCL.1.dylib" in found["OpenMM's OpenCL platform did not load"]
+    # The CPU's is as logged.
+    assert "libOpenMMPmeCPU.so" in found["Warning in the study's log"]
 
 
 def test_a_retryable_refusal_keeps_its_registry_remedy(tmp_path):

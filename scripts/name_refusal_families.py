@@ -167,6 +167,8 @@ FAMILIES: list[tuple[str, str, str]] = [
      "environment.path.not_found"),
     ("setup", r"No chain named|hold no polymer atoms|has no \"\s*\"chains to",
      "setup.structure.chain_unknown"),
+    ("setup", r"auto identified components.*chemistry can only be",
+     "setup.ligand.chemistry_needed"),
     ("setup", r"auto identified components", "setup.structure.undetermined"),
     ("setup", r"does not support ligands", "setup.forcefield.incompatible"),
     ("setup", r"Could not fetch .* from RCSB", "environment.service.unreachable"),

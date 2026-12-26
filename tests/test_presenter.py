@@ -79,12 +79,42 @@ class TestBanner:
         monkeypatch.setattr(presenter_module.SessionPresenter, "banner",
                             lambda self, **fields: shown.append(fields))
         FastMDXplora(system="1UBQ", output_dir=str(Path(tempfile.mkdtemp()) / "run"),
-                     options={"setup": {"ph": 7.0, "forcefield": "charmm36"}})
+                     options={"setup": {"ph": 7.0, "forcefield": "charmm36"}}
+                     ).explore(dry_run=True)
         [fields] = shown
         p, buf = _presenter()
         banner(p, **fields)
         out = buf.getvalue()
         assert "charmm36" in out and "7.0" in out and "amber" not in out
+
+    def test_a_system_s_own_settings_are_the_ones_said(self, monkeypatch, tmp_path):
+        """A CHARMM36 list in the system's block was said "amber-openff
+        (auto)", and its temperature as the study's."""
+        from fastmdxplora import FastMDXplora
+        from fastmdxplora.utils import presenter as presenter_module
+
+        config = tmp_path / "a.yml"
+        config.write_text("systems: [{system: 1UBQ}]\nsetup: {ph: 7.0, forcefield: amber14}\n"
+                          "simulation: {temperature_K: 310}\n")
+        monkeypatch.setattr("sys.argv", ["fastmdx", "explore", "--config", str(config)])
+        shown = []
+        banner = presenter_module.SessionPresenter.banner
+        monkeypatch.setattr(presenter_module.SessionPresenter, "banner",
+                            lambda self, **fields: shown.append(fields))
+        # And the reverse: a list in the study's block, a name nearer the run.
+        for number, files in enumerate((["charmm36.xml", "charmm36/water.xml"], None, None)):
+            if number == 2:
+                config.write_text(config.read_text().replace(
+                    "forcefield: amber14", "force_field: [amber14-all.xml, amber14/tip3p.xml]"))
+            FastMDXplora(system="1UBQ", output_dir=str(tmp_path / f"run{number}"), options={
+                "setup": {"ph": 6.5, **({"force_field": files} if files else {"forcefield": "charmm36"})},
+                "simulation": {"temperature_K": 320}})
+        for fields, said in zip(shown, ("charmm36.xml, charmm36/water.xml", "charmm36", "charmm36")):
+            p, buf = _presenter()
+            banner(p, **fields)
+            out = buf.getvalue()
+            assert said in out and "6.5" in out and "320" in out
+            assert "amber" not in out and "310" not in out
 
     def test_includes_all_supplied_fields(self):
         p, buf = _presenter()
@@ -372,6 +402,9 @@ def test_run_summary_lists_the_gui_only_when_one_was_requested(monkeypatch) -> N
     # precondition explicit instead of depending on test order.
     monkeypatch.delenv("FASTMDX_DASHBOARD_ACTIVE", raising=False)
     monkeypatch.delenv("FASTMDX_DASHBOARD_URL", raising=False)
+    # Nor a GUI another test left served in this process, whose address the
+    # banner would send to in place of the one asked for.
+    monkeypatch.setattr("fastmdxplora.gui.launch_key._live", {})
 
     def render(argv: list[str]) -> str:
         presenter_module._PRESENTER = None

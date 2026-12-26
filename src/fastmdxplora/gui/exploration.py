@@ -88,7 +88,15 @@ _WINDOWS = sys.platform.startswith("win")
 
 
 def _process_alive(pid: int) -> bool:
-    """Alive, and on POSIX not a zombie. Never touches the process."""
+    """Alive, and on POSIX not a zombie. Never touches the process.
+
+    macOS and Linux both answer the zero signal with success for a zombie,
+    whose Z ``ps``, or ``/proc`` where ``ps`` cannot be run, reads below.
+    EPERM comes for another user's process (a colleague's run, or a pid
+    reused since), and proves a process there: only a Z read of it is
+    gone, and where nothing can be read of it (``ps`` not listing it under
+    a ``/proc`` mounted ``hidepid``, or neither ``ps`` nor ``/proc``) it is
+    alive."""
     if _WINDOWS:
         import ctypes
         from ctypes import wintypes
@@ -107,19 +115,23 @@ def _process_alive(pid: int) -> bool:
         finally:
             kernel32.CloseHandle(handle)
 
+    refused = False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
-        return True
+        refused = True  # another user's process: read by its state, as any other
     try:
         state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
                                capture_output=True, text=True, timeout=2).stdout.strip()
     except (OSError, subprocess.SubprocessError):
-        return True
-    if not state:
-        return False
+        from fastmdxplora.gpu_here import _state_in_proc
+
+        said = _state_in_proc(pid)
+        return said is None or not said.startswith("Z")
+    if not state:  # EPERM: there, and not listed (``hidepid``)
+        return refused
     return not state.startswith("Z")
 
 
@@ -173,6 +185,55 @@ def _runs_that_failed(root: Path) -> list[str] | None:
         return None
     return [str(r.get("run_id")) for r in (batch.get("runs") or [])
             if isinstance(r, dict) and str(r.get("status") or "").lower() in FAILED_STATUSES]
+
+
+def _what_the_rerun_failed(root: Path, since: str | None = None) -> str:
+    """What a study's phases run again (`fastmdx analyze/report --rerun`)
+    that exited in error failed of, in words: each run whose analysis or
+    report phase this rerun recorded failed (started at or after ``since``,
+    the process's start), with its reason; the run named where the study is
+    of several runs or the page is a run's. A run stopped is not failed.
+    Empty where it recorded none (it failed before a phase ran): the log
+    then says why."""
+    from fastmdxplora.simulation.runner import STOPPED_CODE
+
+    root = Path(root)
+    try:
+        after = datetime.fromisoformat(since) if since else None
+        after = after if after is None or after.tzinfo else after.replace(tzinfo=timezone.utc)
+    except ValueError:
+        after = None
+    if _json_mapping(root / "batch_manifest.json"):
+        try:
+            folders = [(str(run.get("run_id")), Path(str(run.get("path"))))
+                       for run in runs_of_a_study(root) or []]
+        except Exception:  # noqa: BLE001 - the log says why
+            folders = []
+    else:
+        from fastmdxplora.batch.explorer import campaign_of
+
+        folders = [(root.name if campaign_of(root) else "", root)]
+    said = []
+    for name, folder in folders:
+        phases = _phases_recorded(folder)
+        for phase in ("analysis", "report"):
+            record = phases.get(phase) or {}
+            if str(record.get("status") or "").lower() not in FAILED_STATUSES:
+                continue
+            if (record.get("refusal") or {}).get("code") == STOPPED_CODE:
+                continue
+            try:
+                began = datetime.fromisoformat(str(record.get("started_at")))
+                began = began if began.tzinfo else began.replace(tzinfo=timezone.utc)
+            except ValueError:
+                began = None
+            if after is not None and (began is None or began < after):
+                continue  # recorded before this rerun began
+            lines = str(record.get("message") or "").replace("`", "").strip().splitlines()
+            failed = f"{name} failed in its {phase}" if name else f"The {phase} phase failed"
+            said.append(failed + (": " + lines[0].rstrip(".") if lines else "") + ".")
+            break
+    return " ".join(said)
 
 
 def _finished_cleanly(root: Path) -> bool:
@@ -337,6 +398,15 @@ def runs_of_a_study(root: Path) -> list[dict[str, Any]] | None:
                 ended.add(run_id)
     # The study's rounds, read once for all its runs.
     rounds = rounds_of_a_study(Path(root))
+    # Going on another machine or container (`resume.going_elsewhere`): its
+    # runs are going as the study is (`workspace.study_state`), whatever
+    # their own records last said (between its pieces, in its join).
+    from fastmdxplora.simulation.resume import going_elsewhere
+
+    try:
+        elsewhere = bool(going_elsewhere(Path(root)))
+    except Exception:  # noqa: BLE001 - as each run's records say
+        elsewhere = False
     out = []
     for entry in entries:
         run_id = str(entry["run_id"])
@@ -371,6 +441,10 @@ def runs_of_a_study(root: Path) -> list[dict[str, Any]] | None:
             # Interrupted, as its card says: in a later piece, or before any
             # result was written.
             state = "interrupted"
+        elif live and live.get("join_owed") and str(live.get("status")).lower() == "interrupted":
+            # Its last piece ran to its end and its process ended before the
+            # join (`telemetry._its_join_owed`): cut, its join owed.
+            state = "interrupted"
         elif live and str(live.get("status") or "").lower() in ("failed", "error", "stopped"):
             # The run's own record says it failed or was stopped: believed
             # over the study's result, as the run's state is everywhere else
@@ -384,6 +458,11 @@ def runs_of_a_study(root: Path) -> list[dict[str, Any]] | None:
             state, fraction = "completed", 1.0
         elif result.get("status") in ("failed", "error"):
             state = "failed"
+        elif result.get("status") == "skipped" and str(result.get("message") or "").startswith(
+                "Not started"):
+            # Never started, its study ended (stopped, or its pool broke):
+            # read "waiting" in a study no longer going.
+            state = "not started"
         elif live:
             stage = str(live.get("stage") or live.get("status") or "").lower()
             step, total = live.get("current_step"), live.get("total_planned_steps")
@@ -397,6 +476,21 @@ def runs_of_a_study(root: Path) -> list[dict[str, Any]] | None:
             else:
                 state = "running"
         elif folder.exists():
+            state = "running"
+        if state == "completed":
+            # Its pieces joined, their analyses and report not run (its
+            # study stopped or cut between): not completed, as its own page
+            # and health say (`telemetry._owing_its_analysis`).
+            from fastmdxplora.gui.telemetry import _owing_its_analysis
+
+            try:
+                owed = str(_owing_its_analysis(folder, {"status": "completed",
+                                                        "stage": "report"}).get("status"))
+            except Exception:  # noqa: BLE001 - a record, not a verdict
+                owed = "completed"
+            if owed in ("interrupted", "failed", "running"):
+                state = owed
+        if elsewhere and state in ("completed", "interrupted"):
             state = "running"
         out.append({"run_id": run_id, "path": str(folder), "system": entry.get("system"),
                     "values": entry.get("sweep_values") or {}, "state": state,
@@ -797,7 +891,7 @@ def _backend_refusal(config: Mapping[str, Any]) -> dict[str, Any]:
     if not missing:
         return {}
     said = refused(MissingBackendError(missing))
-    return {"code": said["refusal"]["code"], **said}
+    return {"code": said["refusal"]["code"], "refused_for": "software", **said}
 
 
 def _json_mapping_or_yaml(path: Path) -> dict[str, Any]:
@@ -893,17 +987,89 @@ def _taken_back(config_path: Path | None, folder: Path, made: Path | None) -> No
             return
 
 
+class _LeadsOut(StudyError, RuntimeError):
+    """A results folder's relative name that leads out of the workspace."""
+
+    default_code = "config.option.not_permitted"
+
+
+def _folder_taken_said(output_dir: Path, *, hosted: bool = False) -> str | None:
+    """The refusal of a results folder no study can be started in: one that
+    holds something, or that cannot be made or written, or whose own
+    fastmdx-defaults.yml is wrong; None for any other. ``hosted``: that file
+    may be above the person's workspace, and is not told of."""
+    choose = "Choose a new output folder."
+    try:
+        if output_dir.is_file():
+            return f"Output folder is a file: {output_dir}. {choose}"
+        there = output_dir.exists()
+        if there and any(output_dir.iterdir()):
+            return (f"Output folder already exists and is not empty: {output_dir}. "
+                    "Choose a new output folder to start a new simulation.")
+        above = next((one for one in (output_dir, *output_dir.parents) if one.exists()), None)
+        if above is not None and not above.is_dir():
+            return f"Output folder cannot be made in {above}: that is a file. {choose}"
+        if above is not None and not os.access(above, os.W_OK | os.X_OK):
+            return (f"Output folder cannot be {'written' if there else f'made in {above}'}: "
+                    f"you may not write there. {choose}")
+    except OSError as exc:
+        return f"Output folder cannot be used: {output_dir} ({exc.strerror or exc}). {choose}"
+    if hosted:
+        return None
+    from fastmdxplora.config.defaults_file import defaults_for
+    from fastmdxplora.config.loader import ConfigError
+
+    try:
+        defaults_for(output_dir)
+    except ConfigError as wrong:
+        # The run reads it from there, and is refused for it.
+        return str(wrong)
+    except OSError:
+        return None
+    return None
+
+
+def _no_such_home_said(why: Exception) -> str:
+    """`~name/...` for an account that is not here, or a name that leads out."""
+    if isinstance(why, _LeadsOut):
+        return str(why)
+    return f"Output folder cannot be used: {why} Choose a new output folder."
+
+
 def _defaults_found_from(output_dir: Path) -> Any:
     """Your fastmdx-defaults.yml as `fastmdx explore --output` finds it for
     a run written into ``output_dir``; None where there is none, or where
-    it is wrong (the run says so, naming it)."""
+    it is wrong or cannot be read (the run says so, naming it)."""
     from fastmdxplora.config.defaults_file import defaults_for
     from fastmdxplora.config.loader import ConfigError
 
     try:
         return defaults_for(output_dir)
-    except ConfigError:
+    except (ConfigError, OSError):
         return None
+
+
+def stopped_said(where: Any) -> str:
+    """What the GUI's Stop answers once the run it started has ended: a
+    study with a budget stopped in its setup stage is run again, its setup
+    first, where a resume of it ran setup alone and read it finished
+    (`agent.staged.stopped_before_its_price`)."""
+    if where is not None:
+        from fastmdxplora.agent.staged import stopped_before_its_price
+
+        again = stopped_before_its_price(Path(where))
+        if again is not None and again.get("argv"):
+            # Its paths as typed, so said with where it is run from.
+            return ("Workflow stopped before its simulation began; "
+                    f"{again.get('said')}"
+                    + (f", in {again['cwd']}." if again.get("cwd") else "."))
+        if again is not None:
+            # No command to name (the Agent, Python): said once, not twice.
+            return ("Workflow stopped before its simulation began, and the study is run "
+                    "again from its setup.")
+    return ("Workflow stopped. A run in production ends at its next "
+            "frame with a checkpoint there, and `fastmdx resume` "
+            "carries it on.")
 
 
 @dataclass
@@ -923,7 +1089,17 @@ class DashboardRuntime:
     process_started_at: str | None = None
     process_finished_at: str | None = None
     process_returncode: int | None = None
+    #: The process started is a study's phases run again (`run_again`).
+    ran_again: bool = False
+    #: Its study's round, unfinished, after that rerun ended well (exit 0):
+    #: its sentence and the command that carries it on.
+    again_round: dict[str, str] | None = None
+    #: The command within `completion_error` set as code (its round's).
+    error_terminal: str = ""
     completion_error: str | None = None
+    #: `completion_error` is a start refused (its folder taken), not a run
+    #: that failed.
+    start_refused: bool = False
     data_stale: bool = False
     log_path: Path | None = None
     command: list[str] = field(default_factory=list)
@@ -1116,6 +1292,11 @@ class DashboardRuntime:
                     # Without the timestamp and level, which the panel
                     # already shows and which crowd out the sentence.
                     detail = errors[-1].split(" - ERROR - ", 1)[1]
+            if not detail:
+                # The command's own word ("fastmdx: ..."): a study's round
+                # is said after it, and is not why it failed.
+                said = [line for line in lines if line.startswith("fastmdx: ")]
+                detail = said[-1].removeprefix("fastmdx: ") if said else ""
             if not detail and lines:
                 detail = lines[-1]
         if detail:
@@ -1142,6 +1323,39 @@ class DashboardRuntime:
         if self.process_finished_at is None:
             self.process_finished_at = _utc_now()
         where = self.running_root or self.active_root
+        if (self.ran_again and self.completion_error is None and where is not None
+                and Path(where).resolve() not in self.stopped_roots):
+            # A study's phases run again: its exit code says what they did
+            # (0 each ended well, 130 stopped, else failed), whatever round
+            # the study was left in; that round is said after it.
+            from fastmdxplora.batch.explorer import campaign_of
+            from fastmdxplora.simulation.stopping import round_ended
+
+            try:
+                ended = round_ended(campaign_of(Path(where)) or Path(where))
+            except Exception:  # noqa: BLE001 - said as its exit is
+                ended = None
+            round_said, terminal = "", ""
+            if ended is not None:
+                round_said = f"{ended.said} {ended.carry_on_on_a_page}"
+                command = " ".join(ended.argv)
+                # Its command set as code where the round's carry-on gives
+                # one (none where the resume carries no run on).
+                terminal = command if command in ended.carry_on_on_a_page else ""
+            if self.process_returncode == 0:
+                if ended is not None:
+                    self.again_round = {"said": round_said, "terminal": terminal}
+                    return
+            elif self.process_returncode == 130:
+                # Stopped by Ctrl+C: stopped, not failed.
+                self.stopped_here = True
+                return
+            else:
+                failed = (_what_the_rerun_failed(Path(where), self.process_started_at)
+                          or self._process_failure_message())
+                self.completion_error = (failed + (" " + round_said if round_said else ""))
+                self.error_terminal = terminal if round_said else ""
+                return
         if (self.process_returncode != 0 and self.completion_error is None
                 and where is not None and Path(where).resolve() in self.stopped_roots):
             # Stopped here, as asked: not a failure. Its reason was the
@@ -1330,6 +1544,9 @@ class DashboardRuntime:
                 status = "stopped"
             elif self.completion_error and viewing_running:
                 status = "failed"
+            elif self.again_round and viewing_running:
+                # Its phases run again ended well over an unfinished round.
+                status = "completed"
             elif self.process is not None and self.process_returncode == 0 and viewing_running:
                 status = "completed"
             elif self.process is not None and self.process_returncode is not None and viewing_running:
@@ -1361,7 +1578,15 @@ class DashboardRuntime:
                 "running_elsewhere_progress": (self._progress_of(self.running_root)
                                                if running and not viewing_running else None),
                 "returncode": self.process_returncode,
+                # A study's phases run again over an unfinished round: done,
+                # with that round (`_refresh_process`).
+                "again_round": self.again_round if viewing_running else None,
                 "error": self.completion_error if viewing_running else None,
+                "error_is_a_start_refused": bool(viewing_running and self.start_refused
+                                                 and self.completion_error),
+                # The command within that error set as code (a rerun's round).
+                "error_terminal": (self.error_terminal
+                                   if viewing_running and self.completion_error else ""),
                 "started_at": self.process_started_at,
                 "finished_at": self.process_finished_at,
                 "log_path": str(self.log_path) if self.log_path else None,
@@ -1389,6 +1614,7 @@ class DashboardRuntime:
         dashboard_url: str | None,
         *,
         config_path: str | Path | None = None,
+        cwd: Path | None = None,
     ) -> dict[str, Any]:
         """Start a run and take ownership of the process.
 
@@ -1406,6 +1632,7 @@ class DashboardRuntime:
         from fastmdxplora.refusals import OutsideWorkspace, refusal_of
         from fastmdxplora.runs_here import StartRefused, may_start, record_start, starting_in
 
+        self.ran_again, self.again_round, self.error_terminal = False, None, ""
         folders = self._rule_folders()
         config = None
         if config_path is not None:
@@ -1420,7 +1647,8 @@ class DashboardRuntime:
                 since = time.time()
                 try:
                     started = self._spawn_now(command, output_dir, dashboard_url,
-                                              **({"env": start.env} if start.env else {}))
+                                              **({"env": start.env} if start.env else {}),
+                                              **({"cwd": cwd} if cwd is not None else {}))
                 except OutsideWorkspace as exc:
                     # Its log is a link: nothing is written where it leads,
                     # and nothing is started.
@@ -1477,11 +1705,28 @@ class DashboardRuntime:
             return None
         return may_start(self._rule_folders(), None, walk=False).refused
 
+    def still_waits(self, config: Mapping[str, Any] | None,
+                    output_dir: Path | None) -> str | None:
+        """Whether a start refused for other work here (another window's run,
+        an AI app's, one being started, no room on a GPU) would be refused
+        for it now: why, or None."""
+        from fastmdxplora.runs_here import may_start, start_under_way
+
+        starting = start_under_way(*self._rule_folders())
+        if starting:
+            return starting
+        refused = self._others_running() or may_start(
+            self._rule_folders(), dict(config) if config else None, self.exploration_root,
+            walk=False, target=output_dir).refused
+        return str(refused["error"]) if refused else None
+
     def _spawn_now(self, command: list[str], output_dir: Path,
                    dashboard_url: str | None, *,
-                   env: Mapping[str, str] | None = None) -> dict[str, Any]:
+                   env: Mapping[str, str] | None = None,
+                   cwd: Path | None = None) -> dict[str, Any]:
         """The process itself, started and held, given ``env`` (the GPU it
-        was chosen) beside this process's environment."""
+        was chosen) beside this process's environment, run from ``cwd``
+        (else the GUI's folder)."""
         log_path = output_dir / "exploration.log"
         given = dict(env or {})
         env = os.environ.copy()
@@ -1506,7 +1751,7 @@ class DashboardRuntime:
             # server holds the handle and signals the child directly.
             process = subprocess.Popen(
                 command,
-                cwd=str(self.exploration_root),
+                cwd=str(cwd if cwd is not None else self.exploration_root),
                 env=env,
                 stdout=log_handle,
                 stderr=subprocess.STDOUT,
@@ -1528,6 +1773,7 @@ class DashboardRuntime:
         self.process_finished_at = None
         self.process_returncode = None
         self.completion_error = None
+        self.start_refused = False
         self.stopped_here = False
         self.log_path = log_path
         self.command = command
@@ -1541,16 +1787,33 @@ class DashboardRuntime:
 
     def _output_folder(self, requested: str) -> Path | None:
         """Where a run named `requested` is written: an absolute path as it
-        is, a bare name beside the others this GUI made. Hosted, only inside
+        is, any other from the folder this GUI saves in. Hosted, only inside
         the workspace, a path shown as ``~/...`` included; None otherwise."""
         if self.hosting is not None:
             if requested.startswith("~") or Path(requested).is_absolute() or "/" in requested:
                 return self.hosting.inside(requested)
             return (self.exploration_root / _slug(requested)).resolve()
+        if "\0" in requested:
+            return None  # No folder can have the name.
         candidate = Path(requested).expanduser()
         if candidate.is_absolute():
             return candidate.resolve()
-        return (self.exploration_root / _slug(requested)).resolve()
+        if ".." in candidate.parts:
+            root = Path(self.exploration_root).resolve()
+            inside = (root / candidate).resolve()
+            if inside == root:
+                raise _LeadsOut(f"The results folder {requested} is {root} itself, where "
+                                "studies made here are saved. Name a folder in it.")
+            if root not in inside.parents:
+                # Never out of it by a relative name; written to a folder of
+                # another name in it, the form and the command said otherwise.
+                raise _LeadsOut(f"The results folder {requested} leads out of {root}, where "
+                                "studies made here are saved. Name a folder in it, or give "
+                                "the whole path.")
+            return inside
+        # As it is given, as the form and the command beside it say it:
+        # `runs/smoke` was written to `runs_smoke`, and `my study` to `my_study`.
+        return (self.exploration_root / candidate).resolve()
 
     def launch_from_config(
         self,
@@ -1573,6 +1836,7 @@ class DashboardRuntime:
                 return {
                     "ok": False,
                     "error": "A FastMDXplora workflow is already running.",
+                    "refused_for": "running",
                 }
             refused = self._others_running()
             if refused is not None:
@@ -1610,10 +1874,14 @@ class DashboardRuntime:
 
             requested = default_output_name(system_of(dict(source)))
         # A bare name is a folder beside the others this GUI made.
-        output_dir = self._output_folder(requested)
+        try:
+            output_dir = self._output_folder(requested)
+        except RuntimeError as exc:
+            return {"ok": False, "refused_for": "folder", "error": _no_such_home_said(exc)}
         if output_dir is None:
-            return {"ok": False,
-                    "error": "The output folder must be inside your workspace."}
+            return {"ok": False, "refused_for": "folder",
+                    "error": "No folder can have that name." if "\0" in requested
+                    else "The output folder must be inside your workspace."}
 
         # An output directory must be empty or absent, as `launch` and
         # `launch_existing_config` both already require. Two reasons, and
@@ -1631,17 +1899,15 @@ class DashboardRuntime:
         # The traversal guard in `_send_artifact` is correct and was
         # never the issue: it confines paths *within* the root, and the
         # root itself was the thing being chosen.
-        if output_dir.exists() and any(output_dir.iterdir()):
-            detail = (
-                f"Output folder already exists and is not empty: "
-                f"{output_dir}. Choose a new output folder to start a "
-                f"new simulation."
-            )
+        detail = _folder_taken_said(output_dir, hosted=self.hosting is not None)
+        if detail:
             self.data_stale = True
             self.completion_error = detail
+            self.start_refused = True
             return {
                 "ok": False,
                 "error": detail,
+                "refused_for": "folder",
                 "next_action": (
                     "Choose a new output folder; anything already there "
                     "was left untouched."
@@ -1653,11 +1919,27 @@ class DashboardRuntime:
                                config=dict(config) if config is not None else None,
                                defaults=_defaults_found_from(output_dir))
         if not prepared["ok"]:
-            return prepared
+            return {**prepared, "refused_for": "config"}
         # Refused here, before a process is spawned, when the chemistry
         # stack it needs is not installed: the phase would fail inside
         # the run with the same message, minutes later and off screen.
         written = _json_mapping_or_yaml(Path(prepared["config_path"]))
+        # Judged as the command line will judge it, before a process is
+        # spawned: a structure file not there, or an id no source could
+        # have, was launched and refused off screen, its folder left.
+        from fastmdxplora.gui.config_builder import check_config_file
+
+        checked = check_config_file(prepared["config_path"], to_run=True,
+                                    defaults=_defaults_found_from(output_dir),
+                                    base=self.exploration_root)
+        if not checked["ok"]:
+            _taken_back(Path(prepared["config_path"]), output_dir, made)
+            # Its code at the top, as the other refusals here carry it; the
+            # file it judged is gone.
+            said = {key: value for key, value in checked.items() if key != "path"}
+            code = (said.get("refusal") or {}).get("code")
+            return {**said, **({"code": code} if code else {}),
+                    "config_path": None, "command": None, "refused_for": "config"}
         environment_error = exploration_environment_error(written)
         if environment_error:
             # What this launch wrote taken back, so the same folder can be
@@ -1683,6 +1965,25 @@ class DashboardRuntime:
             "config_path": prepared["config_path"],
             **started,
         }
+
+    def folder_refused(self, source: Mapping[str, Any]) -> str | None:
+        """Why the form's Run is refused for its results folder, before it is
+        pressed; None where the folder is free, or a study is continued."""
+        try:
+            output_dir = self.folder_asked_for(source)
+        except RuntimeError as exc:
+            return _no_such_home_said(exc)
+        if output_dir is None:
+            return None
+        return _folder_taken_said(output_dir, hosted=self.hosting is not None)
+
+    def folder_asked_for(self, source: Mapping[str, Any]) -> Path | None:
+        """The results folder the form names; None where it names none, or a
+        study is continued."""
+        requested = str(dict(source).get("output") or "").strip()
+        if not requested or self._study_being_continued(source) is not None:
+            return None
+        return self._output_folder(requested)
 
     def _study_being_continued(self, source: Mapping[str, Any]) -> Path | None:
         """The study a config extends in place, where it does.
@@ -1731,7 +2032,7 @@ class DashboardRuntime:
         prepared = prepare_run(dict(state) if state else None, kept,
                                config=dict(config) if config is not None else None)
         if not prepared["ok"]:
-            return prepared
+            return {**prepared, "refused_for": "config"}
         self.data_stale = False
         started = self._spawn(prepared["command"], study, dashboard_url,
                               config_path=prepared["config_path"])
@@ -1763,16 +2064,16 @@ class DashboardRuntime:
             requested = default_output_name(system_of(source))
         output_dir = self._output_folder(requested)
         if output_dir is None or output_dir == self.hosting.workspace:
-            return {"ok": False,
+            return {"ok": False, "refused_for": "folder",
                     "error": "The results folder must be a new folder inside your workspace."}
         if output_dir.exists():
-            return {"ok": False,
+            return {"ok": False, "refused_for": "folder",
                     "error": f"{self.hosting.shown(output_dir)} is in your workspace already. "
                              "Give a new results folder."}
         source["output"] = requested
         built = config_yaml(source, full=bool(source.get("full")))
         if not built["ok"]:
-            return {"ok": False, "error": built["error"]}
+            return {"ok": False, "error": built["error"], "refused_for": "config"}
         output_dir.parent.mkdir(parents=True, exist_ok=True)
         for n in range(1, 1000):
             target = output_dir.parent / (f"{output_dir.name}.yml" if n == 1
@@ -1806,6 +2107,7 @@ class DashboardRuntime:
                 return {
                     "ok": False,
                     "error": "A FastMDXplora workflow is already running.",
+                    "refused_for": "running",
                 }
             refused = self._others_running()
             if refused is not None:
@@ -1820,9 +2122,12 @@ class DashboardRuntime:
         workspace's starting lock held."""
         from fastmdxplora.gui.config_builder import check_config_file
 
-        output_dir = self.output_of_existing_config(config_path, output)
+        try:
+            output_dir = self.output_of_existing_config(config_path, output)
+        except RuntimeError as exc:
+            return {"ok": False, "refused_for": "folder", "error": _no_such_home_said(exc)}
         if output_dir is None:
-            return {"ok": False,
+            return {"ok": False, "refused_for": "folder",
                     "error": "The output folder must be inside your workspace."}
         # Judged as the run will judge it: systems required, and with the
         # defaults the run will find where it writes.
@@ -1830,18 +2135,27 @@ class DashboardRuntime:
                                     defaults=_defaults_found_from(output_dir),
                                     base=self.exploration_root)
         if not checked["ok"]:
-            return checked
+            return {**checked, "refused_for": "config"}
 
         source = Path(checked["path"])
-        if output_dir.exists() and any(output_dir.iterdir()):
-            detail = f"Output folder already exists and is not empty: {output_dir}. Choose a new output folder to start a new simulation."
+        detail = _folder_taken_said(output_dir, hosted=self.hosting is not None)
+        if detail:
             self.data_stale = True
             self.completion_error = detail
+            self.start_refused = True
             return {
                 "ok": False,
                 "error": detail,
+                "refused_for": "folder",
                 "next_action": "Choose a new output folder; the previous run was preserved.",
             }
+        # Refused here when the chemistry stack it needs is not installed,
+        # as the form's Run is: the run failed in its first second and left
+        # its folder.
+        written = _json_mapping_or_yaml(source)
+        environment_error = exploration_environment_error(written)
+        if environment_error:
+            return {"ok": False, "error": environment_error, **_backend_refusal(written)}
         made = _made_by(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
         self.data_stale = False
@@ -1921,11 +2235,13 @@ class DashboardRuntime:
     def _hold(self, root: Path, record: Mapping[str, Any], pid: int) -> None:
         """Take a run this server did not start as the one it is watching."""
         self.process = _AdoptedProcess(pid, Path(root), dict(record))
+        self.ran_again, self.again_round, self.error_terminal = False, None, ""
         self.running_root = Path(root)
         self.process_started_at = str(record.get("started_at") or _utc_now())
         self.process_finished_at = None
         self.process_returncode = None
         self.completion_error = None
+        self.start_refused = False
         self.stopped_here = False
         self.log_path = Path(root) / "exploration.log"
         self.command = [str(a) for a in (record.get("argv") or [])]
@@ -2064,6 +2380,7 @@ class DashboardRuntime:
                 self.process_finished_at = None
                 self.process_returncode = None
                 self.completion_error = None
+                self.start_refused = False
                 self.stopped_here = False
                 self.log_path = None
                 self.command = []
@@ -2103,6 +2420,10 @@ class DashboardRuntime:
                 return {"ok": False, "error": "Nothing stopped this study that a "
                                               "command would fix."}
             remedy = found[index]
+            if getattr(remedy, "refused", ""):
+                # Its folder gone, or the study moved since: nothing is run
+                # into the old path.
+                return {"ok": False, "error": remedy.refused}
             if not runnable(remedy):
                 return {"ok": False, "error": (
                     "This fix is not a command run from here: " + remedy.fix)}
@@ -2110,12 +2431,21 @@ class DashboardRuntime:
             # the study, as Analyze again is not (`server._fix_refused`).
             from fastmdxplora.gui.server import _fix_refused
 
-            refused = _fix_refused(study, list(remedy.argv))
+            refused = _fix_refused(study, list(remedy.argv), remedy.cwd)
             if refused is not None:
                 return refused
+            # Run from where the person ran it, where its paths, as typed,
+            # mean what they did: from the GUI's folder, `-c two.yml` was
+            # not found, or was another study's.
+            where = getattr(remedy, "cwd", "") or ""
+            if where and not Path(where).is_dir():
+                return {"ok": False, "error": (
+                    f"This fix is run from {where}, where it was first run, and that "
+                    "folder is not there now: " + remedy.fix)}
             self.data_stale = False
             started = self._spawn([sys.executable, "-m", "fastmdxplora", *remedy.argv],
-                                  study, dashboard_url)
+                                  study, dashboard_url,
+                                  **({"cwd": Path(where)} if where else {}))
             return {"ok": True, "error": None, "fix": remedy.as_record(), **started}
 
     def run_windows_again(self, windows: Any, *, force_constant: Any = None,
@@ -2209,6 +2539,7 @@ class DashboardRuntime:
                                   study, dashboard_url)
             if started.get("ok") is False:
                 return started
+            self.ran_again = True
             return {"ok": True, "error": None, "said": planned.said(), **started}
 
     def stop(self) -> dict[str, Any]:
@@ -2274,9 +2605,7 @@ class DashboardRuntime:
             self._refresh_process()
             return {
                 "stopped": True,
-                "detail": ("Workflow stopped. A run in production ends at its next "
-                           "frame with a checkpoint there, and `fastmdx resume` "
-                           "carries it on."),
+                "detail": stopped_said(where),
                 "state": self.snapshot(),
             }
 

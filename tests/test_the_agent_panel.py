@@ -237,7 +237,8 @@ class TestThePageCarriesIt(unittest.TestCase):
                                   ligand_resname=None, binding_pocket_cutoff_A=5.0)
         with mock.patch("fastmdxplora.gui.server.serve_dashboard",
                         side_effect=lambda **kw: handed.update(kw)), \
-                mock.patch("webbrowser.open", side_effect=lambda url, new=0: opened.append(url)):
+                mock.patch("fastmdxplora.gui.launch_key.open_in_browser",
+                           side_effect=opened.append):
             _cmd_gui(args, panel="agent")
             self.assertEqual(opened, [], "the browser opened before the server answered")
             handed["on_ready"]("http://127.0.0.1:8765/")
@@ -431,7 +432,8 @@ class TestTheBindAddressIsSaidOutLoud(unittest.TestCase):
     def test_a_non_loopback_bind_warns(self):
         said = " ".join(self.warnings_when_binding("0.0.0.0", 8797))
         self.assertIn("not loopback", said)
-        self.assertIn("no login", said)
+        self.assertIn("Only the address printed", said)
+        self.assertIn("unencrypted", said)
         # And says what to do instead, because a warning with no remedy is
         # a warning people learn to scroll past.
         self.assertIn("ssh -L", said)
@@ -913,9 +915,13 @@ class TestTheModelFollowsTheProvider(unittest.TestCase):
                     # Whatever the local server happens to serve. A list
                     # here would be a guess about somebody else's machine.
                     self.assertEqual(provider["models"], [])
-                else:
+                elif provider["default_model"]:
                     self.assertIn(provider["default_model"],
                                   provider["models"])
+                else:
+                    # None written in (Anthropic, OpenAI): offered only once its own
+                    # list is read with a key, never a name that retires.
+                    self.assertEqual(provider["models"], [])
 
     def test_a_model_not_on_the_list_still_saves(self):
         # The list is a convenience, not a gate.
@@ -1050,12 +1056,12 @@ class TestTheModelsComeFromTheProvider(unittest.TestCase):
         self.assertEqual(list_models(), ("llama3.1", "qwen2.5-coder"))
         self.assertEqual(asked["path"], "/v1/models")
 
-    def test_an_unreachable_provider_falls_back_rather_than_emptying(self):
+    def test_an_unreachable_provider_offers_no_written_name(self):
         from fastmdxplora.agent import ModelChoice
-        from fastmdxplora.agent.models import PROVIDERS, list_models
+        from fastmdxplora.agent.models import list_models
 
         found = list_models(ModelChoice("anthropic", "claude-sonnet-4-6"))
-        self.assertEqual(found, PROVIDERS["anthropic"]["models"])
+        self.assertEqual(found, ())
 
     def test_a_provider_with_no_way_to_ask_gives_nothing(self):
         from fastmdxplora.agent import ModelChoice
@@ -1067,13 +1073,27 @@ class TestTheModelsComeFromTheProvider(unittest.TestCase):
         # So the dropdown fills from the provider the moment there is a key
         # to ask with, without a second round trip the panel has to know to
         # make.
+        import io
+        import json
+        import urllib.request
+        from unittest import mock
+
         from fastmdxplora.gui.agent_panel import model_endpoint
 
-        answer = model_endpoint({"provider": "anthropic",
-                                 "model": "claude-sonnet-4-6",
-                                 "api_key": "sk-not-real"})
+        asked = []
+
+        def provider(request, *args, **kwargs):
+            asked.append((request.full_url, request.get_header("X-api-key")))
+            return io.BytesIO(json.dumps(
+                {"data": [{"id": "claude-a"}, {"id": "claude-b"}]}).encode())
+
+        with mock.patch.object(urllib.request, "urlopen", provider):
+            answer = model_endpoint({"provider": "anthropic",
+                                     "model": "claude-sonnet-4-6",
+                                     "api_key": "sk-not-real"})
         self.assertTrue(answer["ok"])
-        self.assertTrue(answer["models"])
+        self.assertEqual(answer["models"], ["claude-a", "claude-b"])
+        self.assertIn(("https://api.anthropic.com/v1/models", "sk-not-real"), asked)
 
     def test_the_gui_says_what_to_do_about_a_missing_key(self):
         import pathlib
@@ -1722,7 +1742,7 @@ class TestTheBudgetIsAConfigKey(unittest.TestCase):
         staged = []
         with tempfile.TemporaryDirectory() as tmp, \
                 mock.patch("fastmdxplora.agent.run_in_stages",
-                           side_effect=lambda config, output, *, budget_hours: staged.append(
+                           side_effect=lambda config, output, *, budget_hours, **_given: staged.append(
                                (config.get("budget_hours"), budget_hours, Path(output)))
                            or SimpleNamespace(notes=[], refusal=None, setup_done=True)), \
                 mock.patch.object(importlib.import_module("fastmdxplora"), "FastMDXplora",
@@ -2189,6 +2209,7 @@ class TestSixFromLaunchingIt(unittest.TestCase):
 
         class LateSession:
             url, port_was_changed, runtime = f"http://127.0.0.1:{port}/", False, None
+            key, keyed_url = None, url
             root = Path(".")
             httpd = None
 
@@ -2818,9 +2839,9 @@ class TestTheWordsAndTheRows(unittest.TestCase):
         self.assertLess(agent.index('<div class="agent-composer-box">'), agent.index('<div class="agent-footer">'))
 
     def test_the_footer_shows_the_mode(self):
-        """By its name and its two words, as its choice says it (user,
-        10-18: "Seeker: built-in, assisted"), under the composer and in the
-        settings menu."""
+        """By its name alone, as its choice says it, under the composer and
+        in the settings menu; what it is on hover (user, 11-03: "just
+        mention the name")."""
         import pathlib
 
         import fastmdxplora.gui as gui
@@ -2829,9 +2850,11 @@ class TestTheWordsAndTheRows(unittest.TestCase):
                   / "agent-panel.js").read_text(encoding="utf-8")
         self.assertIn('["agent-footer-mode", "settings-mode"]', script)
         page = self.page()
-        self.assertIn('<span id="agent-footer-mode">Seeker: built-in, assisted</span>', page)
-        self.assertIn('id="settings-mode">Seeker: built-in, assisted</span>', page)
-        self.assertIn('<option value="autonomous">Ranger: built-in, autonomous</option>', page)
+        self.assertIn('<span id="agent-footer-mode">Seeker</span>', page)
+        self.assertIn('id="settings-mode" title="Seeker: built-in, assisted. ', page)
+        self.assertIn('data-kind="Built-in, autonomous"', page)
+        self.assertIn('>Ranger</option>', page)
+        self.assertNotIn(">Seeker: built-in, assisted<", page)
         self.assertNotIn("Assisted</span> mode", page)
 
     def test_page_headers_are_one_row(self):

@@ -27,6 +27,7 @@ from __future__ import annotations
 import contextlib
 import difflib
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,11 @@ class ConfigError(CodedError, ValueError):
 # ---------------------------------------------------------------------------
 # Loading
 # ---------------------------------------------------------------------------
+#: The first line of the config a study writes of itself
+#: (`generate.write_resolved_config`).
+RECORD_HEADER = "# FastMDXplora resolved configuration"
+
+
 def load_config_file(path: str | Path) -> dict[str, Any]:
     """Read and parse a YAML config file. Returns the raw dict.
 
@@ -70,7 +76,8 @@ def load_config_file(path: str | Path) -> dict[str, Any]:
                           code="config.file.missing", path=str(p))
     try:
         with record_access.open_text(p, encoding="utf-8") as fh:
-            data = yaml.safe_load(fh)
+            text = fh.read()
+        data = yaml.safe_load(text)
     except yaml.YAMLError as exc:
         raise ConfigError(f"Failed to parse YAML in {p}: {exc}",
                           code="config.file.unparseable", path=str(p)) from exc
@@ -87,6 +94,8 @@ def load_config_file(path: str | Path) -> dict[str, Any]:
         )
 
     canonical_phase_keys(data)
+    if text.lstrip().startswith(RECORD_HEADER):
+        one_pressure_as_it_ran(data, said=True)
     # Settled here as well as in `validate_config`, so a caller that loads a
     # file and reads it without validating still sees the expanded windows,
     # as it always did. `normalise_config` is idempotent -- `expand_umbrella`
@@ -99,24 +108,430 @@ def load_config_file(path: str | Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
-def _suggest(key: str, valid: set[str]) -> str:
+#: Names other MD programs or common habit give a setting (OpenMM, GROMACS,
+#: AMBER, NAMD), with the setting they mean here, as `block.name`, and what
+#: to know of it. Looked up before spelling, which matched some to the wrong
+#: setting (`collision_frequency` to `barostat_frequency`, `gen_temp` to
+#: `agent`, `nsteps` and `numsteps` to `nvt_steps`) and others to none
+#: (`deltaT`, `dt`, `gamma`, `ref_t`). A thermostat's temperature is the
+#: run's, in `simulation`; `setup.temperature_K` only gives the starting
+#: velocities.
+_DRAWN_AT = "the temperature the starting velocities are drawn at, in kelvin"
+_THERMOSTAT = ("the thermostat's, in kelvin; setup.temperature_K only sets the "
+               "starting velocities")
+#: GROMACS `nsteps`, AMBER `nstlim` and NAMD `numsteps` count a run's
+#: steps; here the equilibration has its own (`nvt_steps`, `npt_steps`),
+#: which spelling alone offered for `nsteps`, `numsteps`, `total_steps` and
+#: `steps`. Only a name that is plainly a run's step count
+#: (`_a_run_s_step_count`) is offered `production_steps`.
+_RUN_STEPS = ("the production run's length in steps of timestep_fs, not the "
+              "equilibration's nvt_steps or npt_steps, nor a minimization's "
+              "minimize_max_iterations")
+_RUN_STEP_COUNT = ("simulation.production_steps", _RUN_STEPS)
+_RUN_STEP_NAME = re.compile(
+    r"((n|num|number|total|run|md|sim|simulation|prod|production)(of)?n?(steps?|timesteps?)"
+    r"|n?(steps|timesteps)|nstlim)(total|prod|production|run|md)?")
+#: A stage's length given as a time (`production_ns`, `nvt_time`, `npt_ps`,
+#: `production_length`) is its `*_duration_ns`; spelling offered the
+#: stage's step count, which reads 100 ns as 100 steps. A bare `time` or
+#: `run_time` (perhaps wall time) is left unanswered.
+_STAGE_LENGTH = {"nvt": "nvt_duration_ns", "npt": "npt_duration_ns"}
+_RUN_WORDS = {"prod", "production", "md", "sim", "simulation", "total"}
+_TIME_WORDS = {"time", "duration", "length", "ns", "ps"}
+#: Words of a key that say what it measures, as whole words or their start.
+_INTERVAL_WORDS = ("interval", "freq", "every", "stride")
+_UNITS = {"ns", "ps", "fs", "us", "ms", "as", "a", "nm", "angstrom", "angstroms", "k", "kelvin",
+          "c", "celsius", "atm", "bar", "kpa", "pa", "m", "mm", "kcal", "kcalmol", "kjmol",
+          "amu", "da", "min", "minutes", "hours", "frames", "fahrenheit", "psi",
+          "mbar", "ang"}
+#: What a setting's unit ending says, offered with a name spelled near it
+#: that gives no unit (`solvent_padding` is offered `solvent_padding_nm`,
+#: in nm, where an AMBER habit is angstroms).
+_UNIT_SAID = {"ns": "in ns", "ps": "in ps", "fs": "in fs", "nm": "in nm",
+              "a": "in angstroms", "k": "in kelvin", "m": "in mol/L", "amu": "in amu",
+              "bar": "in bar", "atm": "in atm"}
+#: A setting's endings that say what it measures.
+_SETTING_MEASURES = (("_interval_steps", "interval"), ("_interval", "interval"),
+                     ("_frequency", "interval"), ("_per_ps", "rate"), ("_steps", "count"),
+                     ("_ns", "time"), ("_ps", "time"), ("_fs", "time"),
+                     ("_k", "temperature"), ("_nm", "length"), ("_a", "length"))
+#: Words of a temperature that is the starting velocities', not the
+#: thermostat's.
+_DRAWN_WORDS = {"init", "initial", "start", "starting", "gen", "vel", "velocity",
+                "velocities"}
+#: Words a name of the run's temperature may hold beside the temperature's.
+_TEMPERATURE_WORDS = {"temp", "temperature", "kelvin", "target", "ref", "reference", "bath",
+                      "thermostat", "set", "setpoint"}
+
+
+def _tokens(key: str) -> list[str]:
+    return [t for t in re.split(r"[\s_-]+", key.lower()) if t]
+
+
+def _a_temperature(key: str) -> bool:
+    return any(t in ("temp", "temperature")
+               or (t.startswith("temp") and not t.startswith("templ"))
+               for t in _tokens(key))
+
+
+def _temperature_meant(key: str, here: str) -> tuple[str, str] | None:
+    """The temperature a name of a temperature means: the starting
+    velocities' where it says so (`initial_temperature`), setup's own where
+    it is a misspelt `temperature_K` under setup, saying both, and otherwise
+    the thermostat's. Under setup every temperature is answered here, so
+    spelling never offers setup's own with no word (`run_temperature` was);
+    under simulation a name with other words is left to spelling."""
+    tokens = set(_tokens(key))
+    celsius = tokens & {"c", "celsius"}
+    note = "in kelvin, not Celsius: 37 C is 310.15 K" if celsius else ""
+    if tokens & _DRAWN_WORDS:
+        return "setup.temperature_K", note or _DRAWN_AT
+    if here == "setup" and not celsius and _alike(key.lower(), "temperature_k", 0.85):
+        return "setup.temperature_K", f"{_DRAWN_AT}; the thermostat's is simulation.temperature_K"
+    if here == "simulation" and not celsius and (
+            tokens - _TEMPERATURE_WORDS - {"k", "kelvin"}):
+        return None
+    return "simulation.temperature_K", note or (
+        _THERMOSTAT if here == "setup" else "the thermostat's, in kelvin")
+
+
+def _a_run_s_step_count(key: str) -> bool:
+    """Whether ``key`` is plainly a run's step count (`nsteps`, `nstlim`,
+    `num_steps`, `total_steps`, `timesteps`, `n_timestep`), not an
+    interval, the timestep (`time_steps`) or a stage's."""
+    tokens = _tokens(key)
+    if "time" in tokens or tokens[:1] == ["timestep"]:
+        return False
+    return _RUN_STEP_NAME.fullmatch("".join(tokens)) is not None
+
+
+def _a_stage_s_length(key: str) -> tuple[str, str] | None:
+    """``key``'s setting where it gives a stage's length as a time: words
+    of a stage and of time only, at least one of each (`duration` is
+    both)."""
+    tokens = set(_tokens(key))
+    stages = tokens & set(_STAGE_LENGTH)
+    if (not tokens & _TIME_WORDS or tokens - _TIME_WORDS - _RUN_WORDS - set(_STAGE_LENGTH)
+            or len(stages) > 1 or not tokens & (_RUN_WORDS | stages | {"duration"})):
+        return None
+    name = _STAGE_LENGTH[stages.pop()] if stages else "duration_ns"
+    said = "in ns, not ps: 100 ps is 0.1 ns" if "ps" in tokens else "in ns"
+    if name == "duration_ns":
+        said += "; the equilibration's are nvt_duration_ns and npt_duration_ns"
+    return f"simulation.{name}", said
+
+
+def _key_measures(key: str) -> str | None:
+    """What a name given measures, from its words."""
+    tokens = _tokens(key)
+    if any(t.startswith(_INTERVAL_WORDS) for t in tokens):
+        return "interval"
+    if _a_temperature(key):
+        return "temperature"
+    if "per" in tokens:
+        return "rate"
+    if (tokens and tokens[-1] in ("fs", "ps")) or "dt" in tokens or "stepsize" in tokens \
+            or re.fullmatch(r"time_?step", "_".join(t for t in tokens if t not in _UNITS)):
+        return "time"
+    if any("step" in t for t in tokens):
+        return "count"
+    if set(tokens) & _TIME_WORDS:
+        return "time"
+    return None
+
+
+def _setting_measures(setting: str) -> str | None:
+    for ending, measure in _SETTING_MEASURES:
+        if setting.lower().endswith(ending):
+            return measure
+    return None
+
+
+def _alike(a: str, b: str, at_least: float) -> bool:
+    return difflib.SequenceMatcher(None, a, b).ratio() >= at_least
+
+
+def _offered_by_spelling(setting: str, key: str) -> bool:
+    """Whether spelling alone may offer ``setting``, the nearest name, for a
+    setup or simulation ``key``: nearly the same name, or one that measures
+    the same thing in the same unit and is about the same thing (its first
+    word close to one of ``key``'s). `restartfreq` was offered
+    `barostat_frequency`, `log_interval` `telemetry_interval`, `seed`
+    `steered`, `timestep_ps` and `duration_ps` the setting in another
+    unit."""
+    unit = _tokens(key)[-1]
+    if unit in _UNITS and unit != _tokens(setting)[-1]:
+        return False
+    if _alike(key.lower(), setting.lower(), 0.85):
+        return True
+    given, offered = _key_measures(key), _setting_measures(setting)
+    if given != offered and (given or offered):
+        return False
+    first = _tokens(setting)[0]
+    return any(_alike(word, first, 0.75) for word in _tokens(key))
+
+
+#: Names answered only where they are given in another block: under setup
+#: a `tolerance` is likelier Ewald's (`ewald_error_tolerance`) than the
+#: minimizer's.
+_ONLY_FROM = {"tolerance": ("setup",)}
+#: Output intervals other programs name (GROMACS `nst*`, AMBER `ntw*`,
+#: `ntpr`, NAMD `*freq`), each in steps.
+_FRAMES_EVERY = "the steps between trajectory frames"
+_ENERGIES_EVERY = "the steps between lines of the energy and state log"
+_CHECKPOINT_EVERY = "the steps between checkpoints"
+_CUTOFF_A = "in nm, where AMBER's cut and NAMD's cutoff are in angstroms: 9 angstroms is 0.9 nm"
+_CUTOFF_NM = "in nm, as GROMACS and OpenMM give it"
+_CONC = "in mol/L: 150 mM is 0.15"
+_MINIMIZE_STEPS = "the most minimization steps; 0 runs until it converges"
+_MEANT_ELSEWHERE: dict[str, tuple[str, str]] = {
+    "frictioncoeff": ("simulation.friction_per_ps", "in 1/ps"),
+    "friction": ("simulation.friction_per_ps", "in 1/ps"),
+    "collision_frequency": ("simulation.friction_per_ps", "in 1/ps"),
+    "collision_per_ps": ("simulation.friction_per_ps", "in 1/ps"),
+    "gamma": ("simulation.friction_per_ps", "in 1/ps"),
+    "gamma_ln": ("simulation.friction_per_ps", "in 1/ps"),
+    "temp": ("simulation.temperature_K", "the thermostat's, in kelvin"),
+    "temp0": ("simulation.temperature_K", "the thermostat's, in kelvin"),
+    "ref_t": ("simulation.temperature_K", "the thermostat's, in kelvin"),
+    "gen_temp": ("setup.temperature_K", _DRAWN_AT),
+    "tempi": ("setup.temperature_K", _DRAWN_AT),
+    "deltat": ("simulation.timestep_fs", "in fs, not ps: 0.002 ps is 2 fs"),
+    "dt": ("simulation.timestep_fs",
+           "in fs, where OpenMM, GROMACS and AMBER give ps: 0.002 ps is 2 fs"),
+    "stepsize": ("simulation.timestep_fs", "in fs, where OpenMM gives ps: 0.002 ps is 2 fs"),
+    "timestep": ("simulation.timestep_fs", "in fs"),
+    "time_step": ("simulation.timestep_fs", "in fs"),
+    "dt_ps": ("simulation.timestep_fs", "in fs, not ps: 0.002 ps is 2 fs"),
+    "dt_fs": ("simulation.timestep_fs", "in fs"),
+    "step_fs": ("simulation.timestep_fs", "in fs"),
+    "step_ps": ("simulation.timestep_fs", "in fs, not ps: 0.002 ps is 2 fs"),
+    "constraints": ("setup.constraints", "one of None, HBonds, AllBonds, HAngles"),
+    "constraint": ("setup.constraints", "one of None, HBonds, AllBonds, HAngles"),
+    "nstxout": ("simulation.trajectory_interval_steps", _FRAMES_EVERY),
+    "nstxout_compressed": ("simulation.trajectory_interval_steps", _FRAMES_EVERY),
+    "nstxtcout": ("simulation.trajectory_interval_steps", _FRAMES_EVERY),
+    "ntwx": ("simulation.trajectory_interval_steps", _FRAMES_EVERY),
+    "dcdfreq": ("simulation.trajectory_interval_steps", _FRAMES_EVERY),
+    "dcd_interval": ("simulation.trajectory_interval_steps", _FRAMES_EVERY),
+    "nstenergy": ("simulation.state_interval_steps", _ENERGIES_EVERY),
+    "nstlog": ("simulation.state_interval_steps", _ENERGIES_EVERY),
+    "ntpr": ("simulation.state_interval_steps", _ENERGIES_EVERY),
+    "outputenergies": ("simulation.state_interval_steps", _ENERGIES_EVERY),
+    "log_interval": ("simulation.state_interval_steps", _ENERGIES_EVERY),
+    "energy_interval": ("simulation.state_interval_steps", _ENERGIES_EVERY),
+    "restartfreq": ("simulation.checkpoint_interval_steps", _CHECKPOINT_EVERY),
+    "ntwr": ("simulation.checkpoint_interval_steps", _CHECKPOINT_EVERY),
+    "ref_p": ("simulation.pressure_bar", "in bar"),
+    "pres0": ("simulation.pressure_bar", "in bar"),
+    "pressure": ("simulation.pressure_bar", "in bar, or pressure_atm in atm"),
+    "cutoff": ("setup.nonbonded_cutoff_nm", _CUTOFF_A),
+    "cut": ("setup.nonbonded_cutoff_nm", _CUTOFF_A),
+    "rcoulomb": ("setup.nonbonded_cutoff_nm", _CUTOFF_NM),
+    "rvdw": ("setup.nonbonded_cutoff_nm", _CUTOFF_NM),
+    "nonbondedcutoff": ("setup.nonbonded_cutoff_nm", _CUTOFF_NM),
+    "switchdist": ("setup.switch_distance_nm",
+                   "in nm, where NAMD's switchdist is in angstroms: 10 angstroms is 1.0 nm"),
+    "timestep_ps": ("simulation.timestep_fs", "in fs, not ps: 0.002 ps is 2 fs"),
+    "temperature": ("simulation.temperature_K",
+                    "the thermostat's, in kelvin; NAMD's temperature is "
+                    "setup.temperature_K, the starting velocities' temperature"),
+    "langevintemp": ("simulation.temperature_K", "the thermostat's, in kelvin"),
+    "langevindamping": ("simulation.friction_per_ps", "in 1/ps"),
+    "tolerance": ("simulation.minimize_tolerance_kjmol_per_nm",
+                  "the minimizer's, in kJ/mol/nm"),
+    "emtol": ("simulation.minimize_tolerance_kjmol_per_nm", "the minimizer's, in kJ/mol/nm"),
+    "maxcyc": ("simulation.minimize_max_iterations", _MINIMIZE_STEPS),
+    "nsteps_em": ("simulation.minimize_max_iterations", _MINIMIZE_STEPS),
+    "reportinterval": ("simulation.state_interval_steps", _ENERGIES_EVERY),
+    "salt": ("setup.ion_concentration_M", _CONC),
+    "ionic_strength": ("setup.ion_concentration_M", _CONC),
+    "ion_conc": ("setup.ion_concentration_M", _CONC),
+    "hydrogenmass": ("setup.hydrogen_mass_amu", "in amu, at most 4.032"),
+    "water": ("setup.water_model", "the water model, as tip3p; keep_water keeps a "
+                                   "crystal structure's waters"),
+}
+#: Names matched only as written: a lower-case `t` is a time, not a
+#: temperature.
+_MEANT_AS_WRITTEN: dict[str, tuple[str, str]] = {
+    "T": ("simulation.temperature_K", "the thermostat's, in kelvin"),
+}
+
+
+def meant_elsewhere(key: str, valid: set[str], context: str = "") -> tuple[str, str] | None:
+    """The setting ``key`` means, as it is named where ``key`` was given
+    (bare in its own block, `block.name` from another), and what to know of
+    it: another program's name for it, a run's step count, a stage's length
+    as a time, a temperature, or a setting of the other block; None where
+    none is meant or the setting is not offered there."""
+    here = context.split()[-1] if context else ""
+    meant = (_MEANT_AS_WRITTEN.get(key) or _MEANT_ELSEWHERE.get(key.lower().replace("-", "_"))
+             or (_RUN_STEP_COUNT if _a_run_s_step_count(key) else None)
+             or _a_stage_s_length(key))
+    if meant and here in _ONLY_FROM.get(key.lower(), ()):
+        meant = None
+    if not meant and here in ("setup", "simulation") and _a_temperature(key):
+        meant = _temperature_meant(key, here)
+    if not meant and here in ("setup", "simulation"):
+        # A setting of the other block, written in this one.
+        other = "simulation" if here == "setup" else "setup"
+        theirs = {n.lower(): n for n in PHASE_SCHEMAS[other].field_names()}
+        if key.lower() in theirs and key.lower() not in {v.lower() for v in valid}:
+            meant = (f"{other}.{theirs[key.lower()]}", f"a {other} setting")
+    if not meant:
+        return None
+    block, name = meant[0].split(".", 1)
+    if here == block and name in valid:
+        return name, meant[1]
+    # Only between the two blocks a run's settings are split across: in
+    # `analysis`, `dt` is more likely the time between frames.
+    if here in ("setup", "simulation") and here != block:
+        return meant[0], meant[1]
+    if not here and name in valid:
+        return name, meant[1]
+    return None
+
+
+def _suggest(key: str, valid: set[str], context: str = "") -> str:
     """Return a ' (did you mean X?)' suffix if a close match exists.
 
-    Case-insensitive: a pure case mismatch (``pH`` vs ``ph``) is one of
+    A name another MD program gives the setting is said with what it means
+    here, and its unit where that differs (`_MEANT_ELSEWHERE`). Then
+    case-insensitive: a pure case mismatch (``pH`` vs ``ph``) is one of
     the most common config typos and short keys fall below difflib's
     default ratio when case differs, so case-folded matches are checked
-    first, then fall back to fuzzy matching.
+    first, then fall back to fuzzy matching. For a setup or simulation
+    option, the nearest name is offered only where `_offered_by_spelling`
+    allows it, and nothing otherwise: a guard that dropped it and offered
+    the next nearest would offer a worse one.
     """
+    meant = meant_elsewhere(key, valid, context)
+    if meant:
+        return f" (did you mean '{meant[0]}', {meant[1]}?)"
     # Exact case-insensitive match first (handles pH -> ph, PH -> ph, etc.)
     lower_map = {v.lower(): v for v in valid}
     if key.lower() in lower_map and lower_map[key.lower()] != key:
         return f" (did you mean '{lower_map[key.lower()]}'?)"
     # Fuzzy match on the case-folded forms
+    here = context.split()[-1] if context else ""
+    run_s = here in ("setup", "simulation")
+    if run_s:
+        # NTP is NPT's other name; spelling offered it NVT.
+        if "ntp" in _tokens(key):
+            key = "_".join("npt" if t == "ntp" else t for t in _tokens(key))
     matches = difflib.get_close_matches(
         key.lower(), list(lower_map.keys()), n=1, cutoff=0.6
     )
-    if matches:
-        return f" (did you mean '{lower_map[matches[0]]}'?)"
+    if not matches:
+        return ""
+    offered = lower_map[matches[0]]
+    if not run_s:
+        return f" (did you mean '{offered}'?)"
+    if not _offered_by_spelling(offered, key):
+        return ""
+    unit = unit_to_say(offered, key)
+    return f" (did you mean '{offered}'{', ' + unit if unit else ''}?)"
+
+
+def unit_to_say(setting: str, key: str) -> str:
+    """What ``setting``'s name says of its unit, where ``key``, spelled near
+    it, gives none (`solvent_padding` for `solvent_padding_nm`: "in nm");
+    otherwise nothing."""
+    if _tokens(key)[-1:] and _tokens(key)[-1] in _UNITS:
+        return ""
+    if setting.lower().endswith("_per_ps"):
+        return "in 1/ps"
+    return _UNIT_SAID.get(_tokens(setting)[-1], "")
+
+
+def _did_you_mean(name: str | None) -> str:
+    return f" (did you mean '{name}'?)" if name else ""
+
+
+#: Settings whose values are names of things, not words: another name a
+#: letter away is another thing (`POPG`, `POPE`; `charmm36m`, `charmm36`),
+#: so only the same name in another case or punctuation, or one listed in
+#: `_VALUE_ALSO`, is offered.
+_VALUES_ARE_NAMES = {"ensemble", "membrane", "forcefield"}
+#: Other names of a value, by setting, letters and digits only; None where
+#: none is what was meant (`bonds` may be those to hydrogen, or all).
+_VALUE_ALSO: dict[str, dict[str, str | None]] = {
+    "ensemble": {"ntp": "npt"},
+    "forcefield": {"charm36": "charmm36", "charmm36xml": "charmm36",
+                   "amber14sb": "amber14", "ff14sb": "amber14", "amberff14sb": "amber14",
+                   "amber14all": "amber14", "amber14allxml": "amber14"},
+    "constraints": {"bond": None, "bonds": None, "angle": None, "angles": None},
+    "box_shape": {"cubic": "cube", "truncatedoctahedron": "octahedron",
+                  "rhombicdodecahedron": "dodecahedron", "decahedron": None,
+                  "icosidodecahedron": None, "cuboctahedron": None,
+                  "octadecahedron": None},
+    "nonbonded_method": {"spme": "PME", "cutoffaperiodic": "CutoffNonPeriodic",
+                         "cutoffnperiodic": None},
+    "integrator": {"varlangevin": "variable_langevin", "mtslangevin": None},
+    "heterogens": {"kept": "keep", "dropped": "drop"},
+    "mode": {"serial": "sequential"},
+    "figure_width": {"single": "single_column", "double": "double_column"},
+    "figure_colours": {"grey": "greyscale", "gray": "greyscale"},
+}
+
+
+def value_meant(setting: str, given: str, offered: Any) -> str | None:
+    """The accepted value ``given`` misspells or is another name of, or
+    None.
+
+    A value a letter or two away can be another thing altogether, and is
+    accepted once put in: `nve` was offered `nvt`, `cutoff` `NoCutoff`,
+    `gpu` `CPU`, `POPG` `POPE`. So a name (`_VALUES_ARE_NAMES`) is never
+    matched by spelling; a value in capitals (`PME`, `CPU`) only by the same
+    letters in another order; and a word where it is nearly the same and
+    not the other's opposite."""
+    def bare(text: str) -> str:
+        return re.sub(r"[^a-z0-9]", "", text.lower())
+
+    name = bare(given)
+    values = {bare(str(value)): str(value) for value in offered}
+    if setting == "integrator" and name not in values:
+        # OpenMM's class names (`LangevinMiddleIntegrator`).
+        name = name.removesuffix("integrator")
+    also = _VALUE_ALSO.get(setting, {})
+    if name in also:
+        return also[name]
+    if name in values:
+        return values[name]
+    if setting in _VALUES_ARE_NAMES:
+        return None
+    same = [v for v in values if sorted(v) == sorted(name)]
+    if same:
+        return values[same[0]] if len(same) == 1 else None
+    near = difflib.get_close_matches(
+        name, [v for v, said in values.items() if not said.isupper()], n=1, cutoff=0.8)
+    if not near or _opposite(name, near[0]):
+        return None
+    if near[0] == "cutoffperiodic" and not re.fullmatch(r"[cutof]*p(?!.*pme).*", name):
+        # `CutoffAperidic`, `CutoffPeriodicPME`: another boundary or method.
+        return None
+    return values[near[0]]
+
+
+def _opposite(one: str, other: str) -> bool:
+    """Whether the two differ by a "no", "non" or "un", wherever it is
+    (`cutoff`, `nocutoff`; `validated`, `unvalidated`)."""
+    return any(part in ("no", "non", "un")
+               for tag, a, b, c, d in difflib.SequenceMatcher(None, one, other).get_opcodes()
+               if tag != "equal" for part in (one[a:b], other[c:d]))
+
+
+def why_not_offered(setting: str, given: str) -> str:
+    """What to know where none of a setting's values is what was meant."""
+    name = re.sub(r"[^a-z0-9]", "", given.lower())
+    if setting == "forcefield" and re.match(r"(charm+|c)36m", name):
+        return (" `charmm36` here is a release without the CHARMM36m protein parameters; "
+                "other force-field files are given with `force_field`.")
+    if setting == "ensemble" and name in ("nve", "nph", "microcanonical"):
+        return " Every stage holds a temperature."
+    if setting == "membrane":
+        return (" Each of these is zwitterionic, with no net charge, and a membrane is made of "
+                "one lipid.")
     return ""
 
 
@@ -140,7 +555,7 @@ def _rewrapped(exc: Exception) -> dict[str, Any]:
     return {"code": inner.code, **inner.details}
 
 
-def _suggestion_only(key: str, valid: set[str]) -> str | None:
+def _suggestion_only(key: str, valid: set[str], context: str = "") -> str | None:
     """The nearest valid name, without the sentence `_suggest` wraps it in.
 
     `_suggest` returns " (did you mean 'ph'?)" because that is what belongs
@@ -149,7 +564,7 @@ def _suggestion_only(key: str, valid: set[str]) -> str | None:
     sentence. Both read the same matcher, so they cannot disagree about
     what the nearest name is.
     """
-    suffix = _suggest(key, valid)
+    suffix = _suggest(key, valid, context)
     if not suffix:
         return None
     return suffix.split("'")[1]
@@ -289,20 +704,25 @@ def _check_choices(value: Any, fld: Any, *, key: str, context: str) -> None:
         # what the list is for. A generic "does not accept" firing first
         # would replace a better message with a worse one.
         return
-    offered = set(fld.choices)
+    # A value withdrawn from the choices is still one the software knows: an
+    # older study's record may hold it, and a new study naming it is refused
+    # by that value's own check, with its reason.
+    known = set(fld.choices) | set(getattr(fld, "withdrawn", ()))
     given = value if fld.type is list and isinstance(value, list) else [value]
     for item in given:
-        if item in offered:
+        if item in known:
             continue
         where = f"{context} option '{key}'"
+        meant = value_meant(key, str(item), fld.choices)
         raise ConfigError(
             f"{where} does not accept {item!r}"
-            f"{_suggest(str(item), offered)}. "
-            f"Accepted values: {', '.join(str(c) for c in fld.choices)}.",
+            f"{_did_you_mean(meant)}. "
+            f"Accepted values: {', '.join(str(c) for c in fld.choices)}."
+            f"{'' if meant else why_not_offered(key, str(item))}",
             code="config.option.not_permitted",
             option=key, context=context, given=item,
             permitted=list(fld.choices),
-            suggestion=_suggestion_only(str(item), offered),
+            suggestion=meant,
         )
 
 
@@ -317,11 +737,11 @@ def _validate_block(
     for key, value in block.items():
         if key not in valid:
             raise ConfigError(
-                f"Unknown {context} option '{key}'{_suggest(key, valid)}. "
+                f"Unknown {context} option '{key}'{_suggest(key, valid, context)}. "
                 f"Valid options: {', '.join(sorted(valid))}.",
                 code="config.option.unknown",
                 option=key, context=context, permitted=sorted(valid),
-                suggestion=_suggestion_only(key, valid),
+                suggestion=_suggestion_only(key, valid, context),
             )
         fld = schema.get(key)
         assert fld is not None  # guaranteed by the membership check
@@ -580,8 +1000,37 @@ def normalise_config(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def read_as_the_analyses_that_ran(data: dict[str, Any], study: str | Path | None) -> None:
+    """A study's record written with both ``analysis.include`` and
+    ``analysis.exclude``: the analyses left out by name and, beside them,
+    the plan they resolved to. That plan is what ran, so it is read as the
+    record's (``exclude`` dropped) and the study is not refused; said in the
+    log of the study at ``study``, the folder it is in now, since a run it
+    starts runs the plan, which the image check joins, its exclusion not
+    kept. The record is read before the study's log is attached, so the
+    line is held for it (:func:`fastmdxplora.utils.logging.log_in_the_study_s_log`);
+    on the console alone where the study is not known. The folder the
+    record names (``output``) is where the study was, not where it is: a
+    copied study's line was held for its old folder and said nowhere."""
+    analysis = data.get("analysis")
+    if not (isinstance(analysis, dict) and analysis.get("include") and analysis.get("exclude")):
+        return
+    left = analysis.pop("exclude")
+    named = [str(name) for name in left] if isinstance(left, list) else [str(left)]
+    from fastmdxplora.utils.logging import log_in_the_study_s_log
+
+    what = (f"lists the analyses that ran and those left out ({', '.join(named)}); "
+            "it is read as the analyses that ran"
+            + (", which the image check joins, its exclusion not kept"
+               if "image_check" in named else "") + ".")
+    log_in_the_study_s_log(
+        "config", "The study's record " + what, study,
+        in_a_run=f"The record of the study this run is one of ({study}) " + what)
+
+
 def validate_config(data: dict[str, Any], *, require_systems: bool = False,
-                    as_record: bool = False) -> None:
+                    as_record: bool = False, study: str | Path | None = None,
+                    carried_on: bool = False, phases: list[str] | None = None) -> None:
     """Strictly validate a parsed config dict against the schema.
 
     Parameters
@@ -596,6 +1045,16 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
         The config is a study's record, read to report or analyse what ran
         rather than to run it: a choice refused since (an integrator with no
         thermostat) describes the study and is not refused again.
+    study : path, optional
+        The folder the study whose record this is is in now, where known:
+        a line about its record is said in its log
+        (:func:`read_as_the_analyses_that_ran`).
+    carried_on : bool, default False
+        The study was begun before and is resumed: its stopping rule is held
+        only to what a study was held to then.
+    phases : list of str, optional
+        The phases this call runs, where it names them in place of the
+        config's own. Only a stopping rule is judged by them.
 
     Raises
     ------
@@ -737,23 +1196,9 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
         check_umbrella_keys(simulation["umbrella"])
 
     # analysis include/exclude mutual exclusion (nested)
+    if as_record:
+        read_as_the_analyses_that_ran(data, study)
     analysis = data.get("analysis", {})
-    if (as_record and isinstance(analysis, dict) and analysis.get("include")
-            and analysis.get("exclude")):
-        # A study's record written with both: the analyses left out by name
-        # and, beside them, the plan they resolved to. That plan is what ran,
-        # so it is read as the record's and the study is not refused; said
-        # in the log, since a run it starts runs the plan, which the image
-        # check joins, its exclusion not kept.
-        left = analysis.pop("exclude")
-        named = [str(name) for name in left] if isinstance(left, list) else [str(left)]
-        from fastmdxplora.utils.logging import get_logger
-
-        get_logger("config").info(
-            "The study's record lists the analyses that ran and those left out (%s); "
-            "it is read as the analyses that ran%s.", ", ".join(named),
-            ", which the image check joins, its exclusion not kept"
-            if "image_check" in named else "")
     if isinstance(analysis, dict) and analysis.get("include") and analysis.get("exclude"):
         raise ConfigError(
             "The 'analysis' block sets both 'include' and 'exclude'; "
@@ -762,19 +1207,27 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
             options=["include", "exclude"], context="analysis",
         )
     if isinstance(analysis, dict):
+        if as_record:
+            # A study's own record, saved listing the reweighting pass:
+            # read as the analyses it names. A Config written by hand that
+            # names it is refused below, as before.
+            without_the_reweighting_pass(analysis)
         _check_analysis_names(analysis)
         _check_analysis_options(analysis, context="analysis")
 
     # A stopping rule the study cannot keep is refused with the rest of the
     # config, so `fastmdx check-config`, the GUI and the Agent's repair loop
     # see it; the batch layer checks it again with the phases a call asks for.
-    if isinstance(simulation, dict) and simulation.get("stop_when") is not None:
+    own_rule = isinstance(simulation, dict) and simulation.get("stop_when") is not None
+    from fastmdxplora.simulation.stopping import rule_in_part
+
+    if own_rule or (require_systems and rule_in_part(data)):
         from fastmdxplora.refusals import StudyError
         from fastmdxplora.simulation.stopping import check_study, targets_of
 
         try:
             if require_systems:
-                check_study(data)
+                check_study(data, carried_on=carried_on or as_record, phases=phases)
             elif isinstance(simulation["stop_when"], dict):
                 targets_of(simulation["stop_when"])
         except ConfigError:
@@ -784,7 +1237,7 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
 
     # Last: what holds between settings, for each run as it will be made,
     # its system's block and its sweep values over the top-level blocks.
-    _check_each_run(data)
+    _check_each_run(data, as_record=as_record)
 
 
 #: The keys a `systems` entry may hold: its structure, its name, and a
@@ -829,6 +1282,81 @@ def same_setting(name: str) -> frozenset[str]:
     return frozenset({name})
 
 
+def every_word_for(phase: str, key: str) -> frozenset[str]:
+    """Every name, in ``phase``'s block, of what ``key`` sets: the pairs of
+    which one is read (:data:`SAME_SETTING`) and those kept equal
+    (`_mirror`) alike."""
+    names = {name.partition(".")[2] for name in same_setting(f"{phase}.{key}")}
+    for pair in _ONE_THING_TWO_WORDS.get(phase, ()):
+        if key in pair:
+            names.update(pair)
+    return frozenset(names)
+
+
+def over(phase: str, block: dict[str, Any] | None,
+         given: dict[str, Any] | None) -> dict[str, Any]:
+    """A phase's settings with those ``given`` nearer the run laid over them:
+    a system's over the study's, a sweep's over a system's, a flag's over a
+    file's.
+
+    A setting given nearer under one name replaces it under every name. Laid
+    over by name alone, a system's `pressure_atm: 2` left the study's
+    `pressure_bar: 1.5` beside it, the runner read bar, and the system ran at
+    a pressure nobody gave it.
+    """
+    out = dict(block or {})
+    given = given or {}
+    for established, general in _ONE_THING_TWO_WORDS.get(phase, ()):
+        # Two words the readers want both of (`_mirror`): the one given is
+        # said under the other too.
+        for one, other in ((established, general), (general, established)):
+            if given.get(one) is not None and given.get(other) is None and other in out:
+                out[other] = given[one]
+    for key, value in given.items():
+        if value is None or value == [] or (
+                key == "forcefield" and str(value).strip().lower() == "auto") or (
+                key == "keep_heterogens" and value is False):
+            # Their defaults, which every record writes, name nothing.
+            continue
+        for other in same_setting(f"{phase}.{key}") - {f"{phase}.{key}"}:
+            out.pop(other.partition(".")[2], None)
+        if phase == "analysis" and key in ("include", "exclude"):
+            # Which analyses run is one choice: a system's `include` beside
+            # the study's `exclude` reached the run as both, and was refused
+            # there once the simulation had run.
+            out.pop("exclude" if key == "include" else "include", None)
+    out.update(given)
+    return out
+
+
+def one_pressure_as_it_ran(config: dict[str, Any], *, said: bool = False) -> None:
+    """A record's pressure where one block of it states two that differ, the
+    study's or a system's own: the one it ran at, bar. A system's own
+    `pressure_atm` was recorded beside the study's `pressure_bar`, which was
+    run; read as a Config, the pair is refused, and the study could be
+    neither carried on nor analysed. ``said`` logs which was taken."""
+    entries = config.get("systems")
+    for holder in (config, *(entries if isinstance(entries, list) else ())):
+        block = holder.get("simulation") if isinstance(holder, dict) else None
+        if not isinstance(block, dict):
+            continue
+        try:
+            _check_pressures_agree(block, where="")
+        except ConfigError:
+            if said:
+                from fastmdxplora.utils.logging import get_logger
+
+                whose = "" if holder is config else (
+                    f" for {holder.get('id') or holder.get('system')}")
+                get_logger("config").warning(
+                    "The record states two pressures%s, %g bar and %g atm: %g bar is "
+                    "used, as a run of both did, and `pressure_atm` is not.", whose,
+                    block["pressure_bar"], block["pressure_atm"], block["pressure_bar"])
+            block["pressure_atm"] = None
+        except TypeError:
+            pass
+
+
 #: The bond constraints setup builds, as it spells them. Setup reads them in
 #: any letter case, so the check does too.
 CONSTRAINTS = ("None", "HBonds", "AllBonds", "HAngles")
@@ -840,13 +1368,14 @@ def _check_phase_values(phase: str, block: dict[str, Any], *, context: str) -> N
         value = block.get("constraints")
         if value is not None and str(value).lower() not in {
                 c.lower() for c in CONSTRAINTS}:
+            meant = value_meant("constraints", str(value), CONSTRAINTS)
             raise ConfigError(
                 f"{context} option 'constraints' does not accept {value!r}"
-                f"{_suggest(str(value), set(CONSTRAINTS))}. Accepted values: "
+                f"{_did_you_mean(meant)}. Accepted values: "
                 f"{', '.join(CONSTRAINTS)}.",
                 code="config.option.not_permitted", option="constraints",
                 context=context, given=value, permitted=list(CONSTRAINTS),
-                suggestion=_suggestion_only(str(value), set(CONSTRAINTS)))
+                suggestion=meant)
     if phase == "simulation" and isinstance(block.get("umbrella"), dict):
         from fastmdxplora.simulation.umbrella import check_umbrella_keys
 
@@ -924,9 +1453,10 @@ def _check_sweep_values(sweep: dict[str, Any], systems: Any,
             where = f"sweep.{other}" if other in sweep else other
             raise ConfigError(
                 f"The study sweeps {axis} and also gives {where}; they set one "
-                f"thing, and given both a run reads only {read}, so "
-                + ("every run would be the same run under different names"
-                   if read != str(axis) else f"{where} would never be used")
+                + (f"thing, and given both a run reads only {read}, so one axis would "
+                   "never be used" if other in sweep else
+                   f"thing, and the sweep's value replaces the study's, so {where} would "
+                   "never be used")
                 + ". Sweep one of them and leave the other out.",
                 code="config.option.conflicting",
                 options=[f"sweep.{axis}", where], context="sweep")
@@ -1068,7 +1598,7 @@ def _refuse_non_finite(value: Any, *, where: str, key: str) -> None:
             _refuse_non_finite(item, where=where, key=f"{key}.{name}")
 
 
-def _check_each_run(data: dict[str, Any]) -> None:
+def _check_each_run(data: dict[str, Any], *, as_record: bool = False) -> None:
     """What holds between settings, for each run the study makes.
 
     A setting can come from the top-level block, a system's block or a sweep
@@ -1094,6 +1624,9 @@ def _check_each_run(data: dict[str, Any]) -> None:
     for run in runs:
         where = f" for run '{run.run_id}'" if several else ""
         _check_one_run(run.options, where=where)
+        if not as_record:
+            # A record that states two is still read, by the one it ran at.
+            _check_pressures_agree(run.options.get("simulation") or {}, where=where)
 
 
 def _check_one_run(options: dict[str, dict[str, Any]], *, where: str) -> None:
@@ -1247,6 +1780,25 @@ def _check_lengths_agree(simulation: dict[str, Any], *, where: str) -> None:
             options=[f"simulation.{steps_key}", f"simulation.{ns_key}"])
 
 
+def _check_pressures_agree(simulation: dict[str, Any], *, where: str) -> None:
+    """Refuse a pressure given in bar and in atmospheres that are two
+    pressures: bar was run and the other read by nothing. Accepted where they
+    are one, as a record that states both has them, and as 1 atm is written
+    1.013 bar."""
+    from fastmdxplora.simulation.runner import ATM_TO_BAR
+
+    bar, atm = simulation.get("pressure_bar"), simulation.get("pressure_atm")
+    if bar is None or atm is None or abs(bar - atm * ATM_TO_BAR) <= 5e-3 * abs(bar):
+        return
+    raise ConfigError(
+        # The first sentence is all the Config Builder's badge shows.
+        f"two pressures given{where}. simulation gives 'pressure_bar' ({bar:g} bar) and "
+        f"'pressure_atm' ({atm:g} atm, {atm * ATM_TO_BAR:g} bar), and one run would take "
+        "only the first. Give one of them.",
+        code="config.option.conflicting",
+        options=["simulation.pressure_bar", "simulation.pressure_atm"])
+
+
 def _check_integrators(data: dict[str, Any]) -> None:
     """`check_integrator` on every run's simulation settings, defaults filled."""
     from fastmdxplora.config.schema import SIMULATION
@@ -1274,12 +1826,13 @@ def _check_integrators(data: dict[str, Any]) -> None:
         blocks = [(None, dict(top))]
     defaults = SIMULATION.defaults()
     for run_id, block in blocks:
-        if block.get("integrator") is None:
+        if block.get("integrator") is None and block.get("friction_per_ps") is None:
             continue
         given = {name: defaults.get(name) if block.get(name) is None else block[name]
-                 for name in ("temperature_K", "friction_per_ps", "timestep_fs")}
+                 for name in ("integrator", "temperature_K", "friction_per_ps",
+                              "timestep_fs")}
         try:
-            check_integrator(str(block["integrator"]),
+            check_integrator(str(given["integrator"]),
                              temperature_K=float(given["temperature_K"]),
                              friction_per_ps=float(given["friction_per_ps"]),
                              timestep_fs=float(given["timestep_fs"]))
@@ -1288,10 +1841,15 @@ def _check_integrators(data: dict[str, Any]) -> None:
                 continue  # a value of the wrong type is refused by its own check
             # The run is named where the settings the refusal rests on are
             # its own rather than the top-level ones: the integrator alone for
-            # one with no thermostat, all four for Brownian dynamics.
-            rests_on = (("integrator",) if exc.refusal.code == "config.option.not_permitted"
-                        else ("integrator", "friction_per_ps", "timestep_fs",
-                              "temperature_K"))
+            # one with no thermostat, the friction too where that is 0, all
+            # four for Brownian dynamics.
+            if exc.refusal.code == "config.option.not_permitted":
+                rests_on = ("integrator",)
+            elif exc.refusal.code == "config.option.out_of_range":
+                rests_on = ("integrator", "friction_per_ps")
+            else:
+                rests_on = ("integrator", "friction_per_ps", "timestep_fs",
+                            "temperature_K")
             own = run_id is not None and any(block.get(k) != top.get(k) for k in rests_on)
             where = (f"Run {run_id} (its own settings, from `systems` or "
                      f"`sweep`): ") if own else ""
@@ -1381,6 +1939,28 @@ def _check_decisions(decisions: Any) -> None:
                 found_type=type(alternatives).__name__)
 
 
+#: The name the reweighting of a biased run is recorded under among the
+#: analyses' results. It is a pass over the analyses, run wherever a bias
+#: applies, and not an analysis that can be named.
+REWEIGHTING_PASS = "reweighted"
+
+
+def without_the_reweighting_pass(analysis: dict[str, Any]) -> None:
+    """``analysis.include`` and ``exclude`` without the reweighting pass's
+    name, which a study's record listed among its analyses once a biased
+    run was analysed (``resolved_config.yml``): `fastmdx report` and
+    `analyze --rerun` then refused the study's own record. It runs where a
+    bias applies, whatever the list says, so the name is read as nothing:
+    in a record alone (``validate_config(as_record=True)``); a Config that
+    names it is refused by name (:func:`_check_analysis_names`)."""
+    for key in ("include", "exclude"):
+        names = analysis.get(key)
+        if isinstance(names, list) and REWEIGHTING_PASS in names:
+            analysis[key] = [name for name in names if name != REWEIGHTING_PASS]
+            if not analysis[key]:
+                del analysis[key]
+
+
 def _check_analysis_names(analysis: dict[str, Any]) -> None:
     """Refuse a name no analysis has.
 
@@ -1408,6 +1988,9 @@ def _check_analysis_names(analysis: dict[str, Any]) -> None:
             near = difflib.get_close_matches(str(name), sorted(known), n=3,
                                              cutoff=0.5)
             suggestion = (f" Did you mean {', '.join(near)}?" if near else "")
+            if str(name) == REWEIGHTING_PASS:
+                suggestion = (" The reweighting of a biased run is not named in "
+                              f"analysis.{key}: it runs wherever a bias applies.")
             raise ConfigError(
                 f"No analysis is called {str(name)!r}, so "
                 f"analysis.{key} asks for something that cannot run."

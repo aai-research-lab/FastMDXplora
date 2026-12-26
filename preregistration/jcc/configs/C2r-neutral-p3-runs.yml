@@ -1,0 +1,18 @@
+# C2r, neutral arm, preparation 3: two seeds of 100 ns from that one preparation.
+output: runs/c2r-neutral-p3-runs
+systems:
+  - system: structures/3PTB.pdb
+simulation:
+  platform: CUDA
+  setup_from: runs/c2r-neutral-p3
+  nvt_duration_ns: 0.5
+  npt_duration_ns: 1
+  duration_ns: 100
+  trajectory_interval_steps: 5000
+sweep:
+  simulation.random_seed: [11, 12]
+execution:
+  mode: parallel
+  devices: [0, 0]
+analysis:
+  include: [rmsd, rg, ligand_rmsd, pl_contacts, pl_hbonds, pl_interactions]

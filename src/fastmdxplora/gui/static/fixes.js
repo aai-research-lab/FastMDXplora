@@ -10,6 +10,9 @@
   "use strict";
 
   var pending = false;
+  var again = false;
+  var stood = null;
+  var owed = 0;
   var askedAt = 0;
   var RECHECK_MS = 15000;
   var lastKey = "";
@@ -211,11 +214,24 @@
       item.appendChild(why);
       item.appendChild(withCode(el("div", "fix-fix"), fix.fix || ""));
       if (fix.price_said) item.appendChild(el("div", "fix-price", "Costs " + fix.price_said + "."));
-      if (fix.command) item.appendChild(el("pre", "fix-command", fix.command));
-      // Not run from here where the run would go through a link out of
-      // the study (`/api/fixes`, as the POST refuses): said, with no Run.
-      if (!fix.runnable && fix.not_run_here) {
-        item.appendChild(withTerminal(el("div", "fix-not-here"), fix.not_run_here, fix.terminal));
+      if (fix.refused) {
+        // Its folder gone, or the study moved since: why first, and the
+        // command only as it was typed, never as the thing to run.
+        item.appendChild(withCode(el("div", "fix-not-here"), fix.refused));
+        if (fix.command) {
+          item.appendChild(el("div", "fix-cwd",
+            "It was typed" + (fix.cwd ? ", in " + fix.cwd + "," : "") + " as:"));
+          item.appendChild(el("pre", "fix-command", fix.command));
+        }
+      } else {
+        // Its paths are as typed: said with the folder it is run from.
+        if (fix.command && fix.cwd) item.appendChild(el("div", "fix-cwd", "In " + fix.cwd + ":"));
+        if (fix.command) item.appendChild(el("pre", "fix-command", fix.command));
+        // Not run from here where the run would go through a link out of
+        // the study (`/api/fixes`, as the POST refuses): said, with no Run.
+        if (!fix.runnable && fix.not_run_here) {
+          item.appendChild(withTerminal(el("div", "fix-not-here"), fix.not_run_here, fix.terminal));
+        }
       }
       if (fix.runnable) {
         var actions = el("div", "fix-actions");
@@ -235,20 +251,41 @@
   }
 
   function load() {
-    if (pending) return Promise.resolve();
+    // Asked again once this one is answered: it may have read the study
+    // before what it is asked again for.
+    if (pending) { again = true; return Promise.resolve(); }
     pending = true;
+    again = false;
     askedAt = Date.now();
     return fetch("/api/fixes", { cache: "no-store" })
       .then(function (res) { return res.json(); })
       .then(render)
       .catch(function () { render(null); })
-      .then(function () { pending = false; });
+      .then(function () { pending = false; if (again) load(); });
+  }
+
+  /* How the study stands, as the page says it. One that has just failed or
+   * stopped is asked about at once, and with each status after until its
+   * record holds the reason (written as the run ends): the Overview said
+   * "Failed" and nothing else for up to half a minute. */
+  function standing() {
+    var state = window.FastMDXDashboard ? window.FastMDXDashboard.state : {};
+    return [((state.status || {}).status || ""), ((state.appState || {}).status || "")].join(" ");
   }
 
   window.addEventListener("dashboard:run-changed", function () { lastKey = ""; load(); });
   window.addEventListener("dashboard:live-page-opened", load);
   window.addEventListener("dashboard:status-updated", function () {
-    if (Date.now() - askedAt > RECHECK_MS) load();
+    var now = standing();
+    if (now !== stood) {
+      stood = now;
+      owed = /failed|error|stopped|interrupted/.test(now) ? 10 : 0;
+      // Whatever fix is on screen: it may be of what went before.
+      load();
+    } else if (owed && (lastKey === "[]" || !lastKey)) {
+      owed -= 1;
+      load();
+    } else if (Date.now() - askedAt > RECHECK_MS) load();
   });
   document.addEventListener("DOMContentLoaded", load);
 

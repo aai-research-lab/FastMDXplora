@@ -1,0 +1,12 @@
+# V3 arm 1: the earlier run's TIP3P box, prepared once, no ions.
+output: runs/v3-1-prepared
+systems:
+  - system: structures/water_box.pdb
+include_phase: [setup]
+setup:
+  random_seed: 1
+  keep_water: true
+  solvent_padding_nm: 1.5
+  box_shape: cube
+  ion_concentration_M: 0.0
+  temperature_K: 298

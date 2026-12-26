@@ -27,6 +27,7 @@ and emits a presenter warning so users see exactly what is missing.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 from contextvars import ContextVar
@@ -59,6 +60,25 @@ _RECORDER: ContextVar[Any] = ContextVar("preparation_recorder", default=None)
 #: default was 7.4 in the schema and 7.0 here. There is one declaration
 #: now, and a phase reads it rather than restating it.
 DEFAULTS: dict[str, Any] = SETUP.defaults()
+
+
+def _starting_temperature(params: dict[str, Any], orchestrator: Any) -> float:
+    """`setup.temperature_K`, or the run's simulation temperature when unset.
+
+    A study fills it before setup runs; setup called directly through Python
+    may not have, and is told what it gets.
+    """
+    if params.get("temperature_K") is not None:
+        return float(params["temperature_K"])
+    options = getattr(orchestrator, "options", None) or {}
+    given = (options.get("simulation") or {}).get("temperature_K")
+    if given is not None:
+        logger.info("Starting velocities at %s K, the simulation temperature: "
+                    "setup.temperature_K is not set.", float(given))
+        return float(given)
+    logger.info("Starting velocities at 300 K: neither setup.temperature_K "
+                "nor simulation.temperature_K is set.")
+    return 300.0
 
 
 def _the_list_is_the_name(name: Any, xmls: Any) -> bool:
@@ -218,9 +238,36 @@ def _retrieve(url: str, dest: Path) -> None:
             _sleep(wait)
 
 
+#: What Python says where an HTTPS proxy does not open the way.
+_PROXY_ANSWERED = re.compile(r"Tunnel connection failed: (\d+)")
+
+
+def _step_of(exc: BaseException) -> dict[str, str]:
+    """The step a proxy asks for, as the refusal's own: waiting does not
+    change its answer, and "once the service answers again" was the fix."""
+    proxy = _PROXY_ANSWERED.search(str(exc))
+    if not proxy or proxy.group(1) >= "500":
+        return {}
+    return {"step": "Give the proxy its name and password in its address (`https_proxy`), "
+                    "as your site says." if proxy.group(1) == "407" else
+                    "Ask for the proxy on the way out to let files.rcsb.org through."}
+
+
 def _not_fetched(pdb_id: str, url: str, exc: BaseException) -> str:
     """What a study is told of a fetch that failed, by what failed."""
-    if _passes(exc):
+    proxy = _PROXY_ANSWERED.search(str(exc))
+    if proxy:
+        did, then = {
+            "407": ("asks for a name and password",
+                    "Give them in the proxy's address (`https_proxy`), as your site says"),
+            "403": ("refused it", "Ask for it to let files.rcsb.org through"),
+        }.get(proxy.group(1), ("could not reach it", "Carry the study on later")
+              if proxy.group(1) >= "500" else
+              ("did not let it through", "Ask for it to let files.rcsb.org through"))
+        said = (f"Could not fetch {pdb_id.upper()} from RCSB: the proxy on the way out "
+                f"{did} ({getattr(exc, 'reason', exc)}).\n\n{then}, or fetch the structure on "
+                "a machine that reaches RCSB and pass the file:\n\n")
+    elif _passes(exc):
         said = (f"Could not fetch {pdb_id.upper()} from RCSB in "
                 f"{len(_FETCH_WAITS_S) + 1} tries: {exc}.\n\n"
                 "Each time the connection was dropped or went quiet, or "
@@ -237,7 +284,19 @@ def _not_fetched(pdb_id: str, url: str, exc: BaseException) -> str:
                 "Where the machine has no route to the internet -- a cluster "
                 "compute node, commonly -- fetch the structure somewhere that "
                 "does and pass the file:\n\n")
-    return (said + f"    curl -O {url}\n\n"
+    return said + _as_a_file(url)
+
+
+def _refused(url: str, exc: BaseException) -> str:
+    """What a study is told where the answer was a refusal: a site's proxy
+    gives one (403) for an address it does not let out."""
+    return (f"RCSB refused {url}: {exc}.\n\nA proxy on the way out can answer so in its "
+            "place. Fetch the structure on a machine that reaches RCSB and pass the "
+            f"file:\n\n{_as_a_file(url)}")
+
+
+def _as_a_file(url: str) -> str:
+    return (f"    curl -O {url}\n\n"
             "then name it in place of the identifier. The path is read from "
             "where fastmdx was run.")
 
@@ -257,9 +316,9 @@ def _fetch_pdb_from_rcsb(pdb_id: str, dest: Path) -> Path:
         if exc.code != 404:
             if _passes(exc):
                 raise StudyError(_not_fetched(pdb_id, url, exc),
-                                 code="environment.service.unreachable") from exc
-            raise StudyError(f"RCSB refused {url}: {exc}.",
-                             code="environment.service.unreachable") from exc
+                                 code="environment.service.unreachable", url=url) from exc
+            raise StudyError(_refused(url, exc),
+                             code="environment.service.unreachable", url=url) from exc
         # Entries too large for the PDB format are deposited as mmCIF only.
         cif_url = f"https://files.rcsb.org/download/{pdb_id.upper()}.cif"
         logger.info("RCSB has no PDB-format file for %s; fetching %s", pdb_id.upper(), cif_url)
@@ -271,16 +330,20 @@ def _fetch_pdb_from_rcsb(pdb_id: str, dest: Path) -> Path:
         except urllib.error.HTTPError as cif_exc:
             if _passes(cif_exc):
                 raise StudyError(_not_fetched(pdb_id, cif_url, cif_exc),
-                                 code="environment.service.unreachable") from cif_exc
+                                 code="environment.service.unreachable", url=cif_url) from cif_exc
+            if cif_exc.code != 404:
+                raise StudyError(_refused(cif_url, cif_exc),
+                                 code="environment.service.unreachable", url=cif_url) from cif_exc
             raise StudyError(f"Could not fetch {pdb_id.upper()} from RCSB as PDB or mmCIF: "
                              f"{cif_exc}.", code="environment.service.unreachable") from cif_exc
         except (OSError, http.client.HTTPException) as cif_exc:
             raise StudyError(_not_fetched(pdb_id, cif_url, cif_exc),
-                             code="environment.service.unreachable") from cif_exc
+                             code="environment.service.unreachable", url=cif_url,
+                             **_step_of(cif_exc)) from cif_exc
         _write_mmcif_as_pdb(cif, dest)
     except (OSError, http.client.HTTPException) as exc:
-        raise StudyError(_not_fetched(pdb_id, url, exc),
-                         code="environment.service.unreachable") from exc
+        raise StudyError(_not_fetched(pdb_id, url, exc), code="environment.service.unreachable",
+                         url=url, **_step_of(exc)) from exc
     return dest
 
 
@@ -666,6 +729,184 @@ def _poses_from_the_file(names: list[str], divided: list[bool], input_pdb: Any,
     return said
 
 
+def _flags(**options: Any) -> str:
+    """How setup settings are given on each command: "`--ligand-name BEN`
+    (with `fastmdx explore`, `--setup-ligand-name BEN`; in a config,
+    `setup: {ligand_name: BEN}`)"."""
+    def words(prefix: str) -> str:
+        return " ".join(
+            f"--{prefix}{name.replace('_', '-')} "
+            + (" ".join(value) if isinstance(value, list) else value)
+            for name, value in options.items())
+
+    block = ", ".join(
+        f"{name}: " + (f"[{', '.join(value)}]" if isinstance(value, list) else value)
+        for name, value in options.items())
+    return (f"`{words('')}` (with `fastmdx explore`, `{words('setup-')}`; in a config, "
+            f"`setup: {{{block}}}`)")
+
+
+def _heavy_elements(ligand_file: Any) -> Any:
+    """How many heavy atoms of each element a ligand file's molecule has, or
+    None where it cannot be read here (loading it says why)."""
+    from collections import Counter
+
+    path = Path(str(ligand_file)).expanduser()
+    try:
+        from rdkit import Chem, rdBase
+
+        read = Chem.MolFromMol2File if path.suffix.lower() == ".mol2" else Chem.MolFromMolFile
+        with rdBase.BlockLogs():
+            molecule = read(str(path), sanitize=False, removeHs=False)
+        return Counter(a.GetSymbol().upper() for a in molecule.GetAtoms()
+                       if a.GetAtomicNum() > 1) or None
+    except Exception:  # noqa: BLE001 - its loading refuses it, with why
+        return None
+
+
+def _refuse_a_ligand_with_no_place(names: list[str], files: list[Any], input_pdb: Any,
+                                   policy: Any, *, shown: str,
+                                   titles_said: str | None = None) -> str | None:
+    """Refuse a supplied ligand the structure holds no residue for, where it
+    holds a ligand no supplied one is named for.
+
+    ``auto`` takes the pose from the structure's residue of the ligand's name
+    and the file's own coordinates where there is none, as for a pose docked
+    into an apo protein. Trypsin given ``BEN_ideal.sdf`` and no name, the
+    name was ``LIG``: setup removed the deposited BEN, laid the file's
+    benzamidine 2.2 nm from the site, passed the clash check and exited 0.
+    The structure's ligand was either this one, under another name, or one
+    the person means to replace, and only they can say.
+
+    Counted as a ligand, copy by copy: a component setup would simulate were
+    no file given, one whose alternate positions or unknown name leave it
+    open, and any other whose heavy atoms are the file's, whatever it is
+    taken for. A glycan, a haem or an additive the file does not describe is
+    not. ``titles_said`` is how molecules divided from one file are named
+    (:func:`_poses_from_the_file`).
+
+    Returns a sentence where every ligand has a place and copies of one are
+    left out, else None.
+    """
+    from collections import Counter
+
+    from fastmdxplora.setup.heterogens import (
+        ION_NAMES, SUGARS, UNPARAMETERIZABLE, WATER_NAMES, Action, decide,
+    )
+    from fastmdxplora.setup.ligand import LigandError
+
+    if str(policy or "auto").strip().lower() != "auto":
+        # `file` says the file's coordinates are meant; `structure` refuses
+        # a missing residue itself.
+        return None
+    if not all(Path(str(f)).expanduser().is_file() for f in files):
+        return None                    # load_ligand says what is wrong with it
+    found = [d for d in decide(input_pdb)
+             if d.resname not in WATER_NAMES and d.resname not in ION_NAMES]
+    # Every residue: a cofactor may bear a name read as the polymer's (SAH).
+    held = {line[17:20].strip().upper()
+            for line in Path(input_pdb).read_text(errors="replace").splitlines()
+            if line.startswith(("HETATM", "ATOM"))}
+    placeless = [(name, file) for name, file in zip(names, files) if name not in held]
+    supplied = Counter(names)
+    left = [d for d in found if d.count > supplied[d.resname]]
+    if not placeless:
+        short = [d for d in left if d.resname in supplied]
+        if not short:
+            return None
+        return " ".join(
+            f"The structure holds {d.count} copies of {d.resname}, and {supplied[d.resname]} "
+            f"{'is' if supplied[d.resname] == 1 else 'are'} supplied: the others are left out. "
+            "To simulate them all, give its file once for each copy and leave out "
+            "`ligand_name`: the files' first three letters are then the names." for d in short)
+
+    def bonded(decision: Any) -> bool:
+        return any(p not in ION_NAMES for h in decision.instances for p in h.covalent_to)
+
+    def elements(decision: Any) -> list[Any]:
+        return [Counter(element for _, element in {
+            (a.name, a.element.upper()) for a in h.atoms if a.element.upper() not in ("H", "D")})
+            for h in decision.instances]
+
+    # By place in the list: two files may give one residue name (hit_1, hit_2).
+    wanted = {i: _heavy_elements(file) for i, (_, file) in enumerate(placeless)}
+    fits = {i: [d.resname for d in left if atoms is not None and atoms in elements(d)]
+            for i, atoms in wanted.items()}
+    open_ = [d.resname for d in left
+             if d.action is Action.SIMULATE or any(d.resname in of for of in fits.values())
+             or (d.action is Action.STOP and d.resname not in SUGARS
+                 and d.resname not in UNPARAMETERIZABLE and not bonded(d))]
+    if not open_:
+        return None
+    where = {i: Path(str(file)).name for i, (_, file) in enumerate(placeless)}
+    one = len(where) == 1
+    first = placeless[0][0]
+    said = [f"{' and '.join(f'{where[i]} (residue name {name})' for i, (name, _) in enumerate(placeless))} "
+            f"{'has' if one else 'have'} no place in {shown}, which holds no residue of "
+            f"{'that name' if one else 'those names'}. It holds {', '.join(open_)}, which no "
+            f"supplied ligand is named for: setup would remove {'it' if len(open_) == 1 else 'them'}, "
+            f"and start the supplied {'one' if one else 'ones'} wherever "
+            f"{'its file has it' if one else 'their files have them'}."]
+    alike = {i: of for i, of in fits.items() if of}
+    # Known to be another molecule, or a file whose atoms could not be read.
+    another = not alike and all(atoms is not None for atoms in wanted.values())
+    pose = (f"start where {'its file has it' if one else 'their files have them'} (a docked "
+            f"pose, an unbound start), say so: {_flags(ligand_pose='file')}.")
+    if len(names) > 1:
+        pose += (f" That applies to every ligand of the study; to place the others where the "
+                 f"structure has them, take {', '.join(open_)} out of the structure file instead.")
+    if another:
+        said.append(f"By {'its' if one else 'their'} heavy atoms {'it is' if one else 'they are'} "
+                    f"not {' or '.join(open_)}. If {'it is' if one else 'they are'} meant to {pose}")
+        said.append(f"If {'it' if one else 'one'} should be {' or '.join(open_)}, supply the file "
+                    "of that molecule, with that residue name.")
+    else:
+        meant, room = {}, {d.resname: d.count - supplied[d.resname] for d in left}
+        for i, of in (alike or {0: open_[:1]}).items():
+            # No more of the files than the structure has copies.
+            resname = next((r for r in of if room[r] > 0), None)
+            if resname is not None:
+                meant[i] = resname
+                room[resname] -= 1
+        same = (f", whose heavy atoms {'its' if len(meant) == 1 else 'their'} file"
+                f"{' has' if len(meant) == 1 else 's have'}" if alike else "")
+        if len(names) == 1:
+            how = f"give it that name, {_flags(ligand_name=meant[0])}"
+        elif titles_said:
+            how = "say so in the file"
+        else:
+            how = ("name each file for its residue (a file's first three letters are its "
+                   "ligand's residue name): " + ", ".join(
+                       f"rename {where[n]} to "
+                       + (f"{r}_{where[n]}" if len(r) >= 3 else f"{r}{Path(where[n]).suffix}")
+                       for n, r in meant.items()))
+        theirs = Counter(meant.values())
+        meant_said = " and ".join(r if n == 1 else f"{n} copies of {r}"
+                                  for r, n in theirs.items())
+        whose = ("it is" if one else f"{where[next(iter(meant))]} is" if len(meant) == 1
+                 else "they are")
+        over = len(alike) - len(meant)
+        if over > 0 and len(names) - over == 1:
+            # One file is left, and one file alone is not named for itself.
+            alone = "leave the others out of the file and give it" if titles_said else (
+                "give that file alone,")
+            titles_said = None
+            how = (f"{alone} with {_flags(ligand_name=next(iter(theirs)))}: the "
+                   f"structure has no more copies of {next(iter(theirs))}")
+        elif over > 0:
+            how += (f". The structure has no more copies of {' or '.join(theirs)}, so leave "
+                    "the other files of it out")
+        said.append(f"If {whose} the structure's "
+                    f"{meant_said}{same}, {how}. "
+                    f"{'It is' if len(meant) == 1 else 'They are'} then placed where the "
+                    f"structure has {'it' if len(meant) == 1 else 'them'}." + (f" {titles_said}" if titles_said else ""))
+        said.append(f"If {'it is' if one else 'they are'} meant to {pose}")
+    raise LigandError("\n\n".join(said), code="setup.ligand.place_unsaid", resname=first,
+                      structure_ligands=open_,
+                      option="setup.ligand_pose" if another else
+                      "setup.ligand_name" if len(names) == 1 else "setup.ligand")
+
+
 def _explicit_ligand_resnames(params: dict) -> tuple[str, ...]:
     """Component codes for chemistry the caller supplied by hand.
 
@@ -780,12 +1021,43 @@ def _repair_arguments(params: dict, input_pdb) -> dict[str, Any]:
         "reinstated": tuple(params.get("_reinstated_heterogens", ())),
         "explained": tuple(params.get("_explained_heterogens", ())),
         "replace_nonstandard": bool(params["replace_nonstandard_residues"]),
+        # Whether the study decided it, or a default did: what a modified
+        # residue carries is not a default's to drop.
+        "replace_stated": bool(params.get("_replace_nonstandard_stated")),
         "build_missing_termini": bool(params.get("build_missing_termini", False)),
         "mutations": tuple(params.get("mutations") or ()),
         "mutation_chain": params.get("mutation_chain"),
         "residue_states": params.get("residue_states"),
         "seed": params.get("_random_seed"),
     }
+
+
+def protonation_margin(params: dict[str, Any]) -> float:
+    """The pKa margin a ligand's state is refused within: the one asked for,
+    0 included, else :data:`POISED_MARGIN` (``or`` took an asked 0 for
+    unset, and ran it as 1)."""
+    from fastmdxplora.setup.protonation import POISED_MARGIN
+
+    margin = params.get("protonation_margin")
+    return POISED_MARGIN if margin is None else float(margin)
+
+
+def holds_hydrogens(path: str | Path) -> bool:
+    """Whether a PDB file's polymer atoms include any hydrogen: PDBFixer
+    keeps them (outside residues it mutates, replaces or is told the state
+    of), so a residue carrying a proton keeps it whatever the pH."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if not line.startswith("ATOM"):
+                    continue
+                element = line[76:78].strip().upper()
+                name = line[12:16].strip().upper()
+                if element == "H" or (not element and name.lstrip("0123456789").startswith("H")):
+                    return True
+    except OSError:
+        return False
+    return False
 
 
 def _repaired_complex(params: dict, input_pdb, setup_dir):
@@ -824,9 +1096,10 @@ def _repaired_complex(params: dict, input_pdb, setup_dir):
     repaired.parent.mkdir(parents=True, exist_ok=True)
     try:
         settings = dict(arguments)
+        built: dict[str, Any] = {}
         set_by_hand = fix_pdb_with_pdbfixer(
             settings.pop("input_pdb"), str(prepared), complex_pdb=str(repaired),
-            audit=_RECORDER.get(),
+            audit=_RECORDER.get(), built=built,
             **settings)
     except StudyError:
         raise
@@ -839,7 +1112,8 @@ def _repaired_complex(params: dict, input_pdb, setup_dir):
         params["_repaired"] = {"complex": input_pdb, "arguments": None}
         return input_pdb
     params["_repaired"] = {"complex": repaired, "arguments": arguments,
-                           "prepared": str(prepared), "set_by_hand": set_by_hand}
+                           "prepared": str(prepared), "set_by_hand": set_by_hand,
+                           "built": built}
     return repaired
 
 
@@ -1064,6 +1338,22 @@ def decision_records(decisions: list[Any]) -> list[dict[str, Any]]:
             for d in decisions]
 
 
+def _ideal_file(resname: str) -> str:
+    """The name to keep a component's ideal file under: its first three
+    letters name the ligand, so a shorter code is a whole name of its own."""
+    return f"{resname}_ideal.sdf" if len(resname) >= 3 else f"{resname}.sdf"
+
+
+def _as_files(wanted: list[Any]) -> str:
+    """How the ideal files of these components are given to setup: one with
+    its residue name; several, or several copies, one file for each copy,
+    whose names give the residue names."""
+    files = [_ideal_file(d.resname) for d in wanted for _ in d.instances]
+    if len(files) == 1:
+        return _flags(ligand=files[0], ligand_name=wanted[0].resname)
+    return _flags(ligand=files)
+
+
 def _auto_ligands(params: dict, input_pdb, setup_dir, entry_id: str | None) -> list[str]:
     """Turn the classifier's SIMULATE decisions into files the ligand path takes.
 
@@ -1083,9 +1373,7 @@ def _auto_ligands(params: dict, input_pdb, setup_dir, entry_id: str | None) -> l
     from fastmdxplora.setup.heterogens import (
         WATER_NAMES, Action, resolve, summarize,
     )
-    from fastmdxplora.setup.protonation import (
-        POISED_MARGIN, apply_settled_state, settle,
-    )
+    from fastmdxplora.setup.protonation import apply_settled_state, settle
 
     decisions = resolve(input_pdb, keep_water=bool(params.get("keep_water")))
     logger.info("Heterogen decisions:\n%s", summarize(decisions))
@@ -1108,17 +1396,27 @@ def _auto_ligands(params: dict, input_pdb, setup_dir, entry_id: str | None) -> l
     )
 
     if entry_id is None:
+        ph = params.get("ph")
+        said_ph = "the study's pH" if ph is None else f"pH {float(ph):g}"
         raise StudyError(
             f"heterogens: auto identified components to simulate ({names}), but "
             "their chemistry can only be retrieved for a structure given by PDB "
             "identifier: a local file carries no entry to look them up in. "
             "Supply the ligands as SDF or MOL2 files instead. The "
             "dictionary's own entry for each is a file:\n\n"
-            "    curl -O https://files.rcsb.org/ligands/download/XXX_ideal.sdf"
-            "\n\n"
-            "with XXX the component code. Its coordinates are idealised and "
-            "do not matter: the ligand is placed where this structure has it."
-        , code="setup.structure.undetermined")
+            + "\n".join(("    curl -O " if len(d.resname) >= 3 else
+                         f"    curl -o {_ideal_file(d.resname)} ")
+                        + f"https://files.rcsb.org/ligands/download/{d.resname}_ideal.sdf"
+                        for d in wanted)
+            + f"\n\nThen give {_as_files(wanted)}. The files' coordinates are "
+            "idealised and do not matter: under its residue name each ligand is "
+            "placed where this structure has it. Their protonation does matter: "
+            "it is the one simulated, and an ideal file is usually the neutral "
+            "form, which an amidine, an amine or a carboxylate is not at "
+            f"{said_ph}. Check it, and use a file of the right "
+            "form where it is not."
+        , code="setup.ligand.chemistry_needed",
+            components=[d.resname for d in wanted], option="setup.ligand")
 
     # A ligand needs a force field that can parameterize small molecules. The
     # protein force field is a scientific choice, so it is not changed here on
@@ -1158,6 +1456,7 @@ def _auto_ligands(params: dict, input_pdb, setup_dir, entry_id: str | None) -> l
     files: list[str] = []
     names: list[str] = []
     charges: list[int] = []
+    params["_ligand_protonation"] = []
     for decision, instance in copies:
         chemistry = fetch_chemistry(
             entry_id,
@@ -1184,11 +1483,24 @@ def _auto_ligands(params: dict, input_pdb, setup_dir, entry_id: str | None) -> l
             resseq=instance.resseq,
             ph=float(params["ph"]),
             expected_ionizable=bool(chemistry.titratable_groups),
-            margin=float(params.get("protonation_margin") or POISED_MARGIN),
+            margin=protonation_margin(params),
             known_groups=tuple(chemistry.titratable_groups),
         )
         logger.info("%s %s%s: %s", decision.resname, instance.chain,
                     instance.resseq, state.reason)
+        # How this copy's state was decided, for the Methods to say: a pKa
+        # PROPKA computed in the complex, or no ionizable group to decide.
+        params["_ligand_protonation"].append({
+            "resname": decision.resname,
+            "chain": instance.chain,
+            "resseq": instance.resseq,
+            "ph": float(params["ph"]),
+            "margin": protonation_margin(params),
+            "computed": bool(state.groups),
+            "groups": [{"group": group.group_type, "pka": round(float(group.pka), 2)}
+                       for group in state.groups],
+            "reason": state.reason,
+        })
 
         # The settled state has to be the one that reaches the force field.
         sdf_text, net_charge = apply_settled_state(
@@ -1327,6 +1639,12 @@ def _run(
     setup_dir = output_dir
 
     params: dict[str, Any] = {**DEFAULTS, **options}
+    # Whether the study decided what to do with a modified residue, or a
+    # default did. Set here, before `_auto_ligands` repairs the structure for
+    # a ligand's pKa: that repair asks the same question, and reading it
+    # later made the two repairs differ, so the second did not reuse the
+    # first.
+    params["_replace_nonstandard_stated"] = "replace_nonstandard_residues" in options
     audit = _RECORDER.get()
 
     # One ligand, either spelling. The collective-variable blocks call this
@@ -1552,6 +1870,7 @@ def _run(
                                      for f in params["ligand"]]
             if params.get("ligand_resname"):
                 params["ligand_resname"] = None
+        unplaced = None
         if told:
             # The names preparation will give them: the caller's, or the files'.
             names = params.get("ligand_name")
@@ -1561,6 +1880,19 @@ def _run(
                 [str(n).strip().upper() for n in names],
                 [Path(f).parent == ligands_dir for f in expanded],
                 input_pdb, params.get("ligand_pose"))
+        if not _keep_heterogens(params, input_pdb):
+            from fastmdxplora.setup.prepare import _resolve_ligand_names
+
+            supplied = params["ligand"]
+            supplied = [supplied] if isinstance(supplied, (str, Path)) else list(supplied)
+            left_out = _refuse_a_ligand_with_no_place(
+                _resolve_ligand_names(supplied, params.get("ligand_name")), supplied, input_pdb,
+                params.get("ligand_pose"), shown=Path(str(orchestrator.system)).name,
+                titles_said=unplaced)
+            if left_out:
+                notes.append(left_out)
+                logger.warning("%s", left_out)
+        if told:
             if unplaced:
                 notes.append(unplaced)
             if presenter:
@@ -1629,6 +1961,7 @@ def _run(
         )
     prepared_pdb = setup_dir / "prepared.pdb"
     fixed_pdb = params.get("fixed_pdb")
+    params["_input_hydrogens"] = holds_hydrogens(input_pdb)
     if fixed_pdb:
         # User supplied an already-fixed PDB — skip PDBFixer entirely.
         fixed_src = Path(fixed_pdb)
@@ -1666,12 +1999,17 @@ def _run(
                     and Path(done.get("prepared", "")).is_file()):
                 # Repaired already, for a ligand's pKa, with these settings.
                 set_by_hand = done["set_by_hand"]
+                built = done.get("built") or {}
                 logger.info("prepared.pdb is the repair made for the ligands' "
                             "pKa, with the ligands taken out.")
             else:
                 settings = dict(arguments)
+                built = {}
                 set_by_hand = fix_pdb_with_pdbfixer(
-                    settings.pop("input_pdb"), str(prepared_pdb), audit=audit, **settings)
+                    settings.pop("input_pdb"), str(prepared_pdb), audit=audit,
+                    built=built, **settings)
+            if built:
+                params["_repair_built"] = dict(built)
             artifacts.append("prepared.pdb")
             if set_by_hand:
                 # In the record's notes and on screen: a state chosen by hand
@@ -1758,7 +2096,7 @@ def _run(
             constraints=str(params["constraints"]),
             rigid_water=bool(params["rigid_water"]),
             hydrogen_mass_amu=params["hydrogen_mass_amu"],
-            temperature_K=float(params["temperature_K"]),
+            temperature_K=_starting_temperature(params, orchestrator),
         )
 
         # Only the files. What preparation returns now includes the system
@@ -1846,7 +2184,9 @@ def _run(
                     box=(produced or {}).get("box"),
                     resolved=(produced or {}).get("resolved"),
                     membrane=_with_opm_s_thickness(
-                        (produced or {}).get("membrane"), opm))
+                        (produced or {}).get("membrane"), opm),
+                    ligand_poses=(produced or {}).get("ligand_poses"),
+                    metal_sites=(produced or {}).get("metal_sites"))
     artifacts.append("setup_parameters.json")
 
     if presenter:
@@ -1916,6 +2256,8 @@ def _write_manifest(
     box: dict[str, Any] | None = None,
     resolved: dict[str, Any] | None = None,
     membrane: dict[str, Any] | None = None,
+    ligand_poses: list[dict[str, Any]] | None = None,
+    metal_sites: dict[str, Any] | None = None,
 ) -> None:
     """Write ``setup_parameters.json`` with the full provenance record.
 
@@ -2038,6 +2380,17 @@ def _write_manifest(
         # or re-added with its own chemistry. Empty where no decision was
         # taken per component (the `drop` and `keep` policies).
         "heterogen_decisions": list(params.get("_heterogen_decisions") or []),
+        # Each ligand as placed: its file by path and SHA-256, where its pose
+        # came from, and from a structure the residue, which of the file's
+        # heavy atoms went on which of the structure's, and the
+        # stereochemistry checked ("stereochemistry not stated in the file"
+        # where there was none). `validation.ligand_mapping` checks a study
+        # against it. Absent without ligands.
+        **({"ligand_poses": list(ligand_poses)} if ligand_poses else {}),
+        # Metals held in a protein site by non-bonded terms alone: what the
+        # log advised, and the crystal waters at each that preparation
+        # removed. Absent without such a metal.
+        **({"metal_sites": dict(metal_sites)} if metal_sites else {}),
         # Settings this phase decided, under their config names, for
         # `resolved_config.yml` to carry. The force field resolution above
         # answers the same question in its own shape and stays where it is;

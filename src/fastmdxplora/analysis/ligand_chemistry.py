@@ -8,8 +8,11 @@ Other tools perceive it from the coordinates every time, because they accept
 arbitrary PDB files and have nothing else to go on. This software often has
 something else: setup resolves the ligand's chemistry from the Chemical
 Component Dictionary and determines its protonation against the pocket, then
-writes it to ``setup/ligands/<resname>.sdf``. Where that file exists the
-chemistry is not a guess.
+writes it to ``setup/ligands/<resname>.sdf``. A ligand file given to setup is
+kept there too, under its own name, and simulated as it is. Setup records
+which file each ligand came from, and that file is the one read here: its
+chemistry is not a guess, though only the first kind had its protonation
+decided for the pH.
 
 A file's atoms are matched to the trajectory's by their bonds, not by their
 position in the file. An SDF that lists the same atoms in another order is
@@ -27,11 +30,15 @@ a hydrogen and invents or destroys a hydrogen bond.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import warnings
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
-from fastmdxplora.refusals import StudyError
+
+from fastmdxplora import record_access
+from fastmdxplora.refusals import CodedError, StudyError
 
 __all__ = ["ResolvedChemistry", "resolve_ligand_chemistry",
            "deposit_perceived_chemistry", "SOURCES"]
@@ -44,9 +51,26 @@ SOURCES = ("supplied", "run", "perceived")
 #: What each route means for a reader of the results.
 _CONFIDENCE = {
     "supplied": "stated by you",
-    "run": "resolved during setup, at the pH simulated",
+    "run": "read from the ligand file in the study's setup folder",
     "perceived": "inferred from the coordinates -- bond orders are a guess",
 }
+
+
+#: Where setup's file came from (`ResolvedChemistry.protonation`), and so
+#: what may be said of its protonation.
+_PROTONATION = {
+    "setup": "resolved during setup, protonated for {ph}",
+    "setup in part": "resolved during setup, protonated for {ph} where there "
+                     "is an ionizable group",
+    "no group": "resolved during setup; it has no ionizable group, so its "
+                "protonation does not depend on pH",
+    "file": "read from {file}, given to setup, with the protonation it has "
+            "there; no pKa was computed for it",
+}
+
+#: Marks a file this module wrote from chemistry it perceived, so that a
+#: later read does not take the guess for setup's own answer.
+_PERCEIVED_MARK = "FastMDXplora_perceived"
 
 
 @dataclass(frozen=True)
@@ -61,6 +85,30 @@ class ResolvedChemistry:
     #: More than one net charge gave a molecule that sanitises, so the one
     #: used was chosen rather than determined.
     charge_was_ambiguous: bool = False
+    #: Of chemistry read from setup's file: "setup" where setup fetched the
+    #: ligand and set its protonation from computed pKa values, "no group"
+    #: where it fetched one with nothing to titrate, "setup in part" where
+    #: several were fetched and some have nothing to titrate, "file" where the file
+    #: was given to it. None where setup's record does not say.
+    protonation: str | None = None
+    #: The pH setup protonated it for, where it did.
+    ph: float | None = None
+    #: The name of setup's file, or of its files where there are several.
+    file: str | None = None
+    #: Why the file setup recorded was not used, where there was one.
+    not_used: str | None = None
+    #: Why the file the person gave was not used, where it was not.
+    supplied_not_used: str | None = None
+
+    @property
+    def confidence(self) -> str:
+        """Where the chemistry came from, as a report says it."""
+        said = _PROTONATION.get(self.protonation or "")
+        if self.source != "run" or said is None:
+            return _CONFIDENCE[self.source]
+        return said.format(file=self.file or "the ligand file",
+                           ph=f"pH {self.ph:g}" if self.ph is not None
+                           else "the pH simulated")
 
     @property
     def is_perceived(self) -> bool:
@@ -72,7 +120,7 @@ class ResolvedChemistry:
         return {
             "resname": self.resname,
             "source": self.source,
-            "confidence": _CONFIDENCE[self.source],
+            "confidence": self.confidence,
             "detail": self.detail,
             "n_atoms": self.n_atoms,
             "bond_orders_perceived": self.is_perceived,
@@ -81,6 +129,10 @@ class ResolvedChemistry:
             # salt bridge, and it differs by route: read from a file, or
             # chosen among the ones that balance.
             "formal_charge": _formal_charge(self.mol),
+            "protonation": self.protonation,
+            **({"not_used": self.not_used} if self.not_used else {}),
+            **({"supplied_not_used": self.supplied_not_used}
+               if self.supplied_not_used else {}),
         }
 
 
@@ -158,7 +210,7 @@ def _topology_order(mol: Any, topology: Any, atom_indices: Any) -> list[int] | N
 
 
 def _from_sdf(
-    path: Path, resname: str, topology: Any, atom_indices: Any
+    path: Path, resname: str, topology: Any, atom_indices: Any, *, stated: bool = False
 ) -> tuple[ResolvedChemistry, bool] | None:
     """A file's molecule with its atoms in the trajectory's order, and
     whether they had to be reordered; None where it is not this ligand."""
@@ -169,7 +221,10 @@ def _from_sdf(
         mol = next((m for m in supplier if m is not None), None)
     except Exception:  # noqa: BLE001 - a bad file is a route that did not work
         return None
-    if mol is None:
+    if mol is None or (mol.HasProp(_PERCEIVED_MARK) and not stated):
+        # (Given by the person, ``stated``, it is their word, corrected or not.)
+        # A guess saved by an earlier analysis is made again rather than read
+        # back as an answer: read back, it lost what makes it a guess.
         return None
     # A definition of a different molecule is worse than no definition: it
     # would put donors and rings on atoms that are not there. So is the
@@ -291,11 +346,11 @@ def deposit_perceived_chemistry(
     "bond orders are a guess" is the one route with no record of what was
     guessed.
 
-    Written into the same `setup/ligands/` directory that
-    `resolve_ligand_chemistry` already searches, so the next analysis
-    finds it as a resolved file rather than repeating the inference. The
-    file is not a claim that the chemistry is certain -- the record beside
-    it still says `perceived` -- it is a statement of what was used.
+    Written into `setup/ligands/` and marked in the file as perceived. It
+    is a statement of what was used, not a claim that the chemistry is
+    certain, and `resolve_ligand_chemistry` does not read it back: read as
+    any other file there, a guess was called resolved by setup the second
+    time an analysis ran.
 
     Returns the path written, or None where there was nothing to write or
     nowhere to put it.
@@ -318,7 +373,9 @@ def deposit_perceived_chemistry(
         ligands.mkdir(parents=True, exist_ok=True)
         writer = Chem.SDWriter(str(target))
         try:
-            writer.write(chemistry.mol)
+            marked = Chem.Mol(chemistry.mol)
+            marked.SetProp(_PERCEIVED_MARK, chemistry.detail)
+            writer.write(marked)
         finally:
             writer.close()
     except Exception:  # noqa: BLE001 - a deposit must not fail a run
@@ -327,6 +384,240 @@ def deposit_perceived_chemistry(
         # trade.
         return None
     return target
+
+
+def _setup_folder(run_dir: str | Path) -> Path | None:
+    """The setup folder of the system simulated: ``run_dir`` where it is
+    one, else the one the run's records name."""
+    from fastmdxplora.simulation.pipeline import setup_records_of
+
+    folder = Path(run_dir)
+    if record_access.is_file(folder / "setup_parameters.json"):
+        return folder
+    try:
+        return setup_records_of(folder)
+    except CodedError:
+        # The system the run names is not the one there now. The run's own
+        # setup, where it has one, is still matched atom by atom.
+        own = folder / "setup"
+        return own if record_access.is_file(own / "setup_parameters.json") else None
+
+
+def _setup_record(folder: Path | None) -> dict[str, Any]:
+    if folder is None:
+        return {}
+    try:
+        record = json.loads(record_access.read_text(
+            folder / "setup_parameters.json", encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _protonated_by(record: dict[str, Any], resname: str) -> tuple[str | None, float | None]:
+    """How the protonation of setup's file for ``resname`` was decided, and
+    for which pH (`ResolvedChemistry.protonation`)."""
+    wanted = set(resname.upper().split())
+    parameters = record.get("parameters")
+    parameters = parameters if isinstance(parameters, dict) else {}
+    given = parameters.get("_ligand_protonation")
+    decided = [d for d in (given if isinstance(given, list) else [])
+               if isinstance(d, dict)
+               and str(d.get("resname", "")).strip().upper() in wanted]
+    if decided:
+        computed = [d for d in decided if d.get("computed")]
+        if not computed:
+            return "no group", None
+        ph = computed[0].get("ph")
+        return ("setup" if len(computed) == len(decided) else "setup in part",
+                float(ph) if isinstance(ph, (int, float)) else None)
+    # Studies set up before that was recorded: a component of the structure
+    # that setup chose to simulate is one it fetched and protonated, but
+    # which of the two it was is not known.
+    if any(isinstance(d, dict) and str(d.get("action", "")).lower() == "simulate"
+           and str(d.get("component", "")).strip().upper() in wanted
+           for d in record.get("heterogen_decisions") or []):
+        return None, None
+    return ("file", None) if _recorded(record) else (None, None)
+
+
+def _recorded(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ligands setup recorded with their files, in the order placed."""
+    poses = record.get("ligand_poses")
+    if not isinstance(poses, list):
+        return []
+    # A record from before each pose held its net charge: the study's.
+    parameters = record.get("parameters")
+    stated = parameters.get("ligand_net_charge") if isinstance(parameters, dict) else None
+    if not isinstance(stated, list):
+        # One charge stated for copies of one ligand is each copy's.
+        names = {str(p.get("name")).strip().upper() for p in poses if isinstance(p, dict)}
+        stated = [stated] * len(poses) if len(names) == 1 else []
+    found = []
+    for index, pose in enumerate(poses):
+        if isinstance(pose, dict) and pose.get("file") and pose.get("name"):
+            if pose.get("net_charge") is None and len(stated) == len(poses):
+                pose = {**pose, "net_charge": stated[index]}
+            found.append(pose)
+    return found
+
+
+def _signed(charge: int | None) -> str:
+    return "none" if charge is None else f"{charge:+d}" if charge else "0"
+
+
+def _from_mol2(path: Path, resname: str, topology: Any, atom_indices: Any,
+               net_charge: Any) -> tuple[ResolvedChemistry, bool] | str:
+    """A MOL2's molecule in the trajectory's order, or why it is not read.
+
+    For studies set up before the molecule was saved as an SDF too. A MOL2
+    has no formal charges: RDKit works them out from the atom types, and what
+    it finds is used only where it sums to the net charge setup recorded.
+    """
+    from rdkit import Chem
+
+    try:
+        mol = Chem.MolFromMol2File(str(path), removeHs=False)
+    except Exception:  # noqa: BLE001 - a bad file is a route that did not work
+        mol = None
+    if mol is None:
+        return f"{path.name} could not be read as a molecule"
+    order = _topology_order(mol, topology, atom_indices)
+    if order is None:
+        return (f"{path.name} could not be matched to the atoms of {resname} in the "
+                "trajectory")
+    read = _formal_charge(mol)
+    if not isinstance(net_charge, int) or isinstance(net_charge, bool):
+        return (f"{path.name} is a MOL2, which states no formal charges, and setup "
+                "recorded no net charge to check them against")
+    if read != net_charge:
+        return (f"{path.name} is a MOL2, which states no formal charges, and those "
+                f"worked out from its atom types sum to {_signed(read)} where setup "
+                f"recorded {_signed(net_charge)}")
+    if mol.HasSubstructMatch(Chem.MolFromSmarts("[#7-]~[#6]~[#7+]")):
+        # A neutral amidine or guanidine typed as its cation (C.cat): RDKit
+        # gives one nitrogen +1 and the other -1, which sum to the right 0
+        # and would make a salt bridge of a neutral group.
+        return (f"{path.name} is a MOL2 whose atom types make a neutral amidine or "
+                "guanidine a pair of opposite charges")
+    reordered = order != list(range(len(order)))
+    if reordered:
+        mol = Chem.RenumberAtoms(mol, order)
+    return ResolvedChemistry(mol, "", "", resname, mol.GetNumAtoms()), reordered
+
+
+def _from_recorded(poses: list[dict[str, Any]], folder: Path, resname: str,
+                   topology: Any, atom_indices: Any
+                   ) -> tuple[ResolvedChemistry | None, str | None]:
+    """The chemistry of the files setup recorded for these atoms, or why
+    they were not used.
+
+    One residue at a time: several ligands, and several copies of one, are
+    analysed together, and each has the file it was placed from (two copies
+    can be protonated differently). A residue takes the first file recorded
+    for its name, in the order setup placed them, that is its molecule and
+    that no earlier residue took: a trajectory may hold only some copies.
+    """
+    from rdkit import Chem
+
+    residues: dict[int, list[int]] = {}
+    for index in atom_indices:
+        residues.setdefault(topology.atom(int(index)).residue.index, []).append(int(index))
+    if [i for atoms in residues.values() for i in atoms] != [int(i) for i in atom_indices]:
+        return None, "the ligand's atoms are not listed residue by residue"
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    for pose in poses:
+        by_name.setdefault(str(pose["name"]).strip().upper(), []).append(pose)
+    parts, names, moved = [], [], False
+    for index, atoms in residues.items():
+        name = str(topology.residue(index).name).strip().upper()
+        if not by_name.get(name):
+            given = sum(str(p["name"]).strip().upper() == name for p in poses)
+            return None, (f"setup recorded {given or 'no'} "
+                          f"file{'s' if given > 1 else ''} for {name}"
+                          + (", fewer than the trajectory has copies" if given else ""))
+        found, why = None, []
+        for pose in by_name[name]:
+            # Relative to the setup folder; absolute where setup could not
+            # copy it there. The molecule as simulated, where setup saved it
+            # as an SDF beside a file of another format.
+            given = folder / str(pose["file"])
+            for key, sealed in (("chemistry_file", "chemistry_sha256"), ("file", "sha256")):
+                if not isinstance(pose.get(key), str):
+                    continue
+                path = folder / pose[key]
+                now = _sha256(path)
+                if now is None:
+                    why.append(f"{path.name} could not be read")
+                elif pose.get(sealed) and now != pose[sealed]:
+                    why.append(f"{path.name} has changed since setup used it")
+                elif path.suffix.lower() == ".mol2":
+                    read = _from_mol2(path, name, topology, atoms, pose.get("net_charge"))
+                    if not isinstance(read, str):
+                        found = read
+                        break
+                    why.append(read)
+                else:
+                    found = _from_sdf(path, name, topology, atoms)
+                    if found is not None:
+                        break
+                    why.append(f"{path.name} could not be matched to the atoms of "
+                               f"{name} in the trajectory")
+            if found is not None:
+                break
+        if found is None:
+            return None, "; ".join(why)
+        by_name[name].remove(pose)
+        parts.append(found[0].mol)
+        moved = moved or found[1]
+        if given.name not in names:
+            names.append(given.name)
+    if not parts:
+        return None, None
+    whole = parts[0]
+    for part in parts[1:]:
+        whole = Chem.CombineMols(whole, part)
+    if len(parts) > 1:
+        Chem.SanitizeMol(whole)
+    files_said = " and ".join(names)
+    detail = f"{files_said}, as setup recorded in {folder}" + (
+        " (atoms matched to the topology by their bonds)" if moved else "")
+    return ResolvedChemistry(whole, "run", detail, resname, whole.GetNumAtoms(),
+                             file=files_said), None
+
+
+def _sha256(path: Path) -> str | None:
+    try:
+        return hashlib.sha256(record_access.read_bytes(path)).hexdigest()
+    except (OSError, ValueError):
+        return None
+
+
+def _why_not_the_supplied(path: Path, topology: Any, atom_indices: Any) -> str:
+    """Why the file given is not this ligand's chemistry, in its reader's words."""
+    from rdkit import Chem
+
+    if not path.expanduser().is_file():
+        return f"{path.name} was not found"
+    n_atoms = len(atom_indices)
+    residues = {topology.atom(int(i)).residue.index for i in atom_indices}
+    if len(residues) > 1:
+        return (f"{path.name} is one molecule, and {len(residues)} are analyzed "
+                "together under the ligand's name")
+    try:
+        mol = next((m for m in Chem.SDMolSupplier(str(path), removeHs=False)
+                    if m is not None), None)
+    except Exception:  # noqa: BLE001 - missing, or not an SDF
+        mol = None
+    if mol is None:
+        return f"{path.name} could not be read as an SDF"
+    if mol.GetNumAtoms() != n_atoms:
+        return (f"{path.name} holds {mol.GetNumAtoms()} atoms and the ligand simulated "
+                f"has {n_atoms}, its hydrogens included"
+                + ("; every hydrogen has to be in the file"
+                   if mol.GetNumAtoms() < n_atoms else ""))
+    return (f"the atoms of {path.name}, their bonds or their order do not match the "
+            "ligand simulated")
 
 
 def resolve_ligand_chemistry(
@@ -374,6 +665,7 @@ def resolve_ligand_chemistry(
         Where no route works, saying which would.
     """
     tried: list[str] = []
+    supplied_not_used: str | None = None
     # Read only where there is a file to match against it.
     topology = traj.topology if (supplied or run_dir) else None
 
@@ -382,7 +674,7 @@ def resolve_ligand_chemistry(
                 if reordered else where)
 
     if supplied:
-        found = _from_sdf(Path(supplied), resname, topology, atom_indices)
+        found = _from_sdf(Path(supplied), resname, topology, atom_indices, stated=True)
         tried.append(f"the file you gave ({supplied})")
         if found:
             chemistry, reordered = found
@@ -390,15 +682,38 @@ def resolve_ligand_chemistry(
                                      described(str(supplied), reordered),
                                      resname, chemistry.n_atoms)
 
+        supplied_not_used = (None if _rdkit_is_absent() else
+                             _why_not_the_supplied(Path(supplied), topology, atom_indices))
+    not_used: str | None = None
     if run_dir:
-        for candidate in sorted(Path(run_dir).glob(f"**/ligands/{resname}*.sdf")):
-            found = _from_sdf(candidate, resname, topology, atom_indices)
-            tried.append(f"this run's setup ({candidate.name})")
-            if found:
-                chemistry, reordered = found
-                return ResolvedChemistry(chemistry.mol, "run",
-                                         described(str(candidate), reordered),
-                                         resname, chemistry.n_atoms)
+        folder = _setup_folder(run_dir)
+        record = _setup_record(folder)
+        # The file setup recorded for this residue name, whatever the file is
+        # called: looked for by name alone, `hit1.sdf` simulated as BEN was
+        # missed and its charge guessed. Where setup recorded its ligands, a
+        # file it did not record is not its answer. Only a study from before
+        # that record is searched by name.
+        poses = _recorded(record)
+        if folder is not None and poses:
+            tried.append("the ligand files setup recorded")
+            chemistry, not_used = _from_recorded(
+                poses, folder, resname, topology, atom_indices)
+            if chemistry is not None:
+                protonation, ph = _protonated_by(record, resname)
+                return replace(chemistry, protonation=protonation, ph=ph,
+                               supplied_not_used=supplied_not_used)
+        else:
+            for candidate in sorted(
+                    Path(run_dir).glob(f"**/ligands/{resname}*.sdf")):
+                found = _from_sdf(candidate, resname, topology, atom_indices)
+                tried.append(f"this run's setup ({candidate.name})")
+                if found:
+                    chemistry, reordered = found
+                    protonation, ph = _protonated_by(record, resname)
+                    return ResolvedChemistry(
+                        chemistry.mol, "run", described(str(candidate), reordered),
+                        resname, chemistry.n_atoms, protonation=protonation, ph=ph,
+                        file=candidate.name, supplied_not_used=supplied_not_used)
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -423,6 +738,7 @@ def resolve_ligand_chemistry(
             mol, "perceived",
             f"bond orders inferred from the coordinates {how}",
             resname, mol.GetNumAtoms(), charge_was_ambiguous=len(balanced) > 1,
+            not_used=not_used, supplied_not_used=supplied_not_used,
         )
 
     raise StudyError(

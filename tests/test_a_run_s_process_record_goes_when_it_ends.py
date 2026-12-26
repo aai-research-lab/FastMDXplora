@@ -97,6 +97,8 @@ def test_a_study_run_here_leaves_no_record_of_this_process(tmp_path, monkeypatch
             seen.append((_records_of_this_process(Path(self.output_dir)), None))
             raise StudyError("refused", code="environment.workspace.run_going")
         monkeypatch.setattr(FastMDXplora, "_refuse_to_overwrite", refuse)
+    (root / "simulation").mkdir(parents=True, exist_ok=True)
+    (root / "simulation" / "production.dcd").write_bytes(b"1")
     study = FastMDXplora("1L2Y", output_dir=str(root))
     try:
         study.explore(include_phase=["analysis"])
@@ -114,6 +116,8 @@ def test_a_study_run_twice_here_is_found_running_both_times(tmp_path, monkeypatc
     seen: list = []
     monkeypatch.setattr(FastMDXplora, "_run_phase", _phase_that("finished", seen))
     monkeypatch.setattr(FastMDXplora, "_refuse_to_overwrite", lambda *a, **k: None)
+    (root / "simulation").mkdir(parents=True, exist_ok=True)
+    (root / "simulation" / "production.dcd").write_bytes(b"1")
     study = FastMDXplora("1L2Y", output_dir=str(root))
     study.explore(include_phase=["analysis"])
     study.analyze()
@@ -205,6 +209,8 @@ def test_a_gui_in_the_run_s_process_is_not_running_once_the_run_ends(tmp_path, m
         return PhaseResult(name=name, status="ok", output_dir=Path(self.output_dir) / name)
 
     monkeypatch.setattr(FastMDXplora, "_run_phase", phase)
+    (root / "simulation").mkdir(parents=True, exist_ok=True)
+    (root / "simulation" / "production.dcd").write_bytes(b"1")
     study = FastMDXplora("1L2Y", output_dir=str(root))
     gui = _runtime(root)
     # Made, not run: not a run going.
@@ -385,22 +391,24 @@ def test_a_record_that_cannot_be_read_keeps_no_gui_here_running(tmp_path, monkey
         _release_run_process,
     )
 
-    write = Path.write_text
+    replace = os.replace
 
-    def full(self, *args, **kwargs):
-        if self.name == RUN_PROCESS_FILE:
-            write(self, "", encoding="utf-8")
+    def full(source, target, *args, **kwargs):
+        # The disk full as the record is put in place.
+        if Path(target).name == RUN_PROCESS_FILE:
             raise OSError(28, "No space left on device")
-        return write(self, *args, **kwargs)
+        return replace(source, target, *args, **kwargs)
 
     mine, theirs = tmp_path / "mine", tmp_path / "theirs"
     mine.mkdir()
     theirs.mkdir()
     with pytest.MonkeyPatch.context() as patched:
-        patched.setattr(Path, "write_text", full)
+        patched.setattr(os, "replace", full)
         _record_run_process(mine)
     (theirs / RUN_PROCESS_FILE).write_text("", encoding="utf-8")
-    assert (mine / RUN_PROCESS_FILE).read_text(encoding="utf-8") == ""
+    # Written beside it first and put in place whole: a full disk leaves no
+    # record, never an empty one, and nothing beside it.
+    assert list(mine.iterdir()) == []
     adopted = _AdoptedProcess(os.getpid(), mine)
     assert adopted.poll() is not None
     _hold_run_process(theirs)
@@ -730,6 +738,8 @@ def test_a_stop_asked_of_one_run_is_not_said_of_the_next_run_here(tmp_path, monk
 
     monkeypatch.setattr(FastMDXplora, "_run_phase", phase)
     monkeypatch.setattr(FastMDXplora, "_refuse_to_overwrite", lambda *a, **k: None)
+    (root / "simulation").mkdir(parents=True, exist_ok=True)
+    (root / "simulation" / "production.dcd").write_bytes(b"1")
     study = FastMDXplora("1L2Y", output_dir=str(root))
     with pytest.raises(RunStopped):
         study.explore(include_phase=["simulation"])

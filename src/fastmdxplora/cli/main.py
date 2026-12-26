@@ -30,6 +30,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from contextlib import contextmanager
 from typing import Any, Sequence
 
 from fastmdxplora import (
@@ -80,6 +81,9 @@ _SETUP_OPTIONS: list[tuple[str, str, dict[str, Any]]] = [
         "help": "OpenFF small-molecule force field (e.g. openff-2.2.1)."}),
     ("ligand-name", "ligand_name", {"type": str, "metavar": "NAME",
         "help": "Residue/molecule name for the ligand."}),
+    ("ligand-pose", "ligand_pose", {"choices": ["auto", "structure", "file"],
+        "help": "Where the ligand starts: the structure's residue of its name "
+                "(auto, structure) or its file's own coordinates (file)."}),
     ("ligand-net-charge", "ligand_net_charge", {"type": int, "metavar": "INT",
         "help": "Ligand formal net charge (default: inferred from SDF)."}),
     ("no-ligand-clash-check", "check_ligand_clashes", {"action": "store_false",
@@ -835,7 +839,8 @@ def _overwrite_args(p: argparse.ArgumentParser) -> None:
         help=(
             "As --force-overwrite, keeping what it replaces in the study's "
             "previous/<phase> (in place of what was kept there before) "
-            "rather than removing it."
+            "rather than removing it; an analysis only where it finished, "
+            "one that did not being removed with previous/ left as it is."
         ),
     )
 
@@ -875,8 +880,10 @@ def _build_parser() -> argparse.ArgumentParser:
             "Examples:\n"
             "  fastmdx explore -system protein.pdb\n"
             "  fastmdx xplore --system 1L2Y --simulate-duration-ns 50.0\n"
-            "  fastmdx setup -system protein.pdb --ph 6.5\n"
-            "  fastmdx simulate --duration-ns 100.0 --platform CUDA\n"
+            "\n"
+            "One study, a phase at a time, in one folder:\n"
+            "  fastmdx setup -system protein.pdb --ph 6.5 --output run_001\n"
+            "  fastmdx simulate --output run_001 --duration-ns 100.0\n"
             "  fastmdx analyze --output run_001 --analyses rmsd rmsf rg\n"
             "  fastmdx report --output run_001 --no-slides\n"
             "\n"
@@ -1174,8 +1181,9 @@ def _build_parser() -> argparse.ArgumentParser:
     gui.add_argument("--demo", nargs="?", const=".", default=None, metavar="DIR",
                      help="Copy the demo study, trypsin with benzamidine (3PTB), "
                           "finished, into DIR (default: the current folder) and "
-                          "open it. Fetched the first time (about 11 MB) and kept "
-                          "in the cache, once it is published; it is not yet.")
+                          "open it. Fetched the first time (about 11 MB) and saved "
+                          "in the cache, once it is published; it is not yet "
+                          "for 2.6.1.")
     gui.add_argument("--open", default=None, metavar="SOURCE",
                      help="Open a shared study: its DOI (10.5281/zenodo.N), its Zenodo "
                           "address, or the archive's file. Every file is checked against "
@@ -1235,7 +1243,7 @@ def _build_parser() -> argparse.ArgumentParser:
                              "FastMDXplora's own without.")
     hosted.add_argument("--product-logo", default="", metavar="FILE",
                         help="With --hosted: the service's logo (PNG, JPEG, GIF, "
-                             "WebP, ICO or SVG, at most 256 KB), shown as the "
+                             "WebP, ICO or SVG, at most 256 KiB), shown as the "
                              "tab's icon and the avatar in place of the lab's.")
     hosted.add_argument("--runs-url", default="", metavar="PATH",
                         help="With --hosted: the service's page that runs a "
@@ -1265,11 +1273,21 @@ def _build_parser() -> argparse.ArgumentParser:
             "had begun; the whole study again if it had not. A study that "
             "stopped with a refusal is not run again, since that was its "
             "answer. Running this twice does the work once, so a service "
-            "can run it every time a job restarts."
+            "can run it every time a job restarts. A job restarted on "
+            "another node or in another container finds the study's "
+            "process recorded there, which cannot be asked from here: it "
+            "is refused until that record has been quiet for an hour, or "
+            "run with --taken-over once that process has ended."
         ),
     )
     resume.add_argument("study", metavar="STUDY",
                         help="The study folder, as given to --output when it ran.")
+    resume.add_argument("--taken-over", action="store_true",
+                        help="Carry on a study whose process was recorded on another "
+                             "machine or container, which cannot be asked from here, "
+                             "without waiting for its records to be quiet for an hour: "
+                             "for when you know that process has ended. A process on "
+                             "this machine still refuses it. The GUI never runs this.")
     resume.add_argument("--json", action="store_true",
                         help="Print the outcome as one line of JSON, for a program to read.")
 
@@ -1431,8 +1449,9 @@ def _build_parser() -> argparse.ArgumentParser:
     ag.add_argument("--host", default="127.0.0.1",
                     help=("Bind address for the panel (default: 127.0.0.1). "
                           "Anything else disables the endpoints that read "
-                          "the filesystem or spend an API key, because "
-                          "there is no login."))
+                          "the filesystem or spend an API key; every bind "
+                          "answers only the printed address, which carries "
+                          "the launch's key."))
     ag.add_argument("--port", type=int, default=8765,
                     help="Port to serve the panel on (default: 8765).")
     ag.add_argument("--no-browser", action="store_true",
@@ -1639,6 +1658,78 @@ def _no_systems_in(config: dict[str, Any], path: Any) -> str:
             f"  systems:\n    - system: {given}\n")
 
 
+#: What each phase run alone reads of its study, and what wrote it.
+_PHASE_READS = {
+    "simulate": ("the system the study's setup prepared", "`fastmdx setup`"),
+    "analyze": ("the study's trajectory", "`fastmdx simulate`"),
+    "report": ("the study's analyses", "`fastmdx analyze`"),
+}
+
+
+def _nothing_to_run_on(args: argparse.Namespace) -> str:
+    """What to say to a command given no structure and no study, by the
+    command typed: `fastmdx simulate` was told that explore requires a
+    system, and not that its study is named with --output."""
+    command = getattr(args, "command", None) or "explore"
+    folder = getattr(args, "output_dir", None)
+    empty = ("" if not folder else
+             f" The folder {folder} holds no study that names its structure."
+             if Path(folder).expanduser().is_dir() else f" There is no folder {folder}.")
+    if command in _PHASE_READS:
+        other = (" A trajectory of your own is given with --trajectory and --topology."
+                 if command == "analyze" else "")
+        reads, wrote = _PHASE_READS[command]
+        return (f"fastmdx {command}: no study to {command}.{empty} This reads {reads}: "
+                f"give --output the folder {wrote} or `fastmdx explore` wrote it "
+                f"in.{other}")
+    if command == "setup":
+        return ("fastmdx setup: no structure to set up. Pass -s/--system with a "
+                "structure file or a PDB ID, or a --config file with a `systems:` list.")
+    return (f"fastmdx: {command} requires a system.{empty} Pass -s/--system PATH, a "
+            "--config file with a `systems:` list, --output naming a study "
+            "to run phases of again, or `simulation.resume_from` naming a "
+            "study to carry on from.")
+
+
+def _flags_meant(parser: argparse.ArgumentParser, command: str | None,
+                 extra: list[str]) -> str:
+    """What the flags a command does not know are called where they are
+    known. A phase's flags carry its name on `explore` and none on the
+    phase's own command, so one learned on either is refused on the other."""
+    commands = next(action.choices for action in parser._actions
+                    if isinstance(action, argparse._SubParsersAction))
+    known = {name: set(sub._option_string_actions) for name, sub in commands.items()}
+    if command not in known:
+        return ""
+    said = []
+    for given in extra:
+        flag = given.split("=", 1)[0]
+        if not flag.startswith("--"):
+            continue
+        bare = flag[2:]
+        if command in _PHASE_SPEC:
+            phase = next((phase for phase in _PHASE_SPEC if bare.startswith(f"{phase}-")), None)
+            if phase is None:
+                # Another phase's own flag, as `--ph` given to simulate.
+                others = [f"`fastmdx {phase}`" for phase in _PHASE_SPEC
+                          if f"--{phase}-{bare}" in known["explore"]]
+                if others:
+                    said.append(f"{flag} is a flag of {' and '.join(others)}.")
+                continue
+            own = f"--{bare[len(phase) + 1:]}"
+            if flag not in known["explore"] or own not in known[phase]:
+                continue
+            said.append(f"{flag} is explore's name for it; `fastmdx {phase}` calls it {own}."
+                        if phase == command else
+                        f"{flag} is a setting of {phase}: `fastmdx {phase}` calls it {own}.")
+        else:
+            meant = [f"--{phase}-{bare}" for phase in _PHASE_SPEC
+                     if f"--{phase}-{bare}" in known[command]]
+            if meant:
+                said.append(f"On `fastmdx {command}`, {flag} is {' or '.join(meant)}.")
+    return "".join(f"\n{line}" for line in dict.fromkeys(said))
+
+
 def _sweep_from_flags(given: list[str]) -> dict[str, list[Any]]:
     """`--sweep AXIS=VALUES`, once per axis, as the config's `sweep` block.
 
@@ -1666,6 +1757,56 @@ def _sweep_from_flags(given: list[str]) -> dict[str, list[Any]]:
         raise SystemExit(f"fastmdx: {exc}") from exc
 
 
+def _flags_over_each_system(config: dict[str, Any], phase: str,
+                            given: dict[str, Any]) -> None:
+    """Take from each system's own block what a flag was typed for, under
+    either of its names: a system's value is laid over the study's, so a flag
+    laid over the study alone was dropped without a word."""
+    from fastmdxplora.config.loader import every_word_for
+
+    alike = {"include": {"include", "exclude"}, "exclude": {"include", "exclude"}}
+    entries = config.get("systems")
+    for entry in entries if isinstance(entries, list) else []:
+        block = entry.get(phase) if isinstance(entry, dict) else None
+        if not isinstance(block, dict):
+            continue
+        window = "umbrella" in block
+        whose = entry.get("id") or entry.get("system")
+        for key, value in given.items():
+            if value is None or key == "umbrella":
+                continue
+            if key == "options":
+                _options_over_its_own(block.get(key), value, whose)
+                continue
+            if key == "plumed_script":
+                if value and block.pop("plumed", None) is not None:
+                    print(f"  {whose}: the flag's PLUMED script ({value}) replaces its "
+                          "own plumed block", file=sys.stderr)
+                continue
+            names = alike[key] if phase == "analysis" and key in alike else (
+                every_word_for(phase, key))
+            for name in sorted(names):
+                held = block.pop(name, None)
+                if held is not None and held != value and not window:
+                    print(f"  {whose}: the flag's {key} ({value}) replaces its own "
+                          f"{name} ({held})", file=sys.stderr)
+
+
+def _options_over_its_own(own: Any, given: Any, whose: Any) -> None:
+    """Lay the flag's options of each analysis over a system's own."""
+    if not isinstance(own, dict) or not isinstance(given, dict):
+        return
+    for analysis, options in given.items():
+        if not isinstance(options, dict):
+            continue
+        held = own.get(analysis) if isinstance(own.get(analysis), dict) else {}
+        for name, value in options.items():
+            if held.get(name) is not None and held[name] != value:
+                print(f"  {whose}: the flag's {analysis} {name} ({value}) replaces its "
+                      f"own ({held[name]})", file=sys.stderr)
+        own[analysis] = {**held, **options}
+
+
 def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     """Assemble the config dict that drives an `explore` run.
 
@@ -1679,6 +1820,7 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     one, written with the flat output layout).
     """
     from fastmdxplora.config import load_config_file
+    from fastmdxplora.config.loader import every_word_for
     from fastmdxplora.config.recorded import laid_over
 
     # Start from the file, if any; else, given no system, from the study
@@ -1686,6 +1828,7 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     recorded = None
     if getattr(args, "config", None):
         config = load_config_file(args.config)
+        its_output = config.get("output")
     else:
         recorded = _the_study_s_config(args)
         config = recorded or {}
@@ -1706,7 +1849,14 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
             harvested = _normalize_analysis_options(harvested)
         if harvested:
             orch_phase = _PHASE_TO_ORCH[phase]
-            config[orch_phase] = laid_over(dict(config.get(orch_phase) or {}), harvested)
+            # Typed, `--setup-forcefield auto` is a choice, where a record's
+            # `auto` is the default it writes: it replaces the file's list.
+            typed = {name for key, value in harvested.items() if value is not None
+                     for name in every_word_for(orch_phase, key) if name not in harvested}
+            config[orch_phase] = laid_over(
+                {key: value for key, value in (config.get(orch_phase) or {}).items()
+                 if key not in typed}, harvested, orch_phase)
+            _flags_over_each_system(config, orch_phase, harvested)
 
     # The flat --simulate-plumed-script flag maps to the nested `plumed` dict.
     sim_block = config.get("simulation")
@@ -1756,6 +1906,14 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     if args.exclude:
         config["exclude_phase"] = args.exclude
         config.pop("include_phase", None)
+    if getattr(args, "config", None):
+        from fastmdxplora.config.recorded import (
+            leave_what_it_will_simulate,
+            read_the_study_it_records,
+        )
+
+        leave_what_it_will_simulate(config, source=args.config, output=its_output)
+        read_the_study_it_records(config, source=args.config)
     # An analysis of a trajectory from elsewhere names its topology, which
     # is the system; asked for it as well, the command was refused.
     topology = (config.get("analysis") or {}).get("topology")
@@ -1783,7 +1941,7 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     # Your defaults fill what a new study leaves unset. Not a study's own
     # record: it holds every value it ran with, and a phase run again runs
     # with those.
-    if recorded is None and not getattr(args, "no_defaults", False):
+    if recorded is None:
         config = _with_your_defaults(config, args)
     return config
 
@@ -1792,7 +1950,12 @@ def _with_your_defaults(config: dict[str, Any], args: argparse.Namespace) -> dic
     """The config with the nearest fastmdx-defaults.yml filling what it
     leaves unset, said on the terminal setting by setting. Looked for from
     the study's folder up, else from the config file's, else from here."""
-    from fastmdxplora.config.defaults_file import defaults_for, refused_with, with_defaults
+    from fastmdxplora.config.defaults_file import (
+        defaults_for,
+        refused_with,
+        run_in_a_study,
+        with_defaults,
+    )
     from fastmdxplora.config.recorded import RECORDED
 
     output = config.get("output") or getattr(args, "output_dir", None)
@@ -1802,15 +1965,15 @@ def _with_your_defaults(config: dict[str, Any], args: argparse.Namespace) -> dic
         start = Path(args.config).expanduser().resolve().parent
     else:
         start = Path.cwd()
-    defaults = defaults_for(start)
-    if defaults is None:
-        return config
+    defaults = None if getattr(args, "no_defaults", False) else defaults_for(start)
+    windows = bool(getattr(args, "rerun_windows", None))
+    kept: list[str] = []
+    before: list[str] = []
     if output and (start / RECORDED).is_file():
-        # A study that has run, given a config for a phase run again: its
-        # record holds every value it ran with, and yours are not laid over.
-        print(f"Your defaults ({defaults.path}) are not filled in: {start} has run, "
-              f"and {RECORDED} holds the values it ran with.")
-        return config
+        # A study that has run: what is run again takes them, as a new study
+        # does; what is not keeps what it ran with.
+        config, defaults, kept, before = run_in_a_study(
+            config, defaults, start, windows_only=windows)
     filled_config, filled = with_defaults(config, defaults)
     refusal = refused_with(config, filled_config, defaults)
     if refusal is not None:
@@ -1821,6 +1984,12 @@ def _with_your_defaults(config: dict[str, Any], args: argparse.Namespace) -> dic
         print(f"Your defaults ({defaults.path}) fill what the config leaves unset: "
               + ", ".join(f"{name} {values[name]}" for name in filled)
               + ". --no-defaults runs without them.")
+    if kept:
+        print(("Run again as the windows kept ran: " if windows
+               else "Not run again, so kept as it ran: ")
+              + "; ".join(kept) + ".")
+    if before:
+        print(f"The study ran before with {', '.join(before)}.")
     return filled_config
 
 
@@ -1916,7 +2085,12 @@ def _start_dashboard_for_command(args: argparse.Namespace, output_dir: Path):
         port=args.dashboard_port,
         config=config,
     )
-    print(f"FastMDXplora GUI running at: {session.url}")
+    # The address to open, with this launch's key: said once, here (to a
+    # terminal; a job's output file names where it is saved instead).
+    from fastmdxplora.gui.launch_key import address_said
+
+    print("FastMDXplora GUI running at: "
+          f"{address_said(session.url, session.keyed_url, session.key, sys.stdout)}")
     if session.port_was_changed:
         print(
             f"Requested port {session.requested_port} was busy, "
@@ -1928,30 +2102,196 @@ def _start_dashboard_for_command(args: argparse.Namespace, output_dir: Path):
         )
         print("Use --dashboard-host 127.0.0.1 for local-only access.")
     print(f"Watching output folder: {output_dir}")
-    print("Open this URL in your browser to monitor the run.")
+    print("Open the address with the key in your browser to monitor the run.")
     if args.dashboard_stop_on_complete:
         print("The GUI stops automatically when the exploration completes.")
     else:
         print("Press Ctrl+C to stop the GUI after the exploration completes.")
-    print()
+    # Written out now: to a job's output file the address waited in the
+    # buffer behind the whole run.
+    from fastmdxplora.gui.server import _said
+
+    _said("")
     return session
 
 
-def _finish_dashboard_for_command(session, args: argparse.Namespace) -> None:
+def _said_stopped_when_asked(study: Any, stop: BaseException | None = None) -> int:
+    """A command's work stopped by a KeyboardInterrupt (a Ctrl-C, or a
+    further stop once its study heard one), said as `fastmdx resume` says it:
+    once, where the study's summary has not said what carries it on
+    (`runner._ITS_STOP_SAID`). A further stop said it again after the
+    round's own sentence."""
+    from fastmdxplora.simulation import runner
+
+    if isinstance(stop, runner.StoppedAgain) and runner._ITS_STOP_SAID:
+        return 130
+    print(f"fastmdx: stopped when asked; `fastmdx resume {study}` carries it on.",
+          file=sys.stderr)
+    return 130
+
+
+def _run_again(args: argparse.Namespace,
+               output: Path | None = None) -> tuple[str, tuple[str, ...]]:
+    """What runs a study with a budget again, its setup first: the
+    person's own command line (`_COMMAND_LINE`), whole, with
+    `--force-overwrite` added where none of `--force-overwrite`, `--force`
+    and `--rerun` is there, and `--output` naming the study's folder
+    (``output``) where the line names none, as a clause
+    of a sentence and as the arguments after `fastmdx`. Built from `-c`
+    and `--output` alone, it dropped `--budget-hours` and the rest, and ran
+    another study, unpriced. With no `--output`, it ran in a new folder
+    named for the time where nothing named one, and a study moved since
+    could not be told from the one it names (`remedies._why_not_run_into`),
+    its folder given by its config. Where there is no command line (called from
+    Python), no command: the study is said to be run again from its setup."""
+    import shlex
+
+    from fastmdxplora.agent.staged import AGAIN
+
+    line = list(_COMMAND_LINE)
+    if not line:
+        return AGAIN, ()
+    if not any(word in ("--force-overwrite", "--force", "--rerun") for word in line):
+        line.append("--force-overwrite")
+    from fastmdxplora.remedies import _output_named
+
+    if output is not None and _output_named(tuple(line)) is None:
+        line += ["--output", str(output)]
+    return (f"`{shlex.join(['fastmdx', *line])}` runs the study again, its setup first",
+            tuple(line))
+
+
+def _said_stopped_before_its_simulation(args: argparse.Namespace,
+                                        output: Path | None = None) -> int:
+    """A study with a budget stopped before its simulation began (setup's
+    study, its pricing): only its setup is recorded, and `fastmdx resume`
+    ran nothing and read it finished. Running it again carries it on."""
+    print("fastmdx: stopped when asked, before its simulation began; "
+          f"{_run_again(args, output)[0]}.", file=sys.stderr)
+    return 130
+
+
+def _what_ended_the_job() -> str | None:
+    """The signal that asked the whole command to end while its study ran:
+    a SIGTERM, or a SIGINT where no terminal is there to give another. None
+    for a Ctrl-C at a terminal and for the GUI's Stop, which stop the study
+    and leave its GUI to look at it."""
+    import signal
+
+    from fastmdxplora.simulation import runner
+
+    if signal.SIGTERM in runner._stop_signals_heard:
+        return "SIGTERM"
+    if signal.SIGINT in runner._stop_signals_heard and not any(
+            _is_a_terminal(stream) for stream in (sys.stdin, sys.stdout, sys.stderr)):
+        return "SIGINT"
+    return None
+
+
+def _is_a_terminal(stream: Any) -> bool:
+    try:
+        return bool(stream is not None and stream.isatty())
+    except (AttributeError, ValueError, OSError):
+        return False
+
+
+#: SIGTERM's and SIGHUP's handlers before a command's GUI (`main` puts them back).
+_HANDLERS_BEFORE_ITS_GUI: dict[int, Any] = {}
+
+
+def _no_key_left_by_a_signal() -> None:
+    """A SIGTERM or SIGHUP nothing else handles (before and after the study's
+    own listening; a closed terminal at any time) ends the command by the
+    signal, as with no handler, but with the GUI's key file removed first (and
+    once the main thread is back from a long call, as any handler here)."""
+    import signal
+    import threading
+
+    from fastmdxplora.gui.launch_key import remove_as_the_process_ends
+
+    if threading.current_thread() is not threading.main_thread():
+        return
+
+    def end(number: int, _frame: Any) -> None:
+        remove_as_the_process_ends()
+        signal.signal(number, signal.SIG_DFL)
+        os.kill(os.getpid(), number)
+
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        # One ignored (`nohup`), or handled by a caller, stays so.
+        if number is None or signal.getsignal(number) is not signal.SIG_DFL:
+            continue
+        try:
+            _HANDLERS_BEFORE_ITS_GUI[number] = signal.signal(number, end)
+        except (OSError, ValueError):  # pragma: no cover - a platform without it
+            continue
+
+
+def _finish_dashboard_for_command(session, args: argparse.Namespace, rc: int = 0) -> None:
     if session is None:
         return
     if args.dashboard_stop_on_complete:
         session.stop()
         return
-    print()
-    print(f"Exploration complete. The GUI is still running at: {session.url}")
-    print("Press Ctrl+C to stop the GUI.")
+    ended_by = _what_ended_the_job()
+    if ended_by:
+        # The study heard the job's end and stopped: the GUI went on to wait
+        # for a Ctrl-C no one was there to press, until the job was killed.
+        from fastmdxplora.gui.server import _said as said
+
+        session.stop()
+        said(f"\nGUI stopped ({ended_by}){', as its study was' if rc == 130 else ''}.")
+        return
+    from fastmdxplora.gui.launch_key import address_said_again
+    from fastmdxplora.gui.server import (
+        _said,
+        _said_stopped_by_a_signal,
+        _stopping_on_hangup_and_terminate,
+    )
+
+    # A Ctrl-C ends the wait, whatever the study left it as; a job's end
+    # (SIGTERM) or a closed terminal stops it too, its key file removed.
+    # Taken before anything is said, so a stop at any moment of it is too.
+    _listening_as_the_command_began()
+    restore = _stopping_on_hangup_and_terminate()
     try:
+        # Said as it ended: "complete" followed a study stopped or failed.
+        ended = {0: "complete", 130: "stopped"}.get(rc, "ended with an error")
+        # Not with its key: that was said as the GUI started, once.
+        _said(f"\nExploration {ended}. The GUI is still running at: "
+              f"{address_said_again(session.url, getattr(session, 'key', None))}")
+        _said("Press Ctrl+C to stop the GUI.")
         session.wait_forever()
     except KeyboardInterrupt:
-        print("\nGUI stopped.")
+        _said("\nGUI stopped.")
+    except SystemExit as stop:
+        _said_stopped_by_a_signal(stop)
+        raise
     finally:
         session.stop()
+        restore()
+
+
+def _nothing_to_resume_from(config: dict[str, Any], *, dry_run: bool = False) -> str | None:
+    """What `simulation.resume_from` names, for the study or one of its
+    systems, where it is not there and the run would simulate from it; else
+    None. Beside a `systems:` list it was found only once each system had
+    been prepared. A record's analysis run again reads no checkpoint. A dry
+    run may name a checkpoint file that a run before it has yet to write."""
+    from fastmdxplora.config.before_run import phases_planned
+
+    if "simulation" not in phases_planned(config):
+        return None
+    entries = config.get("systems")
+    for holder in (config, *(entries if isinstance(entries, list) else ())):
+        block = holder.get("simulation") if isinstance(holder, dict) else None
+        named = block.get("resume_from") if isinstance(block, dict) else None
+        if not named or Path(str(named)).expanduser().exists():
+            continue
+        if not (dry_run and Path(str(named)).suffix):
+            return str(named)
+    return None
 
 
 def _cmd_explore(args: argparse.Namespace) -> int:
@@ -1973,14 +2313,25 @@ def _cmd_explore(args: argparse.Namespace) -> int:
     # this rather than before it.
     from fastmdxplora.simulation.resume import study_to_continue
 
-    simulation = config.get("simulation") or {}
     resume_from = study_to_continue(config)
-    if resume_from is not None and not getattr(args, "dry_run", False):
-        from fastmdxplora.simulation.resume import extend_study
+    if resume_from is not None and getattr(args, "dry_run", False):
+        # Said as an extension: it was refused for naming no system.
+        [planned] = FastMDXplora(config_data=config).explore(dry_run=True)
+        if planned.status == "error":
+            print(f"fastmdx: {planned.message}", file=sys.stderr)
+            return 1
+        print(planned.message)
+        return 0
+    if resume_from is not None:
+        from fastmdxplora.simulation.extending import extend_as_configured
 
-        answer = extend_study(resume_from,
-                              total_ns=simulation.get("duration_ns"),
-                              more_ns=simulation.get("extra_ns"))
+        try:
+            with _then_quiet_once_stopped():
+                answer = extend_as_configured(resume_from, config)
+        except KeyboardInterrupt as stop:
+            # Between its studies (the join): said as `fastmdx resume` says
+            # it; before, a traceback, the process ended by the signal.
+            return _said_stopped_when_asked(resume_from, stop)
         if not answer.get("ok"):
             print(f"fastmdx: {answer.get('error')}", file=sys.stderr)
             return 1
@@ -1989,20 +2340,20 @@ def _cmd_explore(args: argparse.Namespace) -> int:
               f"{joined.get('segments') or '?'}.")
         if answer.get("analysed"):
             print(f"Analyses and report rerun over {answer['trajectory']}.")
+            _say_analyses_that_failed(resume_from)
         return 0
 
+    named = _nothing_to_resume_from(config, dry_run=getattr(args, "dry_run", False))
+    if named is not None:
+        print(f"fastmdx: `simulation.resume_from` names {named}, which is not there.",
+              file=sys.stderr)
+        return 2
     if not config.get("systems"):
         if "system" in config or getattr(args, "config", None):
             print(_no_systems_in(config, getattr(args, "config", None)),
                   file=sys.stderr)
             return 2
-        print(
-            "fastmdx: explore requires a system — pass -s/--system PATH, a "
-            "--config file with a `systems:` list, --output naming a study "
-            "to run phases of again, or `simulation.resume_from` naming a "
-            "study to carry on from.",
-            file=sys.stderr,
-        )
+        print(_nothing_to_run_on(args), file=sys.stderr)
         return 2
 
     # What can be found wrong without building anything, refused before
@@ -2035,26 +2386,21 @@ def _cmd_explore(args: argparse.Namespace) -> int:
     # for the ceiling, whichever door the study came through.
     budget = config.get("budget_hours")
     if budget is not None and not getattr(args, "dry_run", False):
-        from fastmdxplora.agent import run_in_stages
-
         from fastmdxplora.naming import default_output_name, system_of
 
         output = Path(config.get("output") or args.output_dir
                       or default_output_name(system_of(config)))
-        staged = run_in_stages(config, output, budget_hours=float(budget))
-        for note in staged.notes:
-            print(f"  {note}")
-        if staged.refusal is not None:
-            print(f"\n  \u2717 {staged.refusal.message}")
-            if staged.setup_done:
-                print("\nSetup's output is kept, so a shorter study can reuse it.")
-            return 2
-        failed = _analyses_asked_for_that_failed(config, _runs_in(output))
-        if failed:
-            _say_failed(failed)
-            return 1
-        return 0
+        held = _refused_as_held(args, config)
+        if held is not None:
+            return held
+        removed = _removed_before_its_price(args, output)
+        if removed is not None:
+            return removed
+        return _explore_with_a_budget(args, config, float(budget), output)
 
+    held = _refused_as_held(args, config)
+    if held is not None:
+        return held
     fmdx = FastMDXplora(
         config_data=config,
         output_dir=args.output_dir,
@@ -2062,20 +2408,27 @@ def _cmd_explore(args: argparse.Namespace) -> int:
     )
     session = None
     if _dashboard_requested(args) and not getattr(args, "dry_run", False):
+        _no_key_left_by_a_signal()
         session = _start_dashboard_for_command(args, dashboard_output_dir)
     try:
-        results = fmdx.explore(
-            dry_run=getattr(args, "dry_run", False),
-            force=getattr(args, "force", False),
-            **({"keep_previous": True} if getattr(args, "rerun", False) else {}),
-            # Passed only when given, so an explore that takes no such
-            # argument is called as it always was.
-            **({"rerun_windows": args.rerun_windows}
-               if getattr(args, "rerun_windows", None) else {}),
-        )
-    except KeyboardInterrupt:
+        with _then_quiet_once_stopped():
+            results = fmdx.explore(
+                dry_run=getattr(args, "dry_run", False),
+                force=getattr(args, "force", False),
+                **({"keep_previous": True} if getattr(args, "rerun", False) else {}),
+                # Passed only when given, so an explore that takes no such
+                # argument is called as it always was.
+                **({"rerun_windows": args.rerun_windows}
+                   if getattr(args, "rerun_windows", None) else {}),
+            )
+    except KeyboardInterrupt as stop:
         if session is not None:
             session.stop()
+        from fastmdxplora.simulation import runner
+
+        if isinstance(stop, runner.StoppedAgain):
+            # A further stop once its study heard one: said, as `resume` says it.
+            return _said_stopped_when_asked(fmdx.output_dir, stop)
         return 130
     except Exception:
         if session is not None:
@@ -2093,19 +2446,18 @@ def _cmd_explore(args: argparse.Namespace) -> int:
                 print(f"  {line}")
         return 0
 
-    # Some of a study's phases ran again: its record still runs it whole.
+    # Some of a study's phases ran again, or the next of them: its
+    # record runs it whole.
     kept = getattr(args, "study_phases", None)
     if kept is not None and config.get("include_phase") != kept[0]:
-        from fastmdxplora.config.recorded import keep_the_study_s_phases
+        from fastmdxplora.config.before_run import phases_planned
+        from fastmdxplora.config.recorded import keep_the_study_s_phases, with_the_phases_run
 
-        keep_the_study_s_phases(Path(fmdx.output_dir), *kept)
+        keep_the_study_s_phases(Path(fmdx.output_dir),
+                                *with_the_phases_run(*kept, phases_planned(config)))
 
     # Single run -> flat layout; point at the project manifest.
-    rc = 0 if all(r.status == "ok" for r in results) else 1
-    if rc and _stopped_by_ctrl_c(results):
-        # Stopped at the terminal: the study wrote where it stopped and
-        # what carries it on, and the shell is told it was interrupted.
-        rc = 130
+    rc, ended = _the_study_s_exit(results, fmdx.output_dir, args)
     failed = _analyses_asked_for_that_failed(config, results)
     if failed:
         # The analysis phase finishes when one of its analyses fails, and
@@ -2130,29 +2482,199 @@ def _cmd_explore(args: argparse.Namespace) -> int:
         print()
         print(f"Project output: {fmdx.output_dir}")
         print(f"Manifest:       {fmdx.output_dir / 'manifest.json'}")
-    _finish_dashboard_for_command(session, args)
+        if ended is not None:
+            # Last, as a study of several says it in its summary: the run
+            # ended well and its rule's round did not.
+            print(ended.said)
+            print(ended.carry_on)
+    else:
+        _say_runs_read_from_elsewhere(fmdx.output_dir)
+    _finish_dashboard_for_command(session, args, rc)
     return rc
+
+
+def _say_runs_read_from_elsewhere(study: Path) -> None:
+    """The runs of a study of several analysed from another trajectory than
+    their own, which each said in its own log only."""
+    from fastmdxplora.analysis.analyze import frames_from_elsewhere
+
+    runs = [run.name for run in sorted((Path(study) / "runs").glob("*"))
+            if frames_from_elsewhere(run)]
+    if runs:
+        print(f"Not analysed from their own trajectories: {', '.join(runs)}. "
+              "Each run's log says which was read, and how to go back.")
+
+
+def _explore_with_a_budget(args: argparse.Namespace, config: dict[str, Any], budget: float,
+                           output: Path) -> int:
+    """`fastmdx explore` of a study with a budget: setup, its price, then the
+    rest only if it fits (`agent.run_in_stages`), its exit code."""
+    from fastmdxplora.agent import run_in_stages
+    from fastmdxplora.agent.staged import StagedRun
+
+    staged = StagedRun(output_dir=output)
+    try:
+        with _then_quiet_once_stopped():
+            said, argv = _run_again(args, output)
+            staged = run_in_stages(config, output, budget_hours=budget,
+                                   staged=staged,
+                                   force=bool(getattr(args, "force", False)),
+                                   keep_previous=bool(getattr(args, "rerun", False)),
+                                   again=said, again_argv=argv)
+    except KeyboardInterrupt as stop:
+        # Said as `fastmdx resume` says it once the simulation began;
+        # before, a traceback, the process ended by the signal.
+        if not staged.simulating:
+            return _said_stopped_before_its_simulation(args, output)
+        return _said_stopped_when_asked(output, stop)
+    if getattr(staged, "stopped", False):
+        # Stopped in setup's study (a SIGTERM, the GUI's Stop): it was
+        # refused for want of a particle count, or priced and run on.
+        return _said_stopped_before_its_simulation(args, output)
+    for note in staged.notes:
+        print(f"  {note}")
+    if staged.refusal is not None:
+        print(f"\n  \u2717 {staged.refusal.message}")
+        if staged.setup_done:
+            print("\nSetup's output is kept, so a shorter study can reuse it.")
+        return 2
+    # Its study stopped when asked exits 130, as without a budget (0).
+    results = getattr(staged, "results", None)
+    rc = _the_study_s_exit(results, output, args)[0] if results else 0
+    failed = _analyses_asked_for_that_failed(config, _runs_in(output))
+    if failed:
+        _say_failed(failed)
+        return rc or 1
+    return rc
+
+
+def _the_study_s_exit(results: list[Any], output_dir: Path,
+                      args: argparse.Namespace) -> tuple[int, Any]:
+    """The exit code of a study that ran, from its runs' results and its
+    rule's round (`stopping.round_ended`), with that round's end."""
+    from fastmdxplora.simulation.stopping import round_ended
+
+    rc = 0 if all(r.status == "ok" for r in results) else 1
+    if rc and _stopped_when_asked(results):
+        # Stopped when asked (Ctrl+C, SIGTERM, the GUI's Stop): the study
+        # wrote where it stopped and what carries it on, and the shell is
+        # told it was interrupted. A SIGTERM or the GUI's Stop exited 1.
+        rc = 130
+    # Every run ended well and the rule's round did not: the study failed
+    # (or was stopped), as its batch manifest and every page say it.
+    ended = round_ended(output_dir)
+    if ended is not None:
+        from fastmdxplora.batch.explorer import (CUT_IN_THE_ROUNDS, STOPPED_ERROR_TYPE,
+                                                 STOPPED_IN_THE_ROUNDS, _was_stopped)
+
+        erred = [r for r in results if r.status == "error" and not _was_stopped(r)
+                 and getattr(r, "error_type", None) not in (
+                     STOPPED_ERROR_TYPE, STOPPED_IN_THE_ROUNDS, CUT_IN_THE_ROUNDS)]
+        if getattr(args, "rerun", False):
+            # Its phases run again carry no round on: its code is what they
+            # did (1 a run's own error, 130 stopped here, 0 each ended
+            # well), whatever its round left the study as; that round is
+            # said after it.
+            rc = 1 if erred else 130 if (rc == 130 or any(
+                _was_stopped(r) for r in results)) else 0
+        else:
+            # The study's state decides, as every page reads it: a round
+            # stopped when asked exits 130, as a study stopped at the
+            # terminal does, whatever its runs stopped in the round are
+            # recorded as; 1 is for a run's own error or a failed round.
+            rc = 130 if ended.state == "stopped" and not erred else 1
+    return rc, ended
+
+
+def _removed_before_its_price(args: argparse.Namespace, output: Path) -> int | None:
+    """2, said, where `--force-overwrite` or `--rerun` with a budget would
+    remove (or move to `previous/`) what follows setup before the study is
+    priced: setup runs again first, and a study refused by its price, or
+    stopped in it, was left with its production gone; else None."""
+    flag = ("--force-overwrite" if getattr(args, "force", False)
+            else "--rerun" if getattr(args, "rerun", False) else None)
+    if flag is None:
+        return None
+    runs = _runs_in(output) if output.is_dir() else []
+    found = [str(run.output_dir / phase) for run in runs
+             for phase in ("simulation", "analysis", "report")
+             if (run.output_dir / phase).is_dir() and any((run.output_dir / phase).iterdir())]
+    for shared in ("comparison", "joined"):
+        if (output / shared).is_dir() and any((output / shared).iterdir()):
+            found.append(str(output / shared))
+    if not found:
+        return None
+    listed = "\n  ".join(found[:10] + ([f"and {len(found) - 10} more"] if len(found) > 10 else []))
+    print(f"fastmdx: {flag} with `budget_hours` runs setup again before the study is "
+          "priced, and that would take what follows setup out of the study first, "
+          f"whatever the price:\n  {listed}\nNothing was changed. Remove them first if "
+          "they are to go, or give the study another --output.", file=sys.stderr)
+    return 2
+
+
+def _refused_as_held(args: argparse.Namespace, config: dict[str, Any]) -> int | None:
+    """1, said, where `--force-overwrite` or `--rerun` would run phases over a
+    study held by another process or going on another machine; else None."""
+    if not (getattr(args, "force", False) or getattr(args, "rerun", False)) or getattr(
+            args, "dry_run", False):
+        return None
+    # Its phases run again over a study held by another process, or
+    # going on another machine, would write into it and take its process
+    # records: refused before anything is written, as a resume is.
+    from fastmdxplora.batch.explorer import campaign_of
+    from fastmdxplora.simulation.resume import _held_elsewhere, _still_running
+
+    where = config.get("output") or args.output_dir
+    if where and Path(where).expanduser().is_dir():
+        root = Path(where).expanduser().resolve()
+        study = campaign_of(root) or root
+        # Refused before anything is written, every case: its run (or its
+        # study's) going on this machine said in the phases' own words
+        # (`orchestrator`), a study held by another process here or
+        # going on another machine as a resume's refusal says it.
+        if _still_running(root) or _still_running(study):
+            # Its study named where the study is the one going.
+            going = root if _still_running(root) else study
+            print(f"fastmdx: {going} is still running. Run its phases again once it has "
+                  "stopped.", file=sys.stderr)
+            return 1
+        held = _held_elsewhere(study)
+        if held:
+            from fastmdxplora.again import refused_again
+
+            print("fastmdx: " + refused_again(held), file=sys.stderr)
+            return 1
+    return None
 
 
 def _worth_knowing(config: dict[str, Any]) -> list[str]:
     """What the GUI's Check it says is worth knowing about a config, each
     with what to do about it, read from the same function."""
     from fastmdxplora.advisories import advise
+    from fastmdxplora.config.before_run import phases_planned
+    from fastmdxplora.config.loader import over
+    from fastmdxplora.config.schema import SETUP, SIMULATION
 
+    planned = phases_planned(config)
+    if not {"setup", "simulation"} & set(planned):
+        return []  # Its analysis or report again: what it ran with has run.
+    simulated = "simulation" in planned
     holders = [config] + [e for e in config.get("systems") or [] if isinstance(e, dict)]
     said: list[str] = []
     for holder in holders:
         settings: dict[str, Any] = {}
-        for source in (config, holder):
-            for phase in ("setup", "simulation"):
-                block = source.get(phase)
-                if isinstance(block, dict):
-                    settings.update(block)
+        for phase in ("setup", "simulation") if simulated else ("setup",):
+            block, own = config.get(phase), holder.get(phase)
+            settings.update(over(phase, block if isinstance(block, dict) else {},
+                                 own if isinstance(own, dict) else {}))
         try:
             found = advise({}, settings)
         except Exception:  # noqa: BLE001 - advice, never a verdict
             continue
         for advisory in found:
+            if (not simulated and SETUP.get(advisory.setting) is None
+                    and SIMULATION.get(advisory.setting) is not None):
+                continue
             line = " ".join(str(part).strip() for part in
                             (f"({advisory.setting})", advisory.summary, advisory.remedy)
                             if part)
@@ -2232,6 +2754,24 @@ def _analyses_asked_for_that_failed(config: dict[str, Any],
     return failed
 
 
+def _analyses_that_failed(study: str | Path) -> list[str]:
+    """Each analysis of a study that failed, with why, but one the run was
+    too short for. A study's record names its whole plan, so which of them it
+    was asked for is not known from there."""
+    from fastmdxplora.analysis.orchestrator import available_analyses
+
+    return _analyses_asked_for_that_failed(
+        {"analysis": {"include": list(available_analyses())}},
+        _runs_in(Path(study).expanduser()))
+
+
+def _say_analyses_that_failed(study: str | Path) -> None:
+    failed = _analyses_that_failed(study)
+    if failed:
+        print(f"fastmdx: {len(failed)} of its analyses failed: "
+              + "; ".join(failed) + ".", file=sys.stderr)
+
+
 def _stopped_by_ctrl_c(results: list[Any]) -> bool:
     """Whether a study ended because Ctrl+C asked it to stop."""
     from fastmdxplora.simulation.runner import STOPPED_CODE
@@ -2245,6 +2785,15 @@ def _stopped_by_ctrl_c(results: list[Any]) -> bool:
             if refusal.get("code") == STOPPED_CODE and details.get("signal") == "SIGINT":
                 return True
     return False
+
+
+def _stopped_when_asked(results: list[Any]) -> bool:
+    """Whether a study ended because it was asked to stop (Ctrl+C, SIGTERM,
+    the GUI's Stop): a run of it stopped, and none ended in an error of its
+    own (that is the exit code of an error, 1)."""
+    from fastmdxplora.batch.explorer import ended_by_a_stop_asked
+
+    return ended_by_a_stop_asked(results)
 
 
 def _share_args(parser: argparse.ArgumentParser) -> None:
@@ -3238,15 +3787,18 @@ def _cmd_gui(args: argparse.Namespace, *, panel: str = "") -> int:
     # race; the browser still opens best-effort.
     on_ready = None
     if not getattr(args, "no_browser", False):
-        import webbrowser
+        from fastmdxplora.gui.launch_key import open_in_browser
 
         fragment = f"#{panel}" if panel else ""
 
         def on_ready(url: str) -> None:
+            # `url` carries the key: opened through a private page, never
+            # on the browser's command line.
             try:
-                webbrowser.open(f"{url}{fragment}", new=2)
-            except Exception:  # noqa: BLE001 - best effort
-                pass
+                open_in_browser(f"{url}{fragment}")
+            except Exception:  # noqa: BLE001 - best effort, and said
+                print("The browser was not opened: open the address said above.",
+                      file=sys.stderr)
 
     serve_dashboard(
         output=output,
@@ -3260,13 +3812,77 @@ def _cmd_gui(args: argparse.Namespace, *, panel: str = "") -> int:
     return 0
 
 
+def _stdout_on_stderr():
+    """A context in which whatever is written to stdout goes to stderr:
+    Python's prints, the console log's lines (its handler holds the stream
+    it was given), and what the C libraries write to the descriptor
+    (MDTraj's DCD plugin). Sending ``sys.stdout`` alone left these on
+    stdout before a resume's JSON."""
+    import contextlib
+
+    from fastmdxplora.utils.native_output import _flush_all
+
+    @contextlib.contextmanager
+    def redirected():
+        _flush_all()
+        try:
+            saved = os.dup(1)
+        except OSError:
+            saved = None
+        if saved is not None:
+            try:
+                os.dup2(2, 1)
+            except OSError:
+                os.close(saved)
+                saved = None
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                yield
+        finally:
+            # Flushed while still sent on, then stdout put back.
+            _flush_all()
+            if saved is not None:
+                try:
+                    os.dup2(saved, 1)
+                finally:
+                    os.close(saved)
+
+    return redirected()
+
+
 def _cmd_resume(args: argparse.Namespace) -> int:
     """`fastmdx resume STUDY`: carry a stopped study on to its end."""
     import json
 
     from fastmdxplora.simulation.resume import resume_study
 
-    answer = resume_study(args.study)
+    # Asked for only where the person gave it (`--taken-over`).
+    taken = {"taken_over": True} if getattr(args, "taken_over", False) else {}
+    try:
+        with _then_quiet_once_stopped():
+            if getattr(args, "json", False):
+                # What the runs print goes to stderr, so the answer on stdout
+                # is the one line of JSON a program reads; it followed every
+                # phase's progress there, and no JSON reader read it.
+                with _stdout_on_stderr():
+                    answer = resume_study(args.study, **taken)
+            else:
+                answer = resume_study(args.study, **taken)
+    except KeyboardInterrupt as stop:
+        # A Ctrl+C obeyed at once: said as the study then stands, never a
+        # traceback; one heard after its last record was written leaves it
+        # finished, and is not a stop.
+        try:
+            from fastmdxplora.gui.workspace import study_state
+
+            finished = study_state(args.study) == "completed"
+        except Exception:  # noqa: BLE001 - said as a stop
+            finished = False
+        if finished:
+            print("fastmdx: the study had finished when the stop was heard; nothing is "
+                  "left to carry on.", file=sys.stderr)
+            return 0
+        return _said_stopped_when_asked(args.study, stop)
     if getattr(args, "json", False):
         if not answer.get("ok"):
             from fastmdxplora.remedies import remedies_of
@@ -3281,21 +3897,72 @@ def _cmd_resume(args: argparse.Namespace) -> int:
         said = {
             "nothing": "Nothing to do: the study finished.",
             "analysed": "Production was complete; the analyses and report were run.",
+            "reported": "Production was complete; its report was written.",
             "continued": "Production was carried on from its last checkpoint, "
                          "joined, and analysed.",
             "restarted": "Production had not begun, so the study was run from its start.",
             "runs": "Every run of the study was carried on or run, and the "
                     "study's comparison across them rebuilt.",
+            "judged": "Nothing was simulated: its stopping rule was applied to its "
+                      "production as it stands.",
+            "records": "Nothing was simulated: the run's records were finished, and it "
+                       "reads completed.",
         }
-        print(said.get(answer.get("did"), "Done."))
+        if answer.get("did") == "reported":
+            # What was reported over, and the command that chose it.
+            print(answer.get("detail") or said["reported"])
+        else:
+            print(said.get(answer.get("did"), "Done."))
+        if answer.get("did") != "nothing":
+            _say_analyses_that_failed(answer.get("study") or args.study)
+        if answer.get("rule_said"):
+            # What its rule decided, last of what was done.
+            print(f"Its stopping rule: {answer['rule_said']}")
+        saved = [str(phase) for phase in answer.get("saved_in_previous") or []]
+        if saved:
+            # What was saved, by name: the report too only where it was there.
+            print(f"Its {' and '.join(saved)} from before "
+                  f"{'are' if len(saved) > 1 else 'is'} saved in "
+                  f"{' and '.join(f'previous/{phase}' for phase in saved)}.")
+        if "production_done_ns" in answer:
+            from fastmdxplora.simulation.lengths import FROM_CLOCK
+            from fastmdxplora.simulation.sampling_ask import length_said
+
+            ns = answer.get("production_done_ns")
+            if ns is not None and answer.get("production_done_source") == FROM_CLOCK:
+                from fastmdxplora.report.methods import _ps_said
+
+                # As the methods say a clock.
+                print(f"The study's production is now {_ps_said(ns * 1000.0)} "
+                      "by the integrator's own clock.")
+            elif ns is not None:
+                print(f"The study's production is now {length_said(ns)}.")
+            else:
+                print("The study's production is "
+                      + str(answer.get("production_done_source") or "not recorded") + ".")
     else:
-        print(f"fastmdx: {answer.get('error')}", file=sys.stderr)
+        if not answer.get("said_above"):
+            # A study of several says its round's end last in its summary.
+            print(f"fastmdx: {answer.get('error')}", file=sys.stderr)
         from fastmdxplora.batch.explorer import _what_would_fix_it
 
-        fixes = _what_would_fix_it(answer.get("study") or args.study)
+        # A round not carried on is fixed as its sentence says: a run's own
+        # remedy (`fastmdx resume` for its owed analyses) said otherwise.
+        fixes = ([] if answer.get("round_ended")
+                 else _what_would_fix_it(answer.get("study") or args.study,
+                                         said=str(answer.get("error") or "")))
         if fixes:
             print("\n".join(fixes), file=sys.stderr)
-    return 0 if answer.get("ok") else 1
+    if answer.get("ok"):
+        return 0
+    # A stop asked (the round stopped when asked, or the resume itself), as
+    # `fastmdx explore` says it: interrupted; a resume a run refused ran
+    # nothing, and was not stopped; a round that failed is not a stop, nor
+    # a run ended in an error of its own (a worker killed), as `fastmdx
+    # explore` counts it.
+    state = (answer.get("round_ended") or {}).get("state")
+    return (130 if (state == "stopped" or (answer.get("stopped") and state is None))
+            and not answer.get("refused") and not answer.get("erred") else 1)
 
 
 def _cmd_mcp(args: argparse.Namespace) -> int:
@@ -3612,7 +4279,7 @@ def _said_reply(args: Any, proposal: Any) -> int:
     # sign that anything checked the config, and the count is worth seeing.
     for attempt in proposal.attempts:
         if attempt.refusal is not None:
-            print(f"  ✗ {attempt.refusal.message}")
+            print(f"  ✗ {_in_plain_text(attempt.refusal.message)}")
     # What the AI model's calls cost, where the provider said.
     if proposal.usage:
         from fastmdxplora.agent.turns import Usage
@@ -3635,7 +4302,7 @@ def _said_reply(args: Any, proposal: Any) -> int:
         # produce a study of the wrong molecule that validates perfectly.
         print(f"\n  ? {_in_plain_text(proposal.question)}")
         for choice in proposal.choices:
-            print(f"      - {choice}")
+            print(f"      - {_in_plain_text(str(choice))}")
         print("\nAdd that to the request and try again.")
         return 2
     if not proposal.accepted:
@@ -3695,13 +4362,17 @@ def _in_plain_text(text: str) -> str:
     """A reply written for the page, as a terminal shows it: emphasis
     without its asterisks, a link as its words and address. Code in
     backticks is kept as written, since it is what to type (`*.pdb`,
-    `src/__init__.py`), and so is a name with underscores in it."""
+    `src/__init__.py`), and so is a name with underscores in it. Nothing in
+    it moves the terminal."""
+    from fastmdxplora.agent.turns import _plain as shown
+
+    text = shown(text or "")
     out, at = [], 0
-    for code in _CODE.finditer(text or ""):
+    for code in _CODE.finditer(text):
         out.append(_plain(text[at:code.start()]))
         out.append(code.group(0))
         at = code.end()
-    out.append(_plain((text or "")[at:]))
+    out.append(_plain(text[at:]))
     return "".join(out)
 
 
@@ -3724,6 +4395,9 @@ def _run_staged(args: Any, config: dict) -> int:
     staged = run_in_stages(config, output,
                            budget_hours=float(args.budget_hours))
 
+    if getattr(staged, "stopped", False):
+        print("\n  \u2717 Stopped when asked in setup: nothing was priced or run.")
+        return 130
     for note in staged.notes:
         print(f"  {note}")
 
@@ -3734,8 +4408,47 @@ def _run_staged(args: Any, config: dict) -> int:
                   "it with `setup_from`.")
         return 1
 
+    # Its study stopped when asked, or a run of it failed: said so, never
+    # "Ran within the budget" and 0.
+    results = getattr(staged, "results", None)
+    rc = _the_study_s_exit(results, output, args)[0] if results else 0
+    if rc:
+        print("\n  \u2717 " + (f"Stopped when asked; `fastmdx resume {output}` carries it on."
+                              if rc == 130 else "A run of the study failed."))
+        return rc
     print("\n  ✓ Ran within the budget.")
     return 0
+
+
+def _more_was_pasted() -> bool:
+    """Whether the terminal holds more words than the line just read, which
+    are then thrown away: a paste of several lines arrives at once, or over
+    a slow connection nearly so. A blank line after it is nothing more."""
+    try:
+        import select
+        import termios
+    except ImportError:  # pragma: no cover - Windows
+        return False
+    try:
+        terminal = sys.stdin.fileno()
+        before = termios.tcgetattr(terminal)
+    except (OSError, ValueError, AttributeError, termios.error):
+        return False  # not a terminal
+    # A last line without its end is only seen letter by letter.
+    each = [*before[:3], before[3] & ~termios.ICANON, *before[4:]]
+    more = b""
+    try:
+        termios.tcsetattr(terminal, termios.TCSANOW, each)
+        while select.select([terminal], [], [], 0.3)[0]:
+            read = os.read(terminal, 4096)
+            if not read:
+                break
+            more += read
+    except (OSError, termios.error):
+        pass
+    finally:
+        termios.tcsetattr(terminal, termios.TCSANOW, before)
+    return bool(more.strip())
 
 
 def _choose_model() -> int:
@@ -3743,7 +4456,12 @@ def _choose_model() -> int:
     from fastmdxplora.agent import (
         PROVIDERS, ModelChoice, describe_choice, load_choice, save_choice,
     )
-    from fastmdxplora.agent.models import default_model, list_models, save_cache_for
+    from fastmdxplora.agent.models import (
+        default_model, environment_key, list_models, none_suggested, reads_newest,
+        save_cache_for, stored_key,
+    )
+    from fastmdxplora.credentials import is_a_key, sendable, shown_address, usable_address
+    from fastmdxplora.refusals import StudyError
 
     # What is in use first, so a look at the choice is not a change to it:
     # nothing is saved unless an AI model is picked below.
@@ -3770,24 +4488,63 @@ def _choose_model() -> int:
         if not base_url:
             print("A base URL is needed for an OpenAI-compatible server.")
             return 1
+        try:
+            base_url = usable_address(base_url)
+        except StudyError as exc:
+            print(f"{exc} Nothing is saved.")
+            return 1
 
-    # The newest of the default's family the provider offers, where there
-    # is a key in the environment to ask it with; the written one otherwise.
+    # The key before the AI model, so the provider's own list can be read
+    # with it: a name written in goes stale (`gpt-5` was shut down).
+    env_name = str(PROVIDERS[picked]["env"])
+    saved_key = stored_key(ModelChoice(picked, "", base_url))
+    if saved_key:
+        print(f"API key (leave blank to use the one saved, or type - to remove it; "
+              f"{env_name} in the environment is used first when set):")
+    else:
+        none = "if the server asks for none, or " if picked == "compatible" else ""
+        print(f"API key (leave blank {none}to read {env_name} from the environment "
+              "instead):")
+    typed = input("> ")
+    if _more_was_pasted():
+        # Its first line would be saved as the key, over a good one, and its
+        # second taken for the AI model's name.
+        print("The key was pasted on more than one line, so only part of it was read. "
+              "Nothing is saved. Paste it again on one line.")
+        return 1
     try:
-        offered = list_models(ModelChoice(picked, "", base_url))
-    except Exception:  # noqa: BLE001 - the written default still works
-        offered = ()
+        key = sendable(typed, named="the key given")
+    except StudyError as exc:
+        print(f"{exc} Nothing is saved.")
+        return 1
+    removing = key == "-"
+    if removing:
+        key = ""
+
+    # The newest of the default's family the provider offers, asked with
+    # that key; none where it cannot be asked, and the name is typed.
+    offered: tuple = ()
+    # A key being removed is not asked with: with none given, the list
+    # would be read with the saved one.
+    if reads_newest(picked) and not (removing and saved_key
+                                     and not environment_key(picked)):
+        try:
+            offered = list_models(ModelChoice(picked, "", base_url), key=key)
+        except Exception:  # noqa: BLE001 - a name can still be typed
+            offered = ()
     suggested = default_model(picked, offered)
+    if not suggested and reads_newest(picked):
+        print(none_suggested(picked, offered,
+                             key_known=bool(key or (saved_key and not removing)
+                                            or environment_key(picked))))
     prompt = (f"AI model [{suggested}]: " if suggested else "AI model: ")
     model = input(prompt).strip() or suggested
     if not model:
         print("An AI model name is needed.")
         return 1
-
-    env_name = str(PROVIDERS[picked]["env"])
-    print(f"API key (leave blank to read {env_name} from the environment "
-          "instead):")
-    key = input("> ").strip()
+    if is_a_key(model, key):
+        print("What was given as the AI model's name looks like a key. Nothing is saved.")
+        return 1
 
     cache = "auto"
     if picked == "anthropic":
@@ -3800,18 +4557,128 @@ def _choose_model() -> int:
             print(f"{cache!r} is not auto, 1h or 5m.")
             return 1
 
-    where = save_choice(ModelChoice(picked, model, base_url), key=key)
+    # One choice is saved at a time: another provider's key saved before
+    # goes with it, and is said to.
+    before = load_choice()
+    replaced = (before is not None and (before.provider, before.base_url) != (picked, base_url)
+                and stored_key(before))
+    where = save_choice(ModelChoice(picked, model, base_url), key=key,
+                        remove_key=removing)
     save_cache_for(cache)
     print(f"\n  ✓ Saved to {where}")
+    in_env = bool(environment_key(picked))
+    first = (f" {env_name} in the environment is used first while it is set."
+             if in_env else "")
     if key:
-        print("  ✓ Key stored there, readable only by you. It is never "
-              "written into a study.")
-    else:
-        print(f"  ✓ No key stored; {env_name} will be read at call time.")
+        print("  ✓ Key saved there, readable only by you. It is never written into "
+              f"a study.{first}")
+    elif saved_key and removing:
+        print("  ✓ The key saved before is removed."
+              + (f" {env_name} in the environment is used." if in_env else ""))
+    elif saved_key and in_env:
+        print(f"  ✓ The key saved before stays saved.{first}")
+    elif saved_key:
+        print("  ✓ The key saved before is used.")
+    elif in_env:
+        print(f"  ✓ No key saved; {env_name} in the environment is used.")
+    if replaced:
+        whose = (f"key saved before for {shown_address(before.base_url)}" if before.base_url
+                 else f"{PROVIDERS[before.provider]['label']} key saved before")
+        print(f"  ✓ The {whose} is removed: one choice and its key are saved at a time.")
+    if picked == "compatible" and not key and not in_env and (removing or not saved_key):
+        print("  No key saved: the server is asked without one. If it wants one, run "
+              "`fastmdx agent model` again and give it.")
+    elif not key and not in_env and (removing or not saved_key):
+        print(f"  No key saved, and {env_name} is not set: set it, or run "
+              "`fastmdx agent model` again with a key, before asking the Agent.")
     return 0
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    """The command, with a stop after its study's listener has ended (its
+    summary said, the command's last lines) taken as the stop under way
+    (`runner._quiet_once_stopped`): a fourth SIGTERM there ended the
+    process (143), and a Ctrl-C by the signal, the study stopped and
+    recorded. Anything that waits for the person after the study (its GUI,
+    `--dashboard`) puts the command's handlers back first
+    (`_listening_as_the_command_began`). Run as the console script (no
+    ``argv``) the process then ends, and they are left as they are: put
+    back, a stop in its shutdown (some 600 ms) still ended it by the signal.
+    Called in a process that goes on (a notebook, a test), they are put
+    back as it returns."""
+    import signal
+
+    from fastmdxplora.simulation import runner
+
+    before = {}
+    for number in (signal.SIGINT, signal.SIGTERM):
+        try:
+            before[number] = signal.getsignal(number)
+        except (ValueError, OSError):  # pragma: no cover - a platform without it
+            continue
+    given = list(sys.argv[1:] if argv is None else argv)
+    # Only a command that runs a study and then ends: not the GUI, the
+    # Agent or a server, which go on after a study they ran.
+    runner._QUIET_ONCE_STOPPED = bool(
+        next((word for word in given if not word.startswith("-")), None)
+        in ("explore", "xplore", "resume"))
+    runner._A_STUDY_HEARD_A_STOP = runner._ITS_STOP_SAID = False
+    runner._stop_signals_heard.clear()
+    _COMMAND_S_HANDLERS.clear()
+    _COMMAND_S_HANDLERS.update(before)
+    _COMMAND_LINE[:] = given
+    try:
+        return _main(argv)
+    finally:
+        if argv is not None:
+            _listening_as_the_command_began()
+            for number, handler in _HANDLERS_BEFORE_ITS_GUI.items():
+                signal.signal(number, handler)
+        _HANDLERS_BEFORE_ITS_GUI.clear()
+        runner._A_STUDY_HEARD_A_STOP = runner._ITS_STOP_SAID = False
+        runner._stop_signals_heard.clear()
+        _COMMAND_S_HANDLERS.clear()
+        _COMMAND_LINE.clear()
+
+
+@contextmanager
+def _then_quiet_once_stopped():
+    """The command's work (its studies and what runs between them), then
+    quiet where one of them heard a stop (`runner._quiet_if_a_study_heard_a_stop`)."""
+    from fastmdxplora.simulation import runner
+
+    try:
+        yield
+    finally:
+        runner._quiet_if_a_study_heard_a_stop()
+
+
+#: SIGINT's and SIGTERM's handlers as the command began (`main`).
+_COMMAND_S_HANDLERS: dict[int, Any] = {}
+#: The command's own line, as given after `fastmdx` (`main`).
+_COMMAND_LINE: list[str] = []
+
+
+def _listening_as_the_command_began() -> None:
+    """The command's own SIGINT and SIGTERM handlers put back, where a
+    stopped study left them ignored (`runner._quiet_once_stopped`), and no
+    later study leaves them so: before anything that waits for a Ctrl-C
+    (`explore --dashboard` waited for ever, Ctrl-C and SIGTERM ignored)."""
+    import signal
+
+    from fastmdxplora.simulation import runner
+
+    runner._QUIET_ONCE_STOPPED = False
+    for number, handler in _COMMAND_S_HANDLERS.items():
+        try:
+            if (signal.getsignal(number) in (signal.SIG_IGN, runner._stopped_when_asked_again)
+                    and handler is not None):
+                signal.signal(number, handler)
+        except (ValueError, OSError, TypeError):  # pragma: no cover
+            pass
+
+
+def _main(argv: Sequence[str] | None = None) -> int:
     # Ensure the CLI can emit its Unicode output (box-drawing banner, "→",
     # "—") regardless of the platform's locale. On machines whose default
     # stdio encoding is ASCII, printing these would otherwise raise
@@ -3859,7 +4726,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
 
     parser = _build_parser()
-    args = parser.parse_args(raw_argv)
+    args, extra = parser.parse_known_args(raw_argv)
+    if extra:
+        parser.error(f"unrecognized arguments: {' '.join(extra)}"
+                     + _flags_meant(parser, args.command, extra))
 
     # Short-circuit cheap flags first so a missing chemistry backend never
     # *blocks* `--cite`, `--version`, or `--help`. These flags are how
