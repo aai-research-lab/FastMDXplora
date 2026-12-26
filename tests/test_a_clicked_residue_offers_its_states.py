@@ -145,6 +145,17 @@ def test_the_viewer_offers_them(tmp_path) -> None:
             page.wait_for_selector('.page[data-page="run"]:not([hidden])')
             built = page.evaluate("() => window.FastMDXRun.fetchConfig()")
             note = page.text_content("#run-note")
+            # The form's own check, and those after it, leave it said.
+            page.wait_for_timeout(1500)
+            page.wait_for_function(
+                "() => document.getElementById('run-status').textContent.startsWith('Checks pass')")
+            checked = page.text_content("#run-note")
+            # Changed, the form is no longer the study the note is of.
+            page.evaluate("""() => { const box = document.getElementById('run-output');
+                box.value = 'another';
+                for (const kind of ['input', 'change']) {
+                  box.dispatchEvent(new Event(kind, { bubbles: true })); } }""")
+            page.wait_for_function("() => document.getElementById('run-note').textContent === ''")
             browser.close()
     finally:
         session.server.shutdown()
@@ -153,4 +164,5 @@ def test_the_viewer_offers_them(tmp_path) -> None:
     assert written["setup"]["residue_states"] == {"A:3": "HIE"}
     assert written["simulation"]["duration_ns"] == 2
     assert note.startswith("A new study of") and "HIS A:3 as HIE. Nothing has run." in note
+    assert checked == note
     assert errors == []

@@ -464,7 +464,8 @@ class TestTheBannerReportsTheRunItIsAbout:
         monkeypatch.setattr(SessionPresenter, "banner",
                             lambda self, **fields: shown.update(fields))
         FastMDXplora(system="1UBQ", output_dir=tmp_path / "study",
-                     options={"simulation": {"temperature_K": 310.0, "timestep_fs": 4.0}})
+                     options={"simulation": {"temperature_K": 310.0, "timestep_fs": 4.0}}
+                     ).explore(dry_run=True)
         assert shown["temperature_K"] == "310.0"
         assert shown["timestep_fs"] == "4.0"
 

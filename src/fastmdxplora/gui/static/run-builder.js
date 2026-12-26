@@ -66,6 +66,9 @@
     open: new Set(),       // groups shown whole, analyses' settings shown
     found: null,
     configVerdict: null,
+    // The folder's defaults file as last read refused ("" where it is
+    // not): a study started here is refused with it (new-study.js says it).
+    defaultsRefused: "",
     loadedFrom: null,
     sweep: [],             // [{ axis, values }] -- values as typed
     refused: null,         // a refusal said on its fields: { targets, why, fix, ... }
@@ -94,11 +97,137 @@
    * a config opened as the page loads and the saved draft wait on the same
    * answer, so neither can land after the other by chance. */
   let schemaAsked = null;
+  /* As answered, with the workspace's defaults; `state.schema` is what the
+   * form is drawn from, with the results folder's where it has its own. */
+  let schemaRead = null;
+  let defaultsThere = null;
+
+  function takeSchema(schema) {
+    schemaRead = schema;
+    state.schema = withDefaultsThere(schema);
+    // Your defaults may be others now, read again after the file was changed.
+    previewKey = "";
+    state.defaultsRefused = (schema && schema.defaults_refused) || "";
+  }
+
+  function settingsOf(schema) {
+    const all = [];
+    Object.keys(schema.phases || {}).forEach((phase) => {
+      const block = schema.phases[phase];
+      block.fields.concat(...(block.groups || []).map((group) => group.fields))
+        .forEach((field) => all.push([phase, field]));
+    });
+    (schema.execution_options || []).forEach((field) => all.push([EXECUTION_KEY, field]));
+    return all;
+  }
+
+  function withDefaultsThere(schema) {
+    if (!defaultsThere || !schema || !schema.phases) return schema;
+    const drawn = JSON.parse(JSON.stringify(schema));
+    settingsOf(drawn).forEach(([phase, field]) => {
+      const name = `${phase === EXECUTION_KEY ? "execution" : phase}.${field.name}`;
+      if (Object.prototype.hasOwnProperty.call(defaultsThere.given, name)) {
+        field.default = defaultsThere.given[name];
+        field.default_from = defaultsThere.path;
+      } else if (field.default_from) {
+        field.default = field.default_own;
+        delete field.default_from;
+      }
+    });
+    return drawn;
+  }
+
+  /* The defaults the run will find from the results folder named, where they
+   * are not the workspace's: each field says the one it is left at. It said
+   * "Your default 310 K" of a study the plan and the run gave 350 K. */
+  let folderFollowed = "";
+
+  /* The workspace's defaults file refused, where the study would take it. A
+   * results folder that finds another (or none) is judged by that one, which
+   * its own refusal says (`folder_refused`): Run was held for a file the run
+   * does not read. */
+  function defaultsRefusedHere() {
+    return state.start !== "config" && defaultsThere && folderFollowed === folderAsked()
+      ? "" : state.defaultsRefused;
+  }
+
+  function followTheFolder(there, folder) {
+    const refused = defaultsRefusedHere();
+    followed(there, folder);
+    if (Boolean(refused) !== Boolean(defaultsRefusedHere())) updateSummary();
+  }
+
+  function followed(there, folder) {
+    folderFollowed = folder;
+    if (JSON.stringify(there) === JSON.stringify(defaultsThere)) {
+      describeOutput();
+      return;
+    }
+    defaultsThere = there;
+    schedulePreview();
+    const shown = (schema) => settingsOf(schema).map(([, field]) =>
+      JSON.stringify([field.default, field.default_from || ""]));
+    const before = shown(state.schema);
+    state.schema = withDefaultsThere(schemaRead);
+    const now = shown(state.schema);
+    settingsOf(state.schema).forEach(([phase, field], at) => {
+      if (before[at] !== now[at]) sayDefaultAgain(phase, field);
+    });
+    describeOutput();
+    sayMode();
+    renderChanged();
+  }
+
+  /* The form not ready to be checked (no structure yet, a value refused on
+   * its box) and another folder named: its defaults alone are asked for. */
+  async function askTheFolder() {
+    const seq = checkSeq;
+    const folder = folderAsked();
+    if (!state.start || state.start === "config" || folder === folderFollowed) return;
+    try {
+      const response = await fetch("/api/config", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(currentState()),
+      });
+      const built = await response.json();
+      if (seq === checkSeq && built.defaults_there !== undefined) followTheFolder(built.defaults_there, folder);
+    } catch (error) { /* asked again with the next change */ }
+  }
+
+  /* A field at its new default. One being typed in is left as it is, but
+   * for the words that say the default. */
+  function sayDefaultAgain(phase, field) {
+    const wrap = wrapOf(phase, field.name);
+    if (!wrap) return;
+    const typing = document.activeElement;
+    if (!wrap.contains(typing) || !typing.matches("textarea, input:not([type='checkbox'])")) {
+      redrawField(phase, field.name);
+      return;
+    }
+    const fresh = control(phase, field);
+    const said = fresh.querySelector(":scope > .builder-head > .builder-default");
+    const old = wrap.querySelector(":scope > .builder-head > .builder-default");
+    if (old) old.remove();
+    if (said) wrap.querySelector(":scope > .builder-head").appendChild(said);
+    const box = fresh.querySelector(":scope > input, :scope > select");
+    const shown = wrap.querySelector(":scope > input, :scope > select");
+    if (box && shown && box.type === shown.type) {
+      // A reason being typed beside a choice: the choice says its default.
+      if (shown.placeholder !== undefined) shown.placeholder = box.placeholder;
+      else shown.replaceWith(box);
+      if (shown.type === "checkbox") shown.checked = box.checked;
+    }
+    markField(phase, field.name);
+  }
+
   function loadSchema() {
     if (state.schema) return Promise.resolve(state.schema);
     if (!schemaAsked) {
       schemaAsked = fetch("/api/schema").then((response) => response.json())
-        .then((schema) => { state.schema = schema; return schema; })
+        .then((schema) => {
+          takeSchema(schema);
+          return schema;
+        })
         .catch((error) => { schemaAsked = null; throw error; });
     }
     return schemaAsked;
@@ -264,6 +393,10 @@
     el("run-trajectory-field").hidden = state.start !== "trajectory";
     el("run-config-field").hidden = !fromConfig;
     el("run-output-field").hidden = fromConfig;
+    // The form's own: its file, its command, its changes. Of a config file
+    // they gave the empty form's.
+    ["run-download", "run-copy-command", "run-download-script", "run-changed-card", "run-code-card"]
+      .forEach((id) => { if (el(id)) el(id).hidden = fromConfig; });
     // Every step is shown from the start, as a study from a structure
     // has them, to be read before anything is chosen; a config is run as
     // it stands, so its steps are its own.
@@ -689,7 +822,12 @@
     limit.hidden = true;
     wrap.appendChild(limit);
 
-    if (isRefused(phase, field.name)) wrap.appendChild(refusalNote(phase, field));
+    if (isRefused(phase, field.name)) {
+      // Drawn again while refused (its structure read, a phase opened): still
+      // marked, not its words alone.
+      wrap.classList.add("is-refused");
+      wrap.appendChild(refusalNote(phase, field));
+    }
 
     const help = helpFor(field);
     if (help) wrap.appendChild(help);
@@ -884,6 +1022,8 @@
     fresh.className = wrap.className;
     fresh.classList.toggle("is-changed", isChanged(phase, name));
     wrap.replaceWith(fresh);
+    const box = fresh.querySelector(":scope > input[type='number']");
+    if (box) checkLimits(fresh, field, box.value);
     restoreFocus(focus);
   }
 
@@ -1787,7 +1927,6 @@
     const first = targets[0];
     const wrap = wrapOf(first.phase, first.name);
     if (wrap) {
-      wrap.classList.add("is-refused");
       const group = wrap.closest(".builder-group");
       if (group) group.classList.add("is-open");
       wrap.scrollIntoView({ block: "center", behavior: "smooth" });
@@ -2339,7 +2478,12 @@
         else if (line.default) value.appendChild(node("span", "builder-default-mark", "default"));
         plan.appendChild(value);
       });
-      if (!lines.length) plan.appendChild(node("dd", "muted", whyNotReady() || "Being worked out…"));
+      // Refused, there is none to come: it said "Being worked out" for as
+      // long as the refusal stood.
+      const refused = state.built && !state.built.ok;
+      if (!lines.length) plan.appendChild(node("dd", "muted", whyNotReady()
+        || (refused ? "None while it will not run: " + reasonOf(state.built.error || "")
+          : "Being worked out…")));
     }
 
     const knowing = el("run-worth-knowing");
@@ -2629,15 +2773,21 @@
     // The choices are the schema's: its default, and the other one, which
     // workers or devices given ask for.
     const usual = field.default;
-    const asked = field.choices.find((choice) => choice !== usual);
+    const own = field.default_own === undefined ? usual : field.default_own;
+    const asked = field.choices.find((choice) => choice !== own);
+    const options = Object.fromEntries((state.schema.execution_options || []).map((each) => [each.name, each]));
+    const byYours = [options.workers, options.devices].some((each) =>
+      each && each.default_from && !isEmpty(each.default));
     const given = state.values[EXECUTION_KEY] || {};
-    const implied = !given[field.name] && Boolean(given.workers || (Array.isArray(given.devices)
+    // (A mode your defaults give is the run's, whatever the workers.)
+    const implied = !given[field.name] && !field.default_from && Boolean(byYours || given.workers || (Array.isArray(given.devices)
       ? given.devices.length : given.devices));
     Array.from(box.options).forEach((option) => {
       if (option.value === asked) {
-        option.textContent = implied ? `${asked} (the workers or devices given ask for it)` : asked;
-      } else if (option.value === usual) {
-        option.textContent = implied ? usual : `${usual} (default)`;
+        option.textContent = implied ? `${asked} (the workers or devices given ask for it)`
+          : asked === usual ? `${asked} (default)` : asked;
+      } else {
+        option.textContent = implied || option.value !== usual ? option.value : `${usual} (default)`;
       }
     });
     if (!given[field.name]) box.value = implied ? asked : usual;
@@ -2666,6 +2816,22 @@
       if (button) button.disabled = !can;
     });
     if (!can) setStatus("waiting", why);
+    // A file checked: its own words, not the form's.
+    else if (state.start === "config") {
+      setStatus(...checksPass());
+      renderNote();
+    }
+    // Back from a file, or from a form not ready: the check is still to come.
+    else if (!state.built && !defaultsRefusedHere()) setStatus("checking", "Checking…");
+    // Downloaded or copied, the Config can run elsewhere; started here it
+    // cannot while the folder's defaults are refused.
+    if (can && defaultsRefusedHere()) {
+      ["run-start-button", "run-phone-start"].forEach((id) => {
+        const button = el(id);
+        if (button) button.disabled = true;
+      });
+      setStatus(...checksPass());
+    }
     renderChanged();
     scheduleCheck();
     schedulePreview();
@@ -2674,7 +2840,27 @@
   /* "Checks pass", and how many things are worth knowing where there are:
    * a 10 fs timestep read "Checks pass" above the advice that it is too
    * long for its constraints. */
+  /* With the folder's defaults file refused, the Config's checks may
+   * pass and a study started here is still refused: the start reads the
+   * file (`cli/main.py` `_with_your_defaults`). "Checks pass" beside Run
+   * enabled read as ready, and the start then failed. */
+  const REFUSED_HERE = "Will not start here: your defaults file is refused, and a study started"
+    + " in this folder is refused until it is put right (This folder in Settings)";
+
   function checksPass() {
+    if (defaultsRefusedHere()) return ["refused", REFUSED_HERE];
+    const last = startStanding();
+    const taken = folderRefused() || (last && last.about === "folder" ? last.words : "");
+    // In the order the note under Run says them (`refusalStanding`).
+    if (taken && !(last && ["running", "others", ""].includes(last.about))) {
+      return ["refused", "Will not start here: " + reasonOf(taken)];
+    }
+    if (last) return ["refused", "Not started: " + reasonOf(last.words)];
+    if (state.start === "config") {
+      const knowing = ((state.configVerdict || {}).worth_knowing || []).length;
+      return ["ok", !knowing ? "Checks pass" : "Checks pass; "
+        + (knowing === 1 ? "one thing" : knowing + " things") + " worth knowing"];
+    }
     const advice = (state.estimate && state.estimate.ok && state.estimate.advisories) || [];
     const said = advice.length
       ? `Checks pass; ${advice.length === 1 ? "one thing" : advice.length + " things"} worth knowing`
@@ -2720,10 +2906,201 @@
       target.textContent = said;
       target.title = said;
     });
+    if (kind === "waiting") sayNote(said);
+  }
+
+  /* The form as a study was opened into it: what was said of the opening
+   * stands past the checks that pass, until the form is changed. */
+  let openedAs = null;
+
+  /* Words under Run, and whether they are a refusal's, which stands until
+   * what it is about changes. */
+  function sayNote(words, refusal) {
     const note = el("run-note");
-    if (note && kind === "waiting") {
-      note.textContent = said;
-      note.dataset.ok = "";
+    if (!note) return;
+    note.textContent = words;
+    note.dataset.ok = refusal ? "false" : "";
+    note.dataset.from = refusal ? "refusal" : "";
+    delete note.dataset.words;
+    openedAs = null;
+  }
+
+  /* The last start refused, and what the refusal is about: its results
+   * folder ("folder"), what was asked ("config"), the software it needs
+   * ("software"), a run going on ("running"), other work going on here
+   * ("others", asked until it is over), no answer ("server"), or
+   * something else (""), which only another start can tell is over. One for
+   * the form and one for a file: a file's refusal took the place of the
+   * form's, which was gone on coming back. */
+  const startsRefused = { form: null, file: null };
+  const side = () => (state.start === "config" ? "file" : "form");
+  /* How the last run failed, said where no refusal stands. */
+  let failureSaid = "";
+  /* What the run going on was said to be, and whether one was. */
+  let runningSaid = "";
+  let runningFolder = null;
+  let runGoing = false;
+
+  /* A refusal for a run going on, of the form or a file, gone; whether one was. */
+  function runningRefusalIsOver() {
+    const held = ["form", "file"].filter((which) => startsRefused[which]?.about === "running");
+    held.forEach((which) => { startsRefused[which] = null; });
+    return held.length > 0;
+  }
+
+  function aStartIsMade() {
+    startsRefused[side()] = null;
+    runningRefusalIsOver();
+    failureSaid = "";
+  }
+
+  function sayRunning(words) {
+    runningSaid = words;
+    runningFolder = folderAsked();
+    runGoing = true;
+    sayNote(words);
+  }
+
+  function startAsked() {
+    return state.start === "config" ? "file " + el("run-config-path").value.trim()
+      : JSON.stringify(currentState());
+  }
+
+  /* A start refused for other work going here (another window's run, an AI
+   * app's, no room on a GPU) is over when that ends or the study changes,
+   * and neither is told to this page: asked, of the study as it is now,
+   * while the refusal stands. It stayed for as long as the page was open. */
+  const WAITS_ASKED_MS = 5000;
+  let waitsTimer = null;
+  async function askWhetherItWaits() {
+    clearTimeout(waitsTimer);
+    const which = side();
+    const held = startsRefused[which];
+    const again = () => {
+      clearTimeout(waitsTimer);
+      if (["form", "file"].some((one) => startsRefused[one]?.about === "others")) {
+        waitsTimer = setTimeout(askWhetherItWaits, WAITS_ASKED_MS);
+      }
+    };
+    // The other side's, or a form not ready: asked when it is shown again.
+    if (!held || held.about !== "others" || !ready()) {
+      again();
+      return;
+    }
+    const asked = startAsked();
+    let answer = null;
+    try {
+      const response = await fetch("/api/start-waits", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(which === "file" ? { path: el("run-config-path").value.trim() }
+          : { form: currentState() }),
+      });
+      answer = await response.json();
+    } catch (error) { /* asked again below */ }
+    if (startsRefused[which] === held && which === side() && answer && answer.ok
+        && asked === startAsked() && !launchesPending) {
+      if (answer.waits) held.words = answer.waits; else startsRefused[which] = null;
+      if (which === "file") {
+        if (state.configVerdict) setStatus(...checksPass());
+        renderNote();
+      } else if (state.built) sayChecked();
+    }
+    again();
+  }
+
+  /* What a start's refusal is about: the server's word for it, or other work
+   * going here, by its code. */
+  const OTHERS = ["run_going", "no_room", "run_starting"].map((one) => "environment.workspace." + one);
+  function aboutOf(started) {
+    return started.refused_for || (OTHERS.includes(started.code) ? "others" : "");
+  }
+
+  function sayStartRefused(which, words, about, asked, folder) {
+    // The side that asked, whichever is shown as the answer comes.
+    startsRefused[which] = { words, about, asked, folder, needs: phasesAsked(which) };
+    renderNote();
+    if (about === "others") {
+      clearTimeout(waitsTimer);
+      waitsTimer = setTimeout(askWhetherItWaits, WAITS_ASKED_MS);
+    }
+    // What changed since the last check is asked again.
+    if (state.start !== "config") scheduleCheck();
+  }
+
+  /* What the software needed follows from: the phases and whether the
+   * structure is prepared already, or the file. */
+  function phasesAsked(which = side()) {
+    if (which === "file") {
+      return [el("run-config-path").value.trim(), ...((state.configVerdict || {}).phases || [])].join(" ");
+    }
+    return ["setup", "simulation"].filter((name) => state.phases.has(name)).join(" ")
+      + ((state.values.setup || {}).fixed_pdb || "");
+  }
+
+  function folderAsked() {
+    return state.start === "config" ? "file " + el("run-config-path").value.trim()
+      : (el("run-output") && el("run-output").value.trim()) || "";
+  }
+
+  /* The results folder's refusal, as the last check answered it. */
+  function folderRefused() {
+    const checked = state.start === "config" ? state.configVerdict : state.built;
+    // The run going on has it, and is said to.
+    if (runningSaid && runningFolder === folderAsked()) return "";
+    return (checked && checked.ok && checked.folder_refused) || "";
+  }
+
+  /* The last start's refusal, while what it is about is unchanged. */
+  function startStanding() {
+    const stands = (last) => last && (last.about === "folder" ? last.folder === folderAsked()
+      : last.about === "config" || last.about === "server" ? last.asked === startAsked()
+        : last.about === "software" ? last.needs === phasesAsked()
+          // Said of one file, not of another.
+          : last.about || state.start !== "config" || last.asked === startAsked());
+    // A run going on keeps the form and the file alike from starting.
+    const running = Object.values(startsRefused).find((one) => one && one.about === "running");
+    if (running) return running;
+    const own = startsRefused[side()];
+    return stands(own) ? own : null;
+  }
+
+  /* The refusal that stands now, or null: the check's, its folder's, or the
+   * last start's while what it is about is unchanged; else a failed run's. */
+  function refusalStanding() {
+    if (state.start !== "config" && state.built && !state.built.ok) {
+      return { words: state.built.error || "", remedy: state.built.remedy || null, built: state.built };
+    }
+    const last = startStanding();
+    // Whatever its folder, nothing starts while a run is going.
+    if (last && ["running", "others", ""].includes(last.about)) return last;
+    // A failed run's folder is its own: how it failed is said first.
+    if (folderRefused()) return { words: (failureSaid ? "The last run failed: " + failureSaid + " " : "")
+      + folderRefused() };
+    if (last) return last;
+    return failureSaid ? { words: "The last run failed: " + failureSaid } : null;
+  }
+
+  /* The words under Run: the refusal that stands, else none. `said` is put
+   * before it: a command copied is said and the refusal is still there. */
+  function renderNote(said) {
+    const note = el("run-note");
+    if (!note) return;
+    const standing = refusalStanding();
+    if (!standing) {
+      if (!said && openedAs === startAsked()) return;
+      sayNote(said || runningSaid);
+      return;
+    }
+    const whole = (said ? said + " " : "") + standing.words;
+    if (note.dataset.from === "refusal" && note.dataset.words === whole) return;
+    sayNote("", true);
+    note.dataset.words = whole;
+    note.replaceChildren(withCode(node("span"), whole));
+    if (standing.remedy && (standing.remedy.settings || []).some((name) => targetOf(name))) {
+      const show = node("button", "builder-linkish", "Show the setting");
+      show.type = "button";
+      show.addEventListener("click", () => sayRefusal(standing.built));
+      note.append(" ", show);
     }
   }
 
@@ -2737,7 +3114,11 @@
     [...PHASES.map((p) => p.name), RUN_OPTIONS_KEY, EXECUTION_KEY].forEach((phase) => {
       if (PHASES.some((p) => p.name === phase) && !state.phases.has(phase)) return;
       Object.keys(state.values[phase] || {}).forEach((name) => {
-        if (!isChanged(phase, name)) return;
+        // Its default chosen over yours of another spelling (1 bar over your
+        // pressure_atm) is written, and so is a choice.
+        const over = ((state.built && state.built.own_over_yours) || []).includes(
+          `${phase === EXECUTION_KEY ? "execution" : phase}.${name}`);
+        if (!isChanged(phase, name) && !over) return;
         const field = fieldOf(phase, name);
         if (!field || field.role === "provenance") return;
         // Unset, a setting takes what its `unset` says (production "2 ns"):
@@ -2745,7 +3126,7 @@
         const before = field.default === null || field.default === undefined
           ? (field.unset || "") : said(field.default, field.unit);
         const now = said(valueOf(phase, name), field.control === "number" ? field.unit : "");
-        add(field.label || name, before ? `${before} → ${now}` : now, () => revertSetting(phase, name));
+        add(field.label || name, over && !isChanged(phase, name) ? `${now}, over your defaults` : before ? `${before} → ${now}` : now, () => revertSetting(phase, name));
       });
     });
     if (state.analyses.size) {
@@ -2789,10 +3170,13 @@
 
   function scheduleCheck() {
     clearTimeout(checkTimer);
+    // The form has changed: an answer still to come is of the older one.
+    checkSeq += 1;
     if (!state.start || state.start === "config" || !ready()) {
       state.built = null;
       showCode(null);
       renderReviewLive();
+      checkTimer = setTimeout(askTheFolder, CHECK_DELAY_MS);
       return;
     }
     checkTimer = setTimeout(checkNow, CHECK_DELAY_MS);
@@ -2800,6 +3184,7 @@
 
   async function checkNow() {
     const seq = ++checkSeq;
+    const folder = folderAsked();
     let built;
     try {
       const response = await fetch("/api/config", {
@@ -2812,31 +3197,45 @@
     }
     if (seq !== checkSeq) return;
     const before = JSON.stringify(state.built && state.built.not_applicable);
+    const refusedBefore = Boolean(state.built && !state.built.ok);
     state.built = built;
+    if (built.defaults_there !== undefined) followTheFolder(built.defaults_there, folder);
+    renderChanged();
     showCode(built);
     renderReviewLive();
     if (built.ok && JSON.stringify(built.not_applicable) !== before
         && !(state.estimate && state.estimate.ok)) redrawAnalyses();
     if (!ready()) return;
-    if (built.ok) {
-      setStatus(...checksPass());
-      const note = el("run-note");
-      if (note && note.dataset.ok === "") note.textContent = "";
-    } else {
-      setStatus("refused", "Will not run: " + firstSentence(built.error || ""));
-      const note = el("run-note");
-      if (note) {
-        note.replaceChildren(withCode(node("span"), built.error || ""));
-        note.dataset.ok = "false";
-        const remedy = built.remedy || null;
-        if (remedy && (remedy.settings || []).some((name) => targetOf(name))) {
-          const show = node("button", "builder-linkish", "Show the setting");
-          show.type = "button";
-          show.addEventListener("click", () => sayRefusal(built));
-          note.append(" ", show);
-        }
-      }
-    }
+    overWithTheCheck(refusedBefore, built);
+    sayChecked();
+    askWhetherItWaits();
+  }
+
+  /* The last start's refusal, over where the form's check says so: it
+   * judged the folder free; or the form is another, or was
+   * refused by the check too and now is not (a file put in its place). */
+  function overWithTheCheck(refusedBefore, built) {
+    const last = startsRefused.form;
+    if (!last) return;
+    // (Whether an unanswered start began is not known: that stands.)
+    if ((last.about === "folder" && built.folder_refused === null)
+        || (last.about === "server" && last.asked !== startAsked())
+        || (last.about === "config" && built.ok
+            && (refusedBefore || last.asked !== startAsked()))) startsRefused.form = null;
+  }
+
+  /* The form's last check, said beside Run and under it. */
+  function sayChecked() {
+    if (state.built.ok) setStatus(...checksPass());
+    else setStatus("refused", "Will not run: " + firstSentence(state.built.error || ""));
+    renderNote();
+  }
+
+  /* The first sentence whole, a setting's name and its colon included. */
+  function reasonOf(words) {
+    const line = String(words).split("\n")[0];
+    const found = line.match(/^.*?\.(\s|$)/);
+    return (found ? found[0] : line).trim();
   }
 
   function firstSentence(words) {
@@ -2888,7 +3287,10 @@
     // What the estimate reads: the structure and setup's settings, and the
     // length and runs for the time. Not the report's title.
     const key = JSON.stringify([body.systems && body.systems[0], body.setup || {},
-      body.simulation || {}, body.sweep, body.include_phase]);
+      body.simulation || {}, body.sweep, body.include_phase,
+      // And your defaults, which are the results folder's: the box and the
+      // frames stayed those of the folder named before.
+      schemaRead && schemaRead.workspace, defaultsThere]);
     if (key === previewKey) return;
     previewKey = key;
     clearTimeout(previewTimer);
@@ -2986,7 +3388,11 @@
         `${count(e.residues)} residues in ${chains}` +
         (e.gaps_built ? ` (${count(e.gaps_built)} missing ones built)` : "") +
         `, ${count(e.solute_atoms)} atoms with hydrogens, net charge ${signed(e.net_charge)}`);
-    row("Ligands", e.ligands.length ? e.ligands.join(", ") : "none");
+    const supplied = Array.isArray(e.supplied) ? e.supplied : [];
+    const own = e.ligands.filter((name) => !supplied.some((one) => one.name === name));
+    row("Ligands", own.concat(supplied.map((one) => `${one.name} from ${one.file}` +
+      (one.charge === null ? "" : `, net charge ${signed(one.charge)} in it`))).join("; ") || "none");
+    (answer.ligand_files || []).forEach((said) => row("", said, "warning"));
     row("Water", `${count(e.waters)} ${String(e.water_model).toUpperCase()}`);
     row("Ions", `${count(e.ions_positive)} ${e.positive_ion} and ${count(e.ions_negative)} ${e.negative_ion}`);
     if (e.refuses) {
@@ -3499,16 +3905,29 @@
   /* The config for the form, its refusal said on its field; or for a
    * body given, said nowhere on the form. */
   async function fetchConfig(body, onTheForm = true) {
+    const asked = JSON.stringify(body || currentState());
     const response = await fetch("/api/config", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body || currentState()),
+      body: asked,
     });
     const built = await response.json();
-    if (onTheForm && !body) sayRefusal(built);
-    return built;
+    // Changed while it was asked, the form is another: its own check says.
+    const said = !body && state.start !== "config";
+    if (onTheForm && !body && asked === JSON.stringify(currentState())) {
+      sayRefusal(built);
+      if (said && ready()) {
+        const refusedBefore = Boolean(state.built && !state.built.ok);
+        state.built = built;
+        overWithTheCheck(refusedBefore, built);
+        renderReviewLive();
+        sayChecked();
+      }
+    }
+    return Object.assign(built, { said });
   }
 
-  const sayOnTheForm = (words) => text(el("run-note"), words);
+  /* Said under Run, before the refusal that stands there. */
+  const sayOnTheForm = (words) => renderNote(words);
 
   /* Save a file where the person chooses. showSaveFilePicker asks for a
    * location; where the browser lacks it, an anchor with a download
@@ -3540,7 +3959,8 @@
     const form = body ? null : draftNow();
     const built = await fetchConfig(body);
     if (!built.ok) {
-      say(built.error);
+      // The form's own is said by its check.
+      if (!built.said) say(built.error);
       return;
     }
     const saved = await saveAs(built.yaml, "fastmdxplora_config.yml", "text/yaml");
@@ -3558,7 +3978,8 @@
   async function copyCommand(body, say = sayOnTheForm, button = null) {
     const built = await fetchConfig(body);
     if (!built.ok) {
-      say(built.error);
+      // The form's own is said by its check.
+      if (!built.said) say(built.error);
       return;
     }
     if (!built.command) {
@@ -3587,7 +4008,8 @@
   async function downloadScript(body, say = sayOnTheForm) {
     const built = await fetchConfig(body);
     if (!built.ok) {
-      say(built.error);
+      // The form's own is said by its check.
+      if (!built.said) say(built.error);
       return;
     }
     const saved = await saveAs(built.script, "fastmdxplora_study.py", "text/x-python");
@@ -3618,10 +4040,13 @@
       text(el("run-config-verdict"), loaded.error);
       return;
     }
-    applyLoadedState(loaded.state, {
+    await applyLoadedState(loaded.state, {
       from: path,
       note: `Opened ${path}. Changes here are saved as a new file; that one is left as it is.`,
     });
+    // The form as opened is that file: nothing in it is unsaved.
+    draftKept = draftNow();
+    sayDraftState();
   }
 
   /* Fill the form in from a config the server has already mapped to form
@@ -3635,6 +4060,7 @@
     }
     const { from: origin, note } = options;
     openedAConfig = true;
+    lastField = null;
     // The form as it was, so the config loaded (the Agent's, a file
     // opened) is one step of its own for Cmd+Z, not the next edit's.
     beforeActing();
@@ -3665,7 +4091,10 @@
     if (el("run-output")) el("run-output").value = snap.output;
     renderAll();
     describeOutput();
-    if (note) text(el("run-note"), note);
+    if (note) {
+      sayNote(note);
+      openedAs = startAsked();
+    }
     saveDraft();
     afterActing();
     return undefined;
@@ -3740,16 +4169,44 @@
   }
 
   let launchesPending = 0;
+  let runAwaitsCheck = false;
   async function runAsItStands() {
     const path = el("run-config-path").value.trim();
-    if (!path) return;
-    const button = el("run-as-is");
-    button.disabled = true;
-    text(el("run-note"), "Starting…");
+    if (!path || state.defaultsRefused || launchesPending || runAwaitsCheck) return;
+    // Every Run there is, given back where the start is refused, and the
+    // keyboard with it.
+    const from = document.activeElement;
+    const runs = ["run-as-is", "run-start-button", "run-phone-start"].map(el).filter(Boolean);
+    runs.forEach((one) => { one.disabled = true; });
+    const giveBack = () => {
+      updateSummary();
+      sayFileButtons();
+      if (from && from.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+        from.focus({ preventScroll: true });
+      }
+    };
+    if (path !== pathChecked) {
+      // Another path typed over the one checked: checked first, and run
+      // only if it is still the one shown.
+      runAwaitsCheck = true;
+      setStatus("checking", "Checking the file…");
+      try { await checkConfigFile(); } finally { runAwaitsCheck = false; }
+      if (state.start !== "config" || path !== el("run-config-path").value.trim() || !ready()) {
+        giveBack();
+        if (state.start === "config" && document.activeElement === document.body) {
+          el("run-config-path").focus({ preventScroll: true });
+        }
+        return;
+      }
+      runs.forEach((one) => { one.disabled = true; });
+    }
+    aStartIsMade();
+    sayNote("Starting…");
+    const file = startAsked();
     launchesPending += 1;
     // The study the run opens is this window's own change, as Start's is.
     window.FastMDXDashboard?.studyChangeAsked?.();
-    let started;
+    let started = null;
     try {
       const response = await fetch("/api/run-config", {
         method: "POST", headers: { "Content-Type": "application/json" },
@@ -3761,55 +4218,86 @@
     } catch (error) {
       // No answer read, as Start says it: the button is offered again.
       window.FastMDXDashboard?.studyChangeAnswered?.(null);
-      text(el("run-note"), "Could not reach the server.");
-      button.disabled = false;
-      return;
+      sayStartRefused("file", "Could not reach the server.", "server", file);
     } finally { launchesPending -= 1; }
+    // (After the count above, which holds the file's own button.)
+    if (!started) { giveBack(); return; }
     window.FastMDXDashboard?.studyChangeAnswered?.(started && started.ok ? started.study_key || "" : "");
     if (!started.ok) {
-      text(el("run-note"), started.error || "Could not start.");
-      button.disabled = false;
+      sayStartRefused("file", started.error || "Could not start.", aboutOf(started), file, file);
+      if (started.refused_for === "folder" && file === startAsked() && state.configVerdict) {
+        state.configVerdict.folder_refused = started.error;
+      }
+      giveBack();
       return;
     }
-    text(el("run-note"), `Running ${started.config_path} as it stands.`
+    sayRunning(`Running ${started.config_path} as it stands.`
       + sharedSaid(started));
+    if (state.configVerdict) setStatus(...checksPass());
     if (window.FastMDXDashboard && window.FastMDXDashboard.navigate) {
       window.FastMDXDashboard.navigate("overview");
     }
   }
 
+  /* The file's own buttons, offered of a file checked and sound. */
+  function sayFileButtons() {
+    const sound = Boolean(state.configVerdict && state.configVerdict.ok);
+    ["run-open-config", "run-as-is", "run-as-is-elsewhere"].forEach((id) => {
+      const button = el(id);
+      if (button) button.disabled = !sound || (id === "run-as-is"
+        && Boolean(state.defaultsRefused || launchesPending));
+    });
+  }
+
+  // The path the last verdict is of.
+  let pathChecked = "";
   async function checkConfigFile() {
     const path = el("run-config-path").value.trim();
     const note = el("run-config-verdict");
     if (!path) {
       text(note, "");
+      state.configVerdict = null;
+      pathChecked = "";
+      sayFileButtons();
+      updateSummary();
       return null;
     }
-    const response = await fetch("/api/check-config", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path }),
-    });
-    const verdict = await response.json();
+    let verdict;
+    try {
+      const response = await fetch("/api/check-config", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      verdict = await response.json();
+    } catch (error) {
+      verdict = { ok: false, error: "The server could not be reached." };
+    }
+    // Another file named meanwhile: its own check says.
+    if (path !== el("run-config-path").value.trim()) return null;
     const knowing = (verdict.ok && verdict.worth_knowing) || [];
     // "Runs." in green beside a timestep its run fails on said it would
     // run well: with something worth knowing it is said as the form says
-    // it, checks passing, in the colour of advice.
+    // it, checks passing, in the colour of advice; so is one whose results
+    // folder is taken.
+    const advised = Boolean(knowing.length || verdict.folder_refused);
     text(note, verdict.ok
-      ? `${knowing.length ? "Checks pass" : "Runs"}. ${verdict.phases.join(" → ")}, `
+      ? `${advised ? "Checks pass" : "Runs"}. ${verdict.phases.join(" → ")}, `
         + `${verdict.systems} system(s), ${verdict.settings_named} setting(s) named.`
         + (knowing.length ? ` Worth knowing: ${knowing.join(" ")}` : "")
       : verdict.error);
     // A setting named in the advice in code, as the form says it.
     if (verdict.ok && knowing.length) withCodeIn(note);
-    note.dataset.ok = verdict.ok && knowing.length ? "advice" : String(Boolean(verdict.ok));
+    note.dataset.ok = verdict.ok && advised ? "advice" : String(Boolean(verdict.ok));
     state.configVerdict = verdict;
+    pathChecked = path;
+    // Read again: what was said of it before is over, where this reads it.
+    // (A backend not installed is not: only a start asks.)
+    if (["config", "folder"].includes(startsRefused.file?.about)) startsRefused.file = null;
     // Opening and running are only offered once the file is known to be sound.
-    ["run-open-config", "run-as-is", "run-as-is-elsewhere"].forEach((id) => {
-      const button = el(id);
-      if (button) button.disabled = !verdict.ok;
-    });
+    sayFileButtons();
     updateSummary();
     saveDraft();
+    if (state.start === "config") askWhetherItWaits();
     return verdict;
   }
 
@@ -3818,15 +4306,43 @@
    * stays true after a run fails. */
   function watchForARun() {
     if (!window.FastMDXDashboard || !window.FastMDXDashboard.on) return;
+    // The GUI started again, and this tab given its key: what was refused
+    // for the key is asked again, and a start refused for it is over.
+    window.FastMDXDashboard.on("key-there", function askAgain() {
+      // Not as a start is made, which holds Run and the checks.
+      if (launchesPending) { setTimeout(askAgain, 500); return; }
+      for (const which of ["form", "file"]) {
+        if (startsRefused[which]?.about === "server") startsRefused[which] = null;
+      }
+      if (state.configVerdict || state.start === "config") checkConfigFile();
+      previewKey = "";
+      if (state.start && state.start !== "config") updateSummary();
+    });
     window.FastMDXDashboard.on("app-state", (detail) => {
       // Stop the run is stop-run.js's, asked once more before it acts.
-      if (detail && detail.status === "failed" && detail.error) {
-        const note = el("run-note");
-        if (note && note.textContent !== detail.error) {
-          text(note, detail.error);
-          note.dataset.ok = "false";
-        }
+      if (detail && detail.can_launch && runningRefusalIsOver()) {
+        if (state.start === "config" && ready()) setStatus(...checksPass());
+        else if (state.built && ready()) sayChecked();
+        renderNote();
       }
+      // A start refused is said by the check, of the form as it is now.
+      const failure = detail && detail.status === "failed" && !detail.error_is_a_start_refused
+        ? detail.error || "" : "";
+      const going = Boolean(detail && !detail.can_launch);
+      const ended = runGoing && !going && !launchesPending;
+      if (ended) runningSaid = "";
+      if (failure !== failureSaid) {
+        failureSaid = failure;
+        // One that is over leaves what the run going on was said to be.
+        if (failure || el("run-note")?.dataset.from === "refusal") renderNote();
+      }
+      // Ended, its folder is taken: the check is asked again, and Run given back.
+      if (ended && state.configVerdict) checkConfigFile().catch(() => {});
+      if (ended && state.start && state.start !== "config") {
+        updateSummary();
+        if (state.built && ready()) sayChecked();
+      }
+      if (!launchesPending) runGoing = going;
     });
   }
 
@@ -3839,6 +4355,16 @@
   }
 
   async function start() {
+    // A config file is run as it is: the form behind it, empty, was sent.
+    if (state.start === "config") {
+      const typed = commitTyping();
+      // (One not checked yet, or refused before it was changed, is checked.)
+      if (ready() || el("run-config-path").value.trim() !== pathChecked) await runAsItStands();
+      if (typed && typed.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+        typed.focus({ preventScroll: true });
+      }
+      return;
+    }
     const button = el("run-start-button");
     // Ctrl+Enter from a field: the value typed is the study's, and the
     // field has the focus again where the study is not started.
@@ -3847,15 +4373,21 @@
       if (typed && typed.isConnected && (!document.activeElement
           || document.activeElement === document.body)) typed.focus({ preventScroll: true });
     };
-    if (!ready()) {
+    if (!ready() || defaultsRefusedHere()) {
       backToTyping();
       return;
     }
     button.disabled = true;
     const phone = el("run-phone-start");
     if (phone) phone.disabled = true;
-    text(el("run-note"), "Starting…");
+    aStartIsMade();
+    // A check on its way would find the folder this start makes.
+    clearTimeout(checkTimer);
+    checkSeq += 1;
+    sayNote("Starting…");
     let started;
+    const sent = JSON.stringify(currentState());
+    const folder = folderAsked();
     launchesPending += 1;
     // The study the run opens is this window's own change, and no other
     // study opened meanwhile is (CI-774 reviews L1 and L2).
@@ -3863,15 +4395,13 @@
     try {
       const response = await fetch("/api/run", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(currentState()),
+        body: sent,
       });
       started = await response.json();
     } catch (error) {
       // No answer read: whether a run started, and where, is not known.
       window.FastMDXDashboard?.studyChangeAnswered?.(null);
-      text(el("run-note"), "Could not reach the server.");
-      // Kept when the summary's check comes back.
-      el("run-note").dataset.ok = "false";
+      sayStartRefused("form", "Could not reach the server.", "server", sent);
       button.disabled = false;
       if (phone) phone.disabled = false;
       backToTyping();
@@ -3879,8 +4409,7 @@
     } finally { launchesPending -= 1; }
     window.FastMDXDashboard?.studyChangeAnswered?.(started && started.ok ? started.study_key || "" : "");
     if (!started.ok) {
-      text(el("run-note"), started.error || "Could not start.");
-      el("run-note").dataset.ok = "false";
+      sayStartRefused("form", started.error || "Could not start.", aboutOf(started), sent, folder);
       sayRefusal(started);
       button.disabled = false;
       if (phone) phone.disabled = false;
@@ -3891,8 +4420,12 @@
     // The study is now its config file, saved beside its results; the
     // draft has done its work.
     discardDraft();
-    text(el("run-note"), `Running. Config saved to ${started.config_path}`
+    // Accepted: a refusal the check gave before is of an older form. Not
+    // asked again now, since its folder is this run's.
+    if (state.built && !state.built.ok) state.built = null;
+    sayRunning(`Running. Config saved to ${started.config_path}`
       + sharedSaid(started));
+    setStatus(...checksPass());
     if (window.FastMDXDashboard && window.FastMDXDashboard.navigate) {
       window.FastMDXDashboard.navigate("overview");
     }
@@ -3908,38 +4441,49 @@
   }
 
   async function runElsewhere() {
+    if (state.start === "config") {
+      runAsItStandsElsewhere();
+      return;
+    }
     const button = el("run-elsewhere");
     button.disabled = true;
-    text(el("run-note"), "Saving the config…");
+    aStartIsMade();
+    sayNote("Saving the config…");
     let saved;
+    const sent = JSON.stringify(currentState());
+    const folder = folderAsked();
     launchesPending += 1;
     try {
       const response = await fetch("/api/save-config", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(currentState()),
+        body: sent,
       });
       saved = await response.json();
     } catch (error) {
-      text(el("run-note"), "Could not reach the server.");
+      sayStartRefused("form", "Could not reach the server.", "server", sent);
       button.disabled = false;
       return;
     } finally { launchesPending -= 1; }
     if (!saved.ok) {
-      text(el("run-note"), saved.error || "Could not save the config.");
+      sayStartRefused("form", saved.error || "Could not save the config.", saved.refused_for || "config",
+        sent, folder);
       button.disabled = false;
       return;
     }
-    text(el("run-note"), `Saved ${saved.config}. Opening the page that runs it…`);
+    sayNote(`Saved ${saved.config}. Opening the page that runs it…`);
     openRunsPage(button.dataset.runsUrl, saved.config, saved.output);
   }
 
   function runAsItStandsElsewhere() {
     const path = el("run-config-path").value.trim();
     if (!path) return;
-    openRunsPage(el("run-as-is-elsewhere").dataset.runsUrl, path, el("run-output").value.trim());
+    // To the config's own `output:`, as Run here: the Results folder is
+    // hidden in this mode.
+    openRunsPage(el("run-as-is-elsewhere").dataset.runsUrl, path, "");
   }
 
   function resetEverything() {
+    lastField = null;
     state.phases = state.start ? new Set(STARTING_POINTS[state.start].phases) : new Set();
     state.values = {};
     stoppingDraft = null;
@@ -3963,7 +4507,9 @@
     const output = el("run-output");
     if (output) output.value = "";
     renderAll();
-    text(el("run-note"), "Every setting is back to its default.");
+    sayNote("Every setting is back to its default.");
+    // Through the check that passes, until the form is changed.
+    openedAs = startAsked();
     // Nothing typed is left to keep: a draft this browser could not store
     // no longer holds a switch.
     draftKept = draftNow();
@@ -4141,7 +4687,15 @@
     const absolute = name.startsWith("/") || name.startsWith("~") || /^[A-Za-z]:[\\/]/.test(name);
     const separator = where.includes("\\") ? "\\" : "/";
     const full = absolute ? name : (where ? `${where}${separator}${name}` : name);
-    text(el("run-output-note"), `Results will be saved in ${full}`);
+    // `..` leading out is refused by the server, which says why.
+    let depth = 0;
+    const out = !absolute && name.split(/[\\/]/).some((part) => {
+      depth += part === ".." ? -1 : part && part !== "." ? 1 : 0;
+      return depth < 0;
+    });
+    text(el("run-output-note"), out ? "Name a folder in " + where + ", or give the whole path."
+      : `Results will be saved in ${full}`
+      + (defaultsThere && defaultsThere.path && folderFollowed === folderAsked() ? `. Your defaults for it: ${defaultsThere.path}` : ""));
   }
 
   /* A trajectory usually sits beside the structure it moves: found there
@@ -4243,7 +4797,8 @@
       if (document.documentElement.getAttribute("data-page") !== "run") return;
       if (event.target && event.target.closest && event.target.closest(".builder-decision-edit")) return;
       const button = el("run-start-button");
-      if (button && !button.disabled) { event.preventDefault(); start(); }
+      // (Another path typed over a file refused is checked first: `start`.)
+      if (button && (!button.disabled || state.start === "config")) { event.preventDefault(); start(); }
     });
     // The Agent beside the builder, not in its place: what it drafts opens
     // here, and the form stays as it was.
@@ -4279,6 +4834,84 @@
     attach();
   }
 
+  /* For the Agent: the step of the Config Builder in view, the setting last
+   * worked on (focus leaves it for the Agent's box), the settings changed
+   * from their defaults as the form holds them, and whether the form holds
+   * changes no Config was downloaded or launched with. Where to look, never
+   * what is so (`current_view`, `agent/tools.py`). */
+  /* The field last focused, by its phase and name: sent only while the form
+   * still shows it, and forgotten as a Config is opened or the form reset. */
+  let lastField = null;
+  /* The field left as its edit is saved (Tab, a click away) is the one
+   * worked on, not the one the focus lands on in the same moment; a field
+   * clicked on purpose later is named. */
+  let editedAt = -Infinity;
+  function fieldOfEvent(event) {
+    const wrap = event.target && event.target.closest
+      ? event.target.closest('.page[data-page="run"] .builder-field[data-setting]') : null;
+    return wrap ? { phase: wrap.dataset.phase || "", setting: wrap.dataset.setting } : null;
+  }
+  document.addEventListener("focusin", (event) => {
+    const field = fieldOfEvent(event);
+    if (!field) return;
+    if (performance.now() - editedAt < 100) return;
+    lastField = field;
+  });
+  ["input", "change"].forEach((kind) => document.addEventListener(kind, (event) => {
+    const field = fieldOfEvent(event);
+    if (!field) return;
+    lastField = field;
+    if (kind === "change") editedAt = performance.now();
+  }));
+  function fieldShown() {
+    if (!lastField) return null;
+    const shown = Array.from(document.querySelectorAll(
+      `.page[data-page="run"] .builder-field[data-setting="${CSS.escape(lastField.setting)}"]`))
+      .find((wrap) => (wrap.dataset.phase || "") === lastField.phase);
+    return shown && shown.offsetParent !== null ? lastField : null;
+  }
+  window.FastMDXPageHints = window.FastMDXPageHints || {};
+  window.FastMDXPageHints.run = function () {
+    const page = document.querySelector('.page[data-page="run"]');
+    if (!page || page.hidden) return null;
+    const hints = {};
+    const step = document.querySelector("#run-steps .builder-step-link.is-current span");
+    const words = step ? step.textContent.replace(/\s+/g, " ").trim() : "";
+    if (words) hints.section = words.slice(0, 200);
+    const field = fieldShown();
+    // An analysis's row is named as the analysis; a row of the form's own
+    // (how long it runs, its replicas) by its name, which the server says
+    // is no one setting.
+    if (field && field.setting.indexOf("analysis:") === 0) {
+      hints.analysis = field.setting.slice("analysis:".length, 200);
+    } else if (field) hints.field = dotted(field.phase, field.setting).slice(0, 200);
+    const changed = [];
+    let count = 0;
+    Object.keys(state.values).forEach((phase) => {
+      Object.keys(state.values[phase] || {}).forEach((name) => {
+        if (!isChanged(phase, name)) return;
+        count += 1;
+        if (changed.length >= 20) return;
+        const value = state.values[phase][name];
+        const said = typeof value === "string" ? value : JSON.stringify(value);
+        changed.push((dotted(phase, name) + " = " + said).slice(0, 200));
+      });
+    });
+    if (changed.length) {
+      hints.changed = changed;
+      hints.changed_count = count;
+    }
+    // Unsaved only where the form holds something chosen: a start picked
+    // alone is nothing to lose.
+    const typed = ["run-output", "run-trajectory", "run-topology"]
+      .some((id) => el(id) && el(id).value.trim());
+    const chosen = count || state.analyses.size || state.sweep.length || typed
+      || Object.keys(state.decisions).length || state.systems.some((row) => row.system);
+    const now = draftNow();
+    if (chosen && now !== null && draftKept !== now) hints.unsaved = true;
+    return Object.keys(hints).length ? hints : null;
+  };
+
   window.FastMDXRun = {
     // Whether the form takes steps yet (its draft read first).
     get ready() { return draftReady; },
@@ -4291,16 +4924,32 @@
     renderPreview, describeCost, previewCost, boxVectors, periodicCell, pickResidue,
     sayRefusal, renderSettings, showSetting, forLoaded, bodyOf, snapshotOfLoaded,
     beforeStudySwitch: () => draftHeld(),
+    /* The folder's defaults as last read (new-study.js, each time New
+     * study is shown): refused, Run here is quiet and says why. */
+    defaultsRefused: (said) => {
+      const now = String(said || "");
+      // The results folder's own file may have changed meanwhile.
+      if (folderAsked() && state.start && state.start !== "config") {
+        folderFollowed = null;
+        scheduleCheck();
+      } else if (state.start === "config" && state.configVerdict && !launchesPending) {
+        checkConfigFile();
+      }
+      if (now === state.defaultsRefused) return;
+      state.defaultsRefused = now;
+      updateSummary();
+      sayFileButtons();
+    },
     /* The settings the form is drawn with; `again`, read again and the form
      * drawn from them (new-study.js, when the folder's defaults changed). */
     schema: (again) => (again ? fetch("/api/schema").then((response) => response.json())
       .then((schema) => {
-        state.schema = schema;
+        takeSchema(schema);
         schemaAsked = Promise.resolve(schema);
         describeOutput();
         renderAll();
         return schema;
-      }) : loadSchema()),
+      }) : loadSchema().then(() => schemaRead)),
   };
 
   /* A Config draft this browser could not keep, or changed here since

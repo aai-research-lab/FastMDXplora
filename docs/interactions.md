@@ -16,12 +16,12 @@ fastmdx explore --system 181L --setup-forcefield amber-openff \
 
 ## What it computes
 
-Eight interaction types, each implemented against a published criterion named
-in the rule's own docstring.
+Eight interaction types, each with its criterion and where it comes from. The
+hydrogen bond's is a common convention rather than one paper's.
 
 | Interaction | Criterion | Source |
 |---|---|---|
-| Hydrogen bond | D···A < 3.5 Å, D-H···A > 120° | McDonald & Thornton 1994 |
+| Hydrogen bond | D···A < 3.5 Å, D-H···A > 120° | A common heavy-atom criterion, with ProLIF's distance |
 | Hydrophobic | C···C < 4.0 Å, both bonded only to carbon or hydrogen | PLIP |
 | Salt bridge | opposite charged groups < 4.5 Å, centre to centre | ProLIF |
 | π-stacking | ring centres < 5.5 Å, planes within 30° of parallel or perpendicular, offset < 2.0 Å | PLIP |
@@ -45,9 +45,11 @@ Gln NE2, Trp NE1, the arginine nitrogens and amide, aniline and pyrrole
 nitrogens are not acceptors. The halogen bond takes its acceptors from the
 same rule.
 
-Every threshold is a setting, because the published values disagree and the
-disagreement is a real one rather than a rounding difference. PLIP allows a
-hydrogen bond at 4.1 Å and 100°; the literature standard is 3.5 Å and 120°.
+Every threshold is a parameter of its rule in
+`fastmdxplora.analysis.interactions`, because the published values disagree
+and the disagreement is a real one rather than a rounding difference; the
+analysis runs them at these defaults. PLIP allows a
+hydrogen bond at 4.1 Å and 100°; ProLIF needs 3.5 Å and 130°; here it is 3.5 Å and 120°.
 This is not the criterion of the `hbonds` analysis, which is Baker and
 Hubbard's 2.5 Å from the hydrogen to the acceptor, nor of `pl_hbonds`, which is
 Wernet and Nilsson's angle-dependent distance, and the three do not count the
@@ -56,24 +58,32 @@ same bonds: an O-H···O 3.3 Å apart at 180° is a hydrogen bond here and not 
 (`hydrogen_bond_criterion` here, `criterion` in the other two) and on its axis.
 The stricter values are the default here, because a force field positions its
 hydrogens and a criterion written for structures with inferred hydrogens does
-not need to be as forgiving. PLIP's values remain reachable.
+not need to be as forgiving. PLIP's values are reached by calling the rule
+functions directly (`hydrogen_bonds(..., distance_nm=0.41, angle_deg=100.0)`):
+they are not options of `pl_interactions`, which refuses them as
+`analysis.option.inapplicable`.
 
-Where the tools disagree about chemistry rather than geometry, the literature
-decides and the disagreement is recorded. PLIP counts fluorine as a halogen
+Where the tools disagree about chemistry rather than geometry, the choice and
+its reason are recorded. PLIP counts fluorine as a halogen
 bond donor; ProLIF does not. Organic fluorine bound to carbon has a negative
-σ-hole and does not halogen bond, so it is excluded by default and
-`include_fluorine` matches PLIP for anyone comparing.
+σ-hole and does not halogen bond, so it is excluded by default; the halogen rule's
+`include_fluorine` matches PLIP for anyone comparing, called directly as the
+thresholds are.
 
 ## The chemistry comes first
 
 Whether a nitrogen donates, whether a ring is aromatic, whether a group is
-charged — these are chemistry, not coordinates, and a trajectory carries only
+charged: these are chemistry, not coordinates, and a trajectory carries only
 coordinates. The chemistry is resolved before any geometry is computed, by the
 first of these that works:
 
 1. an SDF you supply with `ligand_chemistry`
-2. the run's own `setup/ligands/<resname>.sdf`, written when setup prepared it
-   from the Chemical Component Dictionary
+2. the file setup prepared the ligand from, as `setup/setup_parameters.json`
+   records it (`ligand_poses`): the one it fetched from the Chemical Component
+   Dictionary and protonated for the pH, or the one you gave it, whatever its
+   name, which is used with the protonation it has. Several ligands, and several
+   copies of one, are each read from their own file. A MOL2 is read from the SDF setup saves of
+   the molecule it simulated
 3. inference from the coordinates with RDKit
 
 A file is used only where its atoms are this ligand's: its graph of elements
@@ -109,7 +119,7 @@ writing a neutral group, so a nitro group or an N-oxide forms no salt bridge.
 charge inferred from coordinates is ambiguous more often than not: for
 guanidinium both +1 and −1 balance, and for a phenol both 0 and −2 do. Where
 the charge was not determined, those two are not reported and the reason is
-recorded. The rest of the analysis continues — a ligand whose charge is
+recorded. The rest of the analysis continues: a ligand whose charge is
 unknown still has hydrogen bonds.
 
 **A topology without bonds is refused outright.** Hydrogen bonds cannot be
@@ -133,14 +143,15 @@ per cent; only the second has an error bar worth printing.
 
 So each interaction is reported with:
 
-- **occupancy** — the fraction of frames it was present
-- **episodes** — how many separate times it formed
+- **occupancy**: the fraction of frames it was present
+- **episodes**: how many separate times it formed
 - **standard error**: `sqrt(p(1 − p) g / N)` for occupancy `p` over `N`
   frames, with `g` the statistical inefficiency of the present-or-absent
   series: consecutive frames are correlated, and using the frame count alone
   gives a number several times too small. Left empty where the contact formed
-  fewer than twice
-- **well sampled** — whether it rests on enough independent observation to
+  fewer than twice, or where a correlated presence (`g` of 2 or more) holds
+  fewer than 25 independent samples
+- **well sampled**: whether it rests on enough independent observation to
   average
 
 The figure plots thinly observed contacts as hollow markers rather than footnoting them,
@@ -165,9 +176,9 @@ not the observation.
 
 T4 lysozyme L99A with benzene bound (PDB 181L) is the standard test case for a
 purely hydrophobic binding site. A short run of it finds hydrophobic contacts
-and nothing else — benzene has no donors, no acceptors, no charge and no
-halogens — with the highest occupancy on ALA99, which is the mutation that
-creates the cavity:
+and nothing else (benzene has no donors, no acceptors, no charge and no
+halogens) with the highest occupancy on ALA99, which is the mutation that
+creates the cavity (columns abridged):
 
 ```
 kind,ligand_atom,protein_atom,occupancy,episodes,well_sampled,residue
@@ -196,7 +207,7 @@ implementation: one supplied criteria, the other supplied results.
 **PLIP is where several of the criteria come from.** The 4.0 Å hydrophobic
 contact, π-stacking, π-cation, metal coordination and the water bridge are
 PLIP's published definitions, cited in the table above and in each rule's
-docstring. PLIP itself is not run — not as a dependency and not as a check.
+docstring. PLIP itself is not run, not as a dependency and not as a check.
 It re-protonates every frame with OpenBabel, which is not deterministic
 between runs and discards the protonation that setup determined at the simulated
 pH. A tool that re-decides the protonation per frame is answering a different
@@ -208,7 +219,8 @@ it requires MDAnalysis: a second trajectory library beside MDTraj, with its own
 file handling and its own selection language.
 
 What the checking found is recorded in [Protein-ligand interactions: implementation](interactions_design.md). Against
-ProLIF the partners agree exactly, and the counts agree once the threshold and
-counting differences are accounted for; MDTraj's `baker_hubbard` agrees on the
-protein-internal hydrogen bonds. Neither difference from ProLIF is a defect;
-both are settings.
+ProLIF the hydrogen bonds agreed on the system checked, once the angle and the
+counting were matched; the two take some different acceptors. **Hydrophobic
+contacts do not agree**, at any distance: the two take different atoms, and an
+occupancy can be near 100% here and 0 there. MDTraj's `baker_hubbard` agrees
+with the `hbonds` analysis on the protein-internal hydrogen bonds.

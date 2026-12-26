@@ -15,6 +15,7 @@ import json
 import pytest
 import yaml
 
+from tests._launch import keyed
 from tests.test_the_workspace_says_its_studies import _study
 
 
@@ -32,6 +33,8 @@ def _ask(study, hosting, method="GET", body=None, secret="s" * 40):
     runtime.hosting = hosting
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
         study.parent, runtime=runtime, allow_control=True, hosting=hosting))
+    if hosting is None:
+        keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     headers = {SECRET_HEADER: secret, "Host": "app.example.org"} if hosting else {}
     data = None
@@ -98,6 +101,7 @@ def _schema(study, *, allow_control):
     # Bound to loopback either way: the flag is what the gate reads.
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
         study.parent, runtime=runtime, allow_control=allow_control))
+    keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         with urllib.request.urlopen(
@@ -164,6 +168,7 @@ def test_beyond_loopback_the_config_handed_back_neither_shows_nor_says_the_folde
         runtime = DashboardRuntime(workspace_root=study.parent, exploration_root=study.parent)
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(
             study.parent, runtime=runtime, allow_control=allow_control))
+        keyed(httpd)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
             return _config(f"http://127.0.0.1:{httpd.server_address[1]}", body)
@@ -177,9 +182,9 @@ def test_beyond_loopback_the_config_handed_back_neither_shows_nor_says_the_folde
     here = answered(True)
     public = answered(False)
     # Bound to an address beyond loopback, as `fastmdx gui --host` does.
-    started = start_dashboard_session(output=str(study), host="192.0.2.2", port=0)
+    started = start_dashboard_session(output=str(study), host="0.0.0.0", port=0)
     try:
-        bound = _config(started.url, body)
+        bound = _config(f"http://127.0.0.1:{started.port}", body)
     finally:
         started.stop()
     assert here["ok"] and ph(here) == 6.5 and "our assay buffer" in json.dumps(here)
@@ -298,13 +303,14 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
     page = _open(browser, started.url)
     page.click("#settings-scope-folder")
     page.wait_for_selector(f"{ph} .settings-control")
-    reads, writes = [], []
+    reads, writes, to_hold = [], [], []
 
     def held(route):
-        if route.request.method == "GET":
+        if route.request.method == "GET" and to_hold:
             # Answered now, with the file as it is, and given to the page later.
+            to_hold.pop()
             reads.append((route, route.fetch()))
-        elif hold_writes:
+        elif route.request.method == "POST" and hold_writes:
             writes.append(route)
         else:
             route.continue_()
@@ -328,6 +334,7 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
     hold_writes = False
     page.route("**/api/defaults-file", held)
     # A read asked, then two changes sent and answered before it is.
+    to_hold.append(True)
     page.evaluate("() => window.FastMDXSettings.reload()")
     answered(reads)
     page.fill(f"{ph} .settings-control", "6.5")
@@ -344,6 +351,7 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
     page.fill(f"{ph} .settings-control", "6.0")
     page.press(f"{ph} .settings-control", "Enter")
     answered(writes)
+    to_hold.append(True)
     page.evaluate("() => window.FastMDXSettings.reload()")
     answered(reads)
     read_given(*reads.pop())
@@ -352,7 +360,7 @@ def test_a_change_saved_while_the_file_is_read_is_shown_set(browser, session):
         writes.pop().continue_()
     page.wait_for_selector(f"{ph} .settings-status.is-saved")
     found_again = row("setup.ph")
-    page.unroute("**/api/defaults-file")
+    page.unroute_all(behavior="wait")
     errors = page.errors
     page.context.close()
     assert errors == []
@@ -375,14 +383,18 @@ def test_a_read_asked_while_a_change_is_in_flight_does_not_undo_it(browser, sess
     page = _open(browser, started.url)
     page.click("#settings-scope-folder")
     page.wait_for_selector(f"{ph} .settings-control")
-    reads, writes = [], []
+    reads, writes, gets = [], [], []
 
     def held(route):
-        if route.request.method == "GET":
-            # Read now, the change not yet written, and given to the page later.
-            reads.append((route, route.fetch()))
-        else:
+        if route.request.method != "GET":
             writes.append(route)
+        elif gets:
+            # The read the page asks again once the change is answered.
+            route.continue_()
+        else:
+            # Read now, the change not yet written, and given to the page later.
+            gets.append(route)
+            reads.append((route, route.fetch()))
 
     def answered(routes):
         while not routes:
@@ -405,7 +417,7 @@ def test_a_read_asked_while_a_change_is_in_flight_does_not_undo_it(browser, sess
     page.wait_for_timeout(300)
     shown = (page.get_attribute(ph, "class"), page.input_value(f"{ph} .settings-control"),
              page.text_content(f"{ph} .settings-status"))
-    page.unroute("**/api/defaults-file")
+    page.unroute_all(behavior="wait")
     errors = page.errors
     page.context.close()
     assert errors == [] and not writes
@@ -506,7 +518,7 @@ def test_new_study_says_a_refused_defaults_file(browser, session):
     page.wait_for_selector("#settings-folder-body .settings-cannot")
     scope = page.get_attribute("#settings-scope-folder", "aria-selected")
     # Put right, New study says nothing more once the form is drawn from it
-    # (until then, that it was drawn with the file as it was).
+    # (until then, that it was filled with the file as it was).
     where.write_text("setup:\n  ph: 6.5\n", encoding="utf-8")
     page.evaluate("() => window.FastMDXDashboard.navigate('run')")
     page.click(f"{note} .builder-defaults-again")
@@ -516,18 +528,18 @@ def test_new_study_says_a_refused_defaults_file(browser, session):
     assert errors == []
     assert said[0].startswith("Your defaults are not used. "), said[0]
     assert "sets setup.mutations, which says what one study simulates" in said[0], said[0]
-    assert "FastMDXplora's own values until the file is put right" in said[0]
+    assert "FastMDXplora's own values, and a study started here is refused until the file is put right" in said[0]
     assert said[0].count(str(where)) == 1 and "`" not in said[0]
     assert "setup.mutations" in said[1]
     assert scope == "true"
 
 
 def test_new_study_follows_the_defaults_file_it_was_drawn_with(browser, session):
-    """New study's form keeps the defaults it was drawn with: changed in
+    """New study's form keeps the defaults it was filled with: changed in
     This folder, put right or refused since, its fields said "Your default
     6.5" beside a note that said otherwise, and the run took the file as it
     then was. A read that differs is said above the form, and Read the
-    defaults again draws the form from the file as it is."""
+    defaults again fills the form from the file as it is."""
     started, where = session
     where.write_text("setup:\n  ph: 6.5\n", encoding="utf-8")
     note = "#run-defaults-refused"
@@ -571,13 +583,13 @@ def test_new_study_follows_the_defaults_file_it_was_drawn_with(browser, session)
     page.context.close()
     assert errors == []
     assert drawn == "Your default 6.5"
-    assert changed[0].startswith("Your defaults changed since this form was drawn."), changed[0]
+    assert changed[0].startswith("Your defaults changed since this form was filled."), changed[0]
     assert "FastMDXplora's own values" not in changed[0] and changed[1] == "Your default 6.5"
     assert redrawn[1] and redrawn[2] == "Your default 6.8", redrawn
     assert "page-title" in focused
     assert refused[0].startswith("Your defaults are not used. "), refused[0]
     assert "sets setup.mutations, which says what one study simulates" in refused[0], refused[0]
-    assert "drawn with the file's values" in refused[0], refused[0]
+    assert "filled with the file's values" in refused[0], refused[0]
     assert "runs with the file" not in refused[0] and "until the file is put right" not in refused[0]
     assert refused[1] == "Your default 6.8"
     assert refused_again[0].startswith("Your defaults are not used. "), refused_again
@@ -730,7 +742,7 @@ def test_the_agent_s_mode_and_ceiling_are_saved(browser, session):
     page.context.close()
     assert errors == []
     assert said[:2] == ["autonomous", "12"]
-    assert said[2] == said[3] == "Ranger: built-in, autonomous"
+    assert said[2] == said[3] == "Ranger"
     assert "Ranger" in said[4]
 
 

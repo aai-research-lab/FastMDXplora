@@ -25,7 +25,7 @@ and **`fastmdxplora`**. Everything below uses `fastmdx`.
 | `fastmdx simulate` | Run dynamics on a prepared system |
 | `fastmdx analyze` | Analyse a trajectory |
 | `fastmdx report` | Write up an existing run |
-| `fastmdx agent` | Write a Config from a sentence — [the Agent](agent.md) |
+| `fastmdx agent` | Write a Config from a sentence: [the Agent](agent.md) |
 | `fastmdx gui` | Serve [the GUI](gui.md) |
 | `fastmdx mcp` | Serve FastMDXplora to an AI app: [FastMDXplora from your AI app](mcp.md) |
 | `fastmdx config` | Write a commented Config template |
@@ -59,7 +59,7 @@ Every setting belongs to a phase, and its flag is the phase and the setting:
 
 So `setup.ph` is `--setup-ph` on `explore` and `--ph` on `fastmdx setup`.
 `simulation.timestep_fs` is `--simulate-timestep-fs` or `--timestep-fs`. The
-prefixes are `setup`, `simulate`, `analyze`, `report` and `execution` — note
+prefixes are `setup`, `simulate`, `analyze`, `report` and `execution`: note
 that they are the **command** names, while `--include`/`--exclude` take the
 **phase** names (`simulation`, `analysis`).
 
@@ -104,7 +104,7 @@ so a study moved or extended since runs on its own frames.
 
 | Flag | What it does |
 |---|---|
-| `-s`, `-system`, `--system` | A `.pdb`/`.cif` path, or a 4-character PDB ID. The form is detected — there is no separate flag for an identifier |
+| `-s`, `-system`, `--system` | A `.pdb`/`.cif` path, or a 4-character PDB ID. The form is detected: there is no separate flag for an identifier |
 | `-c`, `-config`, `--config` | A Config file. **Flags override what the file says** |
 | `--output DIR` | Where everything goes |
 | `--verbose` | Also stream debug logging to the terminal |
@@ -132,7 +132,7 @@ Giving both `--include` and `--exclude` exits **2** with a message.
 
 | Flag | What it does |
 |---|---|
-| `--dry-run` | Validate everything, print the plan, run nothing. Creates no output directory. Also refuses a system setup could not read (a structure file that is not there, a name that is no PDB identifier, a sequence) and a selection MDTraj cannot parse, and says what is worth knowing before the run, as the GUI's Check it does |
+| `--dry-run` | Validate everything, print the plan, run nothing. Creates no output directory. Also refuses a system setup could not read (a structure file that is not there, a name that is no PDB identifier, a sequence) and a selection MDTraj cannot parse, and says what is worth knowing before the run, as the GUI's Check it does. Of a study carried on (`simulation.resume_from`), says how much would be added to it and which settings given are not used, or why it would be refused, as the run is (a setting the study does not have, a length with no frame in it) |
 | `--force-overwrite`, `--force` | Run phases whose output the folder already holds, removing that output first |
 | `--rerun` | As `--force-overwrite`, keeping what it replaces in the study's `previous/<phase>` |
 | `--rerun-window N [N ...]` | Umbrella studies: run these windows again in place, keep the rest, recombine |
@@ -151,7 +151,12 @@ from what is being replaced: `fastmdx analyze --rerun` sets the report aside
 too, and says the command that writes it again. `--force-overwrite` removes
 them; `--rerun` keeps them in `previous/<phase>` (`previous/analysis`,
 `previous/report`), one copy of each, in place of what was kept there
-before, with the phase's record from the Manifest beside it. `previous/` is
+before, with the phase's record from the Manifest beside it.
+
+An analysis is saved there only where it finished (its
+`analysis_manifest.json` written): one stopped part-way is removed with its
+report, and what `previous/` holds of them is left as it is. A setup or
+simulation run again is saved there whatever its analysis did. `previous/` is
 left out of the report's bundle. A study of several runs is run again run
 by run, and the comparison of its runs built again; so is that comparison
 when one run of it is analysed again on its own (`--output study/runs/a`).
@@ -175,7 +180,7 @@ Only on `explore`/`xplore`.
 |---|---|---|
 | `--execution-mode` | `sequential` | `sequential` or `parallel` |
 | `--execution-workers N` | inferred | How many runs at once |
-| `--execution-devices …` | — | GPU indices; one run pinned per device |
+| `--execution-devices …` | none | GPU indices; one run pinned per device |
 | `--execution-continue-on-error` / `--execution-no-continue-on-error` | `true` | Carry on when one run fails |
 
 ---
@@ -199,7 +204,8 @@ Prepare a system and stop. Flag names here drop the `--setup-` prefix.
 
 ```bash
 --ligand ligand.sdf [more.sdf ...]
---ligand-name BNZ
+--ligand-name BNZ                 # its residue name in the structure (several: from their file names)
+--ligand-pose file                # start where the file has it, not the structure
 --ligand-net-charge 0
 --ligand-forcefield openff-2.2.1
 --no-ligand-clash-check
@@ -242,7 +248,7 @@ Prepare a system and stop. Flag names here drop the `--setup-` prefix.
 ```
 
 Every other `setup` setting has a flag too, spelled from its name. See
-[Config reference](config_reference.md#setup--47-settings) and
+[Config reference](config_reference.md#setup-48-settings) and
 `fastmdx setup --help`.
 
 ---
@@ -302,12 +308,13 @@ Every other `setup` setting has a flag too, spelled from its name. See
 --restrain "protein and not element H"
 --restraint-release 1000 500 100 0
 --restrain-production
---plumed-script bias.dat          # explore only; see below
+--plumed-script bias.dat          # --simulate-plumed-script on explore
 ```
 
-**Enhanced sampling blocks** — `umbrella`, `steered` and `metadynamics` are
-mappings, not values. Flags exist for them but cannot carry a mapping; write
-them in a [Config](studies.md) instead.
+**Enhanced sampling blocks**: `umbrella`, `steered` and `metadynamics` take a
+YAML mapping (`--umbrella '{collective_variable: distance, ...}'`, and
+`--simulate-umbrella` on `explore`); a [Config](studies.md) is the readable
+place for one.
 
 ---
 
@@ -339,14 +346,15 @@ Six per-analysis settings have convenience flags of their own:
 --dimred-components 3
 ```
 
-Anything else goes under `analysis.options` in a Config.
+Anything else goes under `analysis.options`, in a Config or as `--options YAML`
+(`--analyze-options` on `explore`): `--options '{cluster: {methods: [kmeans], n_clusters: 5}}'`.
 
 ---
 
 ## `report`
 
 ```bash
---title "Trypsin–benzamidine, 100 ns"
+--title "Trypsin-benzamidine, 100 ns"
 --author "A. Researcher"
 --no-document --no-slides --no-pdf --no-bundle
 --no-methods --no-reproducibility
@@ -393,15 +401,15 @@ fastmdx agent                                            # opens the GUI Agent p
 
 | Flag | Default | What it does |
 |---|---|---|
-| `request` (positional) | — | The study, in plain language. The literal word `model` shows the AI model in use and runs the chooser instead (`set`, its old name, stops and names `model`). With no request, the agent panel opens |
-| `-f`, `-file`, `--file FILE` | — | Read the request from a file |
-| `-o`, `--output FILE` | — | Also write the Config here; it prints either way |
+| `request` (positional) | none | The study, in plain language. The literal word `model` shows the AI model in use and runs the chooser instead (`set`, its old name, stops and names `model`). With no request, the agent panel opens |
+| `-f`, `-file`, `--file FILE` | none | Read the request from a file |
+| `-o`, `--output FILE` | none | Also write the Config here; it prints either way |
 | `--phases PHASES` | `setup,simulation` | Which phases to write, comma-separated |
-| `--attempts N` | `3` | Self-correction cycles before giving up |
+| `--attempts N` | `3` | Attempts in all, the first included, before giving up |
 | `--assisted` | *(default)* | Seeker (built-in, assisted): draft it and stop |
-| `--autonomous` | — | Ranger (built-in, autonomous): draft it and run it. **Requires `--budget-hours`** |
-| `--unvalidated` | — | Outside the schema, not one of the modes: marks the output as having gone outside the schema |
-| `--budget-hours H` | — | Maximum GPU time, checked after setup |
+| `--autonomous` | off | Ranger (built-in, autonomous): draft it and run it. **Requires `--budget-hours`** |
+| `--unvalidated` | off | Outside the schema, not one of the modes: marks the output as having gone outside the schema |
+| `--budget-hours H` | none | Maximum GPU time, checked after setup |
 | `--host` / `--port` / `--no-browser` | `127.0.0.1` / `8765` | For the no-request panel route |
 
 The three mode flags are mutually exclusive.
@@ -426,7 +434,7 @@ fastmdx gui --output runs/study    # open a run, live or finished
 | `--host` | `127.0.0.1` | What to bind to |
 | `--port` | `8765` | Which port. If busy, the next free one is used and reported |
 | `--no-browser` | opens a tab | Print the URL instead |
-| `--demo [DIR]` | off | Copy the demo study (3PTB, finished) into DIR and open it; fetched the first time (about 11 MB) and kept in the cache, once it is published (not yet for 2.6.0) |
+| `--demo [DIR]` | off | Copy the demo study (3PTB, finished) into DIR and open it; fetched the first time (about 11 MB) and saved in the cache, once it is published (not yet for 2.6.1) |
 | `--open SOURCE` | off | Open a shared study from its DOI, its Zenodo address or its zip, every file checked against its SHA-256 first ([Sharing a study](sharing.md)) |
 | `--open-into DIR` | current directory | Where `--open` unpacks it |
 | `--open-most-gb GB` | `2` | The largest archive `--open` downloads and opens |
@@ -456,13 +464,18 @@ fastmdx explore --config study.yml --dashboard --dashboard-stop-on-complete
 | `--dashboard-port` | `8765` |
 | `--dashboard-stop-on-complete` | waits for Ctrl-C otherwise |
 | `--dashboard-refresh-seconds X` | `3.0` |
-| `--dashboard-frame-interval STEPS` | — |
+| `--dashboard-frame-interval STEPS` | none |
 | `--dashboard-ligand-resname NAME` | auto-detected |
 | `--dashboard-binding-pocket-cutoff-A X` | `5.0` |
 | `--dashboard-max-playback-frames N` | `2000`, fewer for a system over 5,000 atoms (ten million atoms times frames at most) |
 
 `--dashboard` turns live telemetry on for the simulation whether or not
 `live_telemetry` was set.
+
+Without `--dashboard-stop-on-complete` the GUI stays up after the study until
+you press Ctrl-C, also after a Ctrl-C that stopped the study. A SIGTERM during
+the study (a cluster job's end) stops both, so the job ends once its study has
+stopped; so does a SIGINT where there is no terminal.
 
 ---
 
@@ -512,15 +525,15 @@ fastmdx select "protein and name CA" -s prepared.pdb --atoms --limit 0
 
 | Argument | Required | Default |
 |---|---|---|
-| `expression` (positional) | yes | — |
-| `-s`, `--structure`, `--topology` | **yes** | — |
+| `expression` (positional) | yes | none |
+| `-s`, `--structure`, `--topology` | **yes** | none |
 | `--limit N` | no | `40`; `0` lists all |
 | `--atoms` | no | lists residues otherwise |
 
 Note `-s` means **structure** on this command, not system.
 
 Exits **0** on a match, **1** on an empty match (with a `resSeq` vs `resid`
-hint), **2** on a missing file or an invalid expression — so it can gate a
+hint), **2** on a missing file or an invalid expression, so it can gate a
 script. See [Selections in a Config](selections.md).
 
 ---
@@ -609,7 +622,7 @@ then `playwright install chromium`), or Chrome or Edge where installed. Exits
 Prints the version, authors and DOI; the platform, saying plainly on Windows
 that it is not supported; a readiness line per phase; a grouped backend table
 marking each of OpenMM, PDBFixer, the OpenFF toolkit, `openmmforcefields`,
-RDKit, PROPKA, WeasyPrint, Markdown, UMAP and `openmmplumed` as `installed`,
+RDKit, PROPKA, WeasyPrint, ffmpeg, UMAP and `openmmplumed` as `installed`,
 `missing` or `broken`, with the conda command for anything missing; and the
 citation.
 
@@ -618,7 +631,7 @@ a ligand's charges, and names what will (AmberTools, or OpenEye where it is
 licensed). The OpenFF toolkit loads without either, so its own row being
 `installed` does not answer this.
 
-A backend that is present but will not load — WeasyPrint without Pango, say —
+A backend that is present but will not load (WeasyPrint without Pango, say)
 is reported as **broken** rather than missing, because reinstalling something
 already there fixes nothing.
 
@@ -646,7 +659,7 @@ fastmdx remote forget gpu-box                      # remove the record
 
 | `send` argument | Required | Default |
 |---|---|---|
-| `-c`, `--config FILE` | **yes** | — |
+| `-c`, `--config FILE` | **yes** | none |
 | `--machine NAME` | when more than one is inspected | the only one |
 | `--output DIR` | no | the Config's `output`, else a new study folder |
 | `--dry-run` | no | sends |
@@ -670,7 +683,19 @@ outside the study's folder, or a name is not known.
 ```bash
 fastmdx resume runs/study          # says what it did
 fastmdx resume runs/study --json   # the same, as one line of JSON
+fastmdx resume runs/study --taken-over   # its process on another node has ended
 ```
+
+A study whose process was recorded on another machine or in another
+container (a cluster node, a job requeued elsewhere) cannot be asked from
+here whether that process still runs. Another container on the same host is
+told apart only on Linux, where a process's namespace can be read. While its
+records were written within the last hour, `resume` refuses it, saying when
+it can be resumed from here; after an hour of nothing written it is carried
+on as any stopped study is.
+`--taken-over` carries it on at once, for when you know the process there
+has ended; a process on this machine holding the study still refuses it,
+and the GUI never runs it (its Fixes card shows the command, for you to run).
 
 Reads how far a study got and does what is left: nothing, the analyses and
 report, the rest of production from its last sealed checkpoint, or the whole
@@ -679,7 +704,32 @@ several systems, an umbrella study's windows) is carried on run by run, and
 what it says across them is rebuilt. It exits 0 when the study is finished,
 whether or not it ran anything, and 1 when it could not carry the study on,
 with the reason and what would fix it, its command and its price here
-(`remedies` in the JSON). See
+(`remedies` in the JSON). Where it ends well it says the study's
+production now, as the methods give it (a variable-step run's by its clock):
+`production_done_ns` and `production_done_source` in the JSON; where it
+carried production on, `production_done_before_ns` and
+`production_done_before_source`, by the same length before it ran (its
+clock for a variable-step study, its steps times the timestep for a fixed
+one), so their difference is what it ran, and `production_planned_ns`, the
+plan with any extension it carried on. A study of several runs gives each
+run's production in its entry under `runs`.
+
+A study stopped after its pieces were joined and
+before their analyses and report had run (`joined/analysis_owed.json` is
+there, or its analysis is of a first piece the person did not choose) is
+analysed, not read as finished. The analysis it had, where it finished, is
+saved in `previous/analysis` first, and the answer names each phase saved
+(`saved_in_previous`; "Its analysis from before is saved in
+previous/analysis.").
+
+Where the analysis is one the person chose after the join and only its report
+is missing, the report alone is written over it: `did` is `reported` (with
+`reported_only`), and the answer names the command that chose it, `fastmdx
+analyze --rerun --trajectory`. A setting the study's config refuses is said in
+the answer (`ok: false`, `refusal`), never as a traceback.
+
+With `--json` the answer is the one line on
+stdout; what the runs print goes to stderr, the C libraries' output included. See
 [When it stops early](production.md#when-it-stops-early) and
 [What would fix it](refusals.md#what-would-fix-it-and-what-it-costs).
 
@@ -688,7 +738,10 @@ with the reason and what would fix it, its command and its price here
 ## Flags and Configs together
 
 **Flags win over the file.** Only flags you actually typed override it; an
-unset flag leaves the file's value alone.
+unset flag leaves the file's value alone. A flag replaces a system's own value
+too, which is said (an umbrella study's windows are not listed one by one), and
+replaces a setting under either of its names (`--simulate-pressure-atm` a
+file's `pressure_bar`, `--simulate-production-steps` its `duration_ns`).
 
 ```bash
 fastmdx explore --config study.yml --setup-ph 6.0
@@ -697,21 +750,21 @@ fastmdx explore --config study.yml --setup-ph 6.0
 runs at pH 6.0 even if `study.yml` says `7.0`, and `resolved_config.yml`
 records `6.0`.
 
-**`--config` behaves differently on the phase commands.** On `explore` and
-`xplore` the whole file is applied. On `setup`, `simulate`, `analyze` and
-`report`, the file is read only for the system to work on — that command's own
-flags are what drive the run. If you want a Config's `setup:` block applied,
-use:
+**`--config` means the same on every command.** A phase command is
+`explore --include-phase <phase>`: the whole file applies, and that command's
+own flags override it. These two run the same:
 
 ```bash
-fastmdx explore --config study.yml --include setup
+fastmdx setup --config study.yml
+fastmdx explore --config study.yml --include-phase setup
 ```
 
-not `fastmdx setup --config study.yml`.
-
-**Some things are Config-only**, because a flag cannot carry them: `sweep`,
-`analysis.options`, `report.region_highlights`, `report.comparison`, and the
-`umbrella` / `steered` / `metadynamics` blocks.
+**Some things read best in a Config**, though each has a flag:
+`--sweep AXIS=VALUES` (once per axis: `--sweep simulation.temperature_K=300,310,320`),
+`--analyze-options YAML`, `--report-region-highlights` (each item a YAML
+mapping: `'{label: helix, start: 3, end: 7}'`), `--report-comparison` and
+`--report-no-comparison`, and `--simulate-umbrella`, `--simulate-steered` and
+`--simulate-metadynamics`, each a YAML mapping.
 
 ---
 
@@ -724,7 +777,7 @@ not `fastmdx setup --config study.yml`.
 | **2** | A usage or Config error: an unknown setting, a bad value, `--include` with `--exclude`, no system given, a system setup cannot read or a selection that does not parse (refused before anything is written, a run and a dry run alike), a refusal to overwrite |
 | **130** | Interrupted with Ctrl-C; the study records where it stopped, and `fastmdx resume` carries it on |
 
-Failures print `fastmdx: <message>` on stderr **without a traceback** — the
+Failures print `fastmdx: <message>` on stderr **without a traceback**: the
 traceback is kept at debug level. What you see is the refusal, not the stack
 that produced it. [FastMDXplora refusals](refusals.md) explains the codes
 behind them.
@@ -788,7 +841,7 @@ fastmdx report --output runs/study --rerun --no-slides --no-bundle
 # Add an analysis to a finished study; its report is set aside to write again
 fastmdx analyze --output runs/study --analyses rmsd rg sasa --rerun
 
-# Watch a run in the browser while it happens
+# Watch a run in the GUI while it happens
 fastmdx explore --config study.yml --dashboard --dashboard-stop-on-complete
 
 # Check a selection before a study depends on it
@@ -803,7 +856,7 @@ fastmdx --version
 
 ## See also
 
-- **[The FastMDXplora Config](config.md)** — the same settings in a file
-- **[Config reference](config_reference.md)** — every setting, by phase
-- **[Worked examples](examples.md)** — complete recipes
-- **[The FastMDXplora Agent](agent.md)** — `fastmdx agent` in full
+- **[The FastMDXplora Config](config.md)**: the same settings in a file
+- **[Config reference](config_reference.md)**, every setting, by phase
+- **[Worked examples](examples.md)**: complete recipes
+- **[The FastMDXplora Agent](agent.md)**: `fastmdx agent` in full

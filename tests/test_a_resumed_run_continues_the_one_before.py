@@ -525,7 +525,8 @@ class TestACheckpointSaysWhatItIs(unittest.TestCase):
         write_checkpoint_sidecar(self.chk, stage="production", step=1000, ensemble="npt",
                                  temperature_K=300.0, timestep_fs=2.0)
         self.assertIsNotNone(check_continuation(
-            self.chk, minimize=False, nvt_steps=0, npt_steps=0, timestep_fs=2.0))
+            self.chk, minimize=False, nvt_steps=0, npt_steps=0, timestep_fs=2.0,
+            ensemble="npt"))
         for what, kw in (("minimise", dict(minimize=True, nvt_steps=0, npt_steps=0)),
                          ("nvt", dict(minimize=False, nvt_steps=50000, npt_steps=0)),
                          ("npt", dict(minimize=False, nvt_steps=0, npt_steps=50000))):
@@ -544,6 +545,42 @@ class TestACheckpointSaysWhatItIs(unittest.TestCase):
         with self.assertRaises(StudyError) as caught:
             check_continuation(self.chk, minimize=False, nvt_steps=0, npt_steps=0, timestep_fs=4.0)
         self.assertEqual(caught.exception.code, "simulation.resume.timestep_differs")
+
+    def test_an_npt_run_is_not_carried_on_at_constant_volume_unsaid(self):
+        """With no NPT stage and no `ensemble`, production is NVT: doing what
+        the refusal above says turned an NPT run into an NVT one."""
+        from fastmdxplora.refusals import StudyError
+        from fastmdxplora.simulation.runner import (check_continuation, logger,
+                                                    write_checkpoint_sidecar)
+
+        plan = dict(minimize=False, nvt_steps=0, npt_steps=0, timestep_fs=2.0)
+        write_checkpoint_sidecar(self.chk, stage="production", step=1000, ensemble="npt",
+                                 temperature_K=300.0, timestep_fs=2.0)
+        with self.assertRaises(StudyError) as caught:
+            check_continuation(self.chk, **plan)
+        self.assertEqual(caught.exception.code, "simulation.resume.ensemble_differs")
+        self.assertIn("`ensemble: npt`", str(caught.exception))
+        self.assertIsNotNone(check_continuation(self.chk, ensemble="npt", **plan))
+        with self.assertLogs(logger, level="WARNING") as logs:
+            self.assertIsNotNone(check_continuation(self.chk, ensemble="nvt", **plan))
+        self.assertIn("not one trajectory", " ".join(logs.output))
+        # The advice before it names the ensemble too.
+        with self.assertRaises(StudyError) as caught:
+            check_continuation(self.chk, minimize=True, nvt_steps=0, npt_steps=0,
+                               timestep_fs=2.0)
+        self.assertIn("`ensemble: npt`", str(caught.exception))
+
+    def test_an_nvt_run_is_carried_on_as_it_was(self):
+        from fastmdxplora.simulation.runner import check_continuation, write_checkpoint_sidecar
+
+        plan = dict(minimize=False, nvt_steps=0, npt_steps=0, timestep_fs=2.0)
+        write_checkpoint_sidecar(self.chk, stage="production", step=1000, ensemble="nvt",
+                                 temperature_K=300.0, timestep_fs=2.0)
+        self.assertIsNotNone(check_continuation(self.chk, **plan))
+        # An equilibration's checkpoint starts whatever production is asked for.
+        write_checkpoint_sidecar(self.chk, stage="npt", step=1000, ensemble="npt",
+                                 temperature_K=300.0, timestep_fs=2.0)
+        self.assertIsNotNone(check_continuation(self.chk, **plan))
 
     def test_a_checkpoint_with_no_sidecar_loads_with_a_warning(self):
         # A hand-made checkpoint, or one from before the sidecar existed:
@@ -643,7 +680,32 @@ class TestContinuingAStudyThatStopped(unittest.TestCase):
         # And the fence it would face agrees.
         self.assertIsNotNone(check_continuation(
             s / "simulation" / "checkpoint.chk", minimize=sim["minimize"],
-            nvt_steps=sim["nvt_steps"], npt_steps=sim["npt_steps"], timestep_fs=2.0))
+            nvt_steps=sim["nvt_steps"], npt_steps=sim["npt_steps"], timestep_fs=2.0,
+            ensemble=sim["ensemble"]))
+
+    def test_a_run_with_no_thermostat_is_not_continued(self):
+        """An extension keeps its study's own settings, so telling it to
+        raise the friction sent a person round in a circle, and `resume`
+        ended in a traceback with a segment's config left behind."""
+        import yaml
+
+        from fastmdxplora.simulation.resume import continuation_of, extend_study
+
+        for settings, named in (({"friction_per_ps": 0}, "a friction of 0"),
+                                ({"integrator": "verlet"}, "the verlet integrator")):
+            with self.subTest(settings=settings):
+                s = self.study()
+                config = yaml.safe_load((s / "resolved_config.yml").read_text(encoding="utf-8"))
+                config["simulation"].update(settings)
+                (s / "resolved_config.yml").write_text(yaml.safe_dump(config), encoding="utf-8")
+                refusal = continuation_of(s, more_ns=1.0).refusal
+                self.assertIn(named, refusal)
+                self.assertIn("setup_from: ", refusal)
+                self.assertIn("`friction_per_ps: 1`", refusal)
+                outcome = extend_study(s, more_ns=1.0)
+                self.assertFalse(outcome["ok"])
+                self.assertEqual(outcome["error"], refusal)
+                self.assertEqual(list(s.glob("segment-*")), [])
 
     def test_more_and_total_and_the_remainder(self):
         from fastmdxplora.simulation.resume import continuation_of

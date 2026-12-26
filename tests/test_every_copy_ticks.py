@@ -150,14 +150,15 @@ def test_the_folder_s_name_keeps_its_words_and_ticks(browser, session) -> None:
 
 def test_open_the_folder_ticks_the_card_that_opened_its_menu(browser, session) -> None:
     page = _open(browser, session)
-    chevron = "() => document.querySelector('#study-card .study-card-chevron').getAttribute('style')"
+    chevron = ("() => { const c = document.querySelector('#study-card .study-card-chevron'); "
+               "return [c.getAttribute('style'), c.getAttribute('class')]; }")
     before = page.evaluate(chevron)
     _menu_open_the_folder(page, session, opened=True)
     shown = _said(page, "#study-card", "Path copied")
     copied = _clipboard(page)
     _back(page, "#study-card", None)
     shown_again = page.evaluate("() => getComputedStyle(document.querySelector('#study-card .study-card-chevron')).display")
-    # Put back as it was, not with a style it did not have.
+    # Put back as it was: no style or class it did not have.
     after = page.evaluate(chevron)
     page.context.close()
     # Where its chevron is, the card's words left as they are.

@@ -21,6 +21,7 @@
     /* Whether `/api/stream` is open; the poll slows while it is. */
     streaming: false,
     changeStream: null,
+    keyNeeded: false,
     lastUpdateMs: 0,
     refreshTimer: null,
     /* The pages are the pages the document has. Naming them here as well
@@ -37,9 +38,11 @@
     bindingPocketCutoff: 5,
     playbackAvailable: false,
     playbackFrames: 0,
-    playbackTotalFrames: 0,
     playbackFrameTimes: [],
+    playbackSimulationSteps: [],
     playbackSignature: null,
+    playbackData: null,
+    exactFrame: null,
     metrics: [],
     status: {},
     health: {},
@@ -227,6 +230,8 @@
     return place ? `#${page}/${place}` : `#${page}`;
   }
 
+  // Whether a page has been shown yet: none is left by the first.
+  let aPageShown = false;
   function navigate(page, options) {
     const opts = options || {};
     if (DIALOG_OF[page] && byId(DIALOG_OF[page])) {
@@ -250,6 +255,10 @@
     // The Analysis page's places are its sections; Compare's, the two it
     // compares (compare.js). No other page has places the address names.
     if (page !== "analysis" && page !== "compare") place = "";
+    // The page shown is left for another: said while it is still the one
+    // shown.
+    if (aPageShown && (page !== state.activePage || place !== state.activePlace)) emit("page-leaving", {});
+    aPageShown = true;
     state.activePage = page;
     state.activePlace = place;
     $$('.page').forEach((element) => {
@@ -268,6 +277,12 @@
     // thread landed at the foot of the report.
     const column = document.querySelector(".main");
     if (column) column.scrollTop = 0;
+    // At a phone's width the page scrolls as a whole, not the column
+    // (dashboard.css, max-width 800px: the body scrolls): it opened at the
+    // last page's scroll there.
+    [document.scrollingElement, document.body].forEach((scroller) => {
+      if (scroller) scroller.scrollTop = 0;
+    });
     // Each page a step of its own, so Back and Forward go between them;
     // an address only put right replaces its step.
     const address = addressOfPage(page, place);
@@ -486,6 +501,10 @@
   function onSettingsChanged() {
     readSettings();
     renderTopBar(state.status, state.health);
+    // The times it says, in the hours just chosen, now: from the next
+    // answer, a change made while a poll was in flight kept the old hours.
+    if (state.appState?.active_run) renderLiveProgress(state.status || {});
+    if (state.lastUpdateMs) updateRefreshedAt();
     emit("settings-updated", currentSettings());
     schedulePoll(0);
   }
@@ -498,8 +517,92 @@
       cache: "no-store",
       headers: {"X-FastMDX": "live"},
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status} on ${url}`);
+    if (!response.ok) {
+      const error = new Error(`HTTP ${response.status} on ${url}`);
+      // Refused for want of this launch's key (server.py's
+      // `_refused_without_the_key`), not for anything asked.
+      error.status = response.status;
+      error.keyNeeded = response.status === 403
+        && response.headers.get("X-FastMDX-Refused") === "launch-key";
+      throw error;
+    }
     return response.json();
+  }
+
+  /* The GUI started again on its port: this tab holds the key of the launch
+   * before, and every request is refused until the new address is opened in
+   * this browser. Said, and asked after now and then; it said "The server
+   * did not answer" and asked some 160 times a minute without end. */
+  const KEY_NEEDED_POLL_MS = 15000;
+  function setKeyNeeded(needed) {
+    if (needed === state.keyNeeded) return;
+    state.keyNeeded = needed;
+    const said = byId("gui-restarted");
+    if (said) {
+      said.hidden = !needed;
+      // Shown whole each time, whatever was pressed the time before.
+      said.classList.remove("is-folded");
+      byId("gui-restarted-again").textContent = "Try again";
+      byId("gui-restarted-fold").textContent = "Hide";
+      byId("gui-restarted-fold").setAttribute("aria-expanded", "true");
+    }
+    if (!needed) return;
+    // A modal dialog makes all outside it inert, this notice too.
+    document.querySelectorAll("dialog[open]").forEach((dialog) => dialog.close());
+    // Another tab given the new address: this one is looked at next.
+    if (!setKeyNeeded.wired) {
+      setKeyNeeded.wired = true;
+      const look = () => {
+        if (state.keyNeeded && document.visibilityState === "visible") schedulePoll(0);
+      };
+      document.addEventListener("visibilitychange", look);
+      window.addEventListener("focus", look);
+      const again = byId("gui-restarted-again");
+      again?.addEventListener("click", async () => {
+        const focused = document.activeElement === again;
+        again.disabled = true;
+        again.textContent = "Asking…";
+        const answered = await keyThere();
+        again.disabled = false;
+        // A disabled button loses the focus.
+        if (focused && document.activeElement === document.body) again.focus();
+        again.textContent = answered === true ? "Try again"
+          : answered === null ? "No answer. Try again" : "Still refused. Try again";
+        if (!state.keyNeeded) schedulePoll(0);
+      });
+      // Put away, it leaves its first words and what it covered.
+      const fold = byId("gui-restarted-fold");
+      fold?.addEventListener("click", () => {
+        const folded = byId("gui-restarted").classList.toggle("is-folded");
+        fold.textContent = folded ? "What to do" : "Hide";
+        fold.setAttribute("aria-expanded", String(!folded));
+      });
+    }
+  }
+
+  /* Whether the server answers this tab: one request, paused or not. False
+   * where it refuses, null where it is not there to ask. */
+  async function keyThere() {
+    try {
+      await fetchJSON("/api/app-state");
+    } catch (error) {
+      // Refused still, or not there to ask. Any other answer had the key.
+      if (error.keyNeeded) {
+        setKeyNeeded(true);
+        updateConnectionState();
+        return false;
+      }
+      if (!error.status) return null;
+    }
+    if (!state.keyNeeded) return true;
+    setKeyNeeded(false);
+    streamOpenedMs = 0;
+    // What was refused meanwhile is over, though a paused page asks no more.
+    state.apiErrors = {};
+    updateConnectionState();
+    // What a page asked and was refused, it asks again (New study's check).
+    emit("key-there", {});
+    return true;
   }
 
   /* The server says when the study changes (`GET /api/stream`), and the
@@ -513,7 +616,7 @@
   let changedWhilePolling = false;
 
   function openChangeStream() {
-    if (typeof window.EventSource !== "function") return;
+    if (state.changeStream || typeof window.EventSource !== "function") return;
     let source;
     try {
       source = new EventSource("/api/stream");
@@ -521,8 +624,10 @@
       return;
     }
     // Each connection's first event is sent at once, for a page that
-    // reconnected having missed a change. A page that has asked since the
-    // connection opened, or is asking now, has missed nothing.
+    // reconnected having missed a change. A page that asked after the
+    // connection opened has missed nothing; one that asked before may have
+    // read the server before a change the stream already holds as seen, so
+    // it asks again, once its answer is in.
     let first = true;
     let openedAt = Date.now();
     // Counted as streaming only once an event has arrived: a proxy that
@@ -532,13 +637,20 @@
       first = true;
       openedAt = Date.now();
     });
-    source.addEventListener("error", () => { state.streaming = false; });
+    source.addEventListener("error", () => {
+      state.streaming = false;
+      // Refused, it is closed for good; the next answer opens another.
+      if (source.readyState !== 2 || state.changeStream !== source) return;
+      state.changeStream = null;
+      // Why is asked now, not at the slow poll the stream allowed.
+      keyThere().then(() => schedulePoll(0));
+    });
     source.addEventListener("change", () => {
       state.streaming = true;
       const wasFirst = first;
       first = false;
       if (state.paused) return;
-      if (wasFirst && (polling || state.lastUpdateMs >= openedAt)) return;
+      if (wasFirst && lastAskedMs >= openedAt) return;
       if (polling) {
         // Asked again once this answer is in, so a change made while it
         // was being read is not left to the slow poll.
@@ -553,21 +665,34 @@
       }, 150);
     });
     state.changeStream = source;
+    streamOpenedMs = Date.now();
+  }
+
+  /* A stream the server refused or ended is opened again once the server
+   * answers, at most twice a minute. */
+  let streamOpenedMs = 0;
+  function reopenChangeStream() {
+    if (!state.changeStream && Date.now() - streamOpenedMs > STREAMING_POLL_MS) openChangeStream();
   }
 
   function nextPollMs() {
+    if (state.keyNeeded) return KEY_NEEDED_POLL_MS;
     return state.streaming ? Math.max(state.pollIntervalMs, STREAMING_POLL_MS) : state.pollIntervalMs;
   }
 
   function schedulePoll(delayMs) {
     if (state.refreshTimer) window.clearTimeout(state.refreshTimer);
     state.refreshTimer = window.setTimeout(async () => {
-      if (!state.paused) {
+      // Paused, whether the key is there is still asked, as the notice says.
+      if (!state.paused || state.keyNeeded) {
         try {
           await pollNow();
         } catch (error) {
           console.warn("dashboard poll error", error);
         }
+      } else {
+        // A paused page learns of a restart by its stream alone.
+        reopenChangeStream();
       }
       schedulePoll(nextPollMs());
     }, Math.max(0, delayMs));
@@ -589,27 +714,39 @@
   }
 
   let pollsAsked = 0;
+  // When the last poll was asked (not when it was answered): its reads on
+  // the server come after this.
+  let lastAskedMs = 0;
   async function pollOnce() {
+    if (state.keyNeeded) {
+      if (!await keyThere() || state.paused) return;
+    }
     const number = ++pollsAsked;
+    lastAskedMs = Date.now();
     const names = ["app", "status", "metrics", "events", "results", "structure", "playback"];
     const urls = [
       "/api/app-state", "/api/status", `/api/metrics?most=${chartHistorySamples}`,
       "/api/events", "/api/results",
       "/api/structure-info", "/api/frames-info",
     ];
-    const settled = await Promise.allSettled(urls.map(fetchJSON));
-    // A successful switch can precede its HTTP answer. Do not paint the
-    // new study under the previous study's address while navigation waits.
-    if (state.addressAsking) return;
-    // Asked before one already applied: what it read is older.
-    if (number < state.pollApplied) return;
-    state.pollApplied = number;
+    const responses = urls.map((url) => fetchJSON(url).then(
+      (value) => ({status: "fulfilled", value}),
+      (reason) => ({status: "rejected", reason})
+    ));
     let successes = 0;
 
-    settled.forEach((result, index) => {
+    function applyResponse(result, index) {
+      // A successful switch can precede its HTTP answer. Do not paint the
+      // new study under the previous study's address while navigation waits.
+      if (state.addressAsking) return;
+      // Asked before one already applied: what it read is older. The app
+      // state, applied first, marks this poll as the one applied.
+      if (number < state.pollApplied) return;
+      if (index === 0) state.pollApplied = number;
       const name = names[index];
       if (result.status === "rejected") {
         state.apiErrors[name] = String(result.reason || "request failed");
+        if (result.reason?.keyNeeded) setKeyNeeded(true);
         console.warn(`dashboard ${name} request failed`, result.reason);
         return;
       }
@@ -633,11 +770,26 @@
       if (name === "results") safeApply(name, () => applyResults(payload));
       if (name === "structure") safeApply(name, () => applyStructure(payload));
       if (name === "playback") safeApply(name, () => applyPlayback(payload));
-    });
+    }
+
+    // Establish the study before its panels, but do not hold results behind
+    // an unrelated trajectory/topology request that is still being read.
+    // The app state and the status are applied together, as one: a study
+    // run changed with no status to name it was read by the Agent's thread
+    // as the study before, and read again only at the next poll, after the
+    // study's results (L10 F6).
+    const [app, status] = await Promise.all(responses.slice(0, 2));
+    applyResponse(app, 0);
+    applyResponse(status, 1);
+    await Promise.all(responses.slice(2).map(async (response, index) => {
+      applyResponse(await response, index + 2);
+    }));
+    if (state.addressAsking) return;
 
     if (successes) {
       state.lastUpdateMs = Date.now();
       updateRefreshedAt();
+      reopenChangeStream();
     }
     updateConnectionState();
   }
@@ -792,9 +944,23 @@
     state.phases = [];
     state.playbackAvailable = false;
     state.playbackFrames = 0;
-    state.playbackTotalFrames = 0;
     state.playbackFrameTimes = [];
+    state.playbackSimulationSteps = [];
     state.playbackSignature = null;
+    state.playbackData = null;
+    state.exactFrame = null;
+    const slider = byId("traj-slider");
+    if (slider) {
+      slider.min = "0";
+      slider.max = "0";
+      slider.value = "0";
+    }
+    const row = byId("trajectory-row");
+    if (row) {
+      sayNotPlayed(row, "");
+      row.hidden = true;
+    }
+    setPlaybackPosition(0, 0, null, null);
     if (window.FastMDXCharts) window.FastMDXCharts.update([]);
     renderLiveProgress({});
     renderStructureTab({valid: false, reason: "missing"});
@@ -820,10 +986,10 @@
     // by the topbar and the health panel; this row answers a different
     // question -- whether the page is still being told anything.
     const ageSeconds = state.lastUpdateMs ? (Date.now() - state.lastUpdateMs) / 1000 : Infinity;
-    const requestFailed = Object.keys(state.apiErrors).length > 0;
+    const requestFailed = state.keyNeeded || Object.keys(state.apiErrors).length > 0;
     const connection = !requestFailed
       ? "live"
-      : (ageSeconds > 30 ? "lost" : "reconnecting");
+      : (ageSeconds > 30 || state.keyNeeded ? "lost" : "reconnecting");
 
     setText("sidebar-connection-state", connection);
     byId("sidebar-connection-state")?.setAttribute("data-connection", connection);
@@ -841,9 +1007,14 @@
     const date = new Date(state.lastUpdateMs);
     const use24 = byId("setting-time-format")?.value !== "12h";
     // A time is enough for "updated at": the page is open today.
-    const text = use24
-      ? date.toLocaleTimeString([], {hour12: false})
-      : date.toLocaleTimeString();
+    // 12 hours asked for in so many words: left to the browser, an en-GB
+    // locale said "15:53:16" with Settings at 12 hours.
+    // The hour's form asked for in so many words, as every time on the
+    // page: left to the browser, an en-GB locale said "15:53:16" at 12
+    // hours and a ja-JP one "9:05:07" at 24.
+    const text = date.toLocaleTimeString([], {hour: use24 ? "2-digit" : "numeric",
+                                              minute: "2-digit", second: "2-digit",
+                                              hour12: !use24});
     setText("refreshed-at", text);
   }
 
@@ -1368,7 +1539,24 @@
     }
   }
 
+  function renderOverviewReportLink() {
+    const link = byId("overview-report-link");
+    if (!link) return;
+    const runs = state.appState?.runs;
+    const phases = Array.isArray(state.results?.phases) ? state.results.phases : [];
+    const reports = Array.isArray(state.results?.reports) ? state.results.reports : [];
+    const artifacts = Array.isArray(state.results?.artifacts) ? state.results.artifacts : [];
+    const hasReport = Array.isArray(runs)
+      ? artifacts.some((artifact) => artifact.path === "comparison/comparison_report.md")
+        || runs.some((run) => run.state === "completed" || run.so_far)
+      : phases.some((phase) => String(phase.name || "").toLowerCase() === "report"
+        && phaseVisualState(phase.status) === "completed")
+        && reports.some((report) => report.path === "report/report.md");
+    link.hidden = !state.appState?.active_run || !hasReport;
+  }
+
   function renderTopBar(status, health) {
+    renderOverviewReportLink();
     if (!state.appState?.active_run) {
       setClassName("topbar-status-dot", "status-dot status-dot-waiting");
       setText("topbar-status-text", "Ready");
@@ -1417,7 +1605,9 @@
     const run = runState(status, statusName);
     // The card's word is where the run is (running, stopped, failed);
     // for a finished run, the health verdict's.
-    const word = run === "running" ? String(status.status || "running") : (run || statusName);
+    const recorded = String(status.status || "running");
+    const word = run === "running" ? (recorded.toLowerCase() === "stopped" ? "running" : recorded)
+      : (run || statusName);
     setText("topbar-status-text", statusWord(word));
     // Its dot: live while it runs, green once it finished well, red when
     // it failed, grey otherwise (stopped, waiting, no recent word).
@@ -1513,6 +1703,11 @@
   function runState(status, statusName) {
     const raw = String(status.status || "").toLowerCase();
     if (["failed", "error"].includes(raw) || ["failed", "error"].includes(statusName)) return "failed";
+    // Its process still going (a study of runs, one run stopped and another
+    // going on to its frame): running, not stopped.
+    if ((raw === "stopped" || statusName === "stopped") && state.appState?.process_running) {
+      return "running";
+    }
     if (raw === "stopped" || statusName === "stopped") return "stopped";
     // Ended without saying so (telemetry.status_as_it_stands): its record
     // still said it was going, weeks after the run had gone.
@@ -1758,7 +1953,7 @@
     }
     return {
       title: "No live record",
-      body: "This study kept no record of its simulation as it ran: it stopped before "
+      body: "This study saved no record of its simulation as it ran: it stopped before "
         + "the simulation began, or ran with simulation.live_telemetry off.",
       offerToStart: false,
     };
@@ -1788,8 +1983,11 @@
       // The Overview's line under the study's name is read from these
       // cells: left as they were, a study just opened said the last one's
       // length, wall time and last update until its own first status.
-      ["live-simtime-cell", "live-elapsed-cell", "live-lastupdate-cell"]
+      ["live-simtime-cell", "live-elapsed-cell", "live-lastupdate-cell", "live-checkpoint-cell"]
         .forEach((id) => setText(id, "\u2014"));
+      // Nor the last one's time and checkpoint in full, on hover.
+      setTitle("live-lastupdate-cell", "");
+      setTitle("live-checkpoint-cell", "");
       setText("live-simtime-label", "");
       const note = byId("live-simtime-note");
       if (note) {
@@ -1840,7 +2038,8 @@
     setText("live-checkpoint-cell", checkpoint ? inTheStudy(checkpoint) : "\u2014");
     setTitle("live-checkpoint-cell", checkpoint);
     setText("live-lastupdate-cell", formatWhen(status.last_update_timestamp));
-    setTitle("live-lastupdate-cell", formatTimestamp(status.last_update_timestamp));
+    setTitle("live-lastupdate-cell", status.last_update_timestamp
+      ? formatTimestamp(status.last_update_timestamp) : "");
     setText("live-card-step", valueOrDash(status.current_step));
   }
 
@@ -1938,21 +2137,12 @@
   }
 
   function renderAnalysisSections(payload) {
-    // Categorised panels and quick actions, matching the generated report.
+    // Categorised panels, matching the generated report.
     // When the report phase has produced its curated charts these panels use
     // them; otherwise they fall back to each analysis's own figure.
-    // No report links here. The markdown report, the slides, the bundle and
-    // the analysis manifest are all deliverables of the report phase, and the
-    // Report tab lists every one of them with its size and date. Repeating
-    // four of them on this tab made this the place people looked, and the
-    // Report tab the place they did not.
-    const actionHost = byId("analysis-quick-actions");
-    if (actionHost) {
-      actionHost.innerHTML = "";
-      actionHost.hidden = true;
-    }
-
-    const sections = Array.isArray(payload.analysis_sections) ? payload.analysis_sections : [];
+    const sections = withUnfinished(
+      Array.isArray(payload.analysis_sections) ? payload.analysis_sections : [],
+      Array.isArray(payload.analyses) ? payload.analyses : []);
     const host = byId("analysis-sections");
     const flatGrid = byId("analysis-grid");
     if (!host) return;
@@ -1970,9 +2160,16 @@
 
     const sectionHtml = (section) => {
       const panels = Array.isArray(section.panels) ? section.panels : [];
+      // An analysis that did not finish first, saying what to set.
+      const unfinished = (section.unfinished || []).map((analysis) => {
+        const name = String(analysis.name || "");
+        const answers = name && !named.has(name);
+        if (answers) named.add(name);
+        return unfinishedCardHtml(analysis, answers);
+      }).join("");
       // Reuse the same card structure the flat grid uses so both routes
       // through this view look identical.
-      const cards = panels.map((panel) => {
+      const cards = unfinished + panels.map((panel) => {
         // Show the figure the analysis produced. Those are drawn at
         // publication settings (6.5x4.2in, 300 dpi, 9-11pt type); the report's
         // compact restyled variant is smaller and would look different from
@@ -2019,13 +2216,32 @@
       // theme, and its figures' titles and captions.
       const search = [section.title, section.theme,
         ...panels.map((panel) => `${panel.title || ""} ${panel.summary || ""}`)].join(" ");
+      // The figures and files its analyses' records say were not made for
+      // memory, counted beside the figures and said in a line with what to
+      // set: the section said "3 figures" and showed them, the map among
+      // those not plotted said nowhere.
+      const missing = section.notPlotted || [];
+      const figures = missing.filter((each) => /\.(png|svg)$/i.test(each.file)).length;
+      // "refused" where every analysis of it without a figure was refused
+      // before it ran, as its card says, not "not finished".
+      const notRun = section.unfinished || [];
+      const count = panels.length || !notRun.length
+        ? `${panels.length} figure${panels.length === 1 ? "" : "s"}`
+        : notRun.every((analysis) => analysis.refused_before_it_ran) ? "refused" : "not finished";
+      const note = missing.length
+        ? `<p class="analysis-section-count" data-not-plotted>Not ${figures ? "plotted" : "saved"} for memory: ${
+            escapeHTML(missing.map((each) => each.title || each.file).join(", "))}. ${
+            escapeHTML(whatToSet(missing[0].said).replace(/`/g, ""))}</p>`
+        : "";
       return `
         <section class="analysis-section" id="analysis-section-${escapeAttr(section.anchor || "")}"
                  data-search="${escapeAttr(search)}">
           <div class="analysis-section-heading">
             <h3 class="analysis-section-title">${escapeHTML(section.title || "")}</h3>
-            <span class="analysis-section-count">${panels.length} figure${panels.length === 1 ? "" : "s"}</span>
+            <span class="analysis-section-count">${count}${figures
+              ? `, ${figures} not plotted` : ""}</span>
           </div>
+          ${note}
           <div class="analysis-grid">${cards}</div>
         </section>`;
     };
@@ -2296,6 +2512,21 @@
     renderAnalysisMeta();
     if (cards.length) empty.setAttribute("hidden", "");
     else empty.removeAttribute("hidden");
+    // A folder of the study linked out of it (`analysis/`, `simulation/`):
+    // said in place of "not available yet", which it is not.
+    const why = payload.unavailable_why || {};
+    const out = Object.keys(why).filter((name) => why[name] === "folder outside");
+    const title = empty.querySelector(".empty-title");
+    const detail = empty.querySelector(".empty-detail");
+    if (title && !title.dataset.plain) title.dataset.plain = title.textContent;
+    if (title) {
+      title.textContent = out.length
+        ? out.map((name) => `${name} is a link out of the study, so its records are not read here.`)
+          .join(" ")
+        : title.dataset.plain;
+    }
+    if (detail) detail.hidden = out.length > 0;
+    if (out.length && !cards.length) setText("analysis-meta", `${out.join(", ")} not read`);
   }
 
   function renderAnalysisMeta() {
@@ -2313,6 +2544,69 @@
     );
   }
 
+  /* What a failed or refused analysis says to set: its sentence that
+   * starts "Set `...`", else its first sentence. */
+  function whatToSet(message) {
+    const said = String(message || "").replace(/^[a-z_]+: /, "");
+    // Or, for a figure whose canvas no stride makes smaller, the room to add.
+    return (/Set `[^`]+`.*?\.(?=\s|$)/.exec(said)
+      || /Its canvas is the same at any stride.*?\.(?=\s|$)/.exec(said)
+      || /^.*?\.(?=\s|$)/.exec(said) || [said])[0];
+  }
+
+  /* The sections with a card for each analysis that failed or was refused,
+   * in the section it belongs in (`section`, `theme` from the server): it
+   * made no figure, so no section held it, and the grid that showed it is
+   * hidden beside the sections. A section it has none of yet is placed
+   * after the last of its theme's. */
+  function withUnfinished(sections, analyses) {
+    const failed = analyses.filter((analysis) => analysis.section
+      && /^(error|failed)$/i.test(String(analysis.status || "")));
+    // And what a finished one's record says was not plotted for memory.
+    const short = analyses.filter((analysis) => analysis.section
+      && !failed.includes(analysis) && (analysis.not_plotted || []).length);
+    if (!failed.length && !short.length) return sections;
+    const merged = sections.map((section) => ({...section}));
+    short.forEach((analysis) => {
+      const section = merged.find((each) => each.title === analysis.section);
+      if (section) section.notPlotted = [...(section.notPlotted || []), ...analysis.not_plotted];
+    });
+    failed.forEach((analysis) => {
+      let section = merged.find((each) => each.title === analysis.section);
+      if (!section) {
+        section = {title: analysis.section, anchor: analysis.section_anchor || "",
+                   theme: analysis.theme || "", panels: []};
+        let at = -1;
+        merged.forEach((each, i) => { if (each.theme === section.theme) at = i; });
+        merged.splice(at >= 0 ? at + 1 : merged.length, 0, section);
+      }
+      section.unfinished = [...(section.unfinished || []), analysis];
+    });
+    return merged;
+  }
+
+  /* A card for an analysis that did not finish: what to set, then all it
+   * said, its settings plain (no backticks). */
+  function unfinishedCardHtml(analysis, answers) {
+    const title = analysis.section || analysis.title || humanise(analysis.name || "Analysis");
+    const said = String(analysis.message || "").replace(/^[a-z_]+: /, "");
+    const set = whatToSet(said);
+    // The "Set ..." sentence once, wherever it stands in the message: the
+    // card said it in its frame and again in its body.
+    const rest = said.replace(set, "").replace(/\s{2,}/g, " ").trim();
+    // One refused before it ran did not start, so it did not "not finish".
+    const why = analysis.refused_before_it_ran
+      ? "the analysis was refused before it ran" : "the analysis did not finish";
+    return `
+        <article class="analysis-card" data-state="failed"${answers ? ` data-analysis="${escapeAttr(analysis.name || "")}"` : ""}>
+          <div class="ac-header">
+            <div class="ac-title">${escapeHTML(title)}</div>
+          </div>
+          <div class="ac-frame ac-no-plot"><div class="ac-set">Not plotted: ${why}. ${escapeHTML(set.replace(/`/g, ""))}</div></div>
+          <div class="ac-body">${escapeHTML(rest.replace(/`/g, ""))}</div>
+        </article>`;
+  }
+
   function analysisCardHtml(analysis, plot) {
     const status = String(analysis.status || "unknown").toLowerCase();
     const title = analysis.title || humanise(analysis.name || "Analysis");
@@ -2325,9 +2619,18 @@
       : svgArtifact;
     const dataArtifact = artifacts.find((item) => !/\.(png|jpe?g|gif|svg)$/i.test(item?.path || item?.name || ""));
     const primary = dataArtifact || artifacts[0] || displayPlot;
+    // An analysis that failed or was refused has no figure because it did
+    // not finish: what it said, below, says what to set. "Re-run the
+    // analysis" was said of a clustering refused for memory, which run
+    // again as it was is refused again.
+    const failed = status === "error" || status === "failed";
+    const setting = failed ? whatToSet(analysis.message) : "";
     const image = displayPlot?.href
       ? `<div class="ac-frame"><img src="${escapeAttr(displayPlot.href)}" alt="${escapeAttr(title)}" loading="lazy"></div>`
-      : `<div class="ac-frame ac-no-plot"><div class="muted">No saved figure file was found for this analysis. Re-run the analysis with this revised version to generate PNG and SVG figures.</div></div>`;
+      : failed
+        ? `<div class="ac-frame ac-no-plot"><div class="muted">Not plotted: ${analysis.refused_before_it_ran
+            ? "the analysis was refused before it ran" : "the analysis did not finish"}. ${escapeHTML(setting.replace(/`/g, "") || "What it said is below.")}</div></div>`
+        : `<div class="ac-frame ac-no-plot"><div class="muted">No saved figure file was found for this analysis. Re-run the analysis with this revised version to generate PNG and SVG figures.</div></div>`;
     const links = [];
     if (displayPlot?.href) {
       links.push(`<a class="file-action" href="${escapeAttr(displayPlot.href)}" target="_blank" rel="noopener">Open figure</a>`);
@@ -2486,45 +2789,172 @@
     return escapeHTML(parts.join(" · "));
   }
 
-  function applyPlayback(payload) {
+  function applyPlayback(payload, {counter = true} = {}) {
     const previousSignature = state.playbackSignature;
+    const previousPayload = state.playbackData;
     const signature = payload?.source_signature || payload?.compiled_at || null;
     const previousFrame = parseInt(byId("traj-slider")?.value || "0", 10) || 0;
+    const sourceChanged = previousSignature !== null && previousSignature !== signature;
+
+    if (previousSignature && signature !== previousSignature) state.exactFrame = null;
+    state.playbackData = payload || null;
+    if (state.exactFrame && state.exactFrame.signature === signature
+        && payload?.playback_available && Array.isArray(payload.frame_indices)) {
+      const entries = payload.frame_indices.map((frame, index) => ({
+        frame,
+        time: payload.frame_times_ns?.[index] ?? null,
+        step: payload.simulation_steps?.[index] ?? null,
+      }));
+      if (!entries.some((entry) => entry.frame === state.exactFrame.frame)) {
+        entries.push({frame: state.exactFrame.frame, time: state.exactFrame.time, step: null});
+      }
+      entries.sort((a, b) => a.frame - b.frame);
+      payload = Object.assign({}, payload, {
+        n_frames_browser: entries.length,
+        frame_indices: entries.map((entry) => entry.frame),
+        frame_times_ns: entries.map((entry) => entry.time),
+        simulation_steps: entries.map((entry) => entry.step),
+      });
+    }
 
     state.playbackAvailable = !!payload?.playback_available;
     state.playbackFrames = Number(payload?.n_frames_browser || 0);
-    state.playbackTotalFrames = Number(payload?.n_frames_total || 0);
-    state.playbackFrameTimes = Array.isArray(payload?.frame_times_ns) ? payload.frame_times_ns : [];
+    // The range and counter describe only frames the browser can play. A
+    // live-history payload may grow while the viewer intentionally keeps its
+    // already-loaded snapshot until the user reloads it.
+    const viewer = window.FastMDXMoleculeViewer?.STATE;
+    const viewerKeepsGrowingHistory = !sourceChanged
+      && previousPayload?.source_kind === "live-history"
+      && payload?.source_kind === "live-history"
+      && viewer?.playbackLoaded;
+    const viewerShowsPlayback = !!viewer?.playbackLoaded
+      && (viewer.playbackSignature === signature || viewerKeepsGrowingHistory);
+    // While a frame is being opened the counter is the viewer's to write,
+    // once that frame is drawn: the frame before it against the new total
+    // named a frame that was never shown.
+    const writesCounter = counter && !viewer?.seeking;
+    if (viewerKeepsGrowingHistory) {
+      state.playbackFrames = Math.min(state.playbackFrames, Number(viewer.playbackFrames || 0));
+    }
+    state.playbackFrameTimes = viewerKeepsGrowingHistory
+      ? viewer.playbackFrameTimes : (Array.isArray(payload?.frame_times_ns) ? payload.frame_times_ns : []);
+    state.playbackSimulationSteps = viewerKeepsGrowingHistory
+      ? viewer.playbackFrameSteps : (Array.isArray(payload?.simulation_steps)
+        ? payload.simulation_steps : []);
     state.playbackSignature = signature;
 
     const slider = byId("traj-slider");
     const row = byId("trajectory-row");
     if (!slider || !row) return;
-    if (!state.playbackAvailable) {
-      row.hidden = true;
+    if (!state.playbackAvailable || state.playbackFrames < 1) {
+      state.playbackAvailable = false;
+      state.playbackFrames = 0;
+      slider.min = "0";
+      slider.max = "0";
+      slider.value = "0";
+      setPlaybackPosition(0, 0, null, null);
+      // Frames not read are said where the transport would be, and stay.
+      sayNotPlayed(row, payload?.not_read);
+      row.hidden = !payload?.not_read;
       emit("playback-ready", payload || {});
       return;
     }
 
     const maxFrame = Math.max(0, state.playbackFrames - 1);
-    const frame = Math.min(previousFrame, maxFrame);
+    let frame = sourceChanged ? 0 : Math.min(previousFrame, maxFrame);
+    if (viewerShowsPlayback) {
+      const displayed = viewer.playbackEngineIndices.indexOf(viewer.engine.frame());
+      if (displayed >= 0) frame = displayed;
+    }
     slider.min = "0";
     slider.max = String(maxFrame);
-    // Do not reset the user's scrubber on every three-second API poll.
-    slider.value = String(frame);
-    setText("traj-current", String(frame));
-    setText("traj-total", String(state.playbackFrames));
-    setText(
-      "traj-simtime",
-      window.FastMDXSeries?.frameTimeSaid
-        ? window.FastMDXSeries.frameTimeSaid(state.playbackFrameTimes[frame], state.playbackFrameTimes)
-        : state.playbackFrameTimes[frame] != null
-          ? formatNumber(state.playbackFrameTimes[frame], 3) + " ns" : "—"
-    );
+    const production = payload?.source_kind === "production-dcd";
+    if (writesCounter) {
+      // A different trajectory starts at its first loaded frame; a periodic
+      // update to the same source preserves the position.
+      slider.value = String(frame);
+      setPlaybackPosition(viewerShowsPlayback ? frame : null, state.playbackFrames,
+        viewerShowsPlayback ? state.playbackFrameTimes[frame] : null,
+        viewerShowsPlayback ? state.playbackSimulationSteps[frame] : null,
+        viewerShowsPlayback && production ? payload.frame_indices?.[frame] : null);
+    }
+    sayNotPlayed(row, "");
     row.hidden = false;
     emit("playback-ready", Object.assign({}, payload, {
-      source_changed: previousSignature !== null && previousSignature !== signature,
+      source_changed: sourceChanged,
     }));
+  }
+
+  /* Why the frames are not played (a record not read), in the playback
+   * note: the row then shows it alone (dashboard.css). Cleared once they
+   * are, the note left to the frames loaded. */
+  function sayNotPlayed(row, notRead) {
+    const said = notRead ? `Not played: ${notRead}` : "";
+    const note = byId("traj-loaded");
+    row.toggleAttribute("data-not-read", !!said);
+    if (!note || (!said && !note.hasAttribute("data-not-read"))) return;
+    note.toggleAttribute("data-not-read", !!said);
+    // Written once: the note is a status, read out at each change.
+    if (note.textContent !== said) note.textContent = said;
+    note.hidden = !said;
+  }
+
+  /* Where the frame shown is in the run: the integrator step a snapshot was
+   * written at, or the frame of the trajectory a played frame is. */
+  function placeInRun(step, sourceFrame) {
+    if (step != null && Number.isFinite(Number(step))) {
+      return `step ${Number(step).toLocaleString()}`;
+    }
+    if (Number.isInteger(sourceFrame)) return `trajectory frame ${sourceFrame.toLocaleString()}`;
+    return null;
+  }
+
+  /* The places, in a time's unit (``factor`` from ns: 1000 for ps), that
+   * tell a frame of the trajectory from the next, for times (ns) of the
+   * trajectory frames they were read at, the charts' included: at least
+   * three of a nanosecond. Null where the times do not say. */
+  function timeDigitsOf(times, frames, factor = 1) {
+    times = Array.isArray(times) ? times : [];
+    frames = Array.isArray(frames) ? frames : [];
+    const known = frames.map((frame, at) => [frame, times[at]]).filter(([frame, time]) =>
+      Number.isInteger(frame) && time != null && Number.isFinite(Number(time)));
+    if (known.length < 2) return null;
+    const [first, last] = [known[0], known[known.length - 1]];
+    const interval = (Number(last[1]) - Number(first[1])) / (last[0] - first[0]) * factor;
+    if (!(interval > 0)) return null;
+    const least = factor === 1 ? 3 : 0;
+    return Math.max(least, Math.min(6, Math.ceil(-Math.log10(interval) - 1e-9)));
+  }
+
+  /* A played frame's time in the ruler's unit (ps for a run under a
+   * nanosecond), to as many places as tell a frame of the trajectory from
+   * the next, an exact frame opened between two played ones too. */
+  function timeSaid(time, times) {
+    const series = window.FastMDXSeries;
+    const shown = times || state.playbackFrameTimes;
+    const scale = series?.timeScale ? series.timeScale(shown, "Time (ns)") : {factor: 1, unit: "ns"};
+    const payload = state.playbackData || {};
+    const digits = timeDigitsOf(payload.frame_times_ns, payload.frame_indices, scale.factor);
+    if (digits == null && series?.frameTimeSaid) return series.frameTimeSaid(Number(time), shown);
+    return `${(Number(time) * scale.factor).toFixed(digits ?? 3)} ${scale.unit}`;
+  }
+
+  function setPlaybackPosition(index, total, time, step, sourceFrame) {
+    const frameCount = Number(total);
+    if (!Number.isInteger(frameCount) || frameCount < 0) return false;
+    const hasCurrentFrame = frameCount > 0 && index != null;
+    const frameIndex = hasCurrentFrame ? Number(index) : null;
+    if (hasCurrentFrame && (!Number.isInteger(frameIndex)
+        || frameIndex < 0 || frameIndex >= frameCount)) return false;
+    setText("traj-current", frameIndex == null ? (frameCount ? "\u2014" : "0") : String(frameIndex + 1));
+    setText("traj-total", String(frameCount));
+    setText("traj-step", placeInRun(step, sourceFrame) ?? "\u2014");
+    setText("traj-simtime", time == null || !Number.isFinite(Number(time))
+      ? "\u2014" : `time ${timeSaid(time)}`);
+    // Cut to one line where narrow: the whole is its title.
+    const line = byId("traj-current")?.closest(".traj-time");
+    if (line) line.title = line.textContent;
+    return true;
   }
 
   /* ------------------------------------------------------------------ */
@@ -2624,7 +3054,7 @@
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return String(value);
     const now = new Date();
-    const time = {hour: "2-digit", minute: "2-digit", hour12: !uses24Hours()};
+    const time = {hour: uses24Hours() ? "2-digit" : "numeric", minute: "2-digit", hour12: !uses24Hours()};
     if (date.toDateString() === now.toDateString()) return date.toLocaleTimeString([], time);
     if (date.getFullYear() === now.getFullYear()) {
       return date.toLocaleString([], {day: "numeric", month: "short", ...time});
@@ -2632,10 +3062,15 @@
     return date.toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"});
   }
 
+  /* A moment in full (a title), in Settings' hours as the cell under it. */
   function formatTimestamp(value) {
     if (!value) return "—";
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+    if (Number.isNaN(date.getTime())) return String(value);
+    const use24 = uses24Hours();
+    return date.toLocaleString([], {year: "numeric", month: "short", day: "numeric",
+                                    hour: use24 ? "2-digit" : "numeric", minute: "2-digit",
+                                    second: "2-digit", hour12: !use24});
   }
 
   /* Settings' Time choice, which the log's times and the last update now
@@ -2650,7 +3085,9 @@
     const date = new Date(value);
     return Number.isNaN(date.getTime())
       ? String(value)
-      : date.toLocaleTimeString([], {hour12: !uses24Hours()});
+      : date.toLocaleTimeString([], {hour: uses24Hours() ? "2-digit" : "numeric",
+                                     minute: "2-digit", second: "2-digit",
+                                     hour12: !uses24Hours()});
   }
 
   /* A simulated length in the unit it reads in: picoseconds under one
@@ -2791,6 +3228,8 @@
     }
     toast.querySelectorAll(".dashboard-toast-action").forEach((old) => old.remove());
     said.textContent = message;
+    // Read out, unless whoever showed it has said it already (`refuse`).
+    said.removeAttribute("aria-hidden");
     toast.setAttribute("data-kind", kind || "ok");
     const offered = action && action.label && typeof action.run === "function";
     toast.style.pointerEvents = offered ? "auto" : "";
@@ -2985,15 +3424,44 @@
     window.dispatchEvent(new CustomEvent(`dashboard:${name}`, {detail}));
   }
 
+  function focusEntity(entity) {
+    if (!entity) return;
+    navigate("viewer");
+    emit("residue-focus", entity);
+  }
+
+  function setExactFrame(frame, time, signature) {
+    if (state.playbackSignature !== signature || !Number.isInteger(frame) || frame < 0) return false;
+    state.exactFrame = {frame, time: Number.isFinite(time) ? time : null, signature};
+    // The total and the slider's range; the counter is written once the
+    // frame is drawn (the viewer's `setPlaybackFrame`).
+    applyPlayback(state.playbackData, {counter: false});
+    return true;
+  }
+
+  function clearExactFrame(signature) {
+    if (signature && state.exactFrame?.signature !== signature) return false;
+    state.exactFrame = null;
+    applyPlayback(state.playbackData);
+    return true;
+  }
+
   window.FastMDXDashboard = {
     get state() { return JSON.parse(JSON.stringify(state)); },
     navigate,
     showAnalysis,
+    focusEntity,
     applyStatus,
     applyAppState,
     applyMetrics,
     applyStructure,
     applyPlayback,
+    setPlaybackPosition,
+    placeInRun,
+    timeDigitsOf,
+    timeSaid,
+    setExactFrame,
+    clearExactFrame,
     applyResults,
     on(eventName, handler) {
       window.addEventListener(`dashboard:${eventName}`, (event) => handler(event.detail));

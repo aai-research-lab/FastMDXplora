@@ -27,6 +27,7 @@ RIGHT = (
     "drawn once and held fixed across frames",
     "where the boundary between them is drawn is a convention",
     "a state drawn at random",
+    "the starting velocities are drawn at",
 )
 
 
@@ -56,7 +57,7 @@ def test_no_message_draws_a_figure():
 def test_no_page_of_the_docs_draws_a_figure(page):
     text = (Path(__file__).resolve().parent.parent / "docs" / page).read_text(encoding="utf-8")
     statistical = re.compile(r"\b(seed|noise|segments|thermostat draws|draws a seed|one is "
-                             r"drawn|drawn and recorded|drawn from)\b", re.IGNORECASE)
+                             r"drawn|drawn and recorded|drawn from|velocities are drawn)\b", re.IGNORECASE)
     wrong = [line for line in text.splitlines()
              if DRAWN.search(line) and not statistical.search(line)]
     assert wrong == []

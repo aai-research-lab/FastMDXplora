@@ -28,6 +28,7 @@ a guess with this study's name on it.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 from dataclasses import dataclass, field, replace
@@ -65,6 +66,8 @@ SETTINGS: dict[str, tuple[str, ...]] = {
     "setup.structure.residue_state_not_permitted": ("setup.residue_states",),
     "setup.ligand.multiple_molecules": ("setup.ligand",),
     "setup.ligand.pose_unavailable": ("setup.ligand_pose",),
+    "setup.ligand.place_unsaid": ("setup.ligand_name", "setup.ligand_pose"),
+    "setup.ligand.chemistry_needed": ("setup.ligand", "setup.ligand_name"),
     "setup.ligand.clash": ("setup.ligand", "setup.ligand_clash_threshold_nm",
                            "setup.check_ligand_clashes"),
     "setup.forcefield.unknown": ("setup.forcefield",),
@@ -113,7 +116,10 @@ class Price:
 
     def as_text(self) -> str:
         if self.production_ns <= 0 and self.equilibration_ns <= 0:
-            return "no simulation"
+            # A floor of nothing (its stopping rule's rounds to come) is not
+            # "no simulation": the rounds extend the runs.
+            return ("only what its stopping rule's rounds run" if self.lower_bound
+                    else "no simulation")
         amount = f"{'at least ' if self.lower_bound else ''}{_ns(self.production_ns)} of production"
         if self.equilibration_ns > 0:
             amount += f" and {_ns(self.equilibration_ns)} of equilibration"
@@ -166,11 +172,25 @@ class Remedy:
     price: Price | None = None
     #: The runs or windows it covers, by name.
     covers: tuple[str, ...] = field(default_factory=tuple)
+    #: Where ``argv`` is run from, where it is the person's own command
+    #: line, its paths as typed (`agent.staged.stopped_before_its_price`):
+    #: "" for the GUI's own folder.
+    cwd: str = ""
+    #: Why ``argv`` is not run, where it would not run into this study: the
+    #: folder it is run from is gone, or the study was moved or renamed
+    #: since. "" where nothing stands in its way.
+    refused: str = ""
 
     def as_text(self, *, with_config: bool = True) -> str:
         text = f"{self.where}: {self.why} Fix: {self.fix}"
-        if self.command:
-            text += f" Run: `{self.command}`."
+        if self.refused:
+            # Not the thing to run: the refusal first, then what was typed.
+            text += f" {self.refused}"
+            if self.command:
+                text += f" It was typed{self._typed_in(True)} as `{self.command}`."
+        elif self.command:
+            text += (f" Run, in `{self.cwd}`: `{self.command}`." if self.cwd
+                     else f" Run: `{self.command}`.")
         if self.price is not None:
             text += f" Costs {self.price.as_text()}."
         if with_config and self.config:
@@ -184,11 +204,22 @@ class Remedy:
     def as_lines(self) -> list[str]:
         """For the console: the refusal, then what fixes it and its price."""
         lines = [f"{self.where}: {self.why}", f"  Fix: {self.fix}"]
-        if self.command:
-            lines.append(f"  Run: {self.command}")
+        if self.refused:
+            # Not the thing to run: the refusal first, then what was typed.
+            lines.append(f"  {self.refused}")
+            if self.command:
+                lines.append(f"  It was typed{self._typed_in(False)} as: {self.command}")
+        elif self.command:
+            lines.append(f"  Run, in {self.cwd}: {self.command}" if self.cwd
+                         else f"  Run: {self.command}")
         if self.price is not None:
             lines.append(f"  Costs {self.price.as_text()}.")
         return lines
+
+    def _typed_in(self, quoted: bool) -> str:
+        if not self.cwd:
+            return ""
+        return f", in `{self.cwd}`," if quoted else f", in {self.cwd},"
 
     def as_record(self) -> dict[str, Any]:
         return {"code": self.code, "where": self.where, "why": self.why,
@@ -197,7 +228,8 @@ class Remedy:
                 "suggestion": self.suggestion,
                 "command": self.command, "argv": list(self.argv), "config": self.config,
                 "decision": self.decision, "covers": list(self.covers),
-                "price": self.price.as_record() if self.price else None}
+                "price": self.price.as_record() if self.price else None,
+                "cwd": self.cwd, "refused": self.refused}
 
 
 # ---------------------------------------------------------------------------
@@ -234,8 +266,9 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
         # a checkpoint: "Stopped here in NVT equilibration, as asked." is
         # followed by "It had not reached production, so it wrote no
         # checkpoint", and the Problems list said it again in the fix.
-        return _resume(found.code, why, where, [root] if root else [], root, price=price,
-                       reason=found.message)
+        remedy = _resume(found.code, why, where, [root] if root else [], root, price=price,
+                         reason=found.message)
+        return _or_from_files(remedy, [found])
     if found.code.startswith("analysis.sampling.") and root is not None:
         asked = _longer(found.code, why, where, root, price=price)
         if asked is not None:
@@ -259,17 +292,73 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
             fix = (f"Rename `{settings[0]}` to `{near}`." if near and near in (permitted or ())
                    else f"Use one of the {_whose_keys(found)}: "
                         f"{', '.join(map(str, permitted or ()))}.")
+            # Another program's name: its meaning here goes with the fix,
+            # the unit above all (`dt: 0.002` renamed alone is 0.002 fs).
+            from fastmdxplora.config.loader import meant_elsewhere, unit_to_say
+
+            option = str(found.details.get("option") or "")
+            context = str(found.details.get("context") or "")
+            offered = set(map(str, permitted or ()))
+            if context == "sweep" and "." in option:
+                # A sweep's axis names its block, and offers whole names.
+                context, option = option.split(".", 1)
+                offered = {name.split(".", 1)[-1] for name in offered}
+            meant = meant_elsewhere(option, offered, context)
+            if meant and context in ("setup", "simulation") and "." not in meant[0] \
+                    and found.details.get("context") == "sweep":
+                meant = (f"{context}.{meant[0]}", meant[1])
+            if meant:
+                if meant[0] not in (permitted or ()):
+                    fix = f"Move it to `{meant[0]}`."
+                fix = fix[:-1] + f": it is {meant[1]}."
+            elif (near and near in (permitted or ())
+                    and context.split()[-1:] in (["setup"], ["simulation"])
+                    and unit_to_say(near, option)):
+                fix = fix[:-1] + f": it is {unit_to_say(near, option)}."
         elif permitted and settings:
             fix = f"Set `{settings[0]}` to one of: {', '.join(map(str, permitted))}."
+            if not near:
+                # Listed alone, `charmm36` read as the answer to `charmm36m`.
+                from fastmdxplora.config.loader import why_not_offered
+
+                fix += why_not_offered(str(found.details.get("option") or "").split(".")[-1],
+                                       str(found.details.get("given") or ""))
         elif permitted:
             fix = f"Use one of: {', '.join(map(str, permitted))}."
         else:
-            fix = "Use one of the values the refusal lists."
+            # Nothing listed (a selection that does not parse): said as a
+            # field the person chooses, not "the values the refusal lists".
+            fix = (f"Change {_either(settings)}. The value is yours to choose; "
+                   "the refusal says what it has to satisfy."
+                   if settings else "Change what the refusal names.")
     elif spec.disclosure == Disclosure.FIELD_ONLY:
         settings = _named(found) or SETTINGS.get(found.code, ())
         fix = (f"Change {_either(settings)}. The value is yours to choose; "
                "the refusal says what it has to satisfy."
                if settings else "Change what the refusal names.")
+        if settings == ("simulation.friction_per_ps",) and found.details.get("given") == 0:
+            # The schema's range and default, not a value chosen for them.
+            fix = "Set `simulation.friction_per_ps` above 0; the default is 1."
+    elif found.code == "simulation.resume.ensemble_differs" and found.details.get("written"):
+        # Its `path` is the checkpoint, which has nothing to correct.
+        settings = ("simulation.ensemble",)
+        written, resolved = (str(found.details.get(key)) for key in ("written", "resolved"))
+        fix = (f"Set `simulation.ensemble: {written}` to carry the run on as it was, or "
+               f"`{resolved}` if {resolved.upper()} is what is meant.")
+    elif found.code == "simulation.resume.would_reequilibrate":
+        settings = ("simulation.minimize", "simulation.nvt_steps", "simulation.npt_steps",
+                    "simulation.ensemble", "simulation.resume_from")
+        written = found.details.get("written")
+        fix = ("Set `simulation.minimize: false`, `simulation.nvt_steps: 0`, "
+               "`simulation.npt_steps: 0` and `simulation.ensemble"
+               + (f": {written}`" if written else "` to the ensemble the run had")
+               + ", or name the study's folder in "
+               "`simulation.resume_from`, which does this and joins the pieces.")
+    elif found.code == "simulation.resume.timestep_differs" \
+            and found.details.get("written_fs"):
+        settings = ("simulation.timestep_fs",)
+        fix = (f"Set `simulation.timestep_fs: {found.details['written_fs']}`, the timestep "
+               "the checkpoint was written with.")
     elif spec.disclosure == Disclosure.ACTION:
         command = str(found.details.get("install_command") or "")
         path = found.details.get("path")
@@ -278,7 +367,9 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
         elif path:
             fix = f"Correct the file it names, {path}, as the refusal says."
         else:
-            fix = "Take the step the refusal names."
+            # The step itself where the refusal gives it as one: the terminal
+            # and the Overview show only the refusal's first sentence.
+            fix = str(found.details.get("step") or "Take the step the refusal names.")
     else:
         decision = True
         settings = DECIDED_IN.get(found.code, ())
@@ -342,24 +433,239 @@ def remedies_of(study: str | Path) -> list[Remedy]:
     carries a whole study on at once.
     """
     root = Path(study).expanduser().resolve()
-    from fastmdxplora.simulation.resume import _still_running
+    from fastmdxplora.gui.telemetry import _study_of
+    from fastmdxplora.simulation.resume import (_still_running, another_host_said,
+                                                being_carried_on)
 
     try:
         # A study carried on keeps the record of its process in the piece
         # being run: it was offered to be carried on again while it was.
+        # Going too while it or a run of it is held, or goes on another
+        # machine (`being_carried_on`).
+        owner = _study_of(root)
         if _still_running(root) or any(_still_running(piece)
                                        for piece in sorted(root.glob("segment-*"))
-                                       if piece.is_dir()):
+                                       if piece.is_dir()) or being_carried_on(owner):
             return []
     except Exception:  # noqa: BLE001 - a record, not a verdict
-        pass
+        owner = root
     try:
-        return _from_its_records(root)
+        found = _from_its_records(root)
     except OutsideWorkspace as refusal:
         # A record that says what stopped the study, refused by a held read
         # (`record_access`): not read, and nothing of it said. Not a study
         # with no such record either, which reads as stopped another way.
         return [_unread(refusal, root, "the study")]
+    from fastmdxplora.simulation.stopping import rule_owed
+
+    # Its runs ended well and its stopping rule was never applied to them:
+    # `fastmdx resume` applies it (`stopping.rule_owed`). Where a resume
+    # carried it on since an earlier stop and ended, the rule's sentence is
+    # the reason, not the stop that resume carried on from.
+    owed = rule_owed(root)
+    if owed is None and not found:
+        from fastmdxplora.simulation.stopping import round_ended
+
+        # A round cut (in its join, say) gives its resume as the rule's
+        # card does (`stopping.round_ended`).
+        ended = round_ended(root)
+        owed = ended if ended is not None and ended.state == "interrupted" else None
+    if owed is not None and (not found or owed.state == "interrupted"):
+        found = [Remedy(code=STOPPED_REFUSAL if owed.state == "stopped"
+                        else INTERRUPTED_CODE, where="the study", why=owed.said,
+                        fix=owed.carry_on_on_a_page, command=" ".join(owed.argv),
+                        argv=owed.argv[1:])]
+    from fastmdxplora.agent.staged import stopped_before_its_price
+
+    again = stopped_before_its_price(root)
+    if again is not None:
+        # A study with a budget stopped in its setup stage: a resume of it
+        # ran setup alone and read it finished.
+        typed = tuple(str(word) for word in again.get("argv") or ())
+        cwd = str(again.get("cwd") or "") if typed else ""
+        # Run where a page watches it: a dashboard of its own (`--dashboard`)
+        # waited, once the study ended, for a Ctrl-C the GUI's Run cannot give.
+        # Checked as it is run: read as typed, a `~` its dashboard expanded
+        # was taken for the study's folder, and the Run went into `./~`.
+        argv = _as_run_again(typed, cwd)
+        again_said = dict(fix="Run the study again, its setup first: it stopped before "
+                              "its simulation began, so only its setup is recorded.",
+                          command="fastmdx " + shlex.join(argv) if argv else "",
+                          argv=argv, cwd=cwd, refused=_why_not_run_into(root, argv, cwd),
+                          price=None)
+        found = [replace(remedy, **again_said)
+                 if remedy.argv[:1] == ("resume",) or remedy.command.startswith("fastmdx resume")
+                 else remedy for remedy in found] or [
+            # Stopped as its runs' setup ended, each run "ok": nothing else
+            # says it stopped.
+            Remedy(code=STOPPED_REFUSAL, where="the study",
+                   why="It was stopped when asked as its setup ended.", **again_said)]
+    try:
+        elsewhere = another_host_said(owner)
+    except Exception:  # noqa: BLE001 - its fixes as they are
+        elsewhere = ""
+    if elsewhere:
+        # Its process was another machine's, not seen to end from here: the
+        # person's to run, once it has ended there, never run from here, and
+        # said why.
+        from fastmdxplora.simulation.stopping import _where_its_process_was
+
+        where = _where_its_process_was(owner).strip()
+        found = [replace(remedy, decision=True,
+                         why=remedy.why if where in remedy.why else f"{remedy.why} {where}")
+                 for remedy in found]
+    return found
+
+
+def _output_named(argv: tuple[str, ...]) -> str | None:
+    """The folder a command line names with `--output` (as argparse reads
+    it, `--output=DIR` and a prefix such as `--out` too), or None."""
+    named = None
+    for at, word in enumerate(argv):
+        flag, equals, value = word.partition("=")
+        if len(flag) >= 4 and "--output".startswith(flag):
+            named = value if equals else (argv[at + 1] if at + 1 < len(argv) else None)
+    return named
+
+
+#: explore's dashboard flags, and whether each takes a value.
+_DASHBOARD_FLAGS = {"--dashboard": False, "--live-dashboard": False,
+                    "--dashboard-stop-on-complete": False, "--dashboard-open-browser": False,
+                    "--dashboard-host": True, "--dashboard-port": True,
+                    "--dashboard-refresh-seconds": True, "--dashboard-frame-interval": True,
+                    "--dashboard-ligand-resname": True,
+                    "--dashboard-binding-pocket-cutoff-A": True,
+                    "--dashboard-max-playback-frames": True}
+
+
+def _dashboard_flag(word: str) -> str | None:
+    """The dashboard flag ``word`` names (whole, or a prefix argparse takes
+    as only that flag), or None."""
+    flag = word.partition("=")[0]
+    if flag in _DASHBOARD_FLAGS:
+        return flag
+    if not flag.startswith(("--da", "--l")):
+        return None
+    named = [name for name in _DASHBOARD_FLAGS if name.startswith(flag)]
+    return named[0] if len(named) == 1 else None
+
+
+def _without_a_dashboard(argv: tuple[str, ...]) -> tuple[str, ...]:
+    """``argv`` with explore's dashboard flags (and their values) left out."""
+    left: list[str] = []
+    words = iter(argv)
+    for word in words:
+        flag = _dashboard_flag(word)
+        if flag is None:
+            left.append(word)
+        elif _DASHBOARD_FLAGS[flag] and "=" not in word:
+            next(words, None)
+    return tuple(left)
+
+
+def _as_run_again(typed: tuple[str, ...], cwd: str) -> tuple[str, ...]:
+    """The line typed, as its fix runs it: its dashboard flags left out.
+    Where it had a dashboard, explore put the study in its `--output` (or
+    its config's `output`) with `~` expanded and made whole
+    (`cli.main._resolve_dashboard_output_dir`); with none, explore expands
+    nothing, so that folder is named in full."""
+    argv = _without_a_dashboard(typed)
+    if not any(_dashboard_flag(word) in ("--dashboard", "--live-dashboard") for word in typed):
+        return argv
+    named = _output_named(argv) or _output_of_its_config(argv, cwd)
+    if named is None:
+        return argv
+    folder = Path(named).expanduser()
+    if not folder.is_absolute():
+        if not cwd:
+            return argv
+        folder = Path(cwd) / folder
+    left: list[str] = []
+    words = iter(argv)
+    for word in words:
+        flag, equals, _value = word.partition("=")
+        if len(flag) >= 4 and "--output".startswith(flag):
+            if not equals:
+                next(words, None)
+            continue
+        left.append(word)
+    return (*left, "--output", str(folder.resolve()))
+
+
+def _config_named(argv: tuple[str, ...]) -> str | None:
+    """The config file a command line names (`-c`, `-config`, `--config`,
+    with `=` too), or None."""
+    named = None
+    for at, word in enumerate(argv):
+        flag, equals, value = word.partition("=")
+        if flag in ("-c", "-config", "--config"):
+            named = value if equals else (argv[at + 1] if at + 1 < len(argv) else None)
+        elif word.startswith("-c") and not word.startswith("-config") and len(word) > 2:
+            named = word[2:]
+    return named
+
+
+def _output_of_its_config(argv: tuple[str, ...], cwd: str) -> str | None:
+    """The `output` the command line's config names, read from ``cwd`` as
+    explore reads it, or None where it names none or cannot be read."""
+    import yaml
+
+    named = _config_named(argv)
+    if not named:
+        return None
+    path = Path(named)
+    if not path.is_absolute():
+        if not cwd:
+            return None
+        path = Path(cwd) / path
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return None
+    output = data.get("output") if isinstance(data, dict) else None
+    return str(output) if output else None
+
+
+def _why_not_run_into(root: Path, argv: tuple[str, ...], cwd: str) -> str:
+    """Why the command that runs a study again, its setup first, is not run
+    for the study at ``root``: the folder it is run from is gone, or its
+    `--output`, read from there, is not this study (moved or renamed since
+    it stopped), which it would run into a new folder or another study.
+    "" where neither."""
+    if not argv:
+        return ""
+    if cwd and not Path(cwd).is_dir():
+        return (f"It is run from {cwd}, where it was first run, and that folder is not "
+                "there now, so it is not run from here. Run it again from a folder where "
+                "its config is, with `--output` naming the study where it is now.")
+    named = _output_named(argv)
+    if named is None:
+        # Saved before its folder was named on the line (an earlier build):
+        # its config's `output`, where it gives one.
+        named = _output_of_its_config(argv, cwd)
+    if named is None and not cwd:
+        # Saved with no folder it was typed in: nothing to read it from.
+        return ""
+    if named is None:
+        return ("It names no folder for the study, so it would run one elsewhere, and it "
+                "is not run from here. Run it again with `--output` naming the study where "
+                "it is now.")
+    # As the budget path reads it, with no dashboard in the line run
+    # (`_as_run_again`): `~` not expanded after `--output=`.
+    output = Path(named)
+    if not output.is_absolute():
+        if not cwd:
+            return ""
+        output = Path(cwd) / output
+    try:
+        same = output.resolve() == root.resolve()
+    except (OSError, RuntimeError):
+        same = False
+    if same:
+        return ""
+    return (f"It runs into {output}, and this study is at {root}: it was moved or renamed "
+            "since it stopped, so it is not run from here. Run it again with `--output` "
+            "naming the study where it is now.")
 
 
 def _unread(refusal: OSError, root: Path, where: str) -> Remedy:
@@ -400,7 +706,18 @@ def _from_its_records(root: Path) -> list[Remedy]:
     if failed is None:
         return _stopped_unrecorded(root)
     name, refusal = failed
-    return [remedy_for(refusal, study=root, where=f"the study's {name}")]
+    remedy = remedy_for(refusal, study=root, where=f"the study's {name}")
+    from fastmdxplora.simulation.resume import analysis_owed, how_a_resume_finds
+
+    if analysis_owed(root) and (how_a_resume_finds(root) or {}).get("own"):
+        # Its analyses of its joined pieces ended in an error of their own,
+        # which a resume refuses: analysed again once put right, as its
+        # round's sentence, its page and the Agent say.
+        argv = ("explore", "--output", str(root), "--include", "analysis", "report",
+                "--rerun")
+        remedy = replace(remedy, fix="Put right what its analyses said, then analyse it again.",
+                         command="fastmdx " + " ".join(argv), argv=argv, price=None)
+    return [remedy]
 
 
 def _stopped_unrecorded(root: Path) -> list[Remedy]:
@@ -430,6 +747,8 @@ def _stopped_unrecorded(root: Path) -> list[Remedy]:
 
 #: The refusal said of a run that ended without recording its end.
 INTERRUPTED_CODE = "simulation.run.interrupted"
+#: A round's piece whose join failed (`telemetry._its_join_owed`).
+JOIN_FAILED_CODE = "simulation.round.join_failed"
 #: And of one asked to stop (`simulation.runner.STOPPED_CODE`).
 STOPPED_REFUSAL = "simulation.run.stopped"
 
@@ -449,12 +768,74 @@ def _interrupted(root: Path) -> Remedy | None:
     # A run that had taken every step it planned before its record went
     # quiet finished (the Python API writes no end of its own): it was
     # offered `fastmdx resume` beside a report of the whole run.
-    if stands.get("status") != "interrupted":
+    if stands.get("status") != "interrupted" and not (
+            stands.get("status") == "failed" and stands.get("join_owed")):
+        # A piece whose join failed in its study's round is carried on as
+        # one cut before its join is: said with the round's failure.
         return None
     ended = stands.get("ended_by")
+    from fastmdxplora.gui.telemetry import ANALYSIS_OWED
+
+    if ended == ANALYSIS_OWED or stands.get("join_owed"):
+        # What these say in place of a resume's own words would hide why a
+        # resume is refused.
+        barred = _not_to_be_resumed([root], root)
+        if barred is not None:
+            return Remedy(
+                code=(JOIN_FAILED_CODE if stands.get("status") == "failed"
+                      else INTERRUPTED_CODE), where="the study",
+                why="Its pieces are not yet joined and analysed.", fix=barred,
+                decision=True)
+    if ended == ANALYSIS_OWED:
+        # Its simulation ended and was joined; what is owed runs here, and
+        # nothing is carried on from a checkpoint. The card names its
+        # subject ("The study:") before the reason.
+        why = ("Its process ended after its pieces were joined, before their analyses and "
+               "report had run.")
+        remedy = _resume(INTERRUPTED_CODE, why, "the study", [root], root)
+        from fastmdxplora.simulation.resume import how_a_resume_finds
+
+        own = (how_a_resume_finds(root) or {}).get("own")
+        if own:
+            # Its analyses ended in an error of their own, which a resume
+            # refuses: analysed again, as its round's sentence says.
+            argv = ("explore", "--output", str(root), "--include", "analysis", "report",
+                    "--rerun")
+            return replace(
+                remedy, why=f"Its analyses of its joined pieces ended in an error: {own}",
+                fix="Put right what its analyses said, then analyse it again.",
+                command="fastmdx " + " ".join(argv), argv=argv, price=None)
+        unpriced = remedy.fix[remedy.fix.find(" The price is not given"):] if (
+            " The price is not given" in remedy.fix) else ""
+        return replace(remedy, fix="Run its analyses and report over the joined pieces."
+                                   + unpriced)
+    if stands.get("join_owed"):
+        # Its last piece ran to its end, and its process ended before the
+        # piece was joined (`telemetry._its_join_owed`): said in its own
+        # words, never as a day of silence; `fastmdx resume` joins it.
+        why = str(stands.get("latest_error") or "Its last piece was not joined.")
+        # The study's own resume (`_resume` gives a run of several's), as
+        # the health card gives it.
+        if stands.get("status") == "failed":
+            # What failed the join (its own refusal, said above) is put right
+            # first: the same join run at once fails the same way, so it is
+            # the person's to run, not run from here at once.
+            return replace(_resume(JOIN_FAILED_CODE, why, "the study", [root], root,
+                                   price=False),
+                           fix="Put right what failed the join (above), then join it again "
+                               "and run its analyses and report.", decision=True)
+        return replace(_resume(INTERRUPTED_CODE, why, "the study", [root], root,
+                               price=False),
+                       fix="Join its last piece, then run its analyses and report.")
     if ended == "process":
         why = ("The run ended without recording its end: its process is gone "
                "(the machine restarted, or it was ended by a scheduler or by hand).")
+    elif ended == "silence_elsewhere":
+        # Said of its own span: an hour, its process on another machine or
+        # container (`telemetry.SILENT_ELSEWHERE`); where is said after it.
+        why = ("Nothing has been written for an hour, and its process was recorded on "
+               "another machine or container: look there first, two runs must not write "
+               "to one study.")
     else:
         why = ("Nothing has been written for a day, and no process on this machine "
                "runs it. If it runs on another machine or under a scheduler, look "
@@ -467,7 +848,9 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
     planned = {str(p.get("run_id")): p for p in batch.get("planned") or []
                if isinstance(p, dict)}
     stopped: list[tuple[str, Path, str]] = []
+    not_fetched: list[Any] = []
     unstarted: list[tuple[str, Path]] = []
+    ended: list[tuple[str, Path]] = []
     windows: dict[int, tuple[str, Path, dict[str, Any] | None]] = {}
     remedies: list[Remedy] = []
     for run in batch.get("runs") or []:
@@ -487,29 +870,71 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
             continue
         if run.get("status") != "error":
             continue
+        from fastmdxplora.batch.explorer import (CUT_IN_THE_ROUNDS, RESUME_REFUSED,
+                                                 STOPPED_IN_THE_ROUNDS, WORKER_ENDED)
+
+        if run.get("error_type") in (STOPPED_IN_THE_ROUNDS, CUT_IN_THE_ROUNDS):
+            # Stopped or cut in its study's round: fixed as the round's own
+            # sentence says (`stopping.round_ended`), never as a refusal of
+            # its own with no code and no cost.
+            continue
+        if run.get("error_type") == WORKER_ENDED:
+            # Its worker ended abruptly while it ran: carried on from its
+            # last checkpoint, as a run stopped is.
+            ended.append((run_id, folder))
+            continue
         refusal = _refusal_of_run(run)
         if run.get("error_type") == "Stopped" or _retryable(refusal):
-            stopped.append((run_id, folder, str(refusal.get("code") or "simulation.run.stopped")))
+            code = str(refusal.get("code") or "")
+            # Stopped with no refusal of its own (no phase recorded it: a
+            # broken pool's survivor, a run stopped at once): a stop, never
+            # "a refusal that has not been given a code yet".
+            not_fetched.append(refusal)
+            stopped.append((run_id, folder, code if _retryable(refusal) else STOPPED_REFUSAL))
             continue
         if index is not None:
             windows[index] = (run_id, folder, refusal)
             continue
+        if run.get("error_type") == RESUME_REFUSED:
+            # Its resume refused it, with what to do, which a refusal with no
+            # code of its own said the software did not know.
+            barred = _not_to_be_resumed([folder], root)
+            if barred is not None:
+                from fastmdxplora.analysis.joining import FRAMES_MISSING
+
+                remedies.append(Remedy(
+                    code=FRAMES_MISSING if "its run recorded" in barred else refusal.get(
+                        "code", ""), where=run_id, why="It was not carried on.",
+                    fix=barred, decision=True))
+                continue
         remedies.append(remedy_for(refusal, study=folder, where=run_id))
-    if stopped or unstarted:
-        code = next((c for _, _, c in stopped if known(c)), "simulation.run.stopped")
-        names = [run_id for run_id, _, _ in stopped] + [run_id for run_id, _ in unstarted]
-        why = (f"{_counted(len(stopped), 'run')} stopped where "
-               f"{'it' if len(stopped) == 1 else 'they'} can be carried on"
-               if stopped else "")
+    if stopped or unstarted or ended:
+        # A run ended with its worker is carried on from its last checkpoint,
+        # as a run whose process is gone is.
+        code = next((c for _, _, c in stopped if c != STOPPED_REFUSAL),
+                    STOPPED_REFUSAL if stopped or not ended else INTERRUPTED_CODE)
+        names = ([run_id for run_id, _, _ in stopped] + [run_id for run_id, _ in ended]
+                 + [run_id for run_id, _ in unstarted])
+        parts = []
+        if stopped:
+            parts.append(f"{_counted(len(stopped), 'run')} stopped where "
+                         f"{'it' if len(stopped) == 1 else 'they'} can be carried on")
+        if ended:
+            parts.append(f"{_counted(len(ended), 'run')} ended with "
+                         f"{'its worker' if len(ended) == 1 else 'their workers'}, killed "
+                         "while running")
         if unstarted:
-            why += (" and " if why else "") + f"{_counted(len(unstarted), 'run')} did not start"
+            parts.append(f"{_counted(len(unstarted), 'run')} did not start")
+        why = ", ".join(parts[:-1]) + ((", and " if len(parts) > 2 else " and ")
+                                       if len(parts) > 1 else "") + parts[-1]
         why = why[0].upper() + why[1:] + "."
-        if code != "simulation.run.stopped":
+        if code not in (STOPPED_REFUSAL, INTERRUPTED_CODE):
             why += f" {code_for(code).summary}"
         remedy = _resume(code, why, "the study",
-                         [folder for _, folder, _ in stopped] + [f for _, f in unstarted], root,
+                         [folder for _, folder, _ in stopped] + [f for _, f in ended]
+                         + [f for _, f in unstarted], root,
                          unstarted=len(unstarted))
-        remedies.insert(0, _covering(remedy, names))
+        remedies.insert(0, _covering(_or_from_files(remedy, not_fetched), names))
     if any(refusal is not None for _, _, refusal in windows.values()):
         remedies.append(_failed_windows(root, batch, windows))
     try:
@@ -631,6 +1056,33 @@ def _counted(n: int, noun: str) -> str:
     return f"{n} {noun}{'' if n == 1 else 's'}"
 
 
+def _or_from_files(remedy: Remedy, refusals: list[Any]) -> Remedy:
+    """The remedy, saying too that a structure RCSB could not be asked for
+    can be given as a file: on a closed cluster RCSB never answers, however
+    long it is waited for."""
+    urls = []
+    for refusal in refusals:
+        found = _as_refusal(refusal)
+        step = found.details.get("step")
+        if found.code == "environment.service.unreachable" and step:
+            # A proxy's refusal, which no waiting changes.
+            remedy = replace(remedy, fix=remedy.fix.replace(
+                "Once the service answers again, carry", f"{step} Then carry", 1))
+        url = str(found.details.get("url") or "")
+        if (found.code == "environment.service.unreachable"
+                and url.startswith("https://files.rcsb.org/download/") and url not in urls):
+            urls.append(url)
+    if not urls:
+        return remedy
+    said = urls if len(urls) < 4 else [*urls[:3], f"{len(urls) - 3} more"]
+    listed = " and ".join(filter(None, [", ".join(said[:-1]), said[-1]]))
+    return replace(remedy, fix=(
+        f"{remedy.fix} Where this machine cannot reach RCSB, download {listed} on one that "
+        "can, and run the study in a new folder with "
+        + ("the file in place of its identifier." if len(urls) == 1 else
+           "the files in place of their identifiers.")))
+
+
 def _resume(code: str, why: str, where: str, folders: list[Path],
             study: Path | None, *, unstarted: int = 0, price: bool = True,
             reason: str = "") -> Remedy:
@@ -638,6 +1090,9 @@ def _resume(code: str, why: str, where: str, folders: list[Path],
 
     ``reason`` is the stop's whole message where ``why`` is only its first
     sentence; what the fix says of a checkpoint is not said twice."""
+    barred = _not_to_be_resumed(folders, study) if not unstarted else None
+    if barred is not None:
+        return Remedy(code=code, where=where, why=why, fix=barred, decision=True)
     said = next((fix for prefix, fix in _RETRY_AFTER.items()
                  if code == prefix or code.startswith(prefix + ".")), _RETRY_OTHERWISE)
     carried = len(folders) - unstarted
@@ -690,12 +1145,80 @@ def _resume(code: str, why: str, where: str, folders: list[Path],
     cost = (Price(production_ns=_round(production), equilibration_ns=_round(equilibration),
                   runs=len(folders), seconds=seconds, platform=platform)
             if folders and price and not unpriced else None)
+    if study is not None:
+        from fastmdxplora.batch.explorer import campaign_of
+
+        # A run of a study of several is carried on by its study's resume:
+        # its own ran it alone and left its study's round unjudged.
+        study = campaign_of(study) or study
     said = _command(["resume", str(study)]) if study else {"command": RESUME, "argv": ()}
+    # Its rule's rounds still to come may extend its runs past their plan:
+    # the price is a floor, and the ceiling is said.
+    ceiling = _the_rule_may_extend(study) if study is not None else None
+    if cost is not None and ceiling is not None:
+        cost = replace(cost, lower_bound=True)
+    from fastmdxplora.simulation.sampling_ask import length_said
+
+    rounds = (f" Its stopping rule may then extend the runs, up to its "
+              f"{length_said(ceiling)} ceiling." if ceiling is not None else "")
     return Remedy(code=code, where=where, why=why,
                   fix=(f"{family} Production already written is kept, and the "
                        "analyses run over the whole." if written or not folders
-                       else family) + unpriced,
+                       else family) + rounds + unpriced,
                   **said, price=cost)
+
+
+#: How a run that `fastmdx resume` would refuse is said, before why.
+NOT_CARRIED_ON = "It cannot be carried on as it is: "
+
+
+def _not_to_be_resumed(folders: list[Path], study: Path | None) -> str | None:
+    """What to say in place of `fastmdx resume` where it would refuse the
+    study of one run: offered all the same, it was the last line on the
+    screen after its own refusal. For runs of a study of several, only where
+    none of ``folders`` can be: its resume carries the others on."""
+    from fastmdxplora.simulation.resume import why_not_carried_on
+
+    if study is None or not folders:
+        return None
+    whys = []
+    try:
+        for folder in folders:
+            # A piece of a study is carried on by its study's resume.
+            of = (folder.parent if folder.name.startswith("segment-")
+                  and (folder.parent / "simulation").is_dir() else folder)
+            why = why_not_carried_on(of)
+            if why is None:
+                return None
+            whys.append(why.rstrip("."))
+    except Exception:  # noqa: BLE001 - a record, not a verdict
+        return None
+    if len(whys) == 1:
+        return f"{NOT_CARRIED_ON}{whys[0]}."
+    return "None of them can be carried on as it is. " + " ".join(f"{why}." for why in whys)
+
+
+def _the_rule_may_extend(study: Path) -> float | None:
+    """The ceiling of a study whose stopping rule has rounds still to come
+    (not determined, nor at its ceiling): its runs may be extended past
+    their plan, up to it. None where it has no rule, its rule ended, or its
+    record is not the reader's to read (a run's page, held to the run)."""
+    where = Path(study) / "stopping.json"
+    if not record_access.can_read(where):
+        return None
+    try:
+        record = json.loads(record_access.read_text(where, encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or not record.get("targets"):
+        return None
+    if str(record.get("outcome") or "running") not in ("running", "stopped", "not_applied"):
+        return None
+    try:
+        ceiling = float(record["max_duration_ns"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return ceiling if ceiling > 0 else None
 
 
 def _checkpoint_written(folder: Path) -> bool | None:
@@ -1016,6 +1539,24 @@ def _covering(remedy: Remedy, names: list[str]) -> Remedy:
     return replace(remedy, covers=tuple(names))
 
 
+def _as_its_study_plans_it(folder: Path) -> dict[str, Any]:
+    """A run's ``simulation`` block as its study planned it, from the
+    study's `batch_manifest.json` (``runs/<run>`` of the study); empty where
+    it is not planned there."""
+    from fastmdxplora.batch.explorer import campaign_of
+
+    study = campaign_of(folder)
+    if study is None:
+        return {}
+    batch = _read(study / "batch_manifest.json")
+    for planned in (batch.get("planned") or []) if isinstance(batch, dict) else []:
+        if isinstance(planned, dict) and str(planned.get("run_id")) == folder.name:
+            options = planned.get("options") if isinstance(planned.get("options"), dict) else {}
+            simulation = options.get("simulation")
+            return dict(simulation) if isinstance(simulation, dict) else {}
+    return {}
+
+
 def _planned(folder: Path | None) -> tuple[float, float]:
     """(production, equilibration) in ns, as the run's own config plans them,
     resolved by the runner's own function: a run that names no length runs
@@ -1027,7 +1568,12 @@ def _planned(folder: Path | None) -> tuple[float, float]:
     from fastmdxplora.simulation.runner import plan_stages
 
     sim: dict[str, Any] = {}
-    if folder is not None:
+    if folder is not None and not os.path.lexists(Path(folder) / "resolved_config.yml"):
+        # A run that never started has no config of its own: its study's
+        # plan of it (`batch_manifest.json`'s ``planned``) says its lengths,
+        # where the package's defaults priced a run of 10 ps at hours.
+        sim = _as_its_study_plans_it(Path(folder))
+    elif folder is not None:
         resolved = Path(folder) / "resolved_config.yml"
         try:
             config = yaml.safe_load(record_access.read_text(resolved, encoding="utf-8")) or {}

@@ -8,12 +8,14 @@ and caches the result.
 
 from __future__ import annotations
 
+import hmac
 import io
 import csv
 import json
 import logging
 import mimetypes
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -29,6 +31,8 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from fastmdxplora.gui.browse import is_study
 from fastmdxplora.gui.hosting import ACCOUNT_HEADER, SECRET_HEADER, Hosting
+from fastmdxplora.gui.launch_key import KEY_HEADER, REFUSED_HEADER, LaunchKey, without_the_key
+from fastmdxplora.gui import launch_key as _launch_key
 from fastmdxplora.gui.exploration import (
     _NO_CURRENT_RUN,
     DashboardRuntime,
@@ -61,8 +65,37 @@ from fastmdxplora.gui.telemetry import (
 )
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.refusals import BackendUnavailable
+from fastmdxplora.study_files import artifact_address
 
 logger = logging.getLogger("fastmdxplora.gui.server")
+
+
+def _asked_of_the_disk(ask: Any) -> Any:
+    """What ``ask`` answers; None where the disk does not let it (a path that
+    is a file, or not to be read), which the run then says for itself."""
+    try:
+        return ask()
+    except (OSError, ValueError, RuntimeError):
+        return None
+
+
+def _defaults_of_the_form(app_runtime: Any, request: dict[str, Any],
+                          hosted: bool) -> tuple[Any, Any]:
+    """Your defaults as Run will be given them for the form's study: those
+    found from its results folder where it names one, else the workspace's;
+    and that folder (None where none is named)."""
+    from fastmdxplora.config.loader import ConfigError
+    from fastmdxplora.gui.agent_panel import your_defaults
+    from fastmdxplora.gui.exploration import _defaults_found_from
+
+    asked_for = None if hosted else _asked_of_the_disk(
+        lambda: app_runtime.folder_asked_for(request))
+    if asked_for is not None:
+        return _defaults_found_from(asked_for), asked_for
+    try:
+        return your_defaults(app_runtime), None
+    except ConfigError:
+        return None, None
 
 
 def _imported_by_the_routes() -> tuple[str, ...]:
@@ -108,9 +141,17 @@ class _DashboardServer(ThreadingHTTPServer):
     #: rather than holding `server_close` on its thread.
     closing = False
 
+    #: This launch's key (`gui.launch_key`): every request without it is
+    #: refused. A server given none answers nothing but the refusal, unless
+    #: it is hosted, where the proxy's secret is the trust instead.
+    launch_key: Any = None
+
     def shutdown(self) -> None:
         self.closing = True
         super().shutdown()
+        if self.launch_key is not None:
+            # Its key file removed, and its key no longer this process's.
+            _launch_key.stopped(int(self.server_address[1]), self.launch_key)
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         raised = sys.exc_info()[0]
@@ -152,6 +193,7 @@ GETS_ANSWERED_BEYOND_LOOPBACK = frozenset({
     "/api/measure-over-frames", "/api/residue-values", "/api/secondary-structure",
     "/api/frames-info", "/api/frames-superposed", "/api/interactions-over-frames",
     "/api/frames-pieces", "/structure/frames-piece.xtc",
+    "/api/exact-frame", "/structure/exact-frame.xtc",
     "/api/chain-contacts", "/api/occupancy", "/api/water-sites", "/api/motion",
     "/api/states", "/api/state-difference", "/api/backbone-angles",
     "/api/contact-map", "/api/contact-pair", "/api/pocket-volume", "/structure/pocket.dx",
@@ -174,7 +216,8 @@ _READ_FROM_THE_RUN_SHOWN = frozenset({
     "/structure/frames-topology.pdb", "/api/occupancy", "/api/water-sites",
     "/structure/occupancy.dx", "/api/motion", "/api/states", "/api/state-difference",
     "/api/beside", "/structure/beside.pdb", "/structure/beside.dcd",
-    "/api/frames-pieces", "/structure/frames-piece.xtc", "/api/backbone-angles",
+    "/api/frames-pieces", "/structure/frames-piece.xtc", "/api/exact-frame",
+    "/structure/exact-frame.xtc", "/api/backbone-angles",
     "/api/contact-map", "/api/contact-pair", "/api/pocket-volume", "/structure/pocket.dx",
     "/api/timeline",
 })
@@ -184,6 +227,13 @@ _READ_FROM_THE_RUN_SHOWN = frozenset({
 #: so a script in it, the report dashboard's or anybody's, runs without the
 #: GUI's standing. Its forms, popups and navigation of the page are off.
 ARTIFACT_SANDBOX = "sandbox allow-scripts"
+
+
+#: The address a study's HTML page is read at under a launch key: the ticket
+#: for the study's images as a folder of the path, so the images the page
+#: names beside it are asked for with it. In its sandbox the page has no site
+#: of its own, and the launch's cookie is not sent with what it loads.
+_TICKETED = re.compile(r"/artifacts/~([0-9a-f]{32})/")
 
 
 def _can_run_script(content_type: str) -> bool:
@@ -276,7 +326,9 @@ def _a_run_in_its_study(inside: Path) -> tuple[Path, Callable[[Path], bool]] | N
     is: a record of one run linked to another's, or to the study's, is a
     link out of it and refused. Nothing else of the study is admitted. None
     for a study of its own."""
-    if inside.parent.name != "runs":
+    from fastmdxplora.batch.explorer import campaign_of
+
+    if inside.parent.name != "runs" or campaign_of(inside) is None:
         return None
     from fastmdxplora.gui.problems_view import admitted_for_problems
     from fastmdxplora.orchestrator import RUN_PROCESS_FILE
@@ -287,6 +339,11 @@ def _a_run_in_its_study(inside: Path) -> tuple[Path, Callable[[Path], bool]] | N
     def admitted(path: Path) -> bool:
         try:
             parts = path.relative_to(study).parts
+            if not parts:
+                # The study's folder, only as the way to its records
+                # admitted here (its process record, read as a lock is:
+                # whether it goes on another machine, `resume.going_elsewhere`).
+                return path.resolve() == study.resolve()
             if len(parts) == 1:
                 return (parts[0] in (RECORD, RUN_PROCESS_FILE, "batch_manifest.json", runs.name)
                         and path.resolve() == study / parts[0])
@@ -330,6 +387,8 @@ def _with_its_runs_process_records(study: Path,
 #: The names `record_access` gives a refused record that is not in the
 #: folder it was held to, which no path is relative to.
 _UNNAMED_REFUSALS = ("an unavailable record", "a non-regular record")
+#: How a record named outside the study, refused, is said.
+_NAMED_OUTSIDE = "a file named outside the study was not read"
 
 
 def _named_from(inside: Path, held: Path, name: str) -> str:
@@ -384,11 +443,21 @@ def _confined(root: Path, read: Callable[..., Any], *, keeps: bool = False) -> A
         try:
             answer = read(inside, scope.denied) if keeps else read(inside)
         except OSError:
-            return dict(_RECORDS_UNREADABLE)
+            # A record not saved (`record_access.save`), or one refused, is
+            # still named: not "the study's records could not be read".
+            unsaved = _unsaved_said(inside, held, scope.unsaved)
+            if not unsaved and not scope.denied:
+                return dict(_RECORDS_UNREADABLE)
+            answer = {"ok": False, "available": False,
+                      "reason": unsaved or _RECORDS_UNREADABLE["reason"]}
+        unsaved = _unsaved_said(inside, held, scope.unsaved)
+        if unsaved and isinstance(answer, dict):
+            answer = {**answer, "not_saved": unsaved}
     if isinstance(answer, dict):
         named = answer.get("unavailable")
-        refused = ({_named_from(inside, held, name) for name in scope.denied}
-                   | set(named if isinstance(named, list) else ()))
+        refused = _folders_said(inside, {_named_from(inside, held, name)
+                                         for name in scope.denied}
+                                | set(named if isinstance(named, list) else ()))
         if refused:
             # A copy: the answer may be one a reader keeps for its next call.
             # Each named with why it was not read, for the page to say so.
@@ -396,6 +465,51 @@ def _confined(root: Path, read: Callable[..., Any], *, keeps: bool = False) -> A
                       "unavailable_why": {name: _why_not_read(inside, name, held)
                                           for name in sorted(refused)}}
     return answer
+
+
+def _folders_said(inside: Path, names: set[str]) -> set[str]:
+    """``names`` (refused, in the open folder ``inside``), each in a folder
+    of it linked out of it named as that folder instead (``simulation/``),
+    once (`series.folder_out`)."""
+    from fastmdxplora.gui.series import folder_out
+
+    said = set()
+    for name in names:
+        folder = None if name in _UNNAMED_REFUSALS else folder_out(inside, inside / name)
+        said.add(folder or name)
+    return said
+
+
+def _unsaved_said(inside: Path, held: Path, unsaved: dict[str, str]) -> str:
+    """The records a held read did not save (`record_access.not_saved`),
+    each named in the open folder ``inside`` with why, in a sentence: ""
+    where it saved every one."""
+    said = []
+    for name, why in sorted(unsaved.items()):
+        named = _named_from(inside, held, name) if name != "a record" else name
+        said.append(f"{named} was not saved: {why}" if why == "it leads outside the study"
+                    else f"{named} could not be saved: {why}")
+    return "; ".join(said) + "." if said else ""
+
+
+def _bytes_confined(root: Path, read: Callable[[Path], tuple[bytes | None, dict[str, Any]]]
+                    ) -> tuple[bytes | None, dict[str, Any]]:
+    """``read(study)``, which gives bytes and what it says of them, held to
+    the study's own records as `_confined` holds a page's reads: no bytes
+    where the study's folder could not be opened to hold it."""
+    answer = _confined(root, read)
+    return answer if isinstance(answer, tuple) else (None, answer)
+
+
+def _held_bytes(path: Path) -> bytes | None:
+    """A file's bytes through `record_access`, held to the study within
+    `_bytes_confined`; None where it is not there or is refused."""
+    from fastmdxplora import record_access
+
+    try:
+        return record_access.read_bytes(path)
+    except OSError:
+        return None
 
 
 def _as_opened(value: Any, inside: str, opened: str) -> Any:
@@ -426,6 +540,29 @@ def _fixes_held(root: Path) -> dict[str, Any]:
     return answer if inside == opened else _as_opened(answer, inside, opened)
 
 
+def _fixes_offered(root: Path) -> dict[str, Any]:
+    """`GET /api/fixes`: the fixes read held to the study (`_fixes_held`),
+    the study walked first (`_links_out`). Where the POST would refuse, no
+    fix is offered to run: each says why (``not_run_here``) with its own
+    command (``terminal``), as the POST would say it."""
+    from fastmdxplora.gui.fixes_view import study_of
+
+    study = study_of(root)
+    links = (_links_out(_the_study_run(Path(study)))
+             if study is not None and Path(study).is_dir() else [])
+    answer = _fixes_held(root)
+    if not links or not isinstance(answer, dict):
+        return answer
+    for fix in answer.get("fixes") or []:
+        if fix.get("runnable"):
+            terminal = _at_the_terminal(fix.get("argv") or [], fix.get("cwd") or "")
+            fix["runnable"] = False
+            fix["terminal"] = terminal
+            fix["not_run_here"] = (_links_said(links) + " To run it anyway, at the terminal: "
+                                   + terminal)
+    return answer
+
+
 def _the_fix_shown(root: Path, index: Any, run_in: Path | None = None) -> bool:
     """Whether the fix at ``index`` that `run_a_fix` would run (read
     without a held read, in the study open there, ``run_in``) is the one the
@@ -438,7 +575,7 @@ def _the_fix_shown(root: Path, index: Any, run_in: Path | None = None) -> bool:
     except (TypeError, ValueError):
         return True
     shown, run = _fixes_held(root), fixes_payload(root if run_in is None else run_in)
-    keys = ("code", "where", "command", "argv")
+    keys = ("code", "where", "command", "argv", "cwd")
     try:
         return ([shown["fixes"][index].get(key) for key in keys]
                 == [run["fixes"][index].get(key) for key in keys])
@@ -499,26 +636,368 @@ def _status_unread() -> dict[str, Any]:
 def _refusals_said(answer: dict[str, Any]) -> str:
     """The records a `_confined` answer names as not read, each with why,
     in a sentence: "" where every record was read."""
-    from fastmdxplora.gui.series import NOT_READ_BECAUSE
+    from fastmdxplora.gui.series import FOLDER_OUT, NOT_READ_BECAUSE
 
     names = answer.get("unavailable") if isinstance(answer, dict) else None
     if not names:
         return ""
     why = answer.get("unavailable_why") or {}
-    said = "; ".join(f"{name} was not read: " + NOT_READ_BECAUSE.get(
-        why.get(name), "it leads outside the study, or to a file of the study that is not "
-        "one of its results") for name in names)
-    return said + (", so what it says is not shown." if len(names) == 1
-                   else ", so what they say is not shown.")
+
+    def one(name: str) -> str:
+        if name == _UNNAMED_REFUSALS[0]:
+            # Named by an address outside the study (`record_access` gives
+            # it no name of its own): no link, and said as what it is.
+            return _NAMED_OUTSIDE
+        return f"{name} was not read: " + NOT_READ_BECAUSE.get(
+            why.get(name), "it leads outside the study, or to a file of the study that is not "
+            "one of its results")
+
+    # A folder linked out is said once, as a folder, not as each of its
+    # records a link to a file.
+    folders = [name for name in names if name.endswith("/")]
+    records = [name for name in names if not name.endswith("/")]
+    parts = [FOLDER_OUT.format(name) for name in folders]
+    if records:
+        parts.append("; ".join(one(name) for name in records)
+                     + (", so what it says is not shown" if len(records) == 1
+                        else ", so what they say is not shown"))
+    return "; ".join(parts) + "."
+
+
+def stopping_card(root: Path) -> Any:
+    """The rule's card of the study open, or of the study a run of several
+    belongs to: the study's card, read in the study's own held read
+    (`_confined`: its record, config, batch manifest and process records),
+    so a run's page says what a resume of the study does, from the ceiling
+    its config now sets, as the study's page does."""
+    from fastmdxplora.gui.stopping_view import stopping_payload
+
+    in_its_study = _a_run_in_its_study(root.resolve()) if root.is_dir() else None
+    if in_its_study is not None:
+        from fastmdxplora.gui.telemetry import _study_of
+
+        # Only a run its study names (`telemetry._study_of`): a study of
+        # its own saved in a folder named ``runs`` has its own card.
+        if _confined(root, lambda inside: _study_of(inside) == inside):
+            in_its_study = None
+    if in_its_study is None:
+        return _said_not_read(_confined(root, stopping_payload))
+    study, inside = in_its_study[0], root.resolve()
+    answer = _confined(study, stopping_payload)
+    if isinstance(answer, dict) and answer.get("unavailable"):
+        # Each record it did not read named from the run's page, as a
+        # read of that page names it (`_named_from`).
+        why = answer.get("unavailable_why") or {}
+        named = {name: _named_from(inside, study, name) for name in answer["unavailable"]}
+        answer = {**answer, "unavailable": sorted(named.values()),
+                  "unavailable_why": {named[name]: said for name, said in why.items()
+                                      if name in named}}
+    return _said_not_read(answer)
 
 
 def _said_not_read(answer: Any) -> Any:
     """A `_confined` answer with its refused records said as not read, in
     its ``not_read`` sentence, for a page to show (`_refusals_said`)."""
     said = _refusals_said(answer)
+    unsaved = answer.get("not_saved") if isinstance(answer, dict) else None
+    if unsaved and unsaved != answer.get("reason"):
+        # A record not saved is said where a page says what was not read.
+        said = f"{said} {unsaved}".strip()
     if said:
         answer["not_read"] = said
     return answer
+
+
+def _again_offered(inside: Path) -> dict[str, Any]:
+    """What `GET /api/again` offers of the study ``inside``, in the held read
+    the caller is in: nothing where its Config is not its own."""
+    from fastmdxplora.config.recorded import RECORDED
+    from fastmdxplora.gui.again_view import again_payload
+    from fastmdxplora.gui.trajectory_frames import _linked_out
+
+    if _linked_out(inside / RECORDED):
+        return {"available": False, "why": (
+            f"{RECORDED} is not one of this study's own records, so nothing is offered to "
+            "run again from it.")}
+    return again_payload(inside)
+
+
+#: The records of a study a run again is planned from: its Config and its
+#: analysis manifest, which say what runs.
+_AGAIN_FROM = ("resolved_config.yml", "analysis_manifest.json")
+#: How many links out of a study are named before the walk stops.
+_LINKS_NAMED = 3
+
+
+def _the_study_run(root: Path) -> Path:
+    """The study a run again in ``root`` belongs to: a run of a study of
+    several (``<study>/runs/<run>``, by its batch manifest, as
+    `again.plan` finds it) has its study's comparison built again after
+    it, so the whole study is the run's. A study the person keeps in a
+    folder of their own named ``runs`` is itself."""
+    from fastmdxplora.batch.explorer import campaign_of
+
+    return campaign_of(Path(root)) or Path(root)
+
+
+def _links_out(study: Path, most: int = _LINKS_NAMED) -> list[tuple[str, str]]:
+    """The first ``most`` entries of the study ``study`` that a run would
+    read or write through, each named in it with what it is: a link leading
+    out of it ("link"; a folder with its "/"), a file that is a hard link
+    ("hard": any regular file another name also leads to, since a run
+    rewrites some of its records in place, and no list of those is
+    complete), or a folder that cannot be listed ("unlisted"). Found by
+    walking it without following a link, skipping nothing (its top, `previous/`, each run of a study of several,
+    `setup/`, `simulation/`, `analysis/`, `report/`, and the rest). A link
+    that stays in the study is not one. Nothing is opened."""
+    import stat as _stat
+    from collections import deque
+
+    top = Path(os.path.realpath(study))
+    found: list[tuple[str, str]] = []
+    folders = deque([Path(study)])
+
+    def named(path: str) -> str:
+        return Path(path).relative_to(study).as_posix()
+
+    while folders and len(found) < most:
+        folder = folders.popleft()
+        try:
+            with os.scandir(folder) as listing:
+                entries = sorted(listing, key=lambda entry: entry.name)
+        except FileNotFoundError:
+            # A study not yet written (or gone) has nothing to read or write
+            # through: what refuses its run is said where it is started.
+            continue
+        except OSError:
+            found.append((named(str(folder)) + "/" if folder != Path(study) else "./",
+                          "unlisted"))
+            continue
+        for entry in entries:
+            if len(found) >= most:
+                break
+            if entry.is_symlink():
+                target = Path(os.path.realpath(entry.path))
+                try:
+                    target.relative_to(top)
+                except ValueError:
+                    found.append((named(entry.path) + ("/" if target.is_dir() else ""),
+                                  "link"))
+            elif entry.is_dir(follow_symlinks=False):
+                folders.append(Path(entry.path))
+            else:
+                try:
+                    held = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if _stat.S_ISREG(held.st_mode) and held.st_nlink > 1:
+                    found.append((named(entry.path), "hard"))
+    return found
+
+
+def _links_said(found: list[tuple[str, str]]) -> str:
+    """Why a run is not started from here, of what `_links_out` found."""
+    said = []
+    for kind, one, many, why in (
+            ("link", " is a link", " are links",
+             " out of the study: the run would read or write through {}"),
+            ("hard", " is a hard link", " are hard links",
+             ": the run could write into another copy of {}"),
+            ("unlisted", " cannot be listed", " cannot be listed",
+             ": what the run would read or write in {} is not known")):
+        names = [name for name, what in found if what == kind]
+        if names:
+            said.append(", ".join(names) + (many if len(names) > 1 else one)
+                        + why.format("them" if len(names) > 1 else "it"))
+    return "; ".join(said) + ", so it is not run from here."
+
+
+def _folders_here(folder: Path) -> list[Path]:
+    """The folders in ``folder``, each in it, not a link to one; none where
+    ``folder`` is itself a link or cannot be listed."""
+    if Path(folder).is_symlink():
+        return []
+    try:
+        with os.scandir(folder) as listing:
+            return sorted(Path(entry.path) for entry in listing
+                          if entry.is_dir(follow_symlinks=False))
+    except OSError:
+        return []
+
+
+def _terminal(study: Path, phases: list[str], analyses: Any = None) -> str:
+    """The command the GUI would start to run ``phases`` again in ``study``,
+    with the ``analyses`` asked for, as `again.plan` makes it
+    (`again.Again.command`: an analysis run again writes the report again
+    too where the study, or any run of a study of several, has one),
+    quoted, for the person to run at the terminal instead. Made without
+    reading a record of the study, which may lead out of it: only which of
+    its folders are there is asked."""
+    import shlex
+
+    from fastmdxplora import again
+    from fastmdxplora.refusals import StudyError
+
+    root = Path(study)
+    asked = tuple(phase for phase in again.PHASES if phase in phases)
+    if os.path.isfile(root / "batch_manifest.json"):
+        runs = [run for run in _folders_here(root / "runs") if is_study(run)]
+    else:
+        runs = [root]
+    if asked == ("analysis",) and any(os.path.isdir(run / "report") for run in runs):
+        asked = again.PHASES
+    try:
+        chosen = again.analyses_named(analyses) if analyses else None
+    except StudyError:
+        chosen = None
+    command = again.Again(study=root, phases=asked, analyses=chosen,
+                          runs=tuple(runs)).command()
+    return shlex.join(["fastmdx", *command])
+
+
+def _anyway(root: Path, phases: str | list[str], analyses: Any = None) -> tuple[str, str]:
+    """What follows a refusal to run ``phases`` again in ``root``: that the
+    command builds the comparison of its study's runs again after it, for
+    a run of a study of several, and the command (`_terminal`), with it."""
+    from fastmdxplora.batch.explorer import campaign_of
+
+    phases = [phases] if isinstance(phases, str) else list(phases)
+    terminal = _terminal(root, phases, analyses)
+    campaign = campaign_of(Path(root)) if "analysis" in phases else None
+    said = (f" It builds the comparison of {campaign.name}'s runs again after it, as the run "
+            "from here would." if campaign is not None else "")
+    return terminal, said + " To run it anyway, at the terminal: " + terminal
+
+
+def _again_answer(root: Path, links: list[tuple[str, str]] | None = None) -> dict[str, Any]:
+    """What can be run again on the study ``root`` (`GET /api/again`), read
+    held to it (`_confined`). The run's own process follows what is in its
+    folder, as a run started at the terminal does, so the GUI starts none in
+    a study that holds a link leading out of it, or a file that is a hard
+    link (`_links_out`): neither phase can, said
+    with what was found and the command the GUI would start, to run at the
+    terminal instead (``refused``). Where its Config or analysis manifest
+    was not read, neither can either. `POST /api/again` and
+    `/api/report/write` decide from this same answer, so nothing is
+    offered that would be refused."""
+    if links is None:
+        links = _links_out(_the_study_run(Path(root)))
+    said = _said_not_read(_confined(root, _again_offered))
+    refused = said.get("unavailable") or ()
+    read = [name for name in refused if name.endswith(_AGAIN_FROM)]
+    if not read and not links:
+        return said
+    whys = []
+    if links:
+        whys.append(_links_said(links))
+    if read:
+        whys.append(_refusals_said({"unavailable": read, "unavailable_why": {
+            name: (said.get("unavailable_why") or {}).get(name) for name in read}})
+            + " Nothing is run again from it.")
+    why = " ".join(whys)
+    answer = {**said, "recorded": [], "refused": why,
+              "links_out": [name for name, _ in links]}
+    for phase in ("analysis", "report"):
+        terminal, anyway = _anyway(Path(root), phase) if links else (None, "")
+        answer[phase] = {"can": False, "terminal": terminal, "why": why + anyway}
+    # Nothing is offered ticked, so nothing is said of what would be.
+    answer.pop("recorded_said", None)
+    return answer
+
+
+def _at_the_terminal(argv: list[str], cwd: str = "") -> str:
+    """A fix's command as typed at the terminal, quoted: from the folder it
+    is run from (``cwd``) where it has one, since its paths are as typed."""
+    import shlex
+
+    command = shlex.join(["fastmdx", *argv])
+    return f"cd {shlex.quote(cwd)} && {command}" if cwd else command
+
+
+def _fix_refused(study: Path, argv: list[str] | None,
+                 cwd: str = "") -> dict[str, Any] | None:
+    """Why a fix (`POST /api/fix`: a resume, umbrella windows again) is not
+    started in ``study``: as for running a phase again, a link leading out
+    of it, or a file of it that is a hard link (`_links_out`), with the fix's own command, quoted, to run at the
+    terminal instead, where it is known without reading the study
+    (``argv``, run from ``cwd`` where given). None where there is none."""
+    links = _links_out(_the_study_run(Path(study)))
+    if not links:
+        return None
+    terminal = _at_the_terminal(argv, cwd) if argv else None
+    return {"ok": False, "error": _links_said(links) + (
+        " To run it anyway, at the terminal: " + terminal if terminal else ""),
+        "terminal": terminal, "links_out": [name for name, _ in links]}
+
+
+def _fix_walked(app_runtime: Any, asked: dict[str, Any]) -> dict[str, Any] | None:
+    """`POST /api/fix` refused before any record of the study is read: the
+    study walked first (`_fix_refused`), so neither the fixes shown nor the
+    windows asked for are read through a link out of it. The command is
+    the fix's as the page was given it, read held to the study
+    (`_fixes_held`); for windows, none is read, and the refusal is said
+    alone."""
+    from fastmdxplora.gui.fixes_view import study_of
+
+    study = study_of(getattr(app_runtime, "active_root", None))
+    if study is None or not Path(study).is_dir():
+        return None
+    argv, cwd = None, ""
+    if "windows" not in asked and _links_out(_the_study_run(Path(study))):
+        try:
+            fix = (_fixes_held(app_runtime.data_root()).get("fixes") or [])[
+                int(asked.get("index"))]
+        except (TypeError, ValueError, IndexError, AttributeError):
+            fix = {}
+        if fix.get("refused"):
+            # Not run anywhere (its folder gone, its study moved): its
+            # refusal alone, never its command to run "anyway" into the old
+            # path.
+            return {"ok": False, "error": str(fix["refused"]), "terminal": None}
+        argv = fix.get("argv") or None
+        cwd = str(fix.get("cwd") or "")
+    return _fix_refused(study, argv, cwd)
+
+
+def _again_refused(root: Path | None, phase: str | list[str] = "analysis",
+                   analyses: Any = None) -> dict[str, Any] | None:
+    """Why `POST /api/again` and `/api/report/write` (``phase`` "report"),
+    and the Agent's `DO: analyze again` and `DO: write the report again`,
+    start nothing on the study ``root``: what `_again_answer` refuses, said
+    as it says it of ``phase``, with the command to run at the terminal
+    where there is one. None where it refuses nothing, and the run's own
+    checks then decide."""
+    if root is None or not Path(root).is_dir():
+        return None
+    # Walked before any record of it is read, held or not.
+    links = _links_out(_the_study_run(Path(root)))
+    if links:
+        terminal, anyway = _anyway(Path(root), phase, analyses)
+        return {"ok": False, "error": _links_said(links) + anyway, "terminal": terminal,
+                "not_read": None}
+    said = _again_answer(Path(root), links)
+    if not said.get("refused"):
+        return None
+    if not isinstance(phase, str):
+        phase = "report" if list(phase) == ["report"] else "analysis"
+    offered = said.get(phase) if isinstance(said.get(phase), dict) else {}
+    return {"ok": False, "error": offered.get("why") or said["refused"],
+            "terminal": offered.get("terminal"), "not_read": said.get("not_read")}
+
+
+def _the_other_not_read(other: dict[str, Any]) -> str:
+    """What the study played beside this one did not read of itself, held
+    to itself (`_confined`), each record named by that study's name
+    ("other: simulation/frames.dcd"), in `_refusals_said`'s sentence; ""
+    where it read every one."""
+    names = other.get("unavailable") or []
+    if not names:
+        return ""
+    study = other.get("name") or Path(str(other.get("study") or "")).name or "the other study"
+    named = {name: name if name in _UNNAMED_REFUSALS else f"{study}: {name}" for name in names}
+    why = other.get("unavailable_why") or {}
+    return _refusals_said({"unavailable": [named[name] for name in names],
+                           "unavailable_why": {named[name]: why.get(name) for name in names}})
 
 
 def _withheld_where_not_read(answer: dict[str, Any], key: str) -> dict[str, Any]:
@@ -559,6 +1038,17 @@ def _served_beyond_loopback(root: Path, target: Path) -> bool:
 
 #: How much of a file is read and sent at a time.
 SENT_AT_A_TIME = 1 << 20
+
+
+def _source_frame_number(query: dict[str, list[str]], key: str = "frame") -> int | None:
+    """One unambiguous ASCII frame index, including Python's integer-size guard."""
+    values = query.get(key, [])
+    if len(values) != 1 or not values[0].isascii() or not values[0].isdecimal():
+        return None
+    try:
+        return int(values[0])
+    except ValueError:
+        return None
 
 
 def byte_range(asked: str, size: int) -> tuple[int, int] | tuple[()] | None:
@@ -731,10 +1221,22 @@ class DashboardSession:
     requested_port: int
     config: DashboardConfig | None = None
     runtime: DashboardRuntime | None = None
+    #: This launch's key; None when hosted (the proxy's secret is the trust).
+    key: LaunchKey | None = None
 
     @property
     def url(self) -> str:
+        """The bare address: answered only by a browser that holds this
+        launch's cookie, or with the key in a header."""
         return f"http://{self.host}:{self.port}"
+
+    @property
+    def keyed_url(self) -> str:
+        """The address to open: the bare one with the key, which the first
+        request trades for this launch's cookie."""
+        if self.key is None:
+            return self.url
+        return self.key.keyed(self.url + "/")
 
     @property
     def port_was_changed(self) -> bool:
@@ -747,6 +1249,8 @@ class DashboardSession:
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=5)
+        if self.key is not None:
+            _launch_key.stopped(self.port, self.key)
 
     def wait_forever(self) -> None:
         while self.thread.is_alive():
@@ -942,8 +1446,9 @@ def make_handler(
                 # the route caught them first.
                 logger.debug("dashboard caller %s hung up mid-request", self.client_address)
             except Exception as exc:  # noqa: BLE001 — dashboard must never crash the sim
-                logger.warning("dashboard route %s failed: %s", self.path, exc)
-                logger.debug("dashboard route %s failed", self.path, exc_info=True)
+                logger.warning("dashboard route %s failed: %s", without_the_key(self.path), exc)
+                logger.debug("dashboard route %s failed", without_the_key(self.path),
+                             exc_info=True)
                 self.send_error(500, "Dashboard internal error")
 
         def do_HEAD(self) -> None:  # noqa: N802 - stdlib API
@@ -951,6 +1456,8 @@ def make_handler(
             download manager asks before it fetches in pieces. Only
             `/artifacts/`: every other route's answer is made as it is
             asked for, and making it to send none of it is waste."""
+            if self._refused_without_the_key():
+                return
             if not urlparse(self.path).path.startswith("/artifacts/"):
                 self.send_error(405, "Only a study's files answer HEAD")
                 return
@@ -962,8 +1469,10 @@ def make_handler(
             except ConnectionError:
                 logger.debug("dashboard caller %s hung up mid-request", self.client_address)
             except Exception as exc:  # noqa: BLE001 - exploration errors stay local
-                logger.warning("dashboard POST route %s failed: %s", self.path, exc)
-                logger.debug("dashboard route %s failed", self.path, exc_info=True)
+                logger.warning("dashboard POST route %s failed: %s",
+                               without_the_key(self.path), exc)
+                logger.debug("dashboard route %s failed", without_the_key(self.path),
+                             exc_info=True)
                 # Whatever went wrong, the body may not have been read -- and
                 # an unread body costs the caller this message.
                 self._drain_request_body()
@@ -972,10 +1481,28 @@ def make_handler(
                     status=500,
                 )
 
+        def _take_the_ticket(self) -> None:
+            """A page's ticket for its study's images (`_TICKETED`) taken out
+            of the path, and kept where it is this launch's for the study
+            open now. One of an earlier launch or study opens nothing itself."""
+            self._ticket_held = self._by_ticket_alone = self._ticket_stale = False
+            found = _TICKETED.match(self.path)
+            if found is None:
+                return
+            self.path = "/artifacts/" + self.path[found.end():]
+            key = getattr(self.server, "launch_key", None)
+            if key is not None:
+                self._ticket_held = hmac.compare_digest(
+                    found.group(1), key.images_ticket(app_runtime.data_root()))
+                self._ticket_stale = not self._ticket_held
+
         def _dispatch(self) -> None:
+            self._take_the_ticket()
             parsed = urlparse(self.path)
             path = parsed.path
             if self._refused_as_not_through_the_proxy():
+                return
+            if self._refused_without_the_key(ticketed=self._ticket_held):
                 return
             if self._refused_as_from_elsewhere(api=path.startswith("/api/")):
                 return
@@ -1003,7 +1530,10 @@ def make_handler(
                     self._send_run_frames(root, parse_qs(parsed.query)["run"][0],
                                           path.endswith(".pdb"))
                     return
-                root = run_shown(root) or root
+                # Chosen in a read held to the study (`_confined`): a run
+                # folder linked out of it is passed over, never played.
+                shown = _confined(root, run_shown)
+                root = shown if isinstance(shown, Path) else root
             if path in {"/", "/index", "/results", "/live"}:
                 self._send_html(page_for(self.headers.get(ACCOUNT_HEADER)))
                 return
@@ -1297,6 +1827,8 @@ def make_handler(
                 # figure saying which of its records were not read.
                 answer = _confined(root, lambda inside: figure_payload(inside, wanted))
                 said = _refusals_said(answer)
+                if said:
+                    answer["not_read"] = said
                 if said and answer.get("ok"):
                     answer["note"] = " ".join(filter(None, [answer.get("note"), said]))
                 elif said:
@@ -1308,6 +1840,8 @@ def make_handler(
                 # Read from the study's own results only (`_confined`).
                 from fastmdxplora.gui.overview_view import overview_payload
 
+                # Its ``not_read`` is the count of means not read, which its
+                # tiles say each with why (`overview_payload`).
                 self._send_json(_confined(
                     root, lambda inside, refused: overview_payload(inside, refused=refused),
                     keeps=True))
@@ -1337,7 +1871,7 @@ def make_handler(
                 # Read from the study's own records only (`_confined`).
                 from fastmdxplora.gui.timeline_view import timeline_payload
 
-                self._send_json(_confined(root, timeline_payload))
+                self._send_json(_said_not_read(_confined(root, timeline_payload)))
                 return
             if path == "/api/status-bar":
                 # This computer and its GPUs, for the strip under every
@@ -1378,10 +1912,11 @@ def make_handler(
 
                 query = parse_qs(parsed.query)
                 sets = query.get("sets")
-                self._send_json(deposit_plan(
-                    root, _artifact_records(root),
+                # Read from the study's own records only (`_confined`).
+                self._send_json(_said_not_read(_confined(root, lambda inside: deposit_plan(
+                    inside, _artifact_records(inside),
                     figures=(query.get("figures") or ["svg"])[0],
-                    sets=None if sets is None else [k for k in ",".join(sets).split(",") if k]),
+                    sets=None if sets is None else [k for k in ",".join(sets).split(",") if k]))),
                     verbatim=("readme",))
                 return
             if path == "/api/files/sha256":
@@ -1411,7 +1946,7 @@ def make_handler(
                 return
             if path == "/api/results" or path == "/api/analyses":
                 # Read from the study's own results only (`_confined`).
-                payload = _confined(root, _results_payload)
+                payload = _said_not_read(_confined(root, _results_payload))
                 if payload.get("ok", True):
                     if payload.get("output_dir"):
                         # The folder as it was opened, not where its links lead.
@@ -1425,10 +1960,12 @@ def make_handler(
                 query = parse_qs(parsed.query)
                 name = (query.get("analysis") or [""])[0]
                 run = (query.get("run") or [""])[0]
-                # Read from the study's own results only (`_confined`).
+                # Read from the study's own results only (`_confined`), a
+                # record not read said so (`_said_not_read`): a chart whose
+                # structure was not read says that, not that it found none.
                 if not name and not run:
                     # Which series there are, for the Viewer's.
-                    self._send_json(_confined(root, series_over_time))
+                    self._send_json(_said_not_read(_confined(root, series_over_time)))
                     return
                 if run:
                     # One run of a study of several, named by its id: only
@@ -1440,9 +1977,10 @@ def make_handler(
                         return (series_payload(folder, name) if folder is not None
                                 else {"ok": False, "reason": "no such run in this study"})
 
-                    self._send_json(_confined(root, of_the_run))
+                    self._send_json(_said_not_read(_confined(root, of_the_run)))
                     return
-                self._send_json(_confined(root, lambda inside: series_payload(inside, name)))
+                self._send_json(_said_not_read(_confined(
+                    root, lambda inside: series_payload(inside, name))))
                 return
             if path == "/api/analysis-overview":
                 # What every analysis recorded, read together, from the
@@ -1450,14 +1988,15 @@ def make_handler(
                 # or to a hidden file in it, is not read (`record_access`).
                 from fastmdxplora.gui.analysis_overview import overview_of
 
-                self._send_json(_confined(root, overview_of))
+                self._send_json(_said_not_read(_confined(root, overview_of)))
                 return
             if path == "/api/convergence":
                 from fastmdxplora.gui.analysis_overview import convergence_payload
 
                 name = (parse_qs(parsed.query).get("analysis") or [""])[0]
                 # Read from the study's own results only (`_confined`).
-                self._send_json(_confined(root, lambda inside: convergence_payload(inside, name)))
+                self._send_json(_said_not_read(_confined(
+                    root, lambda inside: convergence_payload(inside, name))))
                 return
             if path == "/api/selection":
                 from fastmdxplora.gui.selection import selection_for
@@ -1467,9 +2006,12 @@ def make_handler(
                 def one(key: str) -> str:
                     return (query.get(key) or [""])[0]
 
-                self._send_json(selection_for(root, chain=one("chain"), resseq=one("resseq"),
-                                              resname=one("resname"), atom=one("atom"),
-                                              frames_atom=one("frames_atom") or None))
+                # Read from the study's own records only (`_confined`): the
+                # structure the analyses read and the frames' index, a study
+                # copied whole its own (`series.topology_held`).
+                self._send_json(_said_not_read(_confined(root, lambda inside: selection_for(
+                    inside, chain=one("chain"), resseq=one("resseq"), resname=one("resname"),
+                    atom=one("atom"), frames_atom=one("frames_atom") or None))))
                 return
             if path == "/api/residue-states":
                 # A clicked residue's states, for a new study of the same
@@ -1477,16 +2019,25 @@ def make_handler(
                 from fastmdxplora.gui.selection import states_for
 
                 query = parse_qs(parsed.query)
-                self._send_json(states_for(root, chain=(query.get("chain") or [""])[0],
-                                           resseq=(query.get("resseq") or [""])[0],
-                                           resname=(query.get("resname") or [""])[0]))
+                # Read from the study's own records only (`_confined`): its
+                # Config and the structure it was given, as its setup placed it.
+                self._send_json(_said_not_read(_confined(root, lambda inside: states_for(
+                    inside, chain=(query.get("chain") or [""])[0],
+                    resseq=(query.get("resseq") or [""])[0],
+                    resname=(query.get("resname") or [""])[0]))))
                 return
             if path == "/api/measure-over-frames":
                 from fastmdxplora.gui.measure import over_frames
 
                 query = parse_qs(parsed.query)
-                self._send_json(over_frames(root, (query.get("a") or [""])[0],
-                                            (query.get("b") or [""])[0]))
+                # Read from the study's own records only (`_confined`), and
+                # its files named from the study's folder beyond loopback.
+                answer = _said_not_read(_confined(root, lambda inside: over_frames(
+                    inside, (query.get("a") or [""])[0], (query.get("b") or [""])[0],
+                    relative=not allow_control)))
+                inside, opened = str(root.resolve()), str(root)
+                self._send_json(answer if inside == opened or not allow_control
+                                else _as_opened(answer, inside, opened))
                 return
             if path == "/api/residue-values":
                 # The per-residue results the viewer colours the structure by.
@@ -1501,22 +2052,25 @@ def make_handler(
                 from fastmdxplora.gui.by_residue import secondary_structure
 
                 of = (parse_qs(parsed.query).get("of") or ["structure"])[0]
-                self._send_json(secondary_structure(root, of))
+                # The frames' read from the study's own records only, and only
+                # of the frames it plays (`_from_the_frames`); the structure's
+                # and the live frame's from its own records only (`_confined`).
+                self._send_json(self._from_the_frames(
+                    root, lambda inside: secondary_structure(inside, of))
+                    if of == "frames" else _said_not_read(_confined(
+                        root, lambda inside: secondary_structure(inside, of))))
                 return
             if path == "/api/stopping":
-                from fastmdxplora.gui.stopping_view import stopping_payload
-
-                # Read from the study's own records only (`_confined`): its
-                # record, batch manifest and process records.
-                self._send_json(_said_not_read(_confined(root, stopping_payload)))
+                self._send_json(stopping_card(root))
                 return
             if path == "/api/again":
                 # What can be run again on the study on screen, and why not,
                 # with the analyses it ran last and those this release has.
                 # Not answered beyond loopback, like the POST it offers.
-                from fastmdxplora.gui.again_view import again_payload
-
-                self._send_json(again_payload(root))
+                # Read from the study's own records only (`_confined`): what
+                # is offered again is planned from its own Config, and is what
+                # the POST would do (`_again_answer`).
+                self._send_json(_again_answer(root))
                 return
             if path == "/api/fixes":
                 # What would fix the study on screen, its command and its
@@ -1524,7 +2078,7 @@ def make_handler(
                 # commands the POST below runs.
                 # Read from the study's own records only (`_fixes_held`): a
                 # remedy is not priced from a record linked out of it.
-                self._send_json(_fixes_held(root))
+                self._send_json(_fixes_offered(root))
                 return
             if path == "/api/runs-compared":
                 from fastmdxplora.gui.runs_compared import runs_compared
@@ -1537,39 +2091,69 @@ def make_handler(
                 self._send_json(answer if inside == opened
                                 else _as_opened(answer, inside, opened))
                 return
+            # The structure, the live frame and what is read of them, below,
+            # are read from the study's own records only (`_confined`): one
+            # linked out of it, or named outside it, is not read, no other is
+            # read in its place, and the answer says it was not read.
             if path == "/api/protein-preview":
                 # Beyond loopback a viewer reads what the run has; it does
                 # not set this machine redoing work on request.
                 regenerate = allow_control and parsed.query == "regenerate=1"
-                self._send_json(protein_preview_payload(root, regenerate=regenerate))
+                self._send_json(_said_not_read(_confined(root, lambda inside: (
+                    protein_preview_payload(inside, regenerate=regenerate)))))
                 return
             if path == "/api/structure-info":
-                self._send_json(_structure_info_payload(root, cfg))
+                self._send_json(_said_not_read(_confined(
+                    root, lambda inside: _structure_info_payload(inside, cfg))))
                 return
             if path == "/api/ligands":
-                self._send_json(_ligands_payload(root, cfg))
+                self._send_json(_said_not_read(_confined(
+                    root, lambda inside: _ligands_payload(inside, cfg))))
                 return
             if path == "/api/live-frame-index":
-                self._send_json(_live_frame_index(root))
+                self._send_json(_said_not_read(_confined(root, _live_frame_index)))
                 return
             if path == "/api/live-coordinates":
-                self._send_json(_live_coordinates_payload(root))
+                self._send_json(_said_not_read(_confined(root, _live_coordinates_payload)))
                 return
             if path == "/api/frames-info":
                 # The trajectory as binary frames: a topology and a DCD.
                 from fastmdxplora.gui.runs_together import runs_together
                 from fastmdxplora.gui.trajectory_frames import frames_info
 
-                together = runs_together(study_root, most_frames=cfg.max_browser_frames,
-                                         force=allow_control and "force=1" in parsed.query)
+                force = allow_control and "force=1" in parsed.query
+                # Read from the study's own records only (`_confined`), as
+                # an exact frame is: a trajectory or topology linked out of
+                # it, or named outside it, is not played, and is said not read.
+                together = _confined(study_root, lambda inside: runs_together(
+                    inside, most_frames=cfg.max_browser_frames, force=force))
                 if together is not None:
-                    self._send_json(together)
+                    self._send_json(_said_not_read(together))
                     return
-                sim_manifest = _load_json(root / "simulation" / "simulation_parameters.json")
-                self._send_json(frames_info(
-                    root, most_frames=cfg.max_browser_frames,
-                    simulation_time_ns_total=sim_manifest.get("duration_ns_actual"),
-                    force=allow_control and "force=1" in parsed.query))
+                self._send_json(_said_not_read(_confined(root, lambda inside: frames_info(
+                    inside, most_frames=cfg.max_browser_frames,
+                    simulation_time_ns_total=_load_json(
+                        inside / "simulation" / "simulation_parameters.json"
+                    ).get("duration_ns_actual"), force=force))))
+                return
+            if path == "/api/exact-frame":
+                from fastmdxplora.gui.trajectory_frames import exact_frame_info
+
+                query = parse_qs(parsed.query)
+                frame = _source_frame_number(query)
+                if frame is None:
+                    self._send_json({"ok": False,
+                                     "reason": "A source frame is a non-negative integer.",
+                                     "code": "config.option.wrong_type"})
+                    return
+                one = lambda key: (query.get(key) or [""])[0]  # noqa: E731
+                # Read from the study's own records only (`_confined`): a
+                # trajectory or topology linked out of it is said not read.
+                self._send_json(_said_not_read(_confined(root, lambda inside: exact_frame_info(
+                    inside, frame, most_frames=cfg.max_browser_frames,
+                    source_signature=one("signature") or None,
+                    on=one("on") or "none", ligand=one("ligand") or None,
+                    cutoff_angstrom=one("cutoff") or 5.0, to=one("to") or "first"))))
                 return
             if path == "/api/open-output":
                 if hosting is not None:
@@ -1605,22 +2189,61 @@ def make_handler(
                 self._send_live_coordinates(root)
                 return
             if path in ("/structure/frames.dcd", "/structure/frames-topology.pdb"):
-                self._send_frames(root, path.rsplit("/", 1)[1], parse_qs(parsed.query))
+                self._send_frames(root, path.rsplit("/", 1)[1],
+                                  parse_qs(parsed.query, keep_blank_values=True))
+                return
+            if path == "/structure/exact-frame.xtc":
+                from fastmdxplora.gui.trajectory_frames import exact_frame_xtc
+
+                query = parse_qs(parsed.query)
+                frame = _source_frame_number(query)
+                signature = (query.get("signature") or [""])[0]
+                if frame is None or not signature:
+                    self.send_error(400, "A source frame and its trajectory signature are required")
+                    return
+                one = lambda key: (query.get(key) or [""])[0]  # noqa: E731
+                # Read from the study's own records only (`_confined`).
+                data, details = _bytes_confined(root, lambda inside: exact_frame_xtc(
+                    inside, frame, most_frames=cfg.max_browser_frames,
+                    source_signature=one("signature") or None,
+                    on=one("on") or "none", ligand=one("ligand") or None,
+                    cutoff_angstrom=one("cutoff") or 5.0, to=one("to") or "first"))
+                if data is None:
+                    # A fixed reason: the details are said by /api/exact-frame,
+                    # where a hosted page has them scrubbed of paths.
+                    busy = details.get("code") == "environment.service.busy"
+                    self.send_error(503 if busy else 404, "Exact frame unavailable")
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
                 return
             if path == "/api/frames-pieces":
                 from fastmdxplora.gui.trajectory_frames import frames_pieces
 
-                self._send_json(frames_pieces(root))
+                # Read from the study's own records only (`_confined`), and
+                # only of the frames the study plays now (`_frames_played`).
+                self._send_json(_said_not_read(_confined(root, lambda inside: frames_pieces(
+                    inside) if self._frames_played(inside) else {
+                        "ok": False, "reason": "There are no frames yet."})))
                 return
             if path == "/structure/frames-piece.xtc":
                 from fastmdxplora.gui.trajectory_frames import PIECES
 
                 k = (parse_qs(parsed.query).get("k") or [""])[0]
-                target = root / "simulation" / PIECES / f"piece_{k}.xtc"
-                if not k.isdigit() or not target.is_file():
+                if not (k.isascii() and k.isdigit()):
                     self.send_error(404, "No such piece of the frames")
                     return
-                data = target.read_bytes()
+                # Read from the study's own records only (`_bytes_confined`).
+                data, _ = _bytes_confined(root, lambda inside: (_held_bytes(
+                    inside / "simulation" / PIECES / f"piece_{k}.xtc")
+                    if self._frames_played(inside) else None, {}))
+                if data is None:
+                    self.send_error(404, "No such piece of the frames")
+                    return
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream")
                 self.send_header("Cache-Control", "no-store")
@@ -1631,7 +2254,8 @@ def make_handler(
             if path == "/api/views":
                 from fastmdxplora.gui.saved_views import views_of
 
-                self._send_json(views_of(root))
+                # Read from the study's own records only (`_confined`).
+                self._send_json(_said_not_read(_confined(root, views_of)))
                 return
             if path == "/api/viewer-atoms":
                 # The atoms a typed selection names in what the Viewer renders.
@@ -1639,19 +2263,28 @@ def make_handler(
 
                 query = parse_qs(parsed.query)
                 one = lambda key: (query.get(key) or [""])[0]  # noqa: E731
-                pdb, key = _viewer_structure(root, one("of"),
-                                             with_solvent=one("solvent").lower() in {"1", "true"})
-                self._send_json(atoms_selected(pdb, one("expression"), key=key))
+                def selected(inside: Path) -> dict[str, Any]:
+                    pdb, key = _viewer_structure(
+                        inside, one("of"), with_solvent=one("solvent").lower() in {"1", "true"})
+                    return atoms_selected(pdb, one("expression"), key=key)
+
+                # The frames' topology read from the study's own records only,
+                # and only of the frames it plays (`_from_the_frames`); the
+                # structure and the live frame from its own records only.
+                self._send_json(self._from_the_frames(root, selected) if one("of") == "frames"
+                                else _said_not_read(_confined(root, selected)))
                 return
             if path == "/api/viewer-selections":
                 from fastmdxplora.gui.viewer_selections import selections_of
 
-                self._send_json(selections_of(root))
+                # Read from the study's own records only (`_confined`).
+                self._send_json(_said_not_read(_confined(root, selections_of)))
                 return
             if path == "/api/scenes":
                 from fastmdxplora.scenes import scenes_of
 
-                self._send_json(scenes_of(root))
+                # Read from the study's own records only (`_confined`).
+                self._send_json(_said_not_read(_confined(root, scenes_of)))
                 return
             if path == "/api/movies":
                 # What a movie is made with on this computer, and the movies
@@ -1659,28 +2292,45 @@ def make_handler(
                 # computer's ffmpeg, and making one writes the study.
                 from fastmdxplora.movies import encoding, movies_of
 
-                self._send_json({**encoding(), "movies": movies_of(root)["movies"]})
+                # Read from the study's own records only (`_confined`).
+                made = _said_not_read(_confined(root, movies_of))
+                self._send_json({**encoding(), **{key: made[key] for key in
+                                                  ("not_read", "unavailable") if key in made},
+                                 "movies": made.get("movies") or []})
                 return
             if path.startswith("/scenes/"):
                 # One file of a scene written with the study, so a viewer
                 # given the scene's address finds the files it names.
                 self._send_scene_member(root, path.removeprefix("/scenes/"))
                 return
+            # What the Viewer computes from the frames it plays, below, is
+            # read from the study's own records only, and only of the frames
+            # it plays (`_from_the_frames`): a frame, topology or record
+            # beside them linked out of it is not read, and said not read.
             if path == "/api/chain-contacts":
-                from fastmdxplora.gui.chain_contacts import chain_contacts
+                from fastmdxplora.gui.chain_contacts import CONTACTS_FILE, chain_contacts
 
-                self._send_json(chain_contacts(root))
+                self._send_json(self._from_the_frames(root, chain_contacts,
+                                                      f"simulation/{CONTACTS_FILE}"))
                 return
             if path == "/api/interactions-over-frames":
                 from fastmdxplora.gui.interactions_over_frames import interactions_over_frames
 
-                self._send_json(interactions_over_frames(root))
+                self._send_json(self._from_the_frames(
+                    root, interactions_over_frames,
+                    "analysis/pl_interactions/pl_interactions_frames.json",
+                    "analysis/pl_interactions/pl_interactions.dat"))
                 return
             if path == "/api/frames-superposed":
-                self._send_json(_frames_superposed_payload(root, parse_qs(parsed.query)))
+                query = parse_qs(parsed.query)
+                self._send_json(self._from_the_frames(
+                    root, lambda inside: _frames_superposed_payload(inside, query)))
                 return
             if path == "/api/occupancy":
-                self._send_json(_occupancy_payload(root, parse_qs(parsed.query)))
+                query = parse_qs(parsed.query)
+                self._send_json(self._from_the_frames(
+                    root, lambda inside: _occupancy_payload(inside, query),
+                    *_occupancy_records(query)))
                 return
             if path == "/structure/occupancy.dx":
                 self._send_occupancy(root, parse_qs(parsed.query))
@@ -1689,8 +2339,11 @@ def make_handler(
                 from fastmdxplora.gui.motion import motion
 
                 query = parse_qs(parsed.query)
-                self._send_json(motion(root, (query.get("mode") or ["1"])[0],
-                                       (query.get("scale") or ["1"])[0]))
+                self._send_json(self._from_the_frames(
+                    root, lambda inside: motion(inside, (query.get("mode") or ["1"])[0],
+                                                (query.get("scale") or ["1"])[0]),
+                    "simulation/motion_modes.npz", "analysis/dimred/dimred_pca_modes.npz",
+                    "analysis/dimred/options.json"))
                 return
             if path == "/api/beside":
                 # Another study's frames beside this one's. Not answered
@@ -1703,18 +2356,54 @@ def make_handler(
                 if not named:
                     self._send_json({"ok": False, "reason": "No study was named."})
                     return
-                self._send_json(beside(root, named, most_frames=cfg.max_browser_frames))
+                # The study named is read first, held to itself (`_confined`),
+                # as `/api/compared` reads each study it is named: its frames,
+                # topology and RMSF linked out of it are not read, and said
+                # not read by its name. Then this study's frames, what is
+                # written beside them and the records read with them, its own
+                # records only (`_from_the_frames`).
+                from fastmdxplora.gui.beside import BESIDE, the_other
+
+                other = _confined(Path(named).expanduser(), lambda inside: the_other(
+                    inside, most_frames=cfg.max_browser_frames))
+                unread = _the_other_not_read(other)
+                if not other.get("ok"):
+                    # What it did not read is said where the Viewer says why
+                    # it shows nothing.
+                    said = {key: value for key, value in other.items()
+                            if key in ("ok", "reason", "code")}
+                    if unread:
+                        said.update(not_read=unread, reason=f"{said.get('reason')} {unread}")
+                    self._send_json(said)
+                    return
+                answer = self._from_the_frames(root, lambda inside: beside(
+                    inside, other, most_frames=cfg.max_browser_frames), BESIDE)
+                unsaved = answer.get("not_saved")
+                if not answer.get("ok") and unsaved and unsaved not in str(answer.get("reason")):
+                    # A record not saved (a full disk) is said where the
+                    # Viewer says why the study beside is not shown.
+                    answer["reason"] = f"{answer.get('reason')} {unsaved}"
+                if unread:
+                    answer["not_read"] = " ".join(filter(None, (answer.get("not_read"),
+                                                                unread)))
+                    if answer.get("ok") and answer.get("said"):
+                        # Said beside what it plays, as the Viewer shows it.
+                        answer["said"] = f"{answer['said']} {unread}"
+                    elif not answer.get("ok"):
+                        answer["reason"] = f"{answer.get('reason')} {unread}"
+                self._send_json(answer)
                 return
             if path in ("/structure/beside.pdb", "/structure/beside.dcd"):
                 from fastmdxplora.gui.beside import BESIDE, beside_file
 
                 name = beside_file((parse_qs(parsed.query).get("key") or [""])[0],
                                    path[-4:])
-                target = root / BESIDE / name if name else None
-                if target is None or not target.is_file():
+                # Read from the study's own records only (`_bytes_confined`).
+                data, _ = _bytes_confined(root, lambda inside: (_held_bytes(
+                    inside / BESIDE / name) if name else None, {}))
+                if data is None:
                     self.send_error(404, "No such study beside this one")
                     return
-                data = target.read_bytes()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/octet-stream"
                                  if path.endswith(".dcd") else "chemical/x-pdb; charset=utf-8")
@@ -1729,10 +2418,17 @@ def make_handler(
                 asked = parse_qs(parsed.query)
                 one = lambda key: (asked.get(key) or [None])[0]  # noqa: E731
                 if path == "/api/pocket-volume":
-                    self._send_json(pocket_volume(root, one("ligand"), one("cutoff") or 5.0))
+                    self._send_json(self._from_the_frames(
+                        root, lambda inside: pocket_volume(inside, one("ligand"),
+                                                           one("cutoff") or 5.0),
+                        *_pocket_records(one("ligand"), one("cutoff") or 5.0)))
                     return
-                text, reason = pocket_points(root, one("ligand"), one("cutoff") or 5.0,
-                                             one("frame"))
+                said = self._from_the_frames(root, lambda inside: dict(zip(
+                    ("text", "reason"), pocket_points(inside, one("ligand"),
+                                                      one("cutoff") or 5.0, one("frame")))))
+                text = said.get("text")
+                # A fixed reason where a record was refused: no path is said.
+                reason = said.get("reason") or "No pocket for that frame"
                 if text is None:
                     self.send_error(404, reason)
                     return
@@ -1747,31 +2443,41 @@ def make_handler(
             if path in ("/api/contact-map", "/api/contact-pair"):
                 from fastmdxplora.gui.contact_map import contact_map, contact_pair
 
+                from fastmdxplora.gui.contact_map import MAP_FILE
+
                 asked = parse_qs(parsed.query)
                 one = lambda key: (asked.get(key) or [None])[0]  # noqa: E731
-                self._send_json(contact_pair(root, one("a"), one("b"))
-                                if path == "/api/contact-pair"
-                                else contact_map(root, one("first"), one("second"),
-                                                 one("method")))
+                self._send_json(self._from_the_frames(
+                    root, lambda inside: contact_pair(inside, one("a"), one("b"))
+                    if path == "/api/contact-pair"
+                    else contact_map(inside, one("first"), one("second"), one("method")),
+                    f"simulation/{MAP_FILE}", *_CLUSTER_RECORDS))
                 return
             if path == "/api/backbone-angles":
-                from fastmdxplora.gui.backbone_angles import backbone_angles
+                from fastmdxplora.gui.backbone_angles import ANGLES_FILE, backbone_angles
 
-                self._send_json(backbone_angles(root))
+                self._send_json(self._from_the_frames(root, backbone_angles,
+                                                      f"simulation/{ANGLES_FILE}"))
                 return
             if path == "/api/states":
                 from fastmdxplora.gui.states import states_of
 
-                self._send_json(states_of(root, (parse_qs(parsed.query).get("method")
-                                                 or [None])[0]))
+                method = (parse_qs(parsed.query).get("method") or [None])[0]
+                self._send_json(self._from_the_frames(
+                    root, lambda inside: states_of(inside, method), *_CLUSTER_RECORDS))
                 return
             if path == "/api/state-difference":
-                self._send_json(_state_difference_payload(root, parse_qs(parsed.query)))
+                query = parse_qs(parsed.query)
+                self._send_json(self._from_the_frames(
+                    root, lambda inside: _state_difference_payload(inside, query),
+                    *_superposed_records(query)))
                 return
             if path == "/api/water-sites":
                 from fastmdxplora.gui.occupancy import water_sites_placed
 
-                self._send_json(water_sites_placed(root))
+                self._send_json(self._from_the_frames(
+                    root, water_sites_placed, "analysis/water_sites/options.json",
+                    "analysis/water_sites/water_sites.dat"))
                 return
             if path.startswith("/static/"):
                 self._send_static_asset(path.removeprefix("/static/"))
@@ -1789,6 +2495,8 @@ def make_handler(
             parsed = urlparse(self.path)
             path = parsed.path
             if self._refused_as_not_through_the_proxy(posting=True):
+                return
+            if self._refused_without_the_key(posting=True):
                 return
             if self._refused_as_from_elsewhere(api=True, posting=True):
                 return
@@ -1834,9 +2542,20 @@ def make_handler(
                                      "it now would carry what is still being written."})
                     return
                 asked = payload if isinstance(payload, dict) else {}
-                said = write_deposit(root, _artifact_records(root),
-                                     sets=[str(k) for k in asked.get("sets") or []],
-                                     figures=str(asked.get("figures") or "svg"))
+
+                def written(inside: Path) -> dict[str, Any]:
+                    # Held to the study (`_confined`): its records read from
+                    # it alone, and nothing written through a link out of it.
+                    from fastmdxplora.gui.trajectory_frames import _linked_out
+
+                    if _linked_out(inside / "deposit"):
+                        return {"ok": False, "error": "Where the deposit would be written is "
+                                                      "not one of this study's own records."}
+                    return write_deposit(inside, _artifact_records(inside),
+                                         sets=[str(k) for k in asked.get("sets") or []],
+                                         figures=str(asked.get("figures") or "svg"))
+
+                said = _said_not_read(_confined(root, written))
                 if said.get("ok"):
                     said["href"] = f"/artifacts/{quote(said['path'])}?download=1"
                 self._send_json(said)
@@ -1854,10 +2573,16 @@ def make_handler(
                 if _no_study(root):
                     self._send_json({"ok": False, "error": "No study is open."})
                     return
-                self._send_json(clear_scratch(
-                    root, _artifact_records(root),
-                    running=bool(app_runtime.snapshot().get("process_running")),
-                    dry=bool((payload or {}).get("dry"))))
+                records = _artifact_records(root)
+                running = bool(app_runtime.snapshot().get("process_running"))
+                # Each run's records read held to the study (`_confined`): a
+                # run whose record is linked out of it keeps its snapshots.
+                said = _confined(root, lambda inside: clear_scratch(
+                    inside, records, running=running, dry=bool((payload or {}).get("dry"))))
+                if "files" not in said:
+                    said = {"ok": False, "error": said.get("reason"), "files": 0, "bytes": 0,
+                            "snapshots": 0, "kept": []}
+                self._send_json(_said_not_read(said))
                 return
             if path == "/api/study-tags":
                 # A study's tags and note, as the person set them on its card,
@@ -1904,6 +2629,18 @@ def make_handler(
                 if not is_study(study):
                     self._send_json({"ok": False, "reason": "No study is open to save it in."})
                     return
+                from fastmdxplora.gui.trajectory_frames import _linked_out
+                from fastmdxplora.movies import MOVIES_DIR
+
+                # Held to the study (`_confined`): nothing is written through
+                # a folder linked out of it.
+                linked = _said_not_read(_confined(study, lambda inside: {
+                    "ok": not _linked_out(inside / MOVIES_DIR)}))
+                if not linked.get("ok"):
+                    self._send_json({**linked, "reason": (
+                        "Where the movie would be written is not one of this study's own "
+                        "records, so it is not made.")})
+                    return
                 self._send_json(start_movie(study, payload.get("name"), fps=payload.get("fps"),
                                             width=payload.get("width"),
                                             height=payload.get("height"),
@@ -1934,29 +2671,44 @@ def make_handler(
                     self._send_json({"ok": False, "reason": "No study is open to save it in."})
                     return
                 ligands = payload.get("ligands")
-                selections = (selections_of(study)["selections"]
-                              if payload.get("selections", True) else [])
                 highlight = payload.get("highlight")
-                if isinstance(highlight, str) and highlight.strip():
-                    # Atoms to show, as a scene the Agent proposed names them.
-                    from fastmdxplora.scenes import highlighted
-
-                    selections = [*selections, highlighted(highlight.strip()[:500],
-                                                           payload.get("labels") is True)]
-                # A study of several runs: the run the Viewer plays, alone.
+                view = payload.get("view")
+                # A scene at a frame is made of the frames the Viewer plays.
+                framed = isinstance(view, dict) and type(view.get("frame")) is int
                 from fastmdxplora.gui.runs_together import run_shown
 
-                played = run_shown(study)
-                said = write_scene(
-                    study, payload.get("name"), payload.get("view"),
-                    selections=selections or None,
-                    ligands=[str(n) for n in ligands][:20] if isinstance(ligands, list)
-                    else None, source=played)
-                if played is not None and said.get("ok"):
-                    said["notes"] = [*said.get("notes", []),
-                                     f"The scene is of the run played ({played.name}) alone: "
-                                     "the other runs are not part of it."]
-                self._send_json(said)
+                def made(inside: Path) -> dict[str, Any]:
+                    # Read from the study's own records only (`_confined`):
+                    # its selections, the run it plays, the structure, the
+                    # frames and what colours them. A frame, topology or
+                    # record linked out of it is not read, and said not read.
+                    selections = (selections_of(inside)["selections"]
+                                  if payload.get("selections", True) else [])
+                    if isinstance(highlight, str) and highlight.strip():
+                        # Atoms to show, as a scene the Agent proposed names them.
+                        from fastmdxplora.scenes import highlighted
+
+                        selections = [*selections, highlighted(highlight.strip()[:500],
+                                                               payload.get("labels") is True)]
+                    # A study of several runs: the run the Viewer plays, alone.
+                    played = run_shown(inside)
+                    played = played if isinstance(played, Path) else None
+                    refused = self._frames_refused(played or inside) if framed else None
+                    if refused:
+                        return refused
+                    said = write_scene(
+                        inside, payload.get("name"), view, selections=selections or None,
+                        ligands=[str(n) for n in ligands][:20] if isinstance(ligands, list)
+                        else None, source=played, most_frames=cfg.max_browser_frames)
+                    if played is not None and said.get("ok"):
+                        said["notes"] = [*said.get("notes", []),
+                                         f"The scene is of the run played ({played.name}) "
+                                         "alone: the other runs are not part of it."]
+                    return said
+
+                said = _said_not_read(_confined(study, made))
+                inside, opened = str(study.resolve()), str(study)
+                self._send_json(said if inside == opened else _as_opened(said, inside, opened))
                 return
             if path == "/api/viewer-selections":
                 # A selection of the Viewer named in the study, or forgotten.
@@ -1970,11 +2722,13 @@ def make_handler(
                 if not is_study(study):
                     self._send_json({"ok": False, "reason": "No study is open to save it in."})
                     return
-                if payload.get("action") == "delete":
-                    self._send_json(delete_selection(study, payload.get("name")))
-                else:
-                    self._send_json(save_selection(study, payload.get("name"),
-                                                   payload.get("selection")))
+                # Held to the study (`_confined`): selections linked out of it
+                # are not read, nor written over.
+                self._send_json(_said_not_read(_confined(study, lambda inside: (
+                    delete_selection(inside, payload.get("name"))
+                    if payload.get("action") == "delete"
+                    else save_selection(inside, payload.get("name"),
+                                        payload.get("selection"))))))
                 return
             if path == "/api/views":
                 # A view of the Viewer saved with the study, or forgotten.
@@ -1988,10 +2742,12 @@ def make_handler(
                 if not is_study(study):
                     self._send_json({"ok": False, "reason": "No study is open to save it in."})
                     return
-                if payload.get("action") == "delete":
-                    self._send_json(delete_view(study, payload.get("name")))
-                else:
-                    self._send_json(save_view(study, payload.get("name"), payload.get("view")))
+                # Held to the study (`_confined`): views linked out of it are
+                # not read, nor written over.
+                self._send_json(_said_not_read(_confined(study, lambda inside: (
+                    delete_view(inside, payload.get("name"))
+                    if payload.get("action") == "delete"
+                    else save_view(inside, payload.get("name"), payload.get("view"))))))
                 return
             if path == "/api/run":
                 # Runs what the config describes rather than what a form was
@@ -2111,13 +2867,54 @@ def make_handler(
                 # As Run as it stands will judge it: systems required, and
                 # with the defaults the run will find where it writes. It
                 # said "Runs." of a config the run then refused.
-                from fastmdxplora.gui.exploration import _defaults_found_from
+                from fastmdxplora.gui.exploration import (
+                    _defaults_found_from,
+                    _folder_taken_said,
+                    _no_such_home_said,
+                )
 
-                where = app_runtime.output_of_existing_config(named)
-                self._send_json(check_config_file(
+                no_home = None
+                try:
+                    where = app_runtime.output_of_existing_config(named)
+                except RuntimeError as exc:
+                    where, no_home = None, _no_such_home_said(exc)
+                checked = check_config_file(
                     named, to_run=True,
                     defaults=_defaults_found_from(where) if where is not None else None,
-                    base=app_runtime.exploration_root))
+                    base=app_runtime.exploration_root)
+                if checked.get("ok"):
+                    checked["folder_refused"] = no_home if where is None else (
+                        _folder_taken_said(where, hosted=hosting is not None))
+                self._send_json(checked)
+                return
+            if path == "/api/start-waits":
+                # A start refused because other work is going here (another
+                # window's run, an AI app's): asked again, of the form or the
+                # file as it is now, so the refusal goes when that work ends.
+                asked = payload if isinstance(payload, dict) else {}
+                if asked.get("path"):
+                    named = self._path_for(asked.get("path"))
+                    if named is None:
+                        return
+                    from fastmdxplora.gui.exploration import _json_mapping_or_yaml
+
+                    config = _json_mapping_or_yaml(Path(named))
+                    where = _asked_of_the_disk(
+                        lambda: app_runtime.output_of_existing_config(named))
+                else:
+                    from fastmdxplora.gui.config_builder import build_config
+
+                    form = asked.get("form") if isinstance(asked.get("form"), dict) else {}
+                    yours, where = _defaults_of_the_form(app_runtime, form, hosting is not None)
+                    try:
+                        config = build_config(form, defaults=yours)
+                    except Exception:  # noqa: BLE001 -- a value half typed, said by the check
+                        config = {}
+                if not config:
+                    # What would start is not known, so nor is whether it waits.
+                    self._send_json({"ok": False})
+                    return
+                self._send_json({"ok": True, "waits": app_runtime.still_waits(config, where)})
                 return
             if path == "/api/preview-system":
                 # What the form's study will build and cost, while the form
@@ -2125,8 +2922,12 @@ def make_handler(
                 # this machine and what is worth knowing about the structure.
                 from fastmdxplora.gui.preview import system_preview
 
+                form = payload if isinstance(payload, dict) else {}
+                # As `/api/config` does, and only where it does.
+                yours = _defaults_of_the_form(app_runtime, form, hosting is not None)[0] \
+                    if allow_control else None
                 self._send_json(system_preview(
-                    payload or {}, path_for=_structure_path_rule()))
+                    form, path_for=_structure_path_rule(), defaults=yours))
                 return
             if path == "/api/structure-facts":
                 # What a structure in the form's list of systems holds, for
@@ -2181,18 +2982,31 @@ def make_handler(
                 # loopback the folder's file is neither shown nor said, as the
                 # schema's route offers FastMDXplora's own values there: the
                 # config is drawn from those, as the form's fields are.
-                from fastmdxplora.config.loader import ConfigError
-                from fastmdxplora.gui.agent_panel import your_defaults
-
-                yours = None
+                yours = asked_for = None
                 if allow_control:
-                    try:
-                        yours = your_defaults(app_runtime)
-                    except ConfigError:
-                        yours = None
-                self._send_json(
-                    config_yaml(request, full=bool(request.get("full")), defaults=yours)
-                )
+                    yours, asked_for = _defaults_of_the_form(
+                        app_runtime, request, hosting is not None)
+                # On a person's own machine what can be seen before a run is
+                # judged too (a structure file not there); beyond loopback,
+                # and hosted, this route reads no file, so it is not.
+                judged_from = (app_runtime.exploration_root
+                               if allow_control and hosting is None else None)
+                built = config_yaml(request, full=bool(request.get("full")), defaults=yours,
+                                    base=judged_from)
+                if judged_from is not None and built.get("ok"):
+                    # The file may be taken elsewhere; started here, Run
+                    # would refuse its folder.
+                    built["folder_refused"] = _asked_of_the_disk(
+                        lambda: app_runtime.folder_refused(request))
+                if judged_from is not None:
+                    # Where the form's captions say the workspace's defaults
+                    # and the run takes the results folder's.
+                    from fastmdxplora.gui.schema_payload import defaults_there
+
+                    built["defaults_there"] = None if asked_for is None else (
+                        _asked_of_the_disk(lambda: defaults_there(
+                            asked_for, app_runtime.exploration_root)))
+                self._send_json(built)
                 return
             if path == "/api/explore/stop":
                 self._send_json(app_runtime.stop())
@@ -2201,7 +3015,13 @@ def make_handler(
                 # Running a fix starts work on this machine, so it needs the
                 # machine's trust, which it has only on loopback, like every
                 # route not listed open. The page asks the person first.
-                asked = payload or {}
+                asked = payload if isinstance(payload, dict) else {}
+                # The study walked before any record of it is read: a fix
+                # read through a link out of it is not even looked at.
+                refused = _fix_walked(app_runtime, asked)
+                if refused is not None:
+                    self._send_json(refused)
+                    return
                 if "windows" in asked:
                     # Windows the person named, at the values they named.
                     self._send_json(app_runtime.run_windows_again(
@@ -2227,8 +3047,22 @@ def make_handler(
                 # A study's analysis or report run again in its folder
                 # (`fastmdxplora.again`). It starts work on this machine, so
                 # loopback only, like every route not listed open; the page
-                # asks the person first.
+                # asks the person first. Refused, as the GET offers nothing,
+                # where the study's Config or manifest is not its own.
                 asked = payload if isinstance(payload, dict) else {}
+                # Said with the command the run asked for would be.
+                from fastmdxplora import again as _again
+
+                try:
+                    phases = list(_again.phases_named(asked.get("phases") or []))
+                except Exception:  # noqa: BLE001 - refused below as it was
+                    phases = []
+                refused = _again_refused(
+                    app_runtime.active_root, phases or "analysis",
+                    asked.get("analyses") if isinstance(asked.get("analyses"), list) else None)
+                if refused is not None:
+                    self._send_json(refused)
+                    return
                 self._send_json(app_runtime.run_again(
                     asked.get("phases") or [], asked.get("analyses"),
                     dashboard_url=self.headers.get("Origin")))
@@ -2237,7 +3071,12 @@ def make_handler(
                 # The report phase alone on the study open, from its records.
                 # It starts work on this machine, so it needs the machine's
                 # trust, which it has only on loopback, like every route not
-                # listed open. The page asks the person first.
+                # listed open. The page asks the person first. Refused as
+                # `POST /api/again` is.
+                refused = _again_refused(app_runtime.active_root, "report")
+                if refused is not None:
+                    self._send_json(refused)
+                    return
                 self._send_json(app_runtime.write_the_report_again(
                     dashboard_url=self.headers.get("Origin")))
                 return
@@ -2482,6 +3321,91 @@ def make_handler(
             self.end_headers()
             return True
 
+        def _refused_without_the_key(self, *, posting: bool = False,
+                                     ticketed: bool = False) -> bool:
+            """Refuse a request that does not carry this launch's key.
+
+            The key arrives once in the printed address (``/?key=...``),
+            answered by a redirect to the same address without it that sets
+            this launch's cookie; then in that cookie, or in the
+            ``X-FastMDX-Key`` header. Checked before anything else is read,
+            so another account on the machine learns nothing but the
+            refusal. Hosted, the proxy's secret is the trust instead.
+            """
+            if hosting is not None:
+                return False
+            key = getattr(self.server, "launch_key", None)
+            asked = key.key_asked(self.path) if key is not None else None
+            given = asked is not None and key is not None and key.matches(asked)
+            # An earlier launch's address, opened in a browser this launch has
+            # let in: it is let in still, at the address without that key.
+            known = asked is not None and key is not None and key.admits(self.headers)
+            if not posting and key is not None and (given or known):
+                # The path and query only: an absolute-form request line
+                # names a host this answer must not send anyone to.
+                asked_parts = urlparse(self.path)
+                kept = without_the_key(asked_parts.path + (
+                    "?" + asked_parts.query if asked_parts.query else ""))
+                self.send_response(303)
+                self.send_header("Location", kept)
+                if given:
+                    self.send_header("Set-Cookie", key.set_cookie())
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return True
+            if asked is None and key is not None and key.admits(self.headers):
+                return False
+            if ticketed:
+                # `_send_artifact` sends it an image of the study or nothing.
+                self._by_ticket_alone = True
+                return False
+            if posting:
+                self._drain_request_body()
+            # Named without this machine's paths: whoever reads this page
+            # may be the account it refuses.
+            said = ["This FastMDXplora GUI answers only the address printed when it "
+                    "started, which carries its key. Each start makes a new address: "
+                    "one from an earlier start no longer works.",
+                    "The address is also saved on the machine running the GUI, in "
+                    "gui-keys/<machine>-<port>.url in your FastMDXplora settings folder "
+                    "(~/.config/fastmdxplora if you have not moved it)."]
+            for_programs = f"A program sends the key in the {KEY_HEADER} header."
+            # JSON to a program only. The page's own requests are answered as
+            # they were: many read any JSON as their route's answer, so an old
+            # tab, after a relaunch, took the refusal for the defaults or the
+            # list it had asked for. `REFUSED_HEADER` is there for them to read.
+            from_a_browser = ("Sec-Fetch-Mode" in self.headers
+                              or "Mozilla" in self.headers.get("User-Agent", ""))
+            if urlparse(self.path).path.startswith("/api/") and not from_a_browser:
+                kind = "application/json"
+                body = json.dumps({"ok": False, "refused": "launch_key",
+                                   "error": " ".join([*said, for_programs])}).encode("utf-8")
+            else:
+                if self.headers.get("Sec-Fetch-Dest") in ("iframe", "frame", "embed", "object"):
+                    said.insert(0, "Shown inside another page, the GUI may not be sent "
+                                   "the browser's cookie: open it in a tab of its own.")
+                said.append("127.0.0.1 and localhost count as two addresses: use the one "
+                            "printed.")
+                kind = "text/html"
+                body = ("<!doctype html><meta charset=\"utf-8\">"
+                        "<meta name=\"viewport\" content=\"width=device-width\">"
+                        "<title>FastMDXplora</title><h1>Open the address with the key</h1>"
+                        + "".join(f"<p>{_escape(line)}</p>" for line in [*said, for_programs])
+                        + "\n").encode("utf-8")
+            self.send_response(403)
+            self.send_header("Content-Type", f"{kind}; charset=utf-8")
+            # For a program, and a page of an earlier launch, which can say why.
+            self.send_header(REFUSED_HEADER, "launch-key")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+            return True
+
         def _inside_or_refuse(self, given: Any) -> Path | None:
             """Hosted, the path a request named, inside the workspace; or
             None, after refusing it."""
@@ -2650,6 +3574,9 @@ def make_handler(
                 self.wfile.write(chunk)
                 self.wfile.flush()
 
+            # Looked at before the headers: the page's stream opens on them,
+            # and a study switched after must then be a change.
+            first = look()
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -2657,7 +3584,8 @@ def make_handler(
             # ended, which is what the stream exists to avoid.
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
-            changes(write, look, closing=lambda: bool(getattr(self.server, "closing", False)))
+            changes(write, look, closing=lambda: bool(getattr(self.server, "closing", False)),
+                    first=first)
             self.close_connection = True
 
         def _stream_proposal(self, payload: dict[str, Any]) -> None:
@@ -2710,8 +3638,10 @@ def make_handler(
 
             name, _, member = unquote(rest).partition("/")
             archive = root / SCENES_DIR / f"{name}.mvsx"
-            data = read_scene(root, name, "index.mvsj" if member == "view"
-                              else member or "index.mvsj")
+            # Read from the study's own records only (`_confined`).
+            data = _confined(root, lambda inside: read_scene(
+                inside, name, "index.mvsj" if member == "view" else member or "index.mvsj"))
+            data = data if isinstance(data, bytes) else None
             if data is None or (not allow_control
                                 and not _served_beyond_loopback(root, archive)):
                 self.send_error(404, "Scene not found")
@@ -2753,10 +3683,20 @@ def make_handler(
 
             links = self._files_links()
             records = self._where_each_is(root, _artifact_records(root))
-            model = files_model(root, records, values=_determined_values(root, records))
+            values = _determined_values(root, records)
+            # The study's own records only (`_confined`): a record linked out
+            # of it is not read, its tile says so, and the answer names it.
+            model = _said_not_read(_confined(root, lambda inside: files_model(
+                inside, records, values=values)))
+            if "files" not in model:
+                # The study's folder could not be opened to hold its reads.
+                self._send_json({"ok": False, "reason": model.get("reason")})
+                return
             payload = {"ok": True, "html": render(model, links, view=view), "view": view,
                        "can": links.can, "reveal_word": links.reveal_word,
                        "runs": model["runs"], "files": len(model["files"])}
+            if model.get("not_read"):
+                payload.update(not_read=model["not_read"], unavailable=model["unavailable"])
             body = json.dumps(payload).encode("utf-8")
             if hosting is not None:
                 self._send_json(payload)
@@ -2894,11 +3834,35 @@ def make_handler(
             except ValueError:
                 self.send_error(403, "Artifact path is outside the output directory")
                 return
+            if self._ticket_stale and (
+                    download or "html" not in (mimetypes.guess_type(target.name)[0] or "")):
+                # A link of a page of the study open before: the file of the
+                # same name in the one open now is not what it means.
+                self.send_error(403, "This page is of a study no longer open here, or of an "
+                                     "earlier launch. Open it again from the GUI")
+                return
             if not target.is_file() or (
                     not allow_control and not _served_beyond_loopback(root, target)):
                 self.send_error(404, "Artifact not found")
                 return
             content_type = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+            if self._by_ticket_alone and (
+                    download or not content_type.startswith("image/")
+                    or not _served_beyond_loopback(root, target)):
+                self.send_error(403, "Only an image of the study is shown in its page")
+                return
+            key = getattr(self.server, "launch_key", None)
+            if ("html" in content_type and not download and not self._ticket_held
+                    and key is not None and hosting is None):
+                asked = urlparse(self.path).query
+                self.send_response(303)
+                self.send_header("Location", f"/artifacts/~{key.images_ticket(root)}/{raw_rel}"
+                                             + (f"?{asked}" if asked else ""))
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             try:
                 handle = target.open("rb")
             except OSError:
@@ -2941,6 +3905,8 @@ def make_handler(
                     # page from nowhere: its scripts work, and it can neither
                     # read this server's answers nor act as the GUI does.
                     self.send_header("Content-Security-Policy", ARTIFACT_SANDBOX)
+                    # Its address holds the ticket for the study's images.
+                    self.send_header("Referrer-Policy", "no-referrer")
                 if download:
                     self.send_header("Content-Disposition", attachment_named(target.name))
                 if status == 206:
@@ -2963,20 +3929,27 @@ def make_handler(
 
         def _send_svg_bundle(self, root: Path) -> None:
             """Download every generated SVG analysis/report figure as one ZIP."""
-            svg_paths = [path for path in _svg_figure_paths(root)
-                         if allow_control or _served_beyond_loopback(root, path)]
-            if not svg_paths:
+            def bundled(inside: Path) -> tuple[bytes | None, dict[str, Any]]:
+                # Read from the study's own records only (`_bytes_confined`):
+                # a figure, or a folder of them, linked out of it is not.
+                svg_paths = [path for path in _svg_figure_paths(inside)
+                             if allow_control or _served_beyond_loopback(inside, path)]
+                buffer = io.BytesIO()
+                written = 0
+                with zipfile.ZipFile(buffer, mode="w",
+                                     compression=zipfile.ZIP_DEFLATED) as archive:
+                    for source in svg_paths:
+                        figure = _held_bytes(source)
+                        if figure is None:
+                            continue
+                        archive.writestr(source.relative_to(inside).as_posix(), figure)
+                        written += 1
+                return (buffer.getvalue() if written else None), {}
+
+            data, _ = _bytes_confined(root, bundled)
+            if data is None:
                 self.send_error(404, "No SVG figures are available yet")
                 return
-            buffer = io.BytesIO()
-            with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
-                for source in svg_paths:
-                    try:
-                        relative = source.relative_to(root).as_posix()
-                        archive.write(source, arcname=relative)
-                    except (OSError, ValueError):
-                        continue
-            data = buffer.getvalue()
             self.send_response(200)
             self.send_header("Content-Type", "application/zip")
             self.send_header("Cache-Control", "no-store")
@@ -2994,10 +3967,6 @@ def make_handler(
             # the prepared solute kept the file small but omitted the ligand,
             # which is put back only when the system is built, so a ligand run
             # drew a bare protein and said nothing about the absence.
-            target = _structure_file(root)
-            if target is None:
-                self.send_error(404, "Structure not found")
-                return
             # Water and ions on request only. The viewer's Water and Ions
             # toggles had nothing to act on, because the copy sent to the
             # browser has bulk solvent stripped -- and before that it was the
@@ -3005,9 +3974,21 @@ def make_handler(
             # never shown anything. Sending the whole box every time would
             # cost every reader the download for a view most of them never
             # open; sending it when asked costs only them.
-            data = (
-                target.read_bytes() if with_solvent else _display_structure_bytes(target)
-            )
+            def held(inside: Path) -> tuple[bytes | None, dict[str, Any]]:
+                # Read from the study's own records only (`_bytes_confined`).
+                target = _structure_file(inside)
+                if target is None:
+                    return None, {}
+                try:
+                    return (_held_bytes(target) if with_solvent
+                            else _display_structure_bytes(target)), {}
+                except OSError:
+                    return None, {}
+
+            data, _ = _bytes_confined(root, held)
+            if data is None:
+                self.send_error(404, "Structure not found")
+                return
             self.send_response(200)
             self.send_header("Content-Type", "chemical/x-pdb; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -3019,9 +4000,10 @@ def make_handler(
             from fastmdxplora.gui.live_frames import live_frame_text
 
             # Made whole, so a bound ligand is shown in its pocket rather
-            # than in the copy of the box the snapshot wrapped it into.
-            text = live_frame_text(_live_dir(root))
-            if text is None:
+            # than in the copy of the box the snapshot wrapped it into. Read
+            # from the study's own records only (`_confined`).
+            text = _confined(root, lambda inside: live_frame_text(_live_dir(inside)))
+            if not isinstance(text, str):
                 self.send_error(404, "Live frame not available")
                 return
             data = text.encode("utf-8")
@@ -3035,8 +4017,9 @@ def make_handler(
         def _send_live_coordinates(self, root: Path) -> None:
             from fastmdxplora.gui.live_frames import live_frame_coordinates
 
-            said = live_frame_coordinates(_live_dir(root))
-            if said is None:
+            # Read from the study's own records only (`_confined`).
+            said = _confined(root, lambda inside: live_frame_coordinates(_live_dir(inside)))
+            if not isinstance(said, dict) or "data" not in said:
                 self.send_error(404, "Live frame not available")
                 return
             data = said["data"]
@@ -3053,54 +4036,42 @@ def make_handler(
 
         def _send_frames(self, root: Path, name: str,
                          query: dict[str, list[str]] | None = None) -> None:
-            from fastmdxplora.gui.trajectory_frames import (FRAMES_FILE, FRAMES_TOPOLOGY,
-                                                            frames_info, superposed_frames,
-                                                            superposed_name)
+            if "exact_frame" in (query or {}):
+                from fastmdxplora.gui.trajectory_frames import exact_frames_dcd
 
-            target = root / "simulation" / (FRAMES_FILE if name.endswith(".dcd")
-                                            else FRAMES_TOPOLOGY)
-            if not target.is_file():
-                frames_info(root, most_frames=cfg.max_browser_frames)
-            on = ((query or {}).get("superposed") or [""])[0]
-            if on and name.endswith(".dcd"):
-                # The frames superposed, by a name made from the request's
-                # words, written if they are not yet.
+                signature = ((query or {}).get("signature") or [""])[0]
+                frame = _source_frame_number(query or {}, "exact_frame")
+                if frame is None or not signature:
+                    self.send_error(400, "A source frame and its trajectory signature are required")
+                    return
                 one = lambda key: ((query or {}).get(key) or [""])[0]  # noqa: E731
-                to, smooth = one("to") or "first", one("smooth") or "1"
-                file, _, reason = superposed_name(on, one("ligand"), one("cutoff") or 5.0, to,
-                                                  smooth)
-                if file is None:
-                    self.send_error(404, reason)
+                # Read from the study's own records only (`_confined`).
+                data, details = _bytes_confined(root, lambda inside: exact_frames_dcd(
+                    inside, frame, most_frames=cfg.max_browser_frames,
+                    source_signature=signature, on=one("on") or "none",
+                    ligand=one("ligand") or None, cutoff_angstrom=one("cutoff") or 5.0,
+                    to=one("to") or "first"))
+                if data is None:
+                    # A fixed reason: the details are said by /api/exact-frame,
+                    # where a hosted page has them scrubbed of paths.
+                    busy = details.get("code") == "environment.service.busy"
+                    self.send_error(503 if busy else 404, "Exact frame unavailable")
                     return
-                if not (root / "simulation" / file).is_file():
-                    said = superposed_frames(root, on, ligand=one("ligand"),
-                                             cutoff_angstrom=one("cutoff") or 5.0, to=to,
-                                             smooth=smooth)
-                    if not said.get("ok"):
-                        self.send_error(404, said.get("reason"))
-                        return
-                target = root / "simulation" / file
-            between = ((query or {}).get("between") or [""])[0]
-            if between and name.endswith(".dcd"):
-                # A movie's frames with frames in between them.
-                from fastmdxplora.gui.trajectory_frames import frames_between
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
 
-                tweened, reason = frames_between(
-                    target, ((query or {}).get("span") or [""])[0], between)
-                if tweened is None:
-                    self.send_error(404, reason)
-                    return
-                target = tweened
-            if ((query or {}).get("as") or [""])[0] == "xtc" and name.endswith(".dcd"):
-                # As the frames were loaded in pieces: XTC, read in place of
-                # them without loading them again.
-                from fastmdxplora.gui.trajectory_frames import as_xtc
-
-                target = as_xtc(target)
-            try:
-                data = target.read_bytes()
-            except OSError:
-                self.send_error(404, "Frames not available")
+            # Read from the study's own records only (`_bytes_confined`), as
+            # an exact frame is: frames written from a trajectory or topology
+            # linked out of the study, or named outside it, are not sent.
+            data, said = _bytes_confined(root, lambda inside: self._frames_held(
+                inside, name, query or {}))
+            if data is None:
+                self.send_error(404, said.get("reason") or "Frames not available")
                 return
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream" if name.endswith(".dcd")
@@ -3110,17 +4081,124 @@ def make_handler(
             self.end_headers()
             self.wfile.write(data)
 
+        def _frames_played(self, inside: Path) -> bool:
+            """Whether the frames written beside the study's trajectory may be
+            sent (`frames_info`, in the held read the caller is in): not
+            where it refused a record, so frames written before a record was
+            linked out of the study are not; frames with no trajectory left
+            to write them from are sent as they are."""
+            from fastmdxplora import record_access
+            from fastmdxplora.gui.trajectory_frames import frames_info
+
+            with record_access.refusals_noted() as refused:
+                said = frames_info(inside, most_frames=cfg.max_browser_frames)
+            return bool(said.get("playback_available")) or not refused
+
+        def _frames_refused(self, inside: Path, *records: str) -> dict[str, Any] | None:
+            """Why what the study ``inside`` computes from the frames it plays
+            is not given, in the held read the caller is in: the frames are
+            not its own (`_frames_played`), or they or their topology, or one
+            of the ``records`` (named in the study) it reads beside them, is
+            linked out of it. Each such record is named, so the answer says it
+            was not read; none is opened where it leads, or written over.
+            The frames' index linked out is not read and not saved, and what
+            was said of the frames when written is read in its place
+            (`trajectory_frames._load_json`), so the frames are computed from
+            all the same. None where every one is the study's own."""
+            from fastmdxplora.gui.trajectory_frames import (FRAMES_FILE, FRAMES_TOPOLOGY,
+                                                            _NOT_SENT, _linked_out)
+
+            played = self._frames_played(inside)
+            frames = [_linked_out(inside / "simulation" / name)
+                      for name in (FRAMES_FILE, FRAMES_TOPOLOGY)]
+            beside = [_linked_out(inside / name) for name in records]
+            if not played or any(frames):
+                return {"ok": False, "available": False, "reason": _NOT_SENT[0],
+                        "code": _NOT_SENT[1]}
+            if any(beside):
+                return {"ok": False, "available": False,
+                        "reason": "A record this is read from is not one of the study's own.",
+                        "code": _NOT_SENT[1]}
+            return None
+
+        def _from_the_frames(self, root: Path, read: Callable[[Path], Any],
+                             *records: str) -> Any:
+            """``read(study)`` of what the study computes from the frames it
+            plays, held to the study (`_confined`) and given only where they
+            and the ``records`` beside them are its own (`_frames_refused`):
+            MDTraj reads a DCD by its name, in C, where a link out is
+            followed. A record refused is said not read (`_said_not_read`)."""
+            return _said_not_read(_confined(root, lambda inside: (
+                self._frames_refused(inside, *records) or read(inside))))
+
+        def _frames_held(self, inside: Path, name: str, query: dict[str, list[str]]
+                         ) -> tuple[bytes | None, dict[str, Any]]:
+            """The frames written beside the study's trajectory for the
+            browser (or their topology, or the frames superposed, in between
+            or as XTC), read in `_bytes_confined`: none where the frames the
+            study plays now are not its own (`frames_info`), and the reason
+            a fixed one, never a path."""
+            from fastmdxplora import record_access
+            from fastmdxplora.gui.trajectory_frames import (FRAMES_FILE, FRAMES_TOPOLOGY,
+                                                            superposed_frames, superposed_name)
+
+            simulation = inside / "simulation"
+            if not self._frames_played(inside):
+                return None, {"reason": "Frames not available"}
+            target = simulation / (FRAMES_FILE if name.endswith(".dcd") else FRAMES_TOPOLOGY)
+            one = lambda key: (query.get(key) or [""])[0]  # noqa: E731
+            on = one("superposed")
+            if on and name.endswith(".dcd"):
+                # The frames superposed, by a name made from the request's
+                # words, written if they are not yet.
+                to, smooth = one("to") or "first", one("smooth") or "1"
+                file, _, reason = superposed_name(on, one("ligand"), one("cutoff") or 5.0, to,
+                                                  smooth)
+                if file is None:
+                    return None, {"reason": reason}
+                if not record_access.is_file(simulation / file):
+                    # Written now; one linked out of the study is refused
+                    # there before it is opened.
+                    said = superposed_frames(inside, on, ligand=one("ligand"),
+                                             cutoff_angstrom=one("cutoff") or 5.0, to=to,
+                                             smooth=smooth)
+                    if not said.get("ok"):
+                        return None, {"reason": said.get("reason")}
+                target = simulation / file
+            between = one("between")
+            if between and name.endswith(".dcd"):
+                # A movie's frames with frames in between them.
+                from fastmdxplora.gui.trajectory_frames import frames_between
+
+                tweened, reason = frames_between(target, one("span"), between)
+                if tweened is None:
+                    return None, {"reason": reason}
+                target = tweened
+            if one("as") == "xtc" and name.endswith(".dcd"):
+                # As the frames were loaded in pieces: XTC, read in place of
+                # them without loading them again.
+                from fastmdxplora.gui.trajectory_frames import as_xtc
+
+                target = as_xtc(target)
+                if target is None:
+                    return None, {"reason": "Frames not available"}
+            data = _held_bytes(target)
+            return (data, {}) if data is not None else (None, {"reason": "Frames not available"})
+
         def _send_occupancy(self, root: Path, query: dict[str, list[str]]) -> None:
             """A map written beside the frames, named by the request's words."""
             from fastmdxplora.gui.occupancy import occupancy_file
 
             one = lambda key: (query.get(key) or [""])[0]  # noqa: E731
             name, reason = occupancy_file(one("of"), one("ligand"), one("cutoff") or 5.0)
-            target = root / "simulation" / name if name else None
-            if target is None or not target.is_file():
+            # Read from the study's own records only, and only of the frames
+            # it plays (`_frames_refused`).
+            data, _ = _bytes_confined(root, lambda inside: (None if name is None or (
+                self._frames_refused(inside, *_occupancy_records(query)))
+                else _held_bytes(inside / "simulation" / name), {}))
+            if data is None:
                 self.send_error(404, reason or "No such map yet")
                 return
-            data = target.read_bytes()
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; charset=utf-8")
             self.send_header("Cache-Control", "no-store")
@@ -3134,11 +4212,15 @@ def make_handler(
             study, never a path."""
             from fastmdxplora.gui.runs_together import TOGETHER
 
-            target = root / TOGETHER / f"run_{run}.{'pdb' if topology else 'dcd'}"
-            if not run.isdigit() or not target.is_file():
+            if not (run.isascii() and run.isdigit()):
                 self.send_error(404, "No such run's frames")
                 return
-            data = target.read_bytes()
+            # Read from the study's own records only (`_bytes_confined`).
+            data, _ = _bytes_confined(root, lambda inside: (_held_bytes(
+                inside / TOGETHER / f"run_{run}.{'pdb' if topology else 'dcd'}"), {}))
+            if data is None:
+                self.send_error(404, "No such run's frames")
+                return
             self.send_response(200)
             self.send_header("Content-Type", "chemical/x-pdb; charset=utf-8" if topology
                              else "application/octet-stream")
@@ -3236,6 +4318,81 @@ def _where_new_studies_go(root: Path, home_mode: bool,
     return root if home_mode else root.parent
 
 
+def _stopping_on_hangup_and_terminate() -> Callable[[], None]:
+    """SIGTERM and SIGHUP raise `SystemExit` in the main thread while the
+    GUI is served, so its session stops and its key file is removed; the
+    handlers they had are given back by the function returned."""
+    import signal
+
+    if threading.current_thread() is not threading.main_thread():
+        return lambda: None
+    earlier = {}
+
+    def stop(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    for name in ("SIGTERM", "SIGHUP"):
+        number = getattr(signal, name, None)
+        # One ignored (`nohup`) stays ignored.
+        if number is None or signal.getsignal(number) is signal.SIG_IGN:
+            continue
+        try:
+            earlier[number] = signal.signal(number, stop)
+        except (OSError, ValueError):
+            pass
+
+    def restore() -> None:
+        for number, handler in earlier.items():
+            # None: a handler set outside Python, which cannot be given back.
+            if handler is None:
+                continue
+            try:
+                signal.signal(number, handler)
+            except (OSError, ValueError, TypeError):
+                pass
+    return restore
+
+
+def _said(text: str) -> None:
+    """``text`` printed by the GUI's command and written out at once, unless
+    its terminal or the reader of its output is gone. Written out: to a
+    file (a job's output) the address and "GUI stopped." were held in
+    Python's buffer until the GUI ended. Let go when no one reads: a failed
+    write would replace the stop with a traceback and exit 1."""
+    try:
+        print(text, flush=True)
+    except UnicodeError:
+        # A word its encoding cannot say: the output itself still works.
+        pass
+    except (OSError, ValueError):
+        # What the write left in the buffer would be written again as
+        # Python exits, and fail there ("Exception ignored", exit 120):
+        # the output goes nowhere from now on, as Python's own advice for
+        # a broken pipe says. Met as the GUI starts, the GUI (or the study
+        # behind `--dashboard`) goes on without its words, its results
+        # still written to its folder.
+        try:
+            nowhere = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(nowhere, sys.stdout.fileno())
+            finally:
+                os.close(nowhere)
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
+def _said_stopped_by_a_signal(stop: SystemExit) -> None:
+    """"GUI stopped." for a SIGTERM or SIGHUP as for a Ctrl-C, with the
+    signal named; a terminal already closed is not written to."""
+    import signal
+
+    named = {128 + int(getattr(signal, name)): name
+             for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)}
+    name = named.get(stop.code) if isinstance(stop.code, int) else None
+    if name is not None:
+        _said(f"\nGUI stopped ({name}).")
+
+
 def serve_dashboard(
     *,
     output: str | Path,
@@ -3247,6 +4404,29 @@ def serve_dashboard(
     on_ready: Callable[[str], None] | None = None,
     hosting: Hosting | None = None,
 ) -> None:
+    # Stopped by a signal other than Ctrl-C, as a job's end or a closed
+    # terminal sends, the session still stops and its key file goes: taken
+    # before the session starts, so no moment of it is left to the default.
+    restore = _stopping_on_hangup_and_terminate()
+    try:
+        _serve_until_stopped(output=output, host=host, port=port, config=config,
+                             home_mode=home_mode, exploration_root=exploration_root,
+                             on_ready=on_ready, hosting=hosting)
+    finally:
+        restore()
+
+
+def _serve_until_stopped(
+    *,
+    output: str | Path,
+    host: str,
+    port: int,
+    config: DashboardConfig | None,
+    home_mode: bool,
+    exploration_root: str | Path | None,
+    on_ready: Callable[[str], None] | None,
+    hosting: Hosting | None,
+) -> None:
     session = start_dashboard_session(
         output=output,
         host=host,
@@ -3256,42 +4436,59 @@ def serve_dashboard(
         exploration_root=exploration_root,
         hosting=hosting,
     )
-    print(f"FastMDXplora GUI running at {session.url}")
-    if on_ready is not None:
-        # After the socket answers, not before. One request that returns
-        # confirms the handler is serving, and only then is the browser
-        # pointed at it, so the first page it asks for is one the server
-        # can give -- a completed-run folder has more to read before the
-        # first response, which is where the race showed.
-        import threading
-        import time
-        import urllib.request
-
-        def _open_when_ready(url: str) -> None:
-            for _ in range(100):
-                try:
-                    with urllib.request.urlopen(url, timeout=0.5) as response:
-                        response.read(1)
-                    break
-                except Exception:  # noqa: BLE001 - keep polling
-                    time.sleep(0.1)
-            on_ready(url)
-
-        threading.Thread(target=_open_when_ready, args=(session.url,),
-                         daemon=True).start()
-    if session.port_was_changed:
-        print(
-            f"Requested port {session.requested_port} was busy, "
-            f"so FastMDXplora used {session.port}."
-        )
-    print(f"Watching: {session.root}")
-    print("Press Ctrl+C to stop.")
     try:
+        # Inside from the first line said, so a stop at any moment of it
+        # stops the session and is said.
+        #
+        # The one place the key is said: the address to open, printed once (to
+        # a terminal; a job's output file names where it is saved instead).
+        _said("FastMDXplora GUI running at "
+              f"{_launch_key.address_said(session.url, session.keyed_url, session.key, sys.stdout)}")
+        if on_ready is not None:
+            # After the socket answers, not before. One request that returns
+            # confirms the handler is serving, and only then is the browser
+            # pointed at it, so the first page it asks for is one the server
+            # can give -- a completed-run folder has more to read before the
+            # first response, which is where the race showed.
+            import threading
+            import time
+            import urllib.request
+
+            def _open_when_ready(url: str) -> None:
+                # With the key in its header: without it every try is refused,
+                # and the browser opened only after the hundredth.
+                probe = urllib.request.Request(
+                    session.url + "/api/app-state",
+                    headers={KEY_HEADER: session.key.key} if session.key is not None else {})
+                # Straight to the GUI: a proxy set in the environment would be
+                # sent the key.
+                direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                for _ in range(100):
+                    try:
+                        with direct.open(probe, timeout=0.5) as response:
+                            response.read(1)
+                        break
+                    except Exception:  # noqa: BLE001 - keep polling
+                        time.sleep(0.1)
+                on_ready(url)
+
+            threading.Thread(target=_open_when_ready, args=(session.keyed_url,),
+                             daemon=True).start()
+        if session.port_was_changed:
+            _said(
+                f"Requested port {session.requested_port} was busy, "
+                f"so FastMDXplora used {session.port}."
+            )
+        _said(f"Watching: {session.root}")
+        _said("Press Ctrl+C to stop.")
         session.wait_forever()
     except KeyboardInterrupt:
         # On its own line: the terminal has just echoed ^C, and without a
         # newline the shell's next prompt starts where it left off.
-        print("\nGUI stopped.")
+        _said("\nGUI stopped.")
+    except SystemExit as stop:
+        _said_stopped_by_a_signal(stop)
+        raise
     finally:
         session.stop()
         # The run is its own session and is not stopped by stopping the
@@ -3301,10 +4498,9 @@ def serve_dashboard(
         proc = getattr(runtime, "process", None)
         if proc is not None and proc.poll() is None:
             where = getattr(runtime, "running_root", None) or getattr(runtime, "active_root", None)
-            print(
+            _said(
                 f"\nThe study in {where} is still running (pid {proc.pid}).\n"
-                f"Reopen the GUI on it to watch, or stop it with:  kill {proc.pid}"
-            )
+                f"Reopen the GUI on it to watch, or stop it with:  kill {proc.pid}")
 
 
 def start_dashboard_session(
@@ -3340,6 +4536,8 @@ def start_dashboard_session(
     )
     runtime.hosting = hosting
     requested_port = int(port)
+    # A key for this launch, on every bind; none hosted (the proxy's secret).
+    key = None if hosting is not None else LaunchKey()
     candidates = [0] if requested_port == 0 else range(requested_port, requested_port + max_port_tries)
     last_error: OSError | None = None
     for candidate in candidates:
@@ -3355,6 +4553,7 @@ def start_dashboard_session(
         except OSError as exc:
             last_error = exc
             continue
+        server.launch_key = key
         if hosting is not None:
             logger.info(
                 "Hosted: answering only requests that carry the proxy's secret, "
@@ -3362,33 +4561,49 @@ def start_dashboard_session(
                 ", ".join(sorted(hosting.allowed_hosts)), hosting.workspace)
         elif not _is_loopback_host(host):
             # Said out loud, because the alternative is that somebody
-            # discovers it afterwards. There is no login: `allow_control`
-            # leaves only the routes listed as open, and what is left is
-            # still a live view of this run and its results to anyone who
-            # can reach the port.
+            # discovers it afterwards. `allow_control` leaves only the routes
+            # listed as open, and those answer anyone given the printed
+            # address, which carries the key, over a network that may not be
+            # private.
             logger.warning(
-                "Serving on %s, which is not loopback. There is no login. "
-                "Browsing, config reading and run control are disabled, and "
-                "anyone who can reach this port can still watch this run. "
-                "Prefer an SSH tunnel: ssh -L %s:localhost:%s <this host>",
+                "Serving on %s, which is not loopback. Only the address printed "
+                "as the GUI starts is answered. Browsing, config reading and run "
+                "control are disabled, and the key travels unencrypted over "
+                "this network. Prefer an SSH tunnel: ssh -L %s:localhost:%s <this host>",
                 host, int(candidate) or "PORT", int(candidate) or "PORT")
         actual_port = int(server.server_address[1])
-        thread = threading.Thread(
-            target=server.serve_forever,
-            name=f"FastMDXLiveDashboard:{actual_port}",
-            daemon=True,
-        )
-        thread.start()
-        return DashboardSession(
+        session = DashboardSession(
             server=server,
-            thread=thread,
+            thread=threading.Thread(
+                target=server.serve_forever,
+                name=f"FastMDXLiveDashboard:{actual_port}",
+                daemon=True,
+            ),
             root=root,
             host=host,
             port=actual_port,
             requested_port=requested_port,
             config=config,
             runtime=runtime,
+            key=key,
         )
+        if key is not None:
+            # Saved before the first request can be answered, for the
+            # person to open again; removed when the session stops. A key
+            # folder not this account's alone is left alone: the printed
+            # address still opens the GUI.
+            try:
+                saved = key.save(actual_port, session.keyed_url)
+            except OSError as exc:
+                logger.warning("The GUI's address was not saved in %s: %s",
+                               _launch_key.key_folder(), exc)
+            else:
+                if saved is None:
+                    logger.warning("The GUI's address was not saved: %s is not a "
+                                   "folder of this account's alone.", _launch_key.key_folder())
+            _launch_key.started(actual_port, key)
+        session.thread.start()
+        return session
     if last_error is not None:
         raise last_error
     raise BackendUnavailable("No dashboard ports were available", code="environment.platform.unavailable")
@@ -3408,6 +4623,10 @@ def start_test_server(
     )
     handler = make_handler(root, config=config, runtime=runtime)
     server = _DashboardServer(("127.0.0.1", 0), handler)
+    # Keyed as every launch is; the key file is left out (no person opens a
+    # test's server), the key known by port in this process.
+    server.launch_key = LaunchKey()
+    _launch_key.started(int(server.server_address[1]), server.launch_key)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, f"http://127.0.0.1:{server.server_address[1]}"
@@ -3497,8 +4716,8 @@ def _artifact_records(root: Path) -> list[dict[str, str]]:
             {
                 "path": rel,
                 "name": path.name,
-                "href": f"/artifacts/{rel}?v={version}",
-                "download_href": f"/artifacts/{rel}?download=1&v={version}",
+                "href": f"{artifact_address(rel)}?v={version}",
+                "download_href": f"{artifact_address(rel)}?download=1&v={version}",
                 "size": str(info.st_size),
                 "mtime": str(info.st_mtime),
                 "display_path": _compact_path(rel),
@@ -3593,12 +4812,8 @@ def _report_panels(root: Path) -> dict[str, Any]:
         logger.debug("report panels unavailable", exc_info=True)
         return {"summary_cards": [], "metric_rows": [], "phase_rows": []}
     sections: list[dict[str, Any]] = []
-    quick_actions: list[dict[str, Any]] = []
     try:
-        from fastmdxplora.gui.report_dashboard import (
-            analysis_sections_for,
-            quick_actions_for,
-        )
+        from fastmdxplora.gui.report_dashboard import analysis_sections_for
 
         built = analysis_sections_for(root)
         sections = [
@@ -3613,19 +4828,15 @@ def _report_panels(root: Path) -> dict[str, Any]:
                         "summary": panel.summary,
                         "mode": panel.mode,
                         "source": panel.source,
-                        "href": f"/artifacts/{panel.source}",
+                        "href": artifact_address(panel.source),
                         "original_source": panel.original_source,
-                        "original_href": f"/artifacts/{panel.original_source}",
+                        "original_href": artifact_address(panel.original_source),
                     }
                     for panel in section.panels
                 ],
             }
             for section in built
             if section.panels
-        ]
-        quick_actions = [
-            {"label": link.label, "href": f"/artifacts/{link.href}", "detail": link.detail}
-            for link in quick_actions_for(root, built)
         ]
     except Exception:  # noqa: BLE001 - a panel must never break the dashboard
         logger.debug("analysis sections unavailable", exc_info=True)
@@ -3642,7 +4853,6 @@ def _report_panels(root: Path) -> dict[str, Any]:
         "metric_rows": [asdict(row) for row in metrics],
         "phase_rows": [asdict(row) for row in phases],
         "analysis_sections": sections,
-        "quick_actions": quick_actions,
         # What made each analysis's figures, and the command that makes
         # them again, for the chip on each figure.
         "figure_provenance": provenance,
@@ -3700,7 +4910,7 @@ def _results_payload(root: Path) -> dict[str, Any]:
                                           extended=extended,
                                           production_not_read=production_not_read),
         "phases": _phase_records(manifest),
-        "analyses": _analysis_records(analysis_manifest, artifacts, plots),
+        "analyses": _analysis_records(analysis_manifest, artifacts, plots, root),
         "dashboard": dashboard,
         "plots": plots,
         "key_plots": [plot for plot in plots if plot["title"] in KEY_PLOT_TITLES][:6],
@@ -3778,7 +4988,7 @@ def _structure_info_payload(
     except ValueError:
         info["structure_path"] = structure_path.as_posix()
     info["structure_url"] = (
-        f"/structure/topology.pdb?v={int(structure_path.stat().st_mtime_ns)}"
+        f"/structure/topology.pdb?v={int(_records_stat(structure_path).st_mtime_ns)}"
     )
     info["structure_available"] = True
     return info
@@ -3790,7 +5000,7 @@ def _ligands_payload(
     # Preparation strips the ligand and puts it back with small-molecule
     # parameters, so the prepared structure is the one file that never has it.
     structure_path = find_system(root)
-    if structure_path is None or not structure_path.is_file():
+    if structure_path is None or not _records_is_file(structure_path):
         return {"ligands": [], "explicit": normalise_ligand_resname(config.ligand_resname), "valid": False}
     info = count_structure(structure_path, max_bytes=_MAX_PDB_BYTES_FOR_SYSTEM_SCAN)
     instances = []
@@ -3827,6 +5037,55 @@ def _ligands_payload(
     }
 
 
+#: The cluster analysis's records the states are read from.
+_CLUSTER_RECORDS = ("analysis/cluster/options.json",
+                    *(f"analysis/cluster/cluster_{method}.dat"
+                      for method in ("kmeans", "hierarchical", "dbscan")))
+
+
+def _records_stat(path: Path) -> os.stat_result:
+    from fastmdxplora import record_access
+
+    return record_access.stat(path)
+
+
+def _records_is_file(path: Path) -> bool:
+    from fastmdxplora import record_access
+
+    return record_access.is_file(path)
+
+
+def _occupancy_records(query: dict[str, list[str]]) -> tuple[str, ...]:
+    """The records a map over the frames is read from and written to, named
+    in the study, as the request's words name the map."""
+    from fastmdxplora.gui.occupancy import occupancy_file
+
+    one = lambda key: (query.get(key) or [""])[0]  # noqa: E731
+    name, _ = occupancy_file(one("of"), one("ligand"), one("cutoff") or 5.0)
+    return () if name is None else (f"simulation/{name}", f"simulation/{name[:-3]}.json")
+
+
+def _pocket_records(ligand: Any, cutoff: Any) -> tuple[str, ...]:
+    """The record a pocket's volume over the frames is kept in, in the study."""
+    from fastmdxplora.gui.pocket_volume import _ligand_and_cutoff
+
+    name, value, _ = _ligand_and_cutoff(ligand, cutoff)
+    return () if name is None else (f"simulation/pocket_volume_{name}_{value:.2f}.json",)
+
+
+def _superposed_records(query: dict[str, list[str]]) -> tuple[str, ...]:
+    """The frames superposed a comparison of two states reads, as the
+    request's words name them, in the study."""
+    from fastmdxplora.gui.trajectory_frames import superposed_name
+
+    one = lambda key: (query.get(key) or [""])[0]  # noqa: E731
+    if (one("on") or "none") == "none":
+        return ()
+    name, _, _ = superposed_name(one("on"), one("ligand"), one("cutoff") or 5.0,
+                                 one("to") or "first", one("smooth") or "1")
+    return () if name is None else (f"simulation/{name}",)
+
+
 def _frames_superposed_payload(root: Path, query: dict[str, list[str]]) -> dict[str, Any]:
     """The frames superposed as asked, written if they are not yet, and the
     address the viewer loads them from."""
@@ -3845,7 +5104,7 @@ def _frames_superposed_payload(root: Path, query: dict[str, list[str]]) -> dict[
     if not said.get("ok"):
         return said
     # Asked for again under a new address once written again.
-    version = (root / "simulation" / said["file"]).stat().st_mtime_ns
+    version = _records_stat(root / "simulation" / said["file"]).st_mtime_ns
     asked = {"superposed": on, "v": version}
     if to != "first":
         asked["to"] = to
@@ -3875,7 +5134,7 @@ def _state_difference_payload(root: Path, query: dict[str, list[str]]) -> dict[s
                                                  smooth)
         if frames_file is None:
             return {"ok": False, "reason": reason}
-        if not (root / "simulation" / frames_file).is_file():
+        if not _records_is_file(root / "simulation" / frames_file):
             said = superposed_frames(root, on, ligand=one("ligand"),
                                      cutoff_angstrom=one("cutoff") or 5.0, to=to, smooth=smooth)
             if not said.get("ok"):
@@ -3896,7 +5155,7 @@ def _occupancy_payload(root: Path, query: dict[str, list[str]]) -> dict[str, Any
     said = occupancy(root, one("of"), ligand=one("ligand"), cutoff_angstrom=one("cutoff") or 5.0)
     if not said.get("ok"):
         return said
-    version = (root / "simulation" / said["file"]).stat().st_mtime_ns
+    version = _records_stat(root / "simulation" / said["file"]).st_mtime_ns
     asked = {"of": said["of"], "ligand": said["ligand"], "cutoff": f"{said['cutoff']:g}",
              "v": version}
     return {**said, "url": "/structure/occupancy.dx?" + urlencode(asked)}
@@ -3999,6 +5258,23 @@ def _summary_records(
                   else "in progress")
     else:
         status = "not run"
+    state = None
+    if phase_statuses:
+        # One reading for both rows: the study's state, as its header and
+        # every page read it (`workspace.study_state`). Its Manifest is its
+        # first piece's, or its run's before its rule's round, and read
+        # completed beside a round that failed or was cut, or beside a run
+        # whose process was gone ("completed" over "interrupted").
+        try:
+            from fastmdxplora.gui.workspace import study_state
+
+            state = study_state(root)
+        except Exception:  # noqa: BLE001 - the Manifest's word stands
+            state = None
+        if state in ("completed", "stopped", "failed", "interrupted"):
+            status = state
+        elif state == "running":
+            status = "in progress"
     frames = _first_present(
         analysis_manifest.get("n_frames"),
         sim_manifest.get("n_production_frames"),
@@ -4019,6 +5295,14 @@ def _summary_records(
         # Its live record not read, or a piece's: not the manifest's word,
         # nor the first piece's, in its place.
         latest = "not read"
+    elif state == "running" and str(latest).lower() == "waiting":
+        # A run waiting for its study's next round: going, and said so on
+        # both rows, as its status card says it.
+        status = "waiting"
+    elif status in ("completed", "stopped", "failed", "interrupted") and latest != status:
+        # The live record is a piece's or the run's own, and said
+        # "completed" beside a round that stopped: the one reading on both.
+        latest = status
     records = [
         {"label": "Project status", "value": status},
         {"label": "Latest status", "value": str(latest or "—")},
@@ -4037,6 +5321,18 @@ def _summary_records(
     ]
     if extended:
         records[4]["value"] += f" in {extended[1]} pieces"
+        # Its last piece not joined: its frames are of the pieces before it
+        # (`records_answer._span_analysed`), as the Agent says.
+        try:
+            from fastmdxplora.gui.records_answer import _span_analysed
+            from fastmdxplora.simulation.resume import _extended_since_it_finished
+
+            span = _span_analysed(root) if _extended_since_it_finished(root) else None
+        except Exception:  # noqa: BLE001 - a record, not a verdict
+            span = None
+        if span is not None and span < float(extended[0]) - 1e-6:
+            records[4]["value"] += ", its last not joined"
+            records[2]["value"] += f" (of its first {say_length(span)}, joined)"
     elif production_not_read:
         records[4]["value"] = "not read"
     return records
@@ -4071,8 +5367,11 @@ def _ligand_interactions(root: Path) -> dict[str, Any]:
     and not found from one that was never looked for, which are different
     things to tell somebody about a binding site.
     """
+    from fastmdxplora import record_access
+
+    # Through `record_access`: held to the study where the read is.
     table = root / "analysis" / "pl_interactions" / "pl_interactions.dat"
-    if not table.is_file():
+    if not record_access.is_file(table):
         return {"analysed": False, "kinds": {}}
 
     # Counted by residue, not by row. Each row is one ligand-atom /
@@ -4084,7 +5383,7 @@ def _ligand_interactions(root: Path) -> dict[str, Any]:
         label: {"residues": {}, "pairs": 0} for label in _PANEL_INTERACTION_KINDS.values()
     }
     try:
-        with table.open(newline="", encoding="utf-8") as handle:
+        with record_access.open_text(table, newline="", encoding="utf-8") as handle:
             for row in csv.DictReader(handle):
                 label = _PANEL_INTERACTION_KINDS.get(str(row.get("kind", "")).strip())
                 if label is None:
@@ -4245,8 +5544,12 @@ def _crystal_positions(root: Path) -> dict[str, list[str]]:
     rather than plumbed through the setup pipeline -- the file is already in
     every run directory.
     """
+    from fastmdxplora import record_access
+
+    # Its own, through `record_access`, before it is read by its name: in a
+    # held read, a setup linked out of the study or named outside it is not.
     source = _setup_of(root) / "input.pdb"
-    if not source.is_file():
+    if not record_access.is_file(source):
         return {}
     info = count_structure(source)
     if not info.get("valid"):
@@ -4349,6 +5652,17 @@ def _run_title(root: Path, manifest: dict[str, Any]) -> str:
     return root.name or "FastMDXplora Live"
 
 
+def _force_field_files(forcefield: dict[str, Any]) -> str | None:
+    """"amber14-all.xml, amber14/tip3p.xml (amber-openff)", or None where the
+    record names no files."""
+    xmls = forcefield.get("xmls")
+    if not isinstance(xmls, list) or not xmls:
+        return None
+    files = ", ".join(str(x) for x in xmls)
+    name = forcefield.get("name")
+    return f"{files} ({name})" if isinstance(name, str) and name else files
+
+
 def _setup_details(setup_manifest: dict[str, Any]) -> dict[str, Any]:
     params = setup_manifest.get("parameters")
     if not isinstance(params, dict):
@@ -4365,7 +5679,11 @@ def _setup_details(setup_manifest: dict[str, Any]) -> dict[str, Any]:
             params.get("ion_concentration_M"),
             params.get("ion_concentration_m"),
         ),
+        # The files the run used, as the report's Methods names them, with
+        # FastMDXplora's name for the choice beside them: "amber-openff" alone
+        # named a preset, not a force field a reader can look up.
         "force_field": _first_present(
+            _force_field_files(forcefield),
             forcefield.get("name"),
             forcefield.get("protein_forcefield"),
             forcefield.get("forcefield"),
@@ -4437,6 +5755,7 @@ def _analysis_records(
     analysis_manifest: dict[str, Any],
     artifacts: list[dict[str, str]],
     plots: list[dict[str, str]],
+    root: Path | None = None,
 ) -> list[dict[str, Any]]:
     results = analysis_manifest.get("results")
     if not isinstance(results, dict):
@@ -4453,10 +5772,17 @@ def _analysis_records(
             ]
         return []
 
+    from fastmdxplora.gui.report_dashboard import (
+        ANALYSIS_SECTION_BY_FOLDER, SECTION_ANCHORS, SECTION_THEME)
+
     records: list[dict[str, Any]] = []
     for name, raw in results.items():
         data = raw if isinstance(raw, dict) else {}
         prefix = f"analysis/{name}/"
+        # The Analysis page's section it belongs in, so one that did not
+        # finish has a card there saying what to set: with no figure it had
+        # none, and the grid that showed it is hidden beside the sections.
+        section = ANALYSIS_SECTION_BY_FOLDER.get(str(name), "")
         related = [record for record in artifacts if record["path"].startswith(prefix)]
         plot = next(
             (
@@ -4467,16 +5793,43 @@ def _analysis_records(
             ),
             None,
         )
+        # What its record says it could not do for memory: the figures not
+        # plotted and the files not saved, said on the page with what to
+        # set (the section counted three figures and showed them, and said
+        # nothing of the map not plotted); and whether it was refused before
+        # it ran, not "did not finish".
+        findings = (_load_json(root / "analysis" / str(name) / "options.json").get("findings")
+                    if root is not None else None)
+        findings = findings if isinstance(findings, dict) else {}
+        # Each named by the title its card would have had (the line named
+        # files, "cluster_hierarchical_dendrogram.png", beside cards titled
+        # "Hierarchical dendrogram").
+        from fastmdxplora.gui.report_dashboard import _figure_title_from_path
+
+        not_plotted = [
+            {"file": str(file), "said": str(said),
+             "title": (_figure_title_from_path(Path("analysis") / str(name) / str(file))
+                       if key == "figures_not_plotted" else str(file))}
+            for key in ("figures_not_plotted", "not_saved")
+            if isinstance(findings.get(key), dict)
+            for file, said in findings[key].items()
+        ]
+        refused = findings.get("refused") if isinstance(findings.get("refused"), dict) else {}
         records.append(
             {
                 "name": str(name),
                 "title": PLOT_TITLE_ALIASES.get(str(name).lower(), _humanize_stem(str(name))),
+                "not_plotted": not_plotted,
+                "refused_before_it_ran": bool(refused.get("before_it_ran")),
                 "status": str(data.get("status") or "unknown"),
                 "message": str(data.get("message") or ""),
                 "started_at": data.get("started_at"),
                 "finished_at": data.get("finished_at"),
                 "artifacts": related,
                 "plot": plot,
+                "section": section,
+                "section_anchor": SECTION_ANCHORS.get(section, ""),
+                "theme": SECTION_THEME.get(section, ""),
             }
         )
     return records

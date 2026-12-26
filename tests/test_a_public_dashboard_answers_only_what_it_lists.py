@@ -42,6 +42,7 @@ from fastmdxplora.gui.server import (
     POSTS_ANSWERED_BEYOND_LOOPBACK,
     make_handler,
 )
+from tests._launch import keyed
 
 REFUSAL = {
     "ok": False,
@@ -79,6 +80,7 @@ def _serving(runtime: DashboardRuntime, *, allow_control: bool):
     handler = make_handler(runtime.workspace_root, runtime=runtime,
                            allow_control=allow_control)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    keyed(httpd)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     try:
         yield f"http://127.0.0.1:{httpd.server_address[1]}"
@@ -282,6 +284,9 @@ class TestEveryGetRouteIsRefusedUnlessListed:
             "/api/frames-info", "/api/frames-superposed",
             # The same frames as XTC, in pieces, played from the first.
             "/api/frames-pieces", "/structure/frames-piece.xtc",
+            # Chart navigation reads one exact source frame from the same
+            # served study; these routes accept no alternative file path.
+            "/api/exact-frame", "/structure/exact-frame.xtc",
             # What holds the ligand, frame by frame, as the interactions
             # analysis recorded it.
             "/api/interactions-over-frames", "/api/chain-contacts",

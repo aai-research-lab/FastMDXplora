@@ -43,6 +43,12 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
+from fastmdxplora.credentials import (
+    read_from_its_server,
+    sendable,
+    shown_address,
+    usable_address,
+)
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.user_dir import user_config_dir
 
@@ -68,18 +74,13 @@ PROVIDERS: dict[str, dict[str, Any]] = {
     "anthropic": {
         "label": "Anthropic",
         "url": "https://api.anthropic.com/v1/messages",
-        "default_model": "claude-sonnet-4-6",
-        #: What to offer before a key is set, and if the provider cannot
-        #: be reached. The real list comes from `list_models`, which asks
-        #: the provider -- a list written here is stale the week after it
-        #: is written, and an AI model released next month would be missing
-        #: with nothing to explain why.
-        #: One string, not a guessed list. `claude-opus-4-1` sat here and
-        #: 404s -- a name invented from a pattern rather than read from the
-        #: provider. Anything beyond the default comes from `list_models`,
-        #: which asks; a wrong name offered in a dropdown is worse than no
-        #: dropdown, because it looks chosen rather than typed.
-        "models": ("claude-sonnet-4-6",),
+        #: None written in, as for OpenAI: a name written here goes stale
+        #: the same way (`gpt-5` was shut down; `claude-opus-4-1` sat in
+        #: this list and 404s). The newest `claude-sonnet` is read from
+        #: Anthropic's list with the person's key (`list_models`), or the
+        #: name is typed.
+        "default_model": "",
+        "models": (),
         "models_url": "https://api.anthropic.com/v1/models",
         "env": "ANTHROPIC_API_KEY",
         "auth": "x-api-key",
@@ -87,8 +88,12 @@ PROVIDERS: dict[str, dict[str, Any]] = {
     "openai": {
         "label": "OpenAI",
         "url": "https://api.openai.com/v1/chat/completions",
-        "default_model": "gpt-5",
-        "models": ("gpt-5",),
+        #: None written in. `gpt-5` sat here and was shut down on
+        #: 11 Dec 2026, so a person given it with no list to read had an AI
+        #: model that refused its first request. The name is read from
+        #: OpenAI's list with the person's key, or typed.
+        "default_model": "",
+        "models": (),
         "models_url": "https://api.openai.com/v1/models",
         "env": "OPENAI_API_KEY",
         "auth": "bearer",
@@ -117,6 +122,19 @@ PROVIDERS: dict[str, dict[str, Any]] = {
 }
 
 
+def _address(provider: str, base_url: Any) -> str:
+    """The server address a choice of ``provider`` carries: the one given
+    for an OpenAI-compatible server, none for a provider with its own."""
+    spec = PROVIDERS.get(provider) or {}
+    return "" if spec.get("url") else str(base_url or "")
+
+
+def _stored_address(record: dict[str, Any]) -> str:
+    """The address of a stored record, read as a choice of it would carry
+    it (a record written before carries any address it was given)."""
+    return _address(str(record.get("provider", "")), record.get("base_url", ""))
+
+
 @dataclass(frozen=True)
 class ModelChoice:
     """Which AI model to ask, and where. Never the key."""
@@ -143,7 +161,7 @@ class ModelChoice:
         return record
 
     def __str__(self) -> str:
-        where = f" at {self.base_url}" if self.base_url else ""
+        where = f" at {shown_address(self.base_url)}" if self.base_url else ""
         return f"{PROVIDERS[self.provider]['label']}, {self.model}{where}"
 
 
@@ -152,21 +170,52 @@ class ModelChoice:
 _FAMILIES: dict[str, re.Pattern[str]] = {
     # claude-sonnet-4-6, claude-sonnet-4-5-20250929, claude-sonnet-5
     "anthropic": re.compile(r"^claude-sonnet-(\d+)(?:-(\d{1,2})(?!\d))?(?:-\d{8})?$"),
-    # gpt-5, gpt-5.1; not gpt-5-mini or gpt-4o, which are other families
-    "openai": re.compile(r"^gpt-(\d+)(?:\.(\d+))?$"),
+    # gpt-5, gpt-5.1, gpt-6.2-sol (the tier that replaced gpt-5), and their
+    # dated snapshots (gpt-6.2-sol-2026-06-11); not gpt-5-mini,
+    # gpt-6.1-terra, gpt-6-luna or gpt-4o, which are other tiers
+    "openai": re.compile(r"^gpt-(\d+)(?:\.(\d+))?(?:-sol)?(?:-\d{4}-\d{2}-\d{2})?$"),
 }
+
+#: The family as a person reads it, for saying none of it was listed.
+_FAMILY_SAID = {"anthropic": "`claude-sonnet`", "openai": "`gpt-N`, `gpt-N.M` or `gpt-N.M-sol`"}
+
+
+def reads_newest(provider: str) -> bool:
+    """Whether the AI model offered first is read from the provider's own
+    list (Anthropic, OpenAI), not only typed (an OpenAI-compatible server)."""
+    return provider in _FAMILIES
+
+
+def none_suggested(provider: str, listed: Any, *, key_known: bool,
+                   plain: bool = False) -> str:
+    """Why no AI model is offered for ``provider``, as a person reads it:
+    no key to ask with, the list not read, or none of the family in it.
+    ``plain`` leaves out the backticks, for a page that shows text as it is."""
+    label = PROVIDERS[provider]["label"]
+    if listed:
+        family = _FAMILY_SAID.get(provider, "such")
+        if plain:
+            family = family.replace("`", "")
+        return (f"{label} lists no {family} AI model "
+                "for this key, so type the AI model's name.")
+    if not key_known:
+        return (f"There is no key to read {label}'s list of AI models with (none "
+                f"given, and {PROVIDERS[provider]['env']} not set), so type the AI "
+                "model's name.")
+    return (f"{label}'s list of AI models could not be read (the key refused, or "
+            "no answer), so type the AI model's name.")
 
 
 def default_model(provider: str, offered: Any = ()) -> str:
-    """The AI model to offer first: the newest of the family FastMDXplora's
-    written default belongs to among those the provider offers, or the
-    written default where it offers none of them (no key yet, or offline).
+    """The AI model to offer first: the newest of the provider's family among
+    those it offers, or ``""`` where it offers none of them (no key yet, or
+    offline): none is written in for Anthropic or OpenAI (`gpt-5` sat there
+    and was shut down).
 
-    The default was written in (`claude-sonnet-4-6`, `gpt-5`) and stayed
-    there as newer ones came out; a new person was offered last year's AI
-    model with nothing to say there was another. The family is kept, not
-    the newest of everything: a provider's newest may be its largest and
-    dearest, or its smallest."""
+    A default written in (`claude-sonnet-4-6`) stayed there as newer ones
+    came out; a new person was offered last year's AI model with nothing to
+    say there was another. The family is kept, not the newest of everything: a
+    provider's newest may be its largest and dearest, or its smallest."""
     spec = PROVIDERS.get(provider) or {}
     written = str(spec.get("default_model") or "")
     family = _FAMILIES.get(provider)
@@ -244,13 +293,16 @@ def load_choice(path: Path | None = None) -> ModelChoice | None:
     provider = str(record.get("provider", ""))
     if provider not in PROVIDERS:
         return None
+    # A provider with an address of its own is read without any other: a
+    # choice saved with an OpenAI-compatible server's address left in it
+    # sent this provider's key to that server.
     return ModelChoice(provider=provider,
                        model=str(record.get("model", "")),
-                       base_url=str(record.get("base_url", "")))
+                       base_url=_stored_address(record))
 
 
 def save_choice(choice: ModelChoice, *, key: str = "",
-                path: Path | None = None) -> Path:
+                path: Path | None = None, remove_key: bool = False) -> Path:
     """Store the choice, and the key if one was given.
 
     The key goes in the same file because there is nowhere better that
@@ -259,11 +311,24 @@ def save_choice(choice: ModelChoice, *, key: str = "",
     carry it, and nothing writes this file into a study.
 
     Giving no key is the ordinary case on a shared machine -- the choice is
-    stored, and the key comes from the environment at call time.
+    stored, and the key comes from the environment at call time. A key
+    saved before for the same provider and address stays saved: choosing
+    again (another AI model once one is retired) does not lose it. With
+    ``remove_key`` none is saved, the one saved before included. A key or an
+    address that could not be used is refused, and nothing is written.
     """
+    key = sendable(key, named="the key given")
+    address = usable_address(_address(choice.provider, choice.base_url))
     target = path or model_path()
     target.parent.mkdir(parents=True, exist_ok=True)
+    # Stored without an address where the provider has its own (see
+    # `load_choice`).
+    choice = ModelChoice(choice.provider, choice.model, address)
     record: dict[str, str] = dict(choice.as_record())
+    if remove_key:
+        key = ""
+    elif not key:
+        key = stored_key(choice, path=target)
     if key:
         record["api_key"] = key
     target.write_text(json.dumps(record, indent=2), encoding="utf-8")
@@ -274,27 +339,59 @@ def save_choice(choice: ModelChoice, *, key: str = "",
     return target
 
 
+def stored_key(choice: ModelChoice, *, path: Path | None = None) -> str:
+    """The key stored for this provider and address, or ``""``."""
+    try:
+        record = json.loads((path or model_path()).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(record, dict):
+        return ""
+    if str(record.get("provider", "")) == choice.provider \
+            and _stored_address(record) == choice.base_url:
+        return str(record.get("api_key") or "").strip()
+    return ""
+
+
+def environment_key(provider: str) -> str:
+    """The key in the environment for ``provider``, as it is there; ``""``
+    where the variable is unset or holds only spaces or a line's end."""
+    return str(os.environ.get(str(PROVIDERS[provider]["env"])) or "").strip()
+
+
+def _key_from(provider: str) -> str:
+    """The variable the key is taken from, ``""`` where it is the saved one."""
+    return str(PROVIDERS[provider]["env"]) if environment_key(provider) else ""
+
+
 def _key_for(choice: ModelChoice, path: Path | None = None) -> str:
-    """The key, environment first.
+    """The key, environment first; ``""`` for an OpenAI-compatible server
+    given none.
 
     Environment before file so a cluster job, a CI run or a shared machine
     can supply one per session without anybody storing it, and so a stored
     key can be overridden for one run without editing anything.
     """
     env_name = str(PROVIDERS[choice.provider]["env"])
-    from_env = os.environ.get(env_name)
+    from_env = environment_key(choice.provider)
     if from_env:
-        return from_env
+        return sendable(from_env, named=f"the key in {env_name}")
     try:
         record = json.loads((path or model_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         record = {}
     # A stored key is the stored choice's: never sent to another provider,
     # or another server, while a different one is being looked at.
-    stored = str(record.get("api_key", ""))
+    stored = str(record.get("api_key") or "").strip()
     if stored and str(record.get("provider", "")) == choice.provider \
-            and str(record.get("base_url", "")) == choice.base_url:
-        return stored
+            and _stored_address(record) == choice.base_url:
+        return sendable(stored, named="the key saved for "
+                        + str(PROVIDERS[choice.provider]["label"]),
+                        then=" in the Agent's settings or with `fastmdx agent model`")
+    if choice.provider == "compatible":
+        # A server of one's own usually takes any request; one that wants a
+        # key says so itself (`turns.refused`).
+        return ""
     raise StudyError(
         f"No API key for {PROVIDERS[choice.provider]['label']}. Set "
         f"{env_name} in the environment, or run `fastmdx agent model` and "
@@ -307,7 +404,8 @@ def _key_for(choice: ModelChoice, path: Path | None = None) -> str:
 
 
 def list_models(choice: ModelChoice | None = None, *,
-                path: Path | None = None, timeout: float = 10.0) -> tuple:
+                path: Path | None = None, timeout: float = 10.0,
+                key: str = "") -> tuple:
     """The AI models this provider currently has, asked of the provider.
 
     A list written into this file is stale the week after it is written,
@@ -318,10 +416,13 @@ def list_models(choice: ModelChoice | None = None, *,
 
     Returns the fallback in `PROVIDERS` when there is no key yet, when the
     provider cannot be reached, or when the answer is not the shape this
-    expects. Being offline should leave somebody with a usable dropdown
-    rather than an empty one, and the panel's free-text option covers
-    anything neither source knows.
+    expects: nothing for Anthropic and OpenAI, whose names are only read or
+    typed. The panel's free-text option covers
+    anything neither source knows. ``key``, where given, is asked with in
+    place of the environment's or the stored one: the key a person has just
+    typed, before anything is saved.
     """
+    import http.client
     import json
     import urllib.error
     import urllib.request
@@ -339,7 +440,7 @@ def list_models(choice: ModelChoice | None = None, *,
         return fallback
 
     try:
-        key = _key_for(chosen, path)
+        key = sendable(key, named="the key given") or _key_for(chosen, path)
     except StudyError:
         return fallback
     headers = {}
@@ -349,10 +450,11 @@ def list_models(choice: ModelChoice | None = None, *,
         headers = {"Authorization": f"Bearer {key}"}
 
     try:
-        request = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            payload = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError, TimeoutError):
+        payload = json.loads(read_from_its_server(
+            urllib.request.Request(usable_address(url)), headers,
+            timeout=timeout).decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError, RecursionError,
+            http.client.HTTPException, StudyError):
         return fallback
 
     # Anthropic and OpenAI both answer {"data": [{"id": ...}, ...]}.
@@ -360,7 +462,7 @@ def list_models(choice: ModelChoice | None = None, *,
     if not isinstance(rows, list):
         return fallback
     found = tuple(str(r["id"]) for r in rows
-                  if isinstance(r, dict) and r.get("id"))
+                  if isinstance(r, dict) and r.get("id") and str(r["id"]).isprintable())
     return found or fallback
 
 
@@ -400,7 +502,7 @@ def completion_for(choice: ModelChoice | None = None, *,
                 "model": settled.model, "max_tokens": 4000,
                 "messages": [{"role": "user", "content": prompt}]}
         else:
-            headers = {"Authorization": f"Bearer {key}"}
+            headers = {"Authorization": f"Bearer {key}"} if key else {}
             body = {"model": settled.model,
                     "messages": [{"role": "user", "content": prompt}]}
         headers["content-type"] = "application/json"
@@ -409,52 +511,42 @@ def completion_for(choice: ModelChoice | None = None, *,
 
         from fastmdxplora.agent import turns
 
+        url = settled.url
         for attempt in range(turns.MOST_TRIES):
-            request = urllib.request.Request(
-                settled.url, method="POST",
-                data=json.dumps(body).encode(), headers=headers)
             try:
-                with urllib.request.urlopen(request, timeout=timeout) as response:
+                with turns.opened(settled.url, json.dumps(body).encode(), headers,
+                                  timeout) as response:
                     if on_text is not None:
-                        return _streamed(response, on_text, settled.url)
-                    answer = json.loads(response.read())
+                        try:
+                            return _streamed(response, on_text, url, [key])
+                        except turns._SentWhole as sent:
+                            said = turns.whole_reply(sent.answer, url, [key]).text
+                        if said:
+                            on_text(said)
+                        return said
+                    answer = turns.as_json(response.read(), url)
                 break
             except urllib.error.HTTPError as exc:
-                # Asked again where the provider says to (a rate limit, an
-                # overloaded service), after the wait it gives.
-                if exc.code in turns.RETRIED and attempt < turns.MOST_TRIES - 1:
-                    exc.read()
-                    turns._sleep(turns._wait_for(exc, attempt))
-                    continue
                 # The provider's own reason, and never the request that carried
                 # the key. An error message is the easiest place for a secret
                 # to escape into a log.
-                detail = turns.redacted(exc.read().decode("utf-8", "replace")[:400],
-                                        [key])
-                raise StudyError(
-                    f"{PROVIDERS[settled.provider]['label']} refused the "
-                    f"request ({exc.code}): {detail}",
-                    code="environment.service.unusable_response",
-                    url=settled.url,
-                ) from None
+                said = turns.answer_of(exc)
+                # Asked again where that can help (a rate limit, an overloaded
+                # service), after the wait the provider gives.
+                if turns.asked_again(exc, said) and attempt < turns.MOST_TRIES - 1:
+                    turns._sleep(turns._wait_for(exc, attempt))
+                    continue
+                raise turns.refused(PROVIDERS[settled.provider]["label"], exc.code,
+                                    said, url, settled.model,
+                                    [key], _key_from(settled.provider),
+                                    without_key=not key) from None
             except urllib.error.URLError as exc:
                 raise StudyError(
-                    f"Could not reach {settled.url}: {exc.reason}",
-                    code="environment.service.unreachable", url=settled.url,
+                    f"Could not reach {url}: {exc.reason}",
+                    code="environment.service.unreachable", url=url,
                 ) from None
 
-        if "content" in answer:  # Anthropic
-            return "".join(part.get("text", "")
-                           for part in answer.get("content", []))
-        choices = answer.get("choices") or []  # OpenAI shape
-        if choices:
-            return str(choices[0].get("message", {}).get("content", ""))
-        raise StudyError(
-            f"{settled.url} answered in a shape this does not recognise. "
-            "An OpenAI-compatible server returns `choices[0].message."
-            "content`; Anthropic returns `content[].text`.",
-            code="environment.service.unusable_response", url=settled.url,
-        )
+        return turns.whole_reply(answer, url, [key]).text
 
     # Said on the function, so a caller can tell a completion that streams
     # from one that answers whole (a test's, or another's).
@@ -475,14 +567,15 @@ def completion_for(choice: ModelChoice | None = None, *,
             headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
             shape = "blocks"
         else:
-            headers = {"Authorization": f"Bearer {key}"}
+            headers = {"Authorization": f"Bearer {key}"} if key else {}
             shape = "chat"
         return take_turn(url=settled.url, headers=headers, shape=shape,
                          model=settled.model, system=system, messages=messages,
                          tools=tools, label=str(PROVIDERS[settled.provider]["label"]),
                          timeout=timeout, on_text=on_text, on_call=on_call,
                          usage_in_stream=settled.provider == "openai",
-                         cache_for=cache_for(where, path))
+                         cache_for=cache_for(where, path),
+                         key_from=_key_from(settled.provider))
 
     def turned_away() -> None:
         """The server turned tools away on a conversation's first turn:
@@ -510,7 +603,7 @@ def _takes_tools(path: Path | None = None) -> bool:
         return True
     said_of = record.get("tool_use_of")
     now = {"provider": str(record.get("provider", "")), "model": str(record.get("model", "")),
-           "base_url": str(record.get("base_url", ""))}
+           "base_url": _stored_address(record)}
     return not isinstance(said_of, dict) or said_of != now
 
 
@@ -526,7 +619,7 @@ def _note_no_tool_calling(path: Path | None = None,
     except (OSError, ValueError):
         return
     of = {"provider": str(record.get("provider", "")), "model": str(record.get("model", "")),
-          "base_url": str(record.get("base_url", ""))}
+          "base_url": _stored_address(record)}
     if choice is not None and of != {"provider": choice.provider, "model": choice.model,
                                      "base_url": choice.base_url}:
         return
@@ -539,28 +632,15 @@ def _note_no_tool_calling(path: Path | None = None,
         pass
 
 
-def _streamed(response: Any, on_text: Callable[[str], None], url: str) -> str:
+def _streamed(response: Any, on_text: Callable[[str], None], url: str,
+              secrets: Any = ()) -> str:
     """A reply read as server-sent events, in content blocks or the OpenAI chat shape,
     each piece of text handed on as it arrives, the whole returned."""
+    from fastmdxplora.agent.turns import events_in, stop_on_an_error
+
     parts: list[str] = []
-    for raw in response:
-        line = raw.decode("utf-8", "replace").strip()
-        if not line.startswith("data:"):
-            continue
-        data = line[5:].strip()
-        if data == "[DONE]":
-            break
-        try:
-            event = json.loads(data)
-        except ValueError:
-            continue
-        if not isinstance(event, dict):
-            continue
-        if event.get("type") == "error":
-            error = event.get("error") if isinstance(event.get("error"), dict) else {}
-            raise StudyError(
-                f"I could not finish: the provider said: {str(error.get('message') or error)[:400]}",
-                code="environment.service.unusable_response", url=url)
+    for event in events_in(response, url):
+        stop_on_an_error(event, url, secrets)
         piece = ""
         delta = event.get("delta")
         if event.get("type") == "content_block_delta" and isinstance(delta, dict):
@@ -581,9 +661,12 @@ def describe_choice(path: Path | None = None) -> str:
     if settled is None:
         return "No AI model chosen. Run `fastmdx agent model` to pick one."
     env_name = str(PROVIDERS[settled.provider]["env"])
-    where = ("the environment" if os.environ.get(env_name)
-             else "the stored file" if _has_stored_key(path) else "nowhere")
-    said = f"{settled}\nKey read from: {where} ({env_name})"
+    where = (f"{env_name} in the environment" if environment_key(settled.provider)
+             else "the saved file" if _has_stored_key(path)
+             else f"nowhere ({env_name} is not set and no key is saved)"
+             + ("; the server is asked without one" if settled.provider == "compatible"
+                else ""))
+    said = f"{settled}\nKey read from: {where}"
     if not _takes_tools(path):
         said += ("\nThis server does not take tool calls, so the Agent writes to it "
                  "in plain text.")
@@ -595,4 +678,4 @@ def _has_stored_key(path: Path | None = None) -> bool:
         record = json.loads((path or model_path()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return bool(record.get("api_key"))
+    return bool(str(record.get("api_key") or "").strip())

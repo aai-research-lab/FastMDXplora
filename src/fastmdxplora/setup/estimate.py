@@ -149,11 +149,18 @@ class SystemEstimate:
     water_model: str
     particles: int
     notes: list[str] = field(default_factory=list)
+    #: Of ``ligands``, those a file of the study's gives: each one's name,
+    #: file, atoms and net charge as the file says them (`supplied_ligand`),
+    #: and whether the structure holds a residue of that name.
+    supplied: list[dict[str, Any]] = field(default_factory=list)
     #: The distance between the box's opposite faces, which is the distance
     #: from any atom to its own nearest periodic image: the size of the box
     #: as its shape is drawn. For a dodecahedron, the narrowest width over
     #: the square root of a half.
     width_nm: float = 0.0
+    #: The solute's bounding sphere, about the middle of its box, which
+    #: OpenMM sizes the padded box from.
+    radius_nm: float = 0.0
     #: Where the box's centre sits in the structure's own frame (Angstrom):
     #: OpenMM centres the solute's bounding box in it.
     centre_angstrom: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -182,10 +189,84 @@ class SystemEstimate:
         return "\n".join(records) + "\nEND\n"
 
 
-def estimate_system(structure: str | Path, setup: dict[str, Any] | None = None,
-                    ) -> SystemEstimate:
+def supplied_ligand(path: str | Path) -> dict[str, Any]:
+    """The atoms a ligand's own file (SDF, MOL2) brings and its net charge as
+    the file gives it, read without the chemistry packages setup needs:
+    ``{"file", "atoms", "charge"}``, each None where the file does not say."""
+    path = Path(path)
+    said: dict[str, Any] = {"file": path.name, "atoms": None, "charge": None}
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        elements, charge = (_mol2(lines) if path.suffix.lower() == ".mol2" else _sdf(lines))
+    except (OSError, ValueError, IndexError):
+        return said
+    if elements:
+        hydrogens = sum(1 for element in elements if element == "H")
+        said["atoms"] = len(elements) if hydrogens else 2 * len(elements)
+        said["charge"] = charge
+    return said
+
+
+#: A molfile's atom line's charge column, where no `M  CHG` line replaces it.
+_MOLFILE_CHARGE = {1: 3, 2: 2, 3: 1, 5: -1, 6: -2, 7: -3}
+
+
+def _sdf(lines: list[str]) -> tuple[list[str], int | None]:
+    """The elements and net charge of every molecule of an SDF (V2000)."""
+    elements: list[str] = []
+    total = 0
+    records: list[list[str]] = [[]]
+    for line in lines:
+        if line.startswith("$$$$"):
+            records.append([])
+        else:
+            records[-1].append(line)
+    for rows in records:
+        if not any(row.strip() for row in rows):
+            continue
+        at = next((n for n, row in enumerate(rows[:8]) if row.rstrip().endswith("V2000")), None)
+        if at is None:
+            return [], None
+        count = int(rows[at][:3])
+        atoms = rows[at + 1:at + 1 + count]
+        if len(atoms) < count:
+            return [], None
+        elements += [row[31:34].strip().upper() for row in atoms]
+        stated = [row for row in rows if row.startswith("M  CHG")]
+        if stated:
+            for row in stated:
+                numbers = [int(word) for word in row[9:].split()]
+                total += sum(numbers[1::2])
+        else:
+            total += sum(_MOLFILE_CHARGE.get(int(row[36:39].strip() or 0), 0) for row in atoms)
+    return elements, total
+
+
+def _mol2(lines: list[str]) -> tuple[list[str], int | None]:
+    """The elements and net charge (its atoms' partial charges, where they
+    add up to a whole number) of a MOL2's molecules."""
+    elements: list[str] = []
+    total, any_said = 0.0, False
+    inside = False
+    for row in lines:
+        if row.startswith("@<TRIPOS>"):
+            inside = row.strip() == "@<TRIPOS>ATOM"
+            continue
+        words = row.split()
+        if inside and len(words) >= 6:
+            elements.append(words[5].split(".")[0].upper())
+            partial = float(words[8]) if len(words) > 8 else math.nan
+            total, any_said = total + partial, any_said or partial != 0
+    whole = None if math.isnan(total) or abs(total - round(total)) > 0.05 else round(total)
+    # All zeros is a file with no charges in it, not a neutral molecule.
+    return elements, whole if any_said else None
+
+
+def estimate_system(structure: str | Path, setup: dict[str, Any] | None = None, *,
+                    supplied: list[dict[str, Any]] | None = None) -> SystemEstimate:
     """The box and the particle count setup would build from ``structure``
-    under the ``setup`` block of a config.
+    under the ``setup`` block of a config. ``supplied``: the ligand files it
+    names, as read (`supplied_ligand`), each with the ``name`` it is given.
 
     Refuses (``setup.estimate.unavailable``) what it cannot estimate: a file
     with no coordinates, and a membrane system, whose box is the bilayer's.
@@ -251,6 +332,7 @@ def estimate_system(structure: str | Path, setup: dict[str, Any] | None = None,
             count += (2 if first not in _CAPS else 0) + (1 if last not in _CAPS else 0)
 
     ligands: list[str] = []
+    unread = {one["name"].upper() for one in supplied or [] if one.get("atoms") is None}
     water_kept = 0
     for members in others.values():
         resname = members[0].resname
@@ -265,17 +347,30 @@ def estimate_system(structure: str | Path, setup: dict[str, Any] | None = None,
             continue
         heavy = sum(1 for a in members if a.element != "H")
         hydrogens = sum(1 for a in members if a.element == "H")
+        if supplied and heterogens != "keep" and resname.upper() not in unread:
+            # Setup takes the study's own files for the ligands it keeps. One
+            # whose file is not read here is counted as the structure has it.
+            continue
         # A deposited ligand rarely carries its hydrogens; a drug-like
         # molecule has about one for each heavy atom.
         count += heavy + (hydrogens or heavy)
         ligands.append(resname)
-    if setup.get("ligand_net_charge") is not None:
-        charge += int(setup["ligand_net_charge"])
+    stated = setup.get("ligand_net_charge")
+    if stated is not None and not supplied:
+        charge += int(stated)
     count += 3 * water_kept
     count *= copies
     charge *= copies
+    for one in supplied or []:
+        # One molecule a file, however many copies the assembly has.
+        count += one.get("atoms") or 0
+        charge += one.get("charge") or 0
+        ligands.append(one["name"])
+    if stated is not None and len(supplied or []) == 1 and supplied[0].get("charge") is None:
+        charge += int(stated)
 
-    drawn = _coordinates(kept, lines, chains, copies, heterogens)
+    drawn = _coordinates(kept, lines, chains, copies, heterogens,
+                         water=bool(setup.get("keep_water")))
     coordinates = [a.xyz for a in drawn]
     elements = [a.element for a in drawn]
     centre = [(min(c[i] for c in coordinates) + max(c[i] for c in coordinates)) / 2
@@ -312,14 +407,15 @@ def estimate_system(structure: str | Path, setup: dict[str, Any] | None = None,
     return SystemEstimate(
         solute_atoms=count, net_charge=charge, residues=len(residues) * copies,
         chains=list(chains) or sorted({a.chain for a in atoms}), copies=copies,
-        ligands=sorted(set(ligands)),
+        ligands=sorted(set(ligands)), supplied=[dict(one) for one in supplied or []],
         gaps_built=len(gaps) * copies, box_shape=shape, padding_nm=padding,
         padding_used_nm=used, narrowest_nm=narrowest, volume_nm3=volume, grows=grows,
         refuses=refuses, waters=waters, ions_positive=positive, ions_negative=negative,
         positive_ion=str(setup.get("ion_positive") or "Na+"),
         negative_ion=str(setup.get("ion_negative") or "Cl-"), water_model=model,
         particles=count + sites * waters + positive + negative, notes=notes,
-        width_nm=width, centre_angstrom=tuple(round(c, 3) for c in centre), atoms=drawn)
+        width_nm=width, radius_nm=round(radius, 4),
+        centre_angstrom=tuple(round(c, 3) for c in centre), atoms=drawn)
 
 
 def _atoms(lines: list[str]) -> list[_Atom]:
@@ -418,13 +514,13 @@ def _disulfides(atoms: list[_Atom], polymer: dict[tuple[str, int, str], str]) ->
 
 
 def _coordinates(kept: list[_Atom], lines: list[str], chains: list[str], copies: int,
-                 heterogens: str = "auto") -> list[_Atom]:
+                 heterogens: str = "auto", water: bool = False) -> list[_Atom]:
     """What setup keeps, in the place it keeps it: each chain and ligand,
     and the copies the assembly's operators make of them, each copy under
     chain IDs of its own as setup gives them."""
     def kept_here(atom: _Atom) -> bool:
         if atom.resname in WATER_RESNAMES:
-            return False
+            return water
         if atom.resname in RESIDUE_ATOMS or REPLACED.get(atom.resname) in RESIDUE_ATOMS:
             return True
         return _kept_heterogen(atom.resname, heterogens)

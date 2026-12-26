@@ -10,6 +10,7 @@ localise it was recorded except the one thing that decided it.
 
 from __future__ import annotations
 
+import pytest
 
 from fastmdxplora.provenance import (
     RESULT_BEARING_PACKAGES,
@@ -101,6 +102,56 @@ class TestTheMetadataFallback:
         assert record["scipy"] not in (None, "loaded"), (
             "the distribution's metadata should have supplied a version "
             "where the module did not")
+
+    @pytest.mark.parametrize("name, distribution", [
+        ("sklearn", "scikit-learn"), ("openff.toolkit", "openff-toolkit"),
+        ("openmmplumed", "openmmplumed"), ("propka", "propka")])
+    def test_the_distribution_is_asked_by_its_own_name(self, monkeypatch, name,
+                                                       distribution):
+        """scikit-learn is imported as sklearn, and the OpenFF toolkit from
+        a namespace; asked for by those names, neither is found."""
+        import importlib.metadata as metadata
+        import sys
+        import types
+
+        def version(asked):
+            if asked != distribution:
+                raise metadata.PackageNotFoundError(asked)
+            return "7.8.9"
+
+        monkeypatch.setattr(metadata, "version", version)
+        monkeypatch.setitem(sys.modules, name, types.ModuleType(name))
+        assert environment_record()[name] == "7.8.9"
+
+    def test_a_report_with_no_record_names_pdbfixer_too(self):
+        """It has no `__version__`, so the list left it out."""
+        pytest.importorskip("pdbfixer")
+        from importlib.metadata import version
+
+        from fastmdxplora.report.document import _software_versions
+
+        assert _software_versions()["PDBFixer"] == version("pdbfixer")
+
+
+class TestPropkaIsNamedWhereItRan:
+    def test_none_until_setup_reaches_for_it_and_its_version_after(self):
+        """In a process of its own: another test may have loaded it here."""
+        import json
+        import subprocess
+        import sys
+
+        pytest.importorskip("propka")
+        from importlib.metadata import version
+
+        done = subprocess.run([sys.executable, "-c", (
+            "import json\n"
+            "from fastmdxplora.provenance import environment_record\n"
+            "from fastmdxplora.setup import protonation\n"
+            "before = environment_record()['propka']\n"
+            "protonation._propka()\n"
+            "print(json.dumps([before, environment_record()['propka']]))\n")],
+            capture_output=True, text=True, check=True, timeout=300)
+        assert json.loads(done.stdout.splitlines()[-1]) == [None, version("propka")]
 
     def test_loaded_but_unknown_is_still_distinguishable(self, monkeypatch):
         """A module with neither attribute nor installed distribution.

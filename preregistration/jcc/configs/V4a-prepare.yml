@@ -1,0 +1,8 @@
+# V4-a: ubiquitin, prepared once on the Workstation.
+output: runs/v4a-prepared
+systems:
+  - system: structures/1UBQ.pdb
+include_phase: [setup]
+setup:
+  solvent_padding_nm: 2.0  # 2.6.1's default, stated; 1.0 nm before 2.6.1
+  random_seed: 1

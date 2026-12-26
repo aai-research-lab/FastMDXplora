@@ -135,7 +135,11 @@ class Api:
     """The few REST calls needed, with the job's token."""
 
     def __init__(self, token: str, root: str = "https://api.github.com/"):
-        self.token = token
+        # Python's client quotes a header it cannot send, the token in it.
+        self.token = token.strip()
+        if not (self.token.isascii() and self.token.isprintable()):
+            raise SystemExit("GITHUB_TOKEN holds a character a token cannot have. "
+                             "It is not shown here.")
         self.root = root
 
     def call(self, method: str, path: str, body: Any = None) -> tuple[int, Any]:

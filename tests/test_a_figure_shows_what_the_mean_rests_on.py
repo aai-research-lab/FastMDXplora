@@ -174,7 +174,7 @@ class TestGreyscaleStillCarriesTheOverlay:
             plotting.use_greyscale(False)
 
     def test_an_error_bar_that_exists_is_drawn_and_quoted(self):
-        series = _series(_record(standard_error=0.0031))
+        series = _series(_record(standard_error=0.0031, effective_samples=40.0))
         ax = _drawn(series)
         labels = " ".join(t.get_text() for t in ax.get_legend().get_texts())
 

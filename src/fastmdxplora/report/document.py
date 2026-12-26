@@ -67,8 +67,13 @@ def _md_with_code(value: object, *, limit: int = 1000) -> str:
     import re
 
     parts = re.split(r"(`[^`]+`)", _one_line(value, limit=limit))
+    def text(part: str) -> str:
+        # `_md_text` strips, and the words ran into the code beside them.
+        before, after = part[:len(part) - len(part.lstrip())], part[len(part.rstrip()):]
+        return before + _md_text(part) + after if part.strip() else part
+
     return "".join(f"`{_code_text(part[1:-1])}`" if part.startswith("`") and part.endswith("`")
-                   and len(part) > 1 else _md_text(part) for part in parts)
+                   and len(part) > 1 else text(part) for part in parts)
 
 
 def _link_target(path: str) -> str:
@@ -107,6 +112,21 @@ def _caption_of_figure(folder: Path, analysis: str, stem: str) -> str:
     return caption
 
 
+def _plotted_since(project_root: Path) -> dict[str, str]:
+    """The figures an earlier version plotted with the error of a mean this
+    version withholds, with what is said under each
+    (:func:`fastmdxplora.gui.analysis_overview.plotted_since`); none where
+    they cannot be read."""
+    from fastmdxplora.gui.analysis_overview import plotted_since
+
+    try:
+        return plotted_since(project_root)
+    except Exception:  # noqa: BLE001 - the report stands without the notes
+        logger.warning("Could not read which figures an earlier version plotted",
+                       exc_info=True)
+        return {}
+
+
 def _load_json_safely(path: Path) -> dict | None:
     from fastmdxplora import record_access
 
@@ -134,6 +154,48 @@ def _setup_record(project_root: Path) -> dict:
     if records is None:
         return {}
     return _load_json_safely(records / "setup_parameters.json") or {}
+
+
+def _frames_missing_from(project_root: Path, *, joined: bool) -> int:
+    """Frames the study ran and the trajectory analysed does not hold; 0
+    where the analysis read another file."""
+    from fastmdxplora.analysis.joining import frames_cut, frames_held, missing_at_the_end
+    from fastmdxplora.simulation.resume import _another_trajectory_named
+
+    try:
+        if joined:
+            return missing_at_the_end(project_root)
+        if _another_trajectory_named(project_root):
+            return 0
+        cut = frames_cut(project_root)
+        read = (_load_json_safely(
+            project_root / "analysis" / "analysis_manifest.json") or {}).get("n_frames")
+        # Cut since it was analysed whole, the analyses cover all of it.
+        held = frames_held(project_root) if cut else 0
+        return 0 if cut and isinstance(read, int) and read > held else cut
+    except Exception:  # noqa: BLE001 - a note beside the length, never the report
+        return 0
+
+
+def _simulated_with(project_root: Path) -> dict:
+    """What the study's simulation says of itself: its record, or, where its
+    first piece was killed before writing one and was carried on, the next
+    piece's, which ran at the same settings; without that piece's length,
+    which is not the study's."""
+    record = _load_json_safely(project_root / "simulation" / "simulation_parameters.json")
+    if record:
+        return record
+    for piece in sorted(project_root.glob("segment-*")):
+        if piece.is_symlink():
+            # Out of the study, or another piece again: not what this one says.
+            continue
+        record = _load_json_safely(piece / "simulation" / "simulation_parameters.json")
+        if isinstance(record, dict) and isinstance(record.get("parameters"), dict):
+            lengths = ("duration_ns", "duration_ns_actual", "production_steps")
+            return {**{key: value for key, value in record.items() if key not in lengths},
+                    "parameters": {key: value for key, value in record["parameters"].items()
+                                   if key not in lengths}}
+    return {}
 
 
 def _study_in_one_paragraph(project_root: Path) -> str | None:
@@ -166,8 +228,7 @@ def _study_in_one_paragraph(project_root: Path) -> str | None:
         return merged
 
     setup = flattened(_setup_record(project_root))
-    sim = flattened(_load_json_safely(
-        project_root / "simulation" / "simulation_parameters.json") or {})
+    sim = flattened(_simulated_with(project_root))
 
     said: list[str] = []
 
@@ -176,15 +237,51 @@ def _study_in_one_paragraph(project_root: Path) -> str | None:
         said.append(f"The prepared system contained {atoms:,} atoms")
 
     duration = (sim or {}).get("duration_ns_actual") or (sim or {}).get("duration_ns")
-    if isinstance(duration, (int, float)) and duration > 0:
-        length = (f"{duration * 1000:.0f} ps" if duration < 1
-                  else f"{duration:.3g} ns")
-        # Recorded under `parameters`, with the top level kept as a fallback
-        # for manifests written before that nesting.
-        temperature = sim.get("temperature_K")
-        at = f" at {temperature:g} K" if isinstance(temperature, (int, float)) else ""
+    # A study carried on in pieces ran for all of them, as the protocol
+    # paragraph says: the first piece's record alone said "20 ps" of 120.
+    from fastmdxplora.refusals import OutsideWorkspace
+
+    outside = False
+    try:
+        from fastmdxplora.simulation.resume import extended_production
+
+        extended = extended_production(project_root)
+    except OutsideWorkspace:
+        # A piece linked out of the study is not read: how long the study
+        # ran is not known here, and the first piece's length is not it.
+        extended, outside = None, True
+    except Exception:  # noqa: BLE001 - the first piece's record stands
+        extended = None
+    pieces = ""
+    # Recorded under `parameters`, with the top level read as a fallback
+    # for manifests written before that nesting.
+    temperature = sim.get("temperature_K")
+    at = f" at {temperature:g} K" if isinstance(temperature, (int, float)) else ""
+    from fastmdxplora.simulation.ensembles import holds_no_temperature
+
+    if holds_no_temperature(sim.get("integrator"), sim.get("friction_per_ps")):
+        # It was asked for that temperature and held at none.
+        at = " with no thermostat"
+    if outside:
+        duration = None
         said.append(("and was simulated" if said else "The system was simulated")
-                    + f" for {length}{at}")
+                    + f"{at} in pieces, one of them outside the study's folder, so how "
+                    "long is not said here")
+    if extended is not None and extended[0] > 0:
+        duration, pieces = extended[0], f" in {extended[1]} pieces"
+    if isinstance(duration, (int, float)) and duration > 0:
+        from fastmdxplora.simulation.sampling_ask import length_said
+
+        # Under 1 ns as every page says it (`length_said`): "1 ps" was said
+        # of a 1.2 ps run beside "its 1.2 ps".
+        length = (length_said(duration) if duration < 1
+                  else f"{duration:.3g} ns") + pieces
+        cut = _frames_missing_from(project_root, joined=bool(pieces))
+        said.append(("and was simulated" if said else "The system was simulated")
+                    + f" for {length}{at}"
+                    + (("" if not cut else ". The last frame of it is missing"
+                        if cut == 1 else f". The last {cut:,} frames of it are missing")
+                       + (" from its trajectory, so the analyses cover less" if cut else "")))
 
     if not said:
         return None
@@ -218,7 +315,7 @@ def _what_the_run_supports(project_root: Path) -> str | None:
     if not records:
         return None
 
-    # The three states are exclusive, so the counts add up. A first version
+    # The four states are exclusive, so the counts add up. A first version
     # counted "equilibrated" and "could not be judged" from overlapping
     # conditions and reported three and six out of six.
     total = len(records)
@@ -228,7 +325,8 @@ def _what_the_run_supports(project_root: Path) -> str | None:
     drifting = sum(
         1 for r in records
         if r.get("equilibrated", r.get("settled")) is False)
-    unjudged = total - equilibrated - drifting
+    constant = sum(1 for r in records if r.get("constant"))
+    unjudged = total - equilibrated - drifting - constant
     # Equilibrated and adequately sampled are different questions. A real
     # study reported all five observables equilibrated while two held six
     # and ten
@@ -261,6 +359,9 @@ def _what_the_run_supports(project_root: Path) -> str | None:
                         "not determined)" if thin else ""))
     if drifting:
         parts.append(f"{drifting} had not")
+    if constant:
+        parts.append(f"{constant} {'was' if constant == 1 else 'were'} the same in "
+                     "every frame averaged and not judged")
     if unjudged:
         parts.append(f"{unjudged} could not be judged from a run this length")
     return (f"Of {total} {what} assessed, " + ", ".join(parts)
@@ -290,12 +391,37 @@ def _summary_section(phase_context: PhaseContext, project_root: Path) -> str:
             "This report summarizes the FastMDXplora outputs recorded for "
             "this workflow.")
 
+    elsewhere = _made_from_elsewhere(project_root)
+    if elsewhere:
+        said.append(elsewhere)
+
     return "## Summary\n\n" + " ".join(said)
 
 
+def _made_from_elsewhere(project_root: Path) -> str:
+    """That the analyses are of another trajectory than the one the study
+    simulated, where they are: a report read as this study's own had another
+    run's numbers under this one's settings."""
+    import shlex
+
+    from fastmdxplora.analysis.analyze import frames_from_elsewhere, frames_not_told
+
+    unsure = frames_not_told(project_root)
+    if unsure:
+        return (f"**It cannot be told whether the analyses are of the trajectory this study "
+                f"simulated:** they were made from `{unsure}`, and the file there now is not what "
+                "this study simulated. To make them from this study's own: "
+                f"`fastmdx analyze --output {shlex.quote(str(project_root))} --rerun`.")
+    read = frames_from_elsewhere(project_root)
+    return (f"**The analyses are not of the trajectory this study simulated:** they were made "
+            f"from `{read}`." if read else "")
+
+
 def _recorded_means(project_root: Path) -> dict[str, dict[str, Any]]:
-    """Each analysis's mean record, by name, as the analysis wrote it."""
+    """Each analysis's mean record, by name, as the analysis wrote it, its
+    verdict as this version reads it."""
     from fastmdxplora import record_access
+    from fastmdxplora.statistics import withheld_reason
 
     means: dict[str, dict[str, Any]] = {}
     for path in sorted(record_access.glob(project_root / "analysis", "*/options.json")):
@@ -303,6 +429,13 @@ def _recorded_means(project_root: Path) -> dict[str, dict[str, Any]]:
         found = document.get("findings") if isinstance(document, dict) else None
         record = found.get("mean") if isinstance(found, dict) else None
         if isinstance(record, dict):
+            # With the verdict every page reads (`statistics.withheld_reason`):
+            # a mean an earlier version called determined on fewer independent
+            # samples than this one determines a mean on is withheld here too,
+            # so the Methods name it among those given no error.
+            withheld = withheld_reason(record)
+            if withheld and not record.get("not_a_measurement"):
+                record = {**record, "not_a_measurement": withheld}
             means[path.parent.name] = record
     return means
 
@@ -345,11 +478,12 @@ def _stopping_record_of(project_root: Path, may_read: Any = None) -> dict[str, A
     own = _load_json_safely(project_root / "stopping.json")
     if isinstance(own, dict):
         return own
-    if project_root.parent.name != "runs":
+    from fastmdxplora.batch.explorer import campaign_of
+
+    study = campaign_of(project_root)
+    if study is None or (may_read is not None and not may_read(study)):
         return None
-    if may_read is not None and not may_read(project_root.parent.parent):
-        return None
-    campaign = _load_json_safely(project_root.parent.parent / "stopping.json")
+    campaign = _load_json_safely(study / "stopping.json")
     if isinstance(campaign, dict) and project_root.name in (campaign.get("runs") or []):
         return campaign
     return None
@@ -427,6 +561,17 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
     if prose:
         lines.append(prose)
         lines.append("")
+        # Advice, so not in the paragraphs a methods section copies.
+        check = [(setup.get("metal_sites") or {}).get("said")] \
+            if isinstance(setup.get("metal_sites"), dict) else []
+        poses = setup.get("ligand_poses")
+        check += [f"{pose.get('name')}: {pose['warning']}."
+                  for pose in (poses if isinstance(poses, list) else [])
+                  if isinstance(pose, dict) and pose.get("warning")]
+        check = [_md_with_code(said, limit=2000) for said in check if isinstance(said, str)]
+        if check:
+            lines.extend(["### To check in this study", "",
+                          *([check[0]] if len(check) == 1 else [f"- {c}" for c in check]), ""])
         decided = _decisions_said(project_root)
         if decided:
             lines.append("### Why these settings")
@@ -461,7 +606,10 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
                 "setup pipeline with the following parameters:"
             )
         lines.append("")
-        lines.extend(_settings_listed(setup_params, project_root))
+        lines.extend(_settings_listed(setup_params, project_root, _setup_settled(setup), by="setup"))
+        kept = _inputs_kept(project_root, prepared_in, setup)
+        if kept:
+            lines.extend(["", kept])
     else:
         lines.append("")
         if phase_context.setup_present:
@@ -485,15 +633,24 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
             # The list is the first piece's record; the study is its pieces.
             lines.append("")
             more = extended[1] - 1
+            # Under 1 ns in ps, as every page gives a length: "0.0006 ns".
+            from fastmdxplora.simulation.sampling_ask import length_said
+
             lines.append(
                 f"These are the first piece's. {more} more piece"
                 + ("s" if more != 1 else "")
                 + f" extended the study, each from the checkpoint of the one "
-                f"before, to {extended[0]:.3g} ns of production in all; each "
+                f"before, to {length_said(extended[0])} of production in all; each "
                 "piece's own record is in its `segment-NNN/simulation` folder.")
         lines.append("")
-        lines.extend(_settings_listed(_resolve_derived(dict(sim_params), record=sim),
-                                      project_root))
+        lines.extend(_settings_listed(
+            _resolve_derived(dict(sim_params), record=sim), project_root,
+            # The pressures are `_resolve_derived`'s to say: where nothing held
+            # one, the record's value was used by no stage.
+            {name: value for name, value in sim["resolved"].items()
+             if not name.startswith("pressure")}
+            if isinstance(sim.get("resolved"), dict) else None,
+            platform_used=sim.get("platform_used")))
     else:
         lines.append("")
         if phase_context.simulation_present:
@@ -512,7 +669,25 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
     return "\n".join(lines)
 
 
-def _settings_listed(params: dict[str, Any], project_root: Path) -> list[str]:
+def _setup_settled(setup: dict[str, Any]) -> dict[str, Any]:
+    """The settings setup worked out where the study left them unset, under
+    the names the study uses: the list of every setting used gave the force
+    field files, the cutoff and the ligand's charge as `None`."""
+    settled = dict(setup.get("resolved") or {}) if isinstance(setup.get("resolved"), dict) else {}
+    if not (setup.get("parameters") or {}).get("ligand"):
+        # Part of the force field's choice, used by no study without a ligand.
+        settled.pop("ligand_forcefield", None)
+    poses = setup.get("ligand_poses")
+    charges = [p.get("net_charge") for p in poses if isinstance(p, dict)] \
+        if isinstance(poses, list) else []
+    if charges and all(isinstance(c, int) for c in charges):
+        settled.setdefault("ligand_net_charge", charges[0] if len(charges) == 1 else charges)
+    return settled
+
+
+def _settings_listed(params: dict[str, Any], project_root: Path,
+                     settled: dict[str, Any] | None = None,
+                     platform_used: Any = None, by: str = "the simulation") -> list[str]:
     """A phase's settings, one line each, as the person set them.
 
     The record also keeps what the phase worked out for itself under names
@@ -521,19 +696,73 @@ def _settings_listed(params: dict[str, Any], project_root: Path) -> list[str]:
     ran in, the person's home folder among it, into every report and every
     copy of it shared. They are left out; the seed a phase drew is said on
     its setting, since it is what repeats the run. A file inside the study
-    is named from the study's folder.
+    is named from the study's folder. ``settled`` holds what the phase
+    worked out for a setting left unset, and is given in its place, said.
     """
     drawn = params.get("_random_seed")
     lines = []
     for key, value in params.items():
-        if str(key).startswith("_"):
+        if str(key).startswith("_") or (key == "stop_when" and value is None):
+            # A stopping rule is the study's and never a run's setting, so a
+            # run records none: "stop_when: None" stood beside "Stopped early".
             continue
         said = _code_text(_from_the_study(value, project_root))
         if key == "random_seed" and value is None and drawn is not None:
             lines.append(f"- **{_md_text(key)}**: `{_code_text(drawn)}`, drawn for this study")
             continue
+        if value is None and (settled or {}).get(key) is not None:
+            worked_out = _code_text(_from_the_study(settled[key], project_root))
+            lines.append(f"- **{_md_text(key)}**: `{worked_out}`, worked out by {by}")
+            continue
+        if key == "precision" and _no_precision_on(platform_used):
+            lines.append(f"- **{_md_text(key)}**: `{said}`, not applied: the "
+                         f"{_md_text(platform_used)} platform has no such setting")
+            continue
         lines.append(f"- **{_md_text(key)}**: `{said}`")
     return lines
+
+
+def _no_precision_on(platform_used: Any) -> bool:
+    from fastmdxplora.simulation.runner import PRECISION_PLATFORMS
+
+    return bool(platform_used) and str(platform_used).lower() not in {
+        name.lower() for name in PRECISION_PLATFORMS} | {"auto"}
+
+
+def _inputs_kept(project_root: Path, prepared_in: Path, setup: dict[str, Any]) -> str:
+    """Which files of the study hold what it was prepared from: they were in
+    the folder, and the report named only the path they came from."""
+    from fastmdxplora import record_access
+
+    try:
+        root, folder = project_root.resolve(), prepared_in.resolve()
+    except (OSError, ValueError):
+        return ""
+    if not folder.is_relative_to(root):
+        return ""  # another study's, named above
+    here = []
+    if record_access.is_file(prepared_in / "input.pdb"):
+        here.append(("the input structure", prepared_in / "input.pdb"))
+    if (setup.get("parameters") or {}).get("fixed_pdb") \
+            and record_access.is_file(prepared_in / "prepared.pdb"):
+        here.append(("the prepared structure supplied", prepared_in / "prepared.pdb"))
+    poses = setup.get("ligand_poses")
+    seen = set()
+    for pose in poses if isinstance(poses, list) else []:
+        name = pose.get("file") if isinstance(pose, dict) else None
+        if (isinstance(name, str) and name and name not in seen
+                and "\0" not in name and not Path(name).is_absolute()
+                and (folder / name).resolve().is_relative_to(root)
+                and record_access.is_file(prepared_in / name)):
+            seen.add(name)
+            here.append((f"the ligand file of {pose.get('name')}", prepared_in / str(name)))
+    if not here:
+        return ""
+    listed = [f"{what} (`{_code_text(_from_the_study(str(path), project_root))}`)"
+              for what, path in here]
+    return ("The inputs are kept with the study: "
+            + (", ".join(listed[:-1]) + " and " + listed[-1] if len(listed) > 1 else listed[0])
+            + ".")
 
 
 def _from_the_study(value: Any, project_root: Path) -> Any:
@@ -633,6 +862,10 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
         lines.append(_md_with_code(analysis_manifest["image_check_left_out"]))
         lines.append("")
 
+    elsewhere = _made_from_elsewhere(project_root)
+    if elsewhere:
+        lines.extend([elsewhere, ""])
+
     # The corrected averages come before the analyses they correct. A reader
     # who meets the RMSD heading first has already read the raw number by the
     # time they reach a section saying it was not a measurement.
@@ -642,6 +875,10 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
                                         report_dir=report_dir))
         lines.append("")
 
+    # The figures an earlier version plotted with the error of a mean this
+    # version withholds, said so under each: the report embedded them with
+    # that error in their legend beside its own "not determined".
+    since = _plotted_since(project_root)
     summary_fig = report_dir / "analysis_summary.png"
     summary_manifest = report_dir / "analysis_summary_manifest.json"
     if summary_fig.is_file():
@@ -649,6 +886,9 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
         lines.append("")
         lines.append(f"![Analysis summary]({_link_from(report_dir, summary_fig)})")
         lines.append("")
+        if report_dir == project_root / "report" and since.get("report/analysis_summary.png"):
+            lines.append(f"_{_md_text(since['report/analysis_summary.png'])}_")
+            lines.append("")
         if summary_manifest.is_file():
             lines.append(
                 "_Panel inclusion and skipped optional source figures are recorded "
@@ -722,6 +962,19 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
             lines.append("")
             continue
 
+        if analysis == "metad_surface":
+            from fastmdxplora.simulation.metad_surface import why_provisional
+
+            # Where the analysis itself looks for it.
+            why = why_provisional(
+                _load_json_safely(project_root / "simulation" / "metadynamics_surface.json")
+                or _load_json_safely(project_root / "metadynamics_surface.json"))
+            if why:
+                # Only the figure's title said so.
+                lines.append(f"**This surface is provisional:** "
+                             f"{_md_text(why.reasons, limit=3000)}. {why.quoting}")
+                lines.append("")
+
         # Where this analysis reports a per-frame quantity on a biased run,
         # its corrected value goes first: the section heading is where a
         # reader looking for that number actually goes.
@@ -749,8 +1002,21 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
             lines.append("")
             if selection:
                 lines.append(f"- `selection`: `{_code_text(selection)}`")
+            # The stride the frames were taken at where it is not the one
+            # set (`max_frames` raised it): "`stride`: `1`" stood beside
+            # "counted on every 3rd frame".
+            frames_read = (per_analysis.get("findings") or {}).get("frames") or {}
+            used = frames_read.get("stride") if isinstance(frames_read, dict) else None
             for k, v in shown:
-                lines.append(f"- `{_code_text(k)}`: `{_code_text(v)}`")
+                line = f"- `{_code_text(k)}`: `{_code_text(v)}`"
+                if (k == "stride" and isinstance(used, int) and not isinstance(used, bool)
+                        and used != v):
+                    ending = ("th" if 10 <= used % 100 <= 20
+                              else {1: "st", 2: "nd", 3: "rd"}.get(used % 10, "th"))
+                    line += (f": every {used}{ending} frame was used, the least stride "
+                             f"`max_frames: {_code_text(frames_read.get('max_frames'))}` "
+                             "allows")
+                lines.append(line)
 
         # What the analysis worked out, said in a sentence rather than
         # printed. The structures behind these run to pages of atom indices,
@@ -784,6 +1050,10 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
                 lines.append(f"![{_md_text(_caption_of_figure(figs_dir, analysis, fig.stem))}]"
                              f"({_link_from(report_dir, fig)})")
                 lines.append("")
+                note = since.get(f"analysis/{analysis}/{fig.name}")
+                if note:
+                    lines.append(f"_{_md_text(note)}_")
+                    lines.append("")
         else:
             lines.append("_No figure was produced for this analysis._")
             lines.append("")
@@ -967,13 +1237,20 @@ def _assess_this_run(project_root: Path) -> dict[str, Any] | None:
     thermo = ((_load_json_safely(project_root / "analysis" / "thermodynamics" / "options.json")
                or {}).get("findings") or {}).get("thermodynamics")
     if isinstance(thermo, dict):
+        # Its quantities' frame count is the thermodynamics' own
+        # (`samples`, the rows of the energy log it read), not the
+        # trajectory's: the two coincide only where the state and the
+        # trajectory are written at one interval.
+        samples = thermo.get("samples")
+        counted = (isinstance(samples, int) and not isinstance(samples, bool)
+                   and samples > 0)
         for name in ("potential_energy", "temperature", "density"):
             if isinstance(thermo.get(name), dict):
-                records[name] = thermo[name]
+                records[name] = ({"n_frames": samples, **thermo[name]} if counted
+                                 else thermo[name])
 
     setup = _setup_record(project_root)
-    sim = _load_json_safely(
-        project_root / "simulation" / "simulation_parameters.json") or {}
+    sim = _simulated_with(project_root)
     duration_ns = sim.get("duration_ns_actual")
     if pieces:
         # The length of the series read: its clock runs on through the
@@ -1021,7 +1298,17 @@ def _convergence_section(project_root: Path) -> str:
     from fastmdxplora.report.convergence import said_as
     from fastmdxplora.statistics import four_figures, with_its_error
 
+    # Read from the analyses' records, as written, where they hold it: the
+    # table worked each mean out again, and gave SASA's recorded 4.7592 as
+    # 4.7591. What no record holds is worked out here, and said so.
+    worked_out: dict[str, list[str]] = {}
     for record in assessed["observables"].values():
+        recorded = set(record.get("recorded") or ())
+        missing = worked_out.setdefault(said_as(record["observable"]), [])
+        missing += [said for field, said in (("n_frames", "frame count"), ("mean", "mean"),
+                                             ("discard", "frames discarded"),
+                                             ("effective_samples", "independent samples"))
+                    if field not in recorded]
         error = record["standard_error"]
         determined = record.get("determined", error is not None) and error is not None
         # The mean to the place its error allows, as every page gives it,
@@ -1030,17 +1317,28 @@ def _convergence_section(project_root: Path) -> str:
         mean, _, uncertainty = said.partition(" \u00b1 ")
         if not determined:
             mean, uncertainty = four_figures(record["mean"]), "not determined"
+        elif "standard_error" not in recorded:
+            missing.append("error")
         lines.append(
             f"| {said_as(record['observable'])} | {record['frames']:,} | "
             f"{record.get('discard', 0):,} | "
             f"{record['effective_samples']:.1f} | {mean} | "
             + (uncertainty or "not determined")
             + " | "
-            + {True: "yes", False: "no", None: "too short to say"}[
-                record.get("equilibrated", record.get("settled"))]
+            + ("not judged, the same in every frame averaged" if record.get("constant") else
+               {True: "yes", False: "no", None: "too short to say"}[
+                   record.get("equilibrated", record.get("settled"))])
             + " |"
         )
     lines.append("")
+    lines.append(_what_was_worked_out(worked_out, any(
+        record.get("recorded") for record in assessed["observables"].values())))
+    lines.append("")
+    # Beside the verdicts: on three or four segments, how large a drift
+    # could go unseen.
+    if assessed.get("drift_unseen"):
+        lines.append(" ".join(assessed["drift_unseen"]))
+        lines.append("")
 
     checks = assessed.get("checks") or []
     if checks:
@@ -1075,6 +1373,20 @@ def _convergence_section(project_root: Path) -> str:
                 "the same box samples the same contact. A larger box, in a new study "
                 "(a box cannot grow mid-run), is what would support one.")
     asked = _what_more_sampling_needs(project_root)
+    # The means drifting between a joined run's segments, by name, with their
+    # remedy: the paragraph named only those withheld for want of sampling.
+    drifting = [said_as(record["observable"]) for record in
+                sorted(assessed["observables"].values(), key=lambda r: said_as(r["observable"]))
+                if record.get("drifting_between_segments")]
+    if drifting:
+        listed = (drifting[0] if len(drifting) == 1
+                  else ", ".join(drifting[:-1]) + " and " + drifting[-1])
+        between = (f"{listed[:1].upper()}{listed[1:]} "
+                   f"{'is' if len(drifting) == 1 else 'are'} drifting between the joined "
+                   "run's segments, so the remedy is a longer run; no record says how "
+                   "much longer.")
+        asked = (asked + "\n\n" + between if asked
+                 else f"**What would support it.** {between}")
     if asked and image:
         from fastmdxplora.image_note import longer_run_said, recorded_finding
 
@@ -1100,6 +1412,37 @@ def _convergence_section(project_root: Path) -> str:
         )
         lines.append("")
     return "\n".join(lines)
+
+
+def _what_was_worked_out(worked_out: dict[str, list[str]], any_recorded: bool) -> str:
+    """What the Convergence table read from the analyses' records and what
+    it worked out here from the series, where no record holds it (each
+    observable's fields not recorded, by its name). The records are named
+    only where some observable has one: with none, the sentence said them
+    the analyses' records and then that no record held them."""
+    said = []
+    if any_recorded:
+        said.append("Where an analysis recorded them, the frame counts, the frames "
+                    "discarded, the independent samples, the means and their errors are its "
+                    "record, as written.")
+    said.append("Whether each observable equilibrated is judged here, over the frames its "
+                "mean is taken over, unless its record withheld the mean as drifting, within "
+                "those frames or between the segments of a joined run.")
+    counted = sorted(name for name, missing in worked_out.items() if "frame count" in missing)
+    if counted:
+        said.append(f"No record holds the frame count of {_and(counted)}: the table counts "
+                    + ("it" if len(counted) == 1 else "them") + " from the series.")
+    alike: dict[tuple[str, ...], list[str]] = {}
+    for name, missing in worked_out.items():
+        rest = tuple(field for field in missing if field != "frame count")
+        if rest:
+            alike.setdefault(rest, []).append(name)
+    if alike:
+        parts = [f"the {_and(list(missing))} of {_and(sorted(names))}"
+                 for missing, names in alike.items()]
+        said.append("No record holds " + "; nor ".join(parts)
+                    + ": the table works these out here from the series, by the same rules.")
+    return " ".join(said)
 
 
 def _image_finding(project_root: Path) -> dict[str, Any] | None:
@@ -1193,17 +1536,29 @@ def _findings_notes(findings: dict[str, Any]) -> list[str]:
     of transitions -- kept in ``options.json`` for anyone who wants them. What
     belongs in a document is what they amount to.
     """
+    from fastmdxplora.image_note import note_of, share_said
+    from fastmdxplora.statistics import withheld_reason
+
     notes: list[str] = []
 
     # What the analysis found. Recorded for every per-frame analysis and
     # shown nowhere: a results section carried a figure and the settings that
     # produced it, and no number.
     measured = findings.get("mean")
+    # Withheld as every page reads it: by its record, or by this version's
+    # count of a mean an earlier version called determined on too few
+    # independent samples, which was given here with its error.
+    withheld = withheld_reason(measured)
     if isinstance(measured, dict) and measured.get("mean") is not None:
         from fastmdxplora.statistics import with_its_error
 
         error = measured.get("standard_error")
         error = error if isinstance(error, (int, float)) and error > 0 else None
+        if withheld:
+            # Its record says the mean is not a measurement: no error beside
+            # it, as every page says it (an error was given with "from 9
+            # independent samples" beside a mean withheld for them).
+            error = None
         value = with_its_error(measured["mean"], error)
         if measured.get("unit"):
             value += f" {measured['unit']}"
@@ -1218,25 +1573,47 @@ def _findings_notes(findings: dict[str, Any]) -> list[str]:
             said += f" after discarding {discarded:,} " + (
                 "frame" if discarded == 1 else "frames")
         notes.append(said + ".")
-    if isinstance(measured, dict) and measured.get("not_a_measurement"):
-        reason = str(measured["not_a_measurement"])
-        # "The remedy is a longer run, or better, replicas": neither lifts
-        # the bias of a solute in contact with its image in every frame the
-        # mean uses, as the Convergence part says of the run.
-        from fastmdxplora.image_note import note_of
+        from fastmdxplora.statistics import drift_unseen_said
 
+        # A joined run of three or four segments not called drifting: how
+        # large a drift that few could miss, as every page says it.
+        unseen = "" if withheld else drift_unseen_said(measured)
+        if unseen:
+            notes.append(f"{unseen[:1].upper()}{unseen[1:]}.")
+    if withheld:
+        from fastmdxplora.statistics import too_few_by_these_rules
+
+        # A mean this version withholds that its run called determined: "not
+        # determined" in words, its count said once (the line above gives it).
+        this_version = too_few_by_these_rules(measured, counted=False)
+        reason = (f"Not determined: {this_version[:1].lower()}{this_version[1:]}"
+                  if this_version else withheld)
+        # "The remedy is a longer run" (", or better, replicas" in some):
+        # neither lifts the bias of a solute in contact with its image in
+        # every frame the mean uses, as the Convergence part says of the run.
         note = note_of(measured)
         if ("remedy is a longer run" in reason and note is not None
                 and note.get("frames_under_close") == note.get("frames_used")):
-            reason += (" Neither lifts the bias of the solute's own image, in contact with "
+            remedies = ("Neither a longer run nor replicas lift" if "replicas" in reason
+                        else "A longer run does not lift")
+            reason += (f" {remedies} the bias of the solute's own image, in contact with "
                        "it in every frame this mean uses: a larger box, in a new study, does.")
         notes.append(reason)
     if findings.get("made_whole"):
         notes.append(str(findings["made_whole"]))
+    # A clustering's populations counted at a stride (`max_frames`, or a
+    # stride of its own): a fraction is of the frames clustered.
+    counted = findings.get("populations")
+    if isinstance(counted, dict) and counted.get("said"):
+        notes.append(str(counted["said"]))
     # How close the solute came to its own images: the image check's own
     # paragraph, said once, in its section; on each other analysis whose
     # frames it met its image in, a line pointing there.
     image = findings.get("solute_image")
+    if image is None and note_of(measured) is not None:
+        # A record whose note is on its mean alone (`mean.solute_image`)
+        # gets the line from that note.
+        image = measured["solute_image"]
     pointer = image_note_said(image)
     # Once: the end-to-end distance's reason holds the note's own sentence.
     said = image.get("said") if isinstance(image, dict) and "frames_used" in image else None
@@ -1261,12 +1638,27 @@ def _findings_notes(findings: dict[str, Any]) -> list[str]:
     if isinstance(chemistry, dict):
         source = chemistry.get("source")
         where = {
-            "run": "resolved during setup, at the pH simulated",
+            # An older record of this route claimed the pH of any file there,
+            # one given to setup included, so its own words are not repeated.
+            "run": (chemistry.get("confidence") if chemistry.get("protonation")
+                    else "read from the ligand file in the study's setup folder"),
             "supplied": "read from the file you supplied",
             "ccd": "taken from the Chemical Component Dictionary",
             "perceived": "inferred from the coordinates, which is a guess",
         }.get(source, source)
-        notes.append(f"Ligand chemistry: {where}.")
+        charge = chemistry.get("formal_charge")
+        # Not of a guess: one that was ambiguous was used for nothing.
+        known = (f"; its net charge is {charge:+d}" if charge else "; its net charge is 0") \
+            if isinstance(charge, int) and source != "perceived" else ""
+        notes.append(f"Ligand chemistry: {where}{known}.")
+        if chemistry.get("supplied_not_used"):
+            notes.append("The ligand file you gave was not used: "
+                         f"{chemistry['supplied_not_used']}.")
+        if chemistry.get("not_used"):
+            notes.append("No chemistry was read from setup's files: "
+                         f"{chemistry['not_used']}. To have it read, give the ligand's "
+                         "chemistry, every hydrogen in it, as an SDF (`ligand_chemistry` of `pl_interactions`) "
+                         "and analyze again.")
         if chemistry.get("charge_was_ambiguous"):
             notes.append(
                 "The ligand's charge was ambiguous, so the analyses that "
@@ -1280,24 +1672,54 @@ def _findings_notes(findings: dict[str, Any]) -> list[str]:
             + " — see `options.json` for why."
         )
 
+    site = findings.get("site")
+    if isinstance(site, dict) and isinstance(site.get("not_measured"), str):
+        # A ligand that starts unbound: every other line reads as a pose.
+        notes.append(site["not_measured"])
+
     modes = findings.get("binding_modes")
-    if isinstance(modes, list) and modes:
+    # A mode of no interactions is not binding; records of 2.6.1 and before
+    # hold it among the others.
+    bound = [m for m in modes if isinstance(m, dict)
+             and m.get("interactions", True)] if isinstance(modes, list) else []
+    none = None
+    if isinstance(modes, list) and not bound:
+        if findings.get("interactions_found") == 0:
+            notes.append("None of the interactions computed was found in any "
+                         "frame, so there is no binding mode.")
+        elif modes or "binding_modes_seen" in findings:
+            notes.append(
+                "No binding mode was seen: none of the interactions computed was "
+                "present in enough frames to count towards one.")
+    elif bound:
+        seen_modes = findings.get("binding_modes_seen", len(bound))
         notes.append(
-            f"{len(modes)} binding mode(s) seen; the most common held "
-            f"{modes[0].get('fraction', 0):.0%} of frames."
+            f"{seen_modes} binding mode(s) seen; the most common held "
+            f"{bound[0].get('fraction', 0):.0%} of frames."
         )
+        none = findings.get("share_in_no_binding_mode")
+        if none is None:
+            none = sum(m.get("fraction", 0) for m in modes
+                       if isinstance(m, dict) and not m.get("interactions", True))
+        if none:
+            notes.append(
+                f"In {share_said(none, 1)} of frames none of the interactions that "
+                "make up those modes was present.")
 
     transitions = findings.get("mode_transitions")
-    if isinstance(transitions, dict):
+    if isinstance(transitions, dict) and (bound or not isinstance(modes, list)):
         seen = transitions.get("observed_transitions")
+        # The state with none of the interactions is one of those the changes
+        # are counted between, though it is not a binding mode.
+        counted = " (the loss and the return of every interaction counted)" if none else ""
         if transitions.get("supported"):
             notes.append(
-                f"{seen} changes of binding mode were seen, enough to give "
+                f"{seen} changes of binding mode were seen{counted}, enough to give "
                 "transition probabilities (in `options.json`)."
             )
         elif seen is not None:
             notes.append(
-                f"{seen} change(s) of binding mode were seen, too few for a "
+                f"{seen} change(s) of binding mode were seen{counted}, too few for a "
                 "rate; the counts are in `options.json`."
             )
     return notes
@@ -1529,8 +1951,42 @@ def build_document(
     doc = "\n\n".join(sections) + "\n"
     md_path = output_dir / "report.md"
     md_path.write_text(doc, encoding="utf-8")
+    _save_the_starts_read(project_root, output_dir)
 
     return ["report.md"]
+
+
+#: Beside ``report.md``: the start shared with its replicas that each mean
+#: the report read was taken from, by analysis (None where its record held
+#: none). A study compares it with each record as it ends
+#: (`batch.explorer.reported_before_the_shared_start`), and writes the
+#: report again where they differ. With ``mean_rules``, the rules its means
+#: were judged by (`gui.report_page`).
+RECORDS_READ = "records_read.json"
+
+
+def _save_the_starts_read(project_root: Path, output_dir: Path) -> None:
+    """Save which shared start each mean the report read was taken from, and
+    the rules it judged them by."""
+    from fastmdxplora import record_access
+
+    starts: dict[str, Any] = {}
+    try:
+        for path in sorted(record_access.glob(project_root / "analysis", "*/options.json")):
+            found = (_load_json_safely(path) or {}).get("findings")
+            mean = found.get("mean") if isinstance(found, dict) else None
+            if isinstance(mean, dict):
+                starts[path.parent.name] = mean.get("start_shared_with_replicas")
+        # And the rules its means were judged by (`statistics.MEAN_RULES`):
+        # the Report page says of a report written by an earlier version
+        # which of its means this version withholds.
+        from fastmdxplora.statistics import MEAN_RULES
+
+        (output_dir / RECORDS_READ).write_text(json.dumps(
+            {"start_shared_with_replicas": starts, "mean_rules": MEAN_RULES},
+            indent=2), encoding="utf-8")
+    except OSError as exc:
+        logger.warning("Could not save which records the report read: %s", exc)
 
 
 def _software_versions() -> dict[str, str]:
@@ -1540,6 +1996,8 @@ def _software_versions() -> dict[str, str]:
     target: the defaults change, and a reader repeating the run gets different
     numbers with no way to know why.
     """
+    from fastmdxplora.provenance import version_of
+
     versions: dict[str, str] = {}
     try:
         from fastmdxplora import __version__
@@ -1564,9 +2022,9 @@ def _software_versions() -> dict[str, str]:
             import importlib
 
             found = importlib.import_module(module)
-            version = getattr(found, "__version__", None)
+            version = version_of(module, found)
             if version:
-                versions[label] = str(version)
+                versions[label] = version
         except Exception:  # noqa: BLE001 - a tool not installed did no work
             continue
     return versions

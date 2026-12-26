@@ -143,7 +143,7 @@ class TestWhenThereIsNoNumber(unittest.TestCase):
         # Running on regardless would spend an unknown amount, which is the
         # one thing an unattended run must not do.
         staged = run_in_stages(
-            {"systems": []}, self.root, budget_hours=10,
+            {"systems": [{"system": "x.pdb"}]}, self.root, budget_hours=10,
             explore=lambda **kw: None)
         self.assertTrue(staged.setup_done)
         self.assertIsNone(staged.particles)
@@ -169,7 +169,7 @@ class TestWhenThereIsNoNumber(unittest.TestCase):
 
             self.assertFalse(calibration_path().exists())
             staged = run_in_stages(
-                {"systems": [], "simulation": {"production_steps": 1000}},
+                {"systems": [{"system": "x.pdb"}], "simulation": {"production_steps": 1000}},
                 self.root, budget_hours=10, explore=explore)
             self.assertFalse(staged.simulated)
             self.assertEqual(staged.refusal.code,
@@ -184,7 +184,7 @@ class TestWhenThereIsNoNumber(unittest.TestCase):
         def explode(**kw):
             raise ValueError("the structure could not be prepared")
 
-        staged = run_in_stages({"systems": []}, self.root, budget_hours=10,
+        staged = run_in_stages({"systems": [{"system": "x.pdb"}]}, self.root, budget_hours=10,
                                explore=explode)
         self.assertFalse(staged.setup_done)
         self.assertEqual(staged.stopped_at, "setup")

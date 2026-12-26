@@ -79,11 +79,12 @@ jobs:
         with:
           environment-file: environment.yml
           cache-environment: true
-          # [validation] brings MDAnalysis and ProLIF, which no job has ever
-          # installed -- so `validation/cross_tool.py`, 853 lines of genuine
-          # independent comparison with pre-registered tolerances, has never
-          # been executed by CI either. From conda-forge here so pip does not
-          # resolve numpy or scipy over the build openmm was compiled for.
+          # [validation] brings MDAnalysis and ProLIF, which no job had
+          # installed before this one -- so `validation/cross_tool.py`, 853
+          # lines of genuine independent comparison with pre-registered
+          # tolerances, had never been executed by CI either. From
+          # conda-forge here so pip does not resolve numpy or scipy over the
+          # build openmm was compiled for.
           create-args: >-
             mdanalysis>=2.10
             prolif>=2.2
@@ -92,6 +93,7 @@ jobs:
             pytest-cov
 
       - name: Install FastMDXplora without re-resolving the stack
+        id: install
         run: python -m pip install -e . --no-deps
 
       # State the environment rather than leaving it to be inferred from
@@ -113,13 +115,29 @@ jobs:
       - name: Run the tests that need a real OpenMM
         run: pytest tests/test_seeding_end_to_end.py -v --timeout-method=signal --timeout=600
 
+      # The cross-tool reference against the run's own RMSD and Rg on small
+      # systems made in the test, and that both tools resolve. Those cases
+      # skip without MDAnalysis and ProLIF, which the `test` job does not
+      # install. The import comes first so that a missing tool fails the
+      # step; the tests alone would skip and pass.
+      #
+      # This step and the two after it each run whether or not the one
+      # before failed, so a red one does not cost the night its corpus.
+      - name: Run the cross-tool tests that need MDAnalysis and ProLIF
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          python -c "import MDAnalysis, prolif"
+          pytest tests/test_cross_tool_observables.py tests/test_cross_tool_helpers.py -v -rfEs --timeout-method=signal --timeout=600
+
       # The network-marked tests outside the corpus: a PDB ID fetched through
       # the command line, and PROPKA on a real complex. The step below runs
       # tests/validation only, so these ran in no job at all.
       - name: Run the other network-marked tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pytest -m network tests --ignore=tests/validation -v --timeout-method=signal --timeout=600
 
       - name: Run the network-marked corpus
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pytest -m network tests/validation -v --timeout-method=signal --timeout=2400
 
   test:
@@ -131,17 +149,45 @@ jobs:
     # browser tests it took 86 minutes at 0bcdf122 and was cancelled at 90
     # in run #729. The macOS legs took 35-52 minutes on 10-21 and, with
     # the arm64 runners short of capacity, two were cancelled at 83% and
-    # 86% at 60 with nothing failed: 90 for them.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11' && 150 || matrix.os == 'macos-latest' && 90 || 60 }}
+    # 86% at 60 with nothing failed: 90 for them. The other ubuntu legs
+    # took 47-57 minutes on 10-25, and on 10-26 two were cancelled at 60,
+    # at 51% and 97%, with nothing failed: 90 for them too. The coverage
+    # leg took 138 minutes on 10-25 and on 10-26 was cancelled at 150 at 97%
+    # of its browser tests, its ffmpeg alone taking 9 minutes: 180 for it.
+    # Those times were on ubuntu 3.11; the coverage leg is ubuntu 3.13 since
+    # 10-28 (the reason is at "Run tests") and keeps the 180.
+    # In run 42699335287 on 11-09 the plain legs, the suite on one core,
+    # took 50 minutes (ubuntu 3.10), 49 (macOS 3.10) and 89 (macOS 3.13,
+    # 55 seconds under its 90), and ubuntu 3.11 and macOS 3.11 were
+    # cancelled at 90 with nothing failed; the coverage leg took 139. The
+    # plain legs now run as the coverage leg does, but their browser files
+    # one at a time (see "Run tests"), and 120 is a margin for a macOS
+    # runner short of capacity, not room for the suite to grow back into.
+    # A hung test does not wait for it. On every core pytest-timeout fails
+    # it at 600 seconds by a signal, with
+    # its stack, and the next test runs; its own thread method ends the
+    # worker, and xdist ran the test again on each new one, 17 times on four
+    # cores, with no stack shown. The signal fires once: a test whose
+    # cleanup then waits on what hung (a `finally` that shuts down a pool
+    # whose worker never answers) holds its worker still, so at 660 seconds
+    # faulthandler writes every thread's stack, the test's own line among
+    # them, and ends the worker. A worker that crashes or is ended ends the
+    # run on every core, naming its test, rather than being replaced, and
+    # the tests not yet run there are not counted. Run one at a time, the
+    # thread method ends the run at 600 seconds with every thread's stack.
+    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13' && 180 || 120 }}
     strategy:
       fail-fast: false
       matrix:
         # Linux and macOS are what FastMDXplora supports. AmberTools, which
         # gives every ligand its charges, has no Windows build.
         os: [ubuntu-latest, macos-latest]
-        # The floor, the coverage leg, and the ceiling: 3.10 keeps the
-        # `>=3.10` claim honest, 3.11 is the one job codecov reads, and
-        # the ceiling is where what is coming breaks first. The floor was
+        # The floor, the middle, and the ceiling: 3.10 keeps the `>=3.10`
+        # claim honest, 3.11 is a plain leg like the others, and the
+        # ceiling is where what is coming breaks first. Ubuntu at the
+        # ceiling is the coverage leg, the one job codecov reads; it moves
+        # with the ceiling only to a version sys.monitoring can measure
+        # (see "Run tests"). The floor was
         # 3.9 until OpenMM stopped publishing wheels for it, which made
         # every 3.9 job the one without the physics; that role is kept on
         # purpose below, on the floor. The versions in between are bracketed --
@@ -188,18 +234,22 @@ jobs:
         shell: bash
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[test]"
+          # pytest-xdist runs the tests that drive no browser on every core
+          # (see "Run tests"); a test tool for CI, so it is not in [test].
+          # pytest 9 is the first with `faulthandler_exit_on_timeout`, which
+          # that run sets; an older pytest would only warn that it is unknown.
+          python -m pip install -e ".[test]" pytest-xdist "pytest>=9"
           # The physics too, except on the floor. Without OpenMM the suite
           # skips everything that touches it, and for three rounds "low
           # coverage" meant "the dependency was silently absent where
-          # coverage was measured"; the 3.11 job carries it and is the one
-          # codecov reads. The floor job stays without it on purpose: a
+          # coverage was measured"; the ubuntu 3.13 job carries it and is the
+          # one codecov reads. The floor job stays without it on purpose: a
           # base install with no physics is what an analysis-only user
           # has, and the jobs that lacked OpenMM were the ones that found
           # an unguarded import, a missing markdown fallback and a launch
           # that never checked its stack. Best-effort elsewhere: a job that
           # cannot install it skips those tests. Coverage is measured and
-          # uploaded from the ubuntu 3.11 job only, not merged across jobs.
+          # uploaded from the ubuntu 3.13 job only, not merged across jobs.
           if [ "${{ matrix.python-version }}" = "3.10" ]; then echo "::notice::the floor job runs the base install, without the [md] extra, on purpose"; else
           python -m pip install -e ".[md]" || echo "::notice::the [md] extra has no wheels here; physics-dependent tests will skip"
           fi
@@ -225,14 +275,16 @@ jobs:
         # builder submits. Those tests drive Chromium through Playwright and
         # skip where it is absent, which was every job here, so they had only
         # ever run on machines that happened to have it. One job holds them,
-        # the one coverage is measured on. A test tool, not a dependency:
+        # the one coverage is measured on, ubuntu 3.13. Ubuntu 3.11 runs no
+        # browser test since 10-28: they skip there, as on every other leg.
+        # A test tool, not a dependency:
         # nobody installing FastMDXplora gets it. poppler-utils gives
         # pdftotext, which reads back the Report printed to a PDF; without it
         # that test skipped.
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
         shell: bash
         run: |
-          python -m pip install playwright pytest-xdist
+          python -m pip install playwright
           python -m playwright install --with-deps chromium
           sudo apt-get install -y -qq poppler-utils
           command -v pdftotext
@@ -241,9 +293,22 @@ jobs:
         # Coverage is measured where it is uploaded and nowhere else. The
         # tracer taxes every line of every test, and fourteen of the fifteen
         # term-missing tables were written into logs nobody reads while the
-        # upload step below only ever sends the ubuntu-3.11 file. The other
+        # upload step below only ever sends the ubuntu-3.13 file. The other
         # legs exist to prove the suite passes there, and they prove it
         # faster untraced.
+        #
+        # Measured on 3.13 with sys.monitoring (PEP 669), not on 3.11 with a
+        # trace function. On 3.11 coverage installs a trace function in each
+        # new thread through `threading.settrace`, and that raised "Cannot
+        # install a trace function while another trace function is being
+        # installed" as the GUI server's request thread started, so a page
+        # never loaded (`Page.goto` timeout), at 31b7da54 and in the run
+        # before it. sys.monitoring is set once for the whole
+        # interpreter and installs nothing per thread. coverage measures
+        # with it only for line coverage on 3.12 and 3.13 (branch coverage
+        # needs 3.14) and falls back to its trace function with a warning
+        # for any setting it does not support, so the run writes which core
+        # it used to a debug file and fails if that was not sys.monitoring.
         shell: bash
         run: |
           # -rfEs lists each failed test, each error and each skipped test
@@ -256,23 +321,72 @@ jobs:
           # 10-18, cancelled at about 78% on every push since, so main read
           # red on all of them. The tests that drive no browser run on every
           # core of the runner (pytest-xdist, a file's tests on one worker);
-          # the files that drive Chromium run after them one at a time, as
-          # before: four browsers on the runner's four cores, traced, timed
-          # out on waits that pass alone (16 of them in the first try, on
-          # #65). A file drives Chromium if it names Playwright, or opens a
-          # page or takes a browser from a fixture it imports from another.
+          # the files that drive Chromium run after them, two at a time
+          # (below), not on every core: four browsers on the runner's four
+          # cores, traced, timed out on waits that pass alone (16 of them in
+          # the first try, on #65). A file drives Chromium if it names
+          # Playwright, or opens a page or takes a browser from a fixture it
+          # imports from another.
           # pytest-cov appends the second run to the first.
-          if [ "${{ matrix.os }}" = "ubuntu-latest" ] && [ "${{ matrix.python-version }}" = "3.11" ]; then
-            browser=$(grep -lE 'playwright|\.goto\(|new_page\(|^def test_[a-z0-9_]+\([^)]*\bbrowser\b' tests/*.py)
-            status=0
-            pytest -rfEs -n auto --dist loadfile --cov=fastmdxplora --cov-report= \
-              $(printf -- '--ignore=%s ' $browser) || status=1
-            pytest -rfEs --cov=fastmdxplora --cov-append \
-              --cov-report=term-missing --cov-report=xml $browser || status=1
-            exit $status
-          else
-            pytest -rfEs
+          #
+          # The plain legs run as the coverage leg does since 11-09,
+          # untraced, but their browser files one at a time (below). On one
+          # core they took up to 89 minutes and two were cancelled at 90
+          # (the timings are at `timeout-minutes`). Only the browser tests
+          # skip there, Playwright being absent: the other tests of the
+          # browser files, about 2,000, still run one at a time after the
+          # rest, 7 to 8 minutes on one core. One browser test made the
+          # whole of test_a_failed_round_is_said_failed.py, its stop tests
+          # in real processes, one of these files, about 23 minutes on one
+          # core; it has a file of its own now. Nothing outside these files
+          # assumes a serial run: each process takes its own settings and
+          # cache folders and each test its own settings (tests/conftest.py),
+          # a server is given a free port (port 0), and the clustering tests
+          # read a peak in a child process of their own (VmHWM) or from
+          # tracemalloc, which counts the process's allocations while the
+          # test runs, one test at a time on each worker. The coverage leg
+          # already runs them so.
+          #
+          # On the coverage leg the browser files run on two workers, a
+          # file's tests on one, two browsers on the runner's four cores, so
+          # each browser and its test process have a core apiece. One at a
+          # time they took 1 h 56 min (3,746 passed) after 23 min on every
+          # core in run 42759782805: 139 of its 180 minutes before the
+          # installs. Two hundred files share out evenly between two
+          # workers. The plain legs, whose browser tests skip, run those
+          # files one at a time still, in 7 to 8 minutes.
+          #
+          # `--timeout-method=signal`, the faulthandler options and
+          # `--max-worker-restart=0` are why a hang on every core fails once
+          # and is named (see `timeout-minutes`).
+          parallel="-n auto --dist loadfile --timeout-method=signal --max-worker-restart=0"
+          parallel="$parallel -o faulthandler_timeout=660 -o faulthandler_exit_on_timeout=true"
+          two="-n 2 ${parallel#-n auto }"
+          browser=$(grep -lE 'playwright|\.goto\(|new_page\(|^def test_[a-z0-9_]+\([^)]*\bbrowser\b' tests/*.py || true)
+          if [ -z "$browser" ]; then
+            echo "::error::no file in tests/ matched the browser grep in Run tests (grep says above if a file could not be read); the grep needs updating"
+            exit 1
           fi
+          status=0
+          if [ "${{ matrix.os }}" = "ubuntu-latest" ] && [ "${{ matrix.python-version }}" = "3.13" ]; then
+            export COVERAGE_CORE=sysmon COVERAGE_DEBUG=sys
+            export COVERAGE_DEBUG_FILE="$RUNNER_TEMP/coverage-debug.txt"
+            pytest -rfEs $parallel --cov=fastmdxplora --cov-report= \
+              $(printf -- '--ignore=%s ' $browser) || status=1
+            pytest -rfEs $two --cov=fastmdxplora --cov-append \
+              --cov-report=term-missing --cov-report=xml $browser || status=1
+            grep -E '^ *core: ' "$COVERAGE_DEBUG_FILE" | sort | uniq -c || true
+            if grep -qE '^ *core: (CTracer|PyTracer)' "$COVERAGE_DEBUG_FILE" || \
+               ! grep -qE '^ *core: SysMonitor' "$COVERAGE_DEBUG_FILE"; then
+              echo "::error::coverage did not measure with sys.monitoring; its warning is near the top of this step's log"
+              status=1
+            fi
+          else
+            pytest -rfEs $parallel \
+              $(printf -- '--ignore=%s ' $browser) || status=1
+            pytest -rfEs $browser || status=1
+          fi
+          exit $status
 
       - name: Lint
         # CONTRIBUTING has required this since before there was a job for it,
@@ -290,8 +404,9 @@ jobs:
         # pass.
         #
         # One OS and one version: lint findings do not vary by platform, and
-        # fifteen copies of the same answer is fifteen runner-minutes.
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
+        # fifteen copies of the same answer is fifteen runner-minutes. On the
+        # coverage leg, with the rest of what one job alone carries.
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
         shell: bash
         run: ruff check src tests --select F,B
 
@@ -304,7 +419,7 @@ jobs:
 
       - name: Upload coverage
         uses: codecov/codecov-action@v5
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.11'
+        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
         with:
           files: ./coverage.xml
           token: ${{ secrets.CODECOV_TOKEN }}

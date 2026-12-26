@@ -60,14 +60,19 @@ def _tool(path: Path, body: str) -> None:
 _NOT_ON_THE_MACHINE = frozenset({
     "sbatch", "sinfo", "squeue", "sacct", "scancel", "nvidia-smi",
     "conda", "mamba", "micromamba", "apptainer", "singularity", "fastmdx",
-    "sha256sum",
+    "sha256sum", "curl", "wget",
 })
 
 
 @pytest.fixture(scope="session")
 def machine_path(tmp_path_factory) -> str:
-    """A PATH holding this computer's tools, less the ones above."""
+    """A PATH holding this computer's tools, less the ones above, and a
+    `curl` whose look at an address finds it and which fetches nothing: with
+    this computer's own, each inspection asked conda.anaconda.org, and the
+    tests that send a PDB ID there failed where this computer had no
+    network."""
     shims = tmp_path_factory.mktemp("machine-bin")
+    _tool(shims / "curl", 'case "$1" in -*I*) exit 0 ;; esac\nexit 6')
     for folder in ("/usr/local/bin", "/usr/bin", "/bin"):
         if not Path(folder).is_dir():
             continue

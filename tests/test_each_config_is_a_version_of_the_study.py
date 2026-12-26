@@ -19,6 +19,7 @@ import urllib.request
 import pytest
 
 from fastmdxplora.gui.plan import changes_between, plan_of, sourced
+from tests._agent_page import ready
 
 STUDY = {"systems": [{"id": "trpcage_1L2Y", "system": "1L2Y"}],
          "simulation": {"duration_ns": 10, "temperature_K": 310}}
@@ -370,6 +371,7 @@ def test_a_cut_thread_changes_its_newest_version_left(session) -> None:
                         {"role": "agent", "kind": "answer", "text": "Shortly.", "cites": []}])
     with sync_playwright() as pw:
         browser, page, errors = _page(pw, session.url)
+        ready(page)
         page.evaluate("""() => {
             window.sentBodies = [];
             const real = window.fetch;
@@ -406,6 +408,7 @@ def test_a_version_used_again_is_not_a_yes(session) -> None:
             status=200, content_type="application/json",
             body=json.dumps({"ok": False, "answer": "About two hours.", "cites": []})))
         page.click("#agent-thread .agent-study.is-replaced [data-role=use]")
+        ready(page)
         page.fill("#agent-request", "how long will it take?")
         page.keyboard.press("Enter")
         page.wait_for_selector("#agent-thread .agent-answer:has-text('About two hours.')")
@@ -422,6 +425,7 @@ def test_a_cut_thread_runs_its_newest_version_left(session) -> None:
                     {"role": "user", "text": "make it 330 K"}, _config(330)])
     with sync_playwright() as pw:
         browser, page, errors = _page(pw, session.url)
+        ready(page)
         # Retry the second message: the thread is cut there, and asked again.
         page.evaluate("""() => {
             const second = document.querySelectorAll('#agent-thread .agent-msg-user')[1];

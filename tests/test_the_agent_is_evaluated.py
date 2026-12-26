@@ -1070,8 +1070,14 @@ RECORDED = Path(__file__).resolve().parent / "data" / "agent_eval" / "run_2026-1
 #: selection) and `physics-nonbonded` (`dispersion_correction` the force
 #: field's own unless given); no verdict changed. Set again by `core-bounds`
 #: (`image_check` among the analyses `include` and `exclude` accept, then
-#: `solvent_padding_nm` defaulting to 2.0); no verdict changed.
-ASKED_NOW = "3d96ec615c9c87ea0e495d13e702ed0dd804e243b646f53dcbd6bbe528431a98"
+#: `solvent_padding_nm` defaulting to 2.0); no verdict changed. Set again by
+#: `setup-temp` (`setup.temperature_K` has no default of its own, as unset
+#: it is the run's `simulation.temperature_K`); no verdict changed. Set again
+#: by `setup-honest` (`verlet` and `variable_verlet` not among the integrator's
+#: choices); no verdict changed. Set again by `agent-context-2` (what
+#: `current_view` says it reads: the Analysis page, the Config Builder, the
+#: residues chosen in their topology); no verdict changed.
+ASKED_NOW = "dfdc6b7e39331cef34a207e653bb63cb468be737f549d76e12d4e10dd0f91893"
 
 
 def _asked_in_own_words(monkeypatch) -> list[str]:
@@ -1432,8 +1438,8 @@ def test_a_version_1_recording_replays_and_another_version_does_not():
 #: cases resolve what is named from the folders here, where the study the
 #: run was asked against is not.
 CONTEXT_ASKED_NOW = {
-    True: "dce8f776a81eab0c905c2357c76647152c8c59aabe9d425de674dc1cf9f3eb38",
-    False: "cfe96c1d99f55cbb5baa20bbd292ecf636580deb7dcb55e49c2664de8008c187"}
+    True: "efbd37edb91a7cf5c7a3681bbdcf71e8cab26c73ec00cc8ab377e9e53828db87",
+    False: "b98c8e886ab53488c4e391b1e104b599a047ac89b4ad626a02d0a21562fff266"}
 
 
 def _replayed_context_run(monkeypatch, context: bool) -> tuple[dict, dict, list[str]]:

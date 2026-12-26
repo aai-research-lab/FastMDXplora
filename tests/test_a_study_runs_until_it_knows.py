@@ -78,9 +78,14 @@ class TestTheRuleIsCheckedBeforeAnythingRuns:
             check_stopping(_study(), replicas=False, runs=3, phases=PHASES)
         assert refusal_of(raised.value).code == "simulation.stopping.no_replicas"
 
-    def test_a_piece_of_a_study_does_not_apply_it(self):
-        # An extension simulates only; an analysis rerun does not simulate.
-        assert check_stopping(_study(), replicas=False, runs=1, phases=["simulation"]) is None
+    def test_a_study_without_its_analyses_cannot_be_judged(self):
+        # It was dropped without a word. One begun so is still carried on.
+        with pytest.raises(StudyError, match="analysis phase is left out"):
+            check_stopping(_study(), replicas=True, runs=3, phases=["setup", "simulation"])
+        assert check_stopping(_study(), replicas=True, runs=3, phases=["simulation"],
+                              carried_on=True) is None
+
+    def test_an_analysis_rerun_does_not_apply_it(self):
         assert check_stopping(_study(), replicas=False, runs=1,
                               phases=["analysis", "report"]) is None
 
@@ -406,6 +411,61 @@ class TestTheLoop:
         assert record["rounds"][-1]["production_ns"] == 20
         assert "with what was asked not determined to the precision asked" in record["said"]
         assert sum(made.calls) == pytest.approx(18.0)
+
+    def test_a_first_stop_once_the_rule_has_decided_says_the_study_finishes(
+            self, tmp_path, replicas, monkeypatch):
+        """A first stop just after the rule's last line ("Stopped at the ...
+        ceiling"), its rounds' listener still listening, said the study's
+        round ends where `fastmdx resume` carries it on; the study then
+        finished, nothing to carry on."""
+        import signal
+
+        from fastmdxplora.simulation import runner
+
+        stops: list[str] = []
+        monkeypatch.setattr(runner, "_say_stop", stops.append)
+        made = replicas([0.20, 0.201, 0.199], 0.5)
+
+        def said(text):
+            if "ceiling" in text:
+                # The signal lands as the line is said.
+                runner._LISTENING[-1]._note(signal.SIGTERM, None)
+
+        runner._listen_afresh()
+        try:
+            record = run_until_known(made.runs, targets_of(RULE), RULE, record_in=tmp_path,
+                                     extend_all=made.extend_all, say=said)
+        finally:
+            runner._listen_afresh()
+        assert record["outcome"] == "ceiling"
+        assert len(stops) == 1 and "the study finishes writing" in stops[0], stops
+        assert "carries it on" not in stops[0], stops
+
+    def test_a_first_stop_after_a_failed_round_does_not_say_the_rule_decided(
+            self, tmp_path, replicas, monkeypatch):
+        """A first stop as a round that failed is said, its rounds' listener
+        still listening: it said the rule had decided and the study finishes,
+        of a round `fastmdx resume` carries on."""
+        import signal
+
+        from fastmdxplora.simulation import runner
+
+        stops: list[str] = []
+        monkeypatch.setattr(runner, "_say_stop", stops.append)
+        made = replicas([0.20, 0.201, 0.199], 0.04, fail_at=1)
+
+        def said(text):
+            if text.startswith("Stopped"):
+                runner._LISTENING[-1]._note(signal.SIGTERM, None)
+
+        runner._listen_afresh()
+        try:
+            record = run_until_known(made.runs, targets_of(RULE), RULE, record_in=tmp_path,
+                                     extend_all=made.extend_all, say=said)
+        finally:
+            runner._listen_afresh()
+        assert record["rounds"][-1].get("stopped_by") == "error", record
+        assert len(stops) == 1 and "has decided" not in stops[0], stops
 
     def test_disagreeing_replicas_are_extended_not_accepted(self, tmp_path, replicas):
         made = replicas([0.10, 0.30, 0.20], 0.001)
@@ -767,7 +827,7 @@ class TestTheStudyAppliesIt:
         with pytest.raises(ConfigError):
             BatchExplorer(config_data=_study(), output_dir=tmp_path / "study").dry_run()
 
-    def test_a_call_that_drops_analysis_does_not_apply_it(self, tmp_path):
+    def test_a_call_that_drops_analysis_is_refused(self, tmp_path):
         """Validation reads the config's own phases; `explore()` can narrow
         them after, and the batch layer reads them again then."""
         from fastmdxplora.batch.explorer import BatchExplorer
@@ -776,7 +836,8 @@ class TestTheStudyAppliesIt:
         explorer = BatchExplorer(config_data=config, output_dir=tmp_path / "study")
         assert explorer._stopping_rule()
         explorer._raw["include_phase"] = ["setup", "simulation"]
-        assert explorer._stopping_rule() is None
+        with pytest.raises(StudyError, match="analysis phase is left out"):
+            explorer._stopping_rule()
 
     def test_one_run_given_without_a_config_is_refused(self, tmp_path):
         from fastmdxplora import FastMDXplora

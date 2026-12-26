@@ -20,7 +20,11 @@ MODEL = os.environ.get("FASTMDX_EVAL_MODEL", "claude-sonnet-4-6")
 
 
 def complete(prompt: str) -> str:
-    key = os.environ.get("ANTHROPIC_API_KEY")
+    # Checked first: a key with a line's end in it is quoted whole by
+    # Python's client, in the error it raises.
+    from fastmdxplora.credentials import sendable
+
+    key = sendable(os.environ.get("ANTHROPIC_API_KEY"), named="the key in ANTHROPIC_API_KEY")
     if not key:
         raise SystemExit(
             "Set ANTHROPIC_API_KEY. This measures what a model does with "
@@ -34,8 +38,8 @@ def complete(prompt: str) -> str:
             "messages": [{"role": "user", "content": prompt}],
         }).encode(),
         headers={"content-type": "application/json",
-                 "anthropic-version": "2023-06-01",
-                 "x-api-key": key})
+                 "anthropic-version": "2023-06-01"})
+    request.add_unredirected_header("x-api-key", key)
     with urllib.request.urlopen(request, timeout=120) as response:
         body = json.loads(response.read())
     return "".join(block.get("text", "") for block in body.get("content", []))

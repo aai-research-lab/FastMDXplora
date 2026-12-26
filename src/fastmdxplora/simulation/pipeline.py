@@ -375,7 +375,7 @@ def _write_metadynamics_surface(
         # Whether the surface beside this is a finished answer or a snapshot
         # of a landscape still filling. Both are worth having; only one is
         # worth quoting.
-        "provisional": bool(outcome.get("provisional")),
+        "provisional": bool(outcome.get("provisional") or outcome.get("refused")),
         "evidence": outcome.get("evidence"),
         "dimensions": n_dims,
         "grid": (None if outcome.get("grid") is None
@@ -430,7 +430,113 @@ def _where_the_system_was_prepared(
     if not prepared_from:
         return orchestrator.output_dir / "setup", False
 
-    return where_a_prepared_system_sits(_as_named(prepared_from)), True
+    named = _as_named(prepared_from)
+    sits = where_a_prepared_system_sits(named)
+    if not _a_prepared_system_sits_in(sits):
+        # A study made with `setup_from` prepared nothing: the system it
+        # simulated is the one it was made from. Every replica that shares
+        # its water is one, and none could be extended or resumed.
+        sits = the_system_a_study_simulated(named) or sits
+    return sits, True
+
+
+def the_system_a_study_simulated(study: str | Path) -> Path | None:
+    """The prepared system a study simulated, found where it is now. None
+    where it is not there.
+
+    The one its run recorded by content. A run killed before that record is
+    known by its config, written as it started: what its `setup_from` names,
+    looked for where its manifest says, then from the study outwards, then
+    from here; with none named, its own ``setup/``. Its checkpoint says which
+    system it was by content; one from before it did cannot, so two different
+    systems found under the one name are refused rather than chosen between.
+    """
+    study = Path(study)
+    reference = _prepared_system_recorded(study)
+    if reference is not None:
+        return _the_system_recorded(study, reference)
+    names = _setup_from_recorded(study)
+    if names:
+        taken = _setup_taken_from(study)
+        # The manifest is the last finished run's: of use only where it is of
+        # what the config, written as this run began, names.
+        places = [taken] if taken is not None and any(
+            _named_so(taken, name) for name in names) else []
+        for name in names:
+            places += _places_named(study, name)
+    else:
+        places = [study / "setup"]
+    return _the_one_system(study, places, _system_in_the_checkpoint(study),
+                           ", ".join(dict.fromkeys(names)) or "setup")
+
+
+def the_system_named_from(study: str | Path, name: Any) -> Path | None:
+    """The prepared system a study's config names, looked for as
+    :func:`the_system_a_study_simulated` looks: for a run that never began."""
+    study = Path(study)
+    # A run of the same study that finished recorded it by content.
+    runs = sorted((study / "runs").iterdir()) if (study / "runs").is_dir() else []
+    recorded = {reference["system_xml_sha256"] for run in runs
+                if (reference := _prepared_system_recorded(run)) is not None
+                and reference.get("given") == str(name)}
+    # One stopped before that is known by its checkpoint.
+    recorded |= {digest for run in runs if str(name) in _setup_from_recorded(run)
+                 and (digest := _system_in_the_checkpoint(run)) is not None}
+    return _the_one_system(study, _places_named(study, name),
+                           recorded.pop() if len(recorded) == 1 else None, str(name))
+
+
+def _named_so(place: Path, name: Any) -> bool:
+    """Whether a prepared system's place is one `setup_from: name` could
+    mean: the folder itself or a study holding it."""
+    tail = tuple(part for part in Path(str(name)).expanduser().parts if part not in (".", ".."))
+    return bool(tail) and any(folder.parts[-len(tail):] == tail
+                              for folder in (place, *list(place.parents)[:2]))
+
+
+def _places_named(study: Path, name: Any) -> list[Path]:
+    given = Path(str(name)).expanduser()
+    if given.is_absolute():
+        return [given]
+    return [base / given for base in (study, *study.resolve().parents, Path.cwd())]
+
+
+def _system_in_the_checkpoint(study: Path) -> str | None:
+    from fastmdxplora.simulation.runner import read_checkpoint_sidecar
+
+    side = read_checkpoint_sidecar(study / "simulation" / "checkpoint.chk") or {}
+    return str(side.get("system_digest") or "") or None
+
+
+def _the_one_system(study: Path, places: list[Path], wanted: str | None,
+                    named: str) -> Path | None:
+    found: dict[Path, str | None] = {}
+    for place in places:
+        sits = where_a_prepared_system_sits(place)
+        if (not _a_prepared_system_sits_in(sits) and place.resolve() != study.resolve()
+                and _setup_from_recorded(place)):
+            # Itself a study made with `setup_from`.
+            sits = the_system_a_study_simulated(place) or sits
+        if _a_prepared_system_sits_in(sits):
+            sits = sits.resolve()
+            if sits not in found:
+                found[sits] = system_digest(sits)
+                if wanted is not None and found[sits] == wanted:
+                    return sits
+    if not found:
+        return None
+    if wanted is not None or len(set(found.values())) > 1:
+        there = ", ".join(str(path) for path in found)
+        raise MissingResultError(
+            f"{study.name} was simulated from the prepared system {named}, and "
+            + (f"its checkpoint is of another system than what is there now ({there}). "
+               "Put the prepared system it used back."
+               if wanted is not None else
+               f"different systems are found under that name ({there}), with no record of "
+               "which it was. Move or rename the ones it did not use."),
+            code="analysis.data.not_this_system", recorded=named,
+            found=[str(path) for path in found])
+    return next(iter(found))
 
 
 def _as_named(prepared_from: Any) -> Path:
@@ -601,6 +707,9 @@ def _the_system_recorded(run: Path, reference: dict[str, Any], *,
             "its recorded path.",
             code="analysis.data.not_this_system",
             recorded=reference.get("resolved"), found=[str(p) for p in different])
+    if not all(_may_look(path) for path in looked):
+        # A read held to the study did not look, so it cannot say it is gone.
+        return None
     logger.warning(
         "The prepared system %s %s is not where its record points "
         "(looked in %s). Readers that need it -- the setup record, the "
@@ -906,6 +1015,7 @@ def run(
                 "record was written. Keys present: %s",
                 sorted(k for k in params if params.get(k) is not None)[:40])
 
+        notes.extend(getattr(result, "notes", None) or [])
         _write_manifest(
             output_dir, params, artifacts, notes,
             platform_used=result.platform_used,
@@ -916,25 +1026,40 @@ def run(
             resolved=result.resolved,
             prepared_system=prepared_system,
         )
-    except ImportError as exc:
-        notes.append(f"OpenMM unavailable: {exc}")
-        if presenter:
-            presenter.step(
-                "OpenMM not installed — simulation skipped. "
-                "Install via: conda install -c conda-forge openmm",
-                status="warning",
-            )
-        _write_manifest(output_dir, params, artifacts, notes, platform_used=None)
-        raise MissingBackendError(missing_dependencies()) from exc
     except Exception as exc:  # noqa: BLE001 -- runtime errors from OpenMM
+        # A platform OpenMM does not offer is an ImportError too, with OpenMM
+        # installed: said as OpenMM not installed, it ended at "list index
+        # out of range", or asked for PDBFixer, which no simulation needs.
+        missing = missing_dependencies() if isinstance(exc, ImportError) else []
+        if any(one.module.startswith("openmm") for one in missing):
+            notes.append(f"OpenMM unavailable: {exc}")
+            if presenter:
+                presenter.step(
+                    "OpenMM not installed — simulation skipped. "
+                    "Install via: conda install -c conda-forge openmm",
+                    status="warning",
+                )
+            _write_manifest(output_dir, params, artifacts, notes, platform_used=None)
+            raise MissingBackendError(missing) from exc
         # Real runtime failure (numerical instability, bad topology, etc.).
         # Record it in the manifest so the project-level manifest still
         # picks up an actionable trace.
-        notes.append(f"Simulation failed: {type(exc).__name__}: {exc}")
+        # Stopped when asked at its last step (the runner's ``finished``):
+        # its production is whole, and its record says what it wrote, its
+        # frames and its length, as a run that ended says them.
+        whole = getattr(exc, "finished", False) is True
+        if whole:
+            notes.append(f"Stopped when asked at its last step: {exc}")
+            artifacts.extend(artifacts_of_a_whole_production(output_dir))
+        else:
+            notes.append(f"Simulation failed: {type(exc).__name__}: {exc}")
         if presenter:
             presenter.step(f"Simulation error: {exc}", status="error")
         _write_manifest(output_dir, params, artifacts, notes, platform_used=None,
-                        prepared_system=prepared_system)
+                        prepared_system=prepared_system,
+                        **({"n_frames": getattr(exc, "frames", None),
+                            "duration_ns_actual": getattr(exc, "duration_ns", None)}
+                           if whole else {}))
         # Re-raise so the orchestrator marks the phase as errored.
         raise
 
@@ -945,6 +1070,18 @@ def run(
 
     logger.debug("simulation: wrote %d artifact(s) to %s", len(artifacts), output_dir)
     return artifacts
+
+
+#: What a simulation writes, as its record names the files (``artifacts_planned``
+#: and the topology its trajectory is read with).
+_WRITTEN = ("production.dcd", "trajectory_topology.pdb", "topology.pdb", "state_final.xml",
+            "energy.csv", "simulation.log", "state_minimized.xml", "checkpoint.chk")
+
+
+def artifacts_of_a_whole_production(output_dir: Path) -> list[str]:
+    """The files of a simulation stopped when asked at its last step, its
+    production whole, as they are in its folder (relative to it)."""
+    return [name for name in _WRITTEN if (Path(output_dir) / name).is_file()]
 
 
 def _write_manifest(
@@ -1007,12 +1144,56 @@ def _write_manifest(
         "prepared_system": prepared_system,
         "n_production_frames": n_frames,
         "duration_ns_actual": duration_ns_actual,
+        # Each stage's length in ns and where it came from, the equilibration
+        # stages included where the study left them unset: a reader of the
+        # record took an unset `nvt_duration_ns` for none, and a table of
+        # runs said "0/0/20 ns" of runs that equilibrated for 1.5 ns.
+        "stage_lengths": _stage_lengths_record(params, resolved, output_dir,
+                                               finished=duration_ns_actual is not None),
         "artifacts_planned": canonical,
         "artifacts_written": list(artifacts),
         "notes": notes,
     }
     with (output_dir / "simulation_parameters.json").open("w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=2, default=str)
+
+
+def _stage_lengths_record(params: dict[str, Any] | None,
+                          resolved: dict[str, Any] | None,
+                          output_dir: Path | None = None, *,
+                          finished: bool = False) -> dict[str, Any]:
+    """The stage lengths a simulation record carries, under the settings'
+    names, each with its source (`lengths.stage_lengths`). A variable-step
+    run's production is its own clock, read from the final state it has
+    just written; not recorded, with why, where that is not there."""
+    from fastmdxplora.simulation.lengths import (
+        FROM_CLOCK,
+        NOT_RECORDED,
+        STAGES,
+        _piece_clock,
+        _variable_step,
+        stage_lengths,
+    )
+
+    said = stage_lengths({"parameters": dict(params or {}),
+                          "resolved": dict(resolved or {})})
+    written = {"timestep_fs": said["timestep_fs"],
+               **{ns_key: said[stage]["ns"] for stage, ns_key, _ in STAGES},
+               "sources": {ns_key: said[stage]["source"] for stage, ns_key, _ in STAGES}}
+    if _variable_step(dict(params or {})):
+        try:
+            clock, how = (_piece_clock(output_dir) if finished and output_dir is not None
+                          else (None, "the run did not finish"))
+        except PermissionError:
+            clock, how = None, "its records are linked out of the study"
+        if clock is not None:
+            written["duration_ns"] = round(clock / 1000.0, 9)
+            written["sources"]["duration_ns"] = FROM_CLOCK
+        else:
+            written["sources"]["duration_ns"] = (
+                f"{NOT_RECORDED}: the integrator chose its own step, and its clock "
+                f"is not there ({how})")
+    return written
 
 
 def _continuation_of(params: dict[str, Any] | None) -> dict[str, Any] | None:

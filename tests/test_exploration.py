@@ -53,6 +53,9 @@ def test_config_launch_clears_stale_data_state(tmp_path: Path) -> None:
     }
     with (
         patch("fastmdxplora.gui.run_from_config.prepare_run", return_value=prepared),
+        # The config prepared is a stand-in: judged as runnable here, as the
+        # stale state is what this test is about.
+        patch("fastmdxplora.gui.config_builder.check_config_file", return_value={"ok": True}),
         patch("fastmdxplora.gui.exploration.subprocess.Popen", return_value=fake_process),
     ):
         result = runtime.launch_from_config(
@@ -470,7 +473,8 @@ def test_stopping_the_server_says_what_is_still_running(tmp_path: Path, monkeypa
     for still_going, pid in ((True, 4242), (False, 4243)):
         process = SimpleNamespace(pid=pid, poll=lambda _g=still_going: None if _g else 0)
         session = SimpleNamespace(
-            url="http://127.0.0.1:1/", port_was_changed=False, root=tmp_path,
+            url="http://127.0.0.1:1/", keyed_url="http://127.0.0.1:1/", key=None,
+            port_was_changed=False, root=tmp_path,
             runtime=SimpleNamespace(process=process, running_root=tmp_path / "study",
                                     active_root=None),
             wait_forever=lambda: (_ for _ in ()).throw(KeyboardInterrupt()), stop=lambda: None)

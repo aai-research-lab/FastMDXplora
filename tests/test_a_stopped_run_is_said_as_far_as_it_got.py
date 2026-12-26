@@ -319,6 +319,8 @@ def test_analysing_again_from_the_command_line_keeps_the_phases_too(tmp_path, mo
     (root / "resolved_config.yml").write_text(
         "system: 1L2Y\ninclude_phase: [setup, simulation, analysis, report]\n",
         encoding="utf-8")
+    (root / "simulation").mkdir(exist_ok=True)
+    (root / "simulation" / "production.dcd").write_bytes(b"1")
     seen = []
 
     def phase(self, name, options):

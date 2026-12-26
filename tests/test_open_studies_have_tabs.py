@@ -9,6 +9,8 @@ import sys
 
 import pytest
 
+from tests._agent_page import ready
+
 sync_api = pytest.importorskip("playwright.sync_api")
 expect = sync_api.expect
 
@@ -75,12 +77,64 @@ def _active(page, key):
                            timeout=20000)
 
 
+def test_a_refused_folder_load_restores_the_menu_item_and_says_why(browser, site):
+    page = _open(browser, site)
+    dialogs = []
+    page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.accept()))
+    page.route("**/api/explore/switch", lambda route: route.fulfill(json={
+        "ok": False, "error": "That folder is not a study."}))
+    try:
+        page.locator("#load-study-path").evaluate("""(input, path) => {
+            input.value = path; input.dispatchEvent(new Event('change'));
+        }""", str(site["studies"][1]))
+        expect(page.locator("#load-study")).to_have_text("Open another folder…")
+        expect(page.locator("#load-study")).to_be_enabled()
+        assert dialogs == ["That folder is not a study."]
+        assert page.errors == []
+    finally:
+        page.context.close()
+
+
+def test_an_opened_folder_restores_the_menu_item_before_navigation(browser, site):
+    page = _open(browser, site)
+    try:
+        page.evaluate("""() => {
+            const studyOpened = window.FastMDXDashboard.studyOpened;
+            window.FastMDXDashboard.studyOpened = (answer, route) => {
+                const item = document.getElementById('load-study');
+                sessionStorage.setItem('load-study-before-open', JSON.stringify({
+                    label: item.textContent, disabled: item.disabled
+                }));
+                studyOpened(answer, route);
+            };
+        }""")
+        page.locator("#load-study-path").evaluate("""(input, path) => {
+            input.value = path; input.dispatchEvent(new Event('change'));
+        }""", str(site["studies"][1]))
+
+        _active(page, site["keys"][1])
+        expect(page.locator("#load-study")).to_have_text("Open another folder…")
+        expect(page.locator("#load-study")).to_be_enabled()
+        assert json.loads(page.evaluate(
+            "sessionStorage.getItem('load-study-before-open')")) == {
+                "label": "Open another folder…", "disabled": False}
+        assert page.errors == []
+    finally:
+        page.context.close()
+
+
 def _outside_open(page, site, index, route="overview"):
+    # Opened once the evaluation has returned: the page it opens loads in
+    # place of this one, and an evaluation still returning then was lost
+    # with it ("Execution context was destroyed"). The switch hold is asked
+    # first, as the Studies page, a link, the Agent and the demo ask it.
     page.evaluate("""async ({path, route}) => {
+        const held = window.FastMDXDashboard.beginStudySwitch();
+        if (held) throw new Error(held);
         const answer = await (await fetch('/api/explore/switch', {
             method: 'POST', headers: {'content-type': 'application/json'},
             body: JSON.stringify({folder: path})})).json();
-        window.FastMDXDashboard.studyOpened(answer, route);
+        setTimeout(() => window.FastMDXDashboard.studyOpened(answer, route), 0);
     }""", {"path": str(site["studies"][index]), "route": route})
     _active(page, site["keys"][index])
 
@@ -121,6 +175,7 @@ def test_tab_name_updates_when_the_results_supply_the_study_name(browser, site):
         expect(_link(page, site["keys"][0])).to_have_text("2XYZ")
         assert page.errors == []
     finally:
+        page.context.unroute_all(behavior="wait")
         page.context.close()
 
 
@@ -136,6 +191,126 @@ def test_a_switch_saves_the_page_before_its_navigation_frame_runs(browser, site)
         _link(page, site["keys"][1]).click()
         _active(page, site["keys"][1])
         assert page.url.endswith("#analysis/rmsd")
+        assert page.errors == []
+    finally:
+        page.context.close()
+
+
+def test_a_study_opened_another_way_saves_the_page_before_its_navigation_frame_runs(browser, site):
+    page = _open(browser, site)
+    try:
+        # This page's frames held back, as on a loaded machine: the study is
+        # left before the frame that announces the page shown.
+        page.evaluate("window.requestAnimationFrame = () => 0")
+        page.evaluate("window.FastMDXDashboard.navigate('analysis/rmsd')")
+        _outside_open(page, site, 1)
+        _link(page, site["keys"][0]).click()
+        _active(page, site["keys"][0])
+        assert page.url.endswith("#analysis/rmsd")
+        assert page.errors == []
+    finally:
+        page.context.close()
+
+
+def test_a_study_left_by_the_studies_page_saves_the_page_before_its_frame_runs(browser, site):
+    page = _open(browser, site)
+    try:
+        # Frames held back: the Studies page is shown before the frame that
+        # announces the page left, and Studies is no page of a study.
+        page.evaluate("window.requestAnimationFrame = () => 0")
+        page.evaluate("window.FastMDXDashboard.navigate('analysis/rmsd')")
+        page.locator('a[href="#studies"]').first.click()
+        page.wait_for_function("location.hash === '#studies'")
+        _outside_open(page, site, 1)
+        _link(page, site["keys"][0]).click()
+        _active(page, site["keys"][0])
+        assert page.url.endswith("#analysis/rmsd")
+        assert page.errors == []
+    finally:
+        page.context.close()
+
+
+def test_a_study_left_by_a_typed_address_saves_the_page_before_its_frame_runs(browser, site):
+    page = _open(browser, site)
+    try:
+        # Frames held back: the address typed loads another page before the
+        # frame that announces the page left.
+        page.evaluate("window.requestAnimationFrame = () => 0")
+        page.evaluate("window.FastMDXDashboard.navigate('analysis/rmsd')")
+        page.goto(site["session"].url + "?study=" + site["keys"][1] + "#overview",
+                  wait_until="domcontentloaded")
+        _active(page, site["keys"][1])
+        _link(page, site["keys"][0]).click()
+        _active(page, site["keys"][0])
+        assert page.url.endswith("#analysis/rmsd")
+        assert page.errors == []
+    finally:
+        page.context.close()
+
+
+def _saved_pages(page):
+    return page.evaluate("""() => {
+        const key = Object.keys(sessionStorage).find(k => k.startsWith('fmx.studyTabs:'));
+        return Object.fromEntries(JSON.parse(sessionStorage.getItem(key)).tabs.map(t => [t.key, t.page]));
+    }""")
+
+
+def test_a_page_shown_again_on_back_saves_no_page_under_the_study_the_server_has(browser, site):
+    """Back to a page the browser held: it shows the first study while the
+    server has the second open, and opens the first again. The second
+    study's tab is not saved at the first one's page."""
+    page = _open(browser, site)
+    try:
+        _outside_open(page, site, 1)
+        _link(page, site["keys"][0]).click()
+        _active(page, site["keys"][0])
+        page.evaluate("window.FastMDXDashboard.navigate('analysis/rmsd')")
+        page.wait_for_function("location.hash === '#analysis/rmsd'")
+        assert _saved_pages(page)[site["keys"][1]] == "overview"
+        # The server moved to the second study by the address typed in the
+        # page left; then the page held is shown again, as on Back.
+        with page.expect_navigation():
+            page.evaluate("""async (path) => {
+                await fetch('/api/explore/switch', {method: 'POST', headers: {'content-type': 'application/json'},
+                                                     body: JSON.stringify({folder: path})});
+                window.dispatchEvent(new PageTransitionEvent('pageshow', {persisted: true}));
+            }""", str(site["studies"][1]))
+        _active(page, site["keys"][0])
+        assert _saved_pages(page)[site["keys"][1]] == "overview"
+        _link(page, site["keys"][1]).click()
+        _active(page, site["keys"][1])
+        assert page.url.endswith("#overview")
+        assert page.errors == []
+    finally:
+        page.context.close()
+
+
+def test_the_first_page_shown_is_not_said_to_be_left(browser, site):
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.add_init_script("window.__left = 0;"
+                            " window.addEventListener('dashboard:page-leaving', () => { window.__left += 1; });")
+    page = _open(browser, site, context=context)
+    try:
+        page.wait_for_function("window.FastMDXDashboard.state.addressKnown")
+        assert page.evaluate("window.__left") == 0
+        page.evaluate("window.FastMDXDashboard.navigate('analysis/rmsd')")
+        assert page.evaluate("window.__left") == 1
+        assert page.errors == []
+    finally:
+        page.context.close()
+
+
+def test_closing_the_last_tab_tells_the_page_once(browser, site):
+    page = _open(browser, site)
+    try:
+        page.evaluate("""() => {
+            window.__closed = [];
+            const real = window.FastMDXDashboard.studyClosed;
+            window.FastMDXDashboard.studyClosed = (key) => { window.__closed.push(key); return real(key); };
+        }""")
+        page.locator(".study-tab-close").click()
+        page.wait_for_function("location.hash === '#studies'")
+        assert page.evaluate("window.__closed") == [site["keys"][0]]
         assert page.errors == []
     finally:
         page.context.close()
@@ -307,6 +482,7 @@ def test_an_agent_reply_holds_the_switch_until_it_finishes(browser, site, stream
             page.evaluate("window.ReadableStream = undefined")
         held = []
         page.route("**/api/agent/propose*", lambda route: held.append(route))
+        ready(page)
         page.fill("#agent-request", "Describe this study.")
         page.keyboard.press("Enter")
         page.locator("#agent-propose.is-writing").wait_for()
@@ -370,6 +546,17 @@ def test_an_attachment_still_loading_holds_the_switch(browser, site):
         assert page.errors == []
     finally:
         page.context.close()
+
+
+def _structure_read(page):
+    # The structure's facts and its preview are read after the form is
+    # drawn, and each draws the settings again: a fill begun as one lands
+    # lost its selection and put its text after what the field held.
+    page.wait_for_function("""() => {
+        const state = window.FastMDXRun.state;
+        return state.systems.length && state.systems[0].facts && state.estimate
+            && !document.getElementById('run-system-preview').classList.contains('is-loading');
+    }""")
 
 
 def _builder(page, site):
@@ -732,6 +919,7 @@ def test_many_tabs_fit_the_page_and_work_by_keyboard(browser, site, width, besid
             page.click("#agent-beside-open")
             page.locator("#agent-drawer").wait_for()
         page.wait_for_function("document.getElementById('study-tabs').matches('.more-before, .more-after')")
+        page.wait_for_function("() => (" + LAYOUT + ")().currentInView")
         facts = page.evaluate(LAYOUT)
         # The open study is in view at the end of a long strip; a fade says
         # more tabs lie past the edge; nothing runs past the page or under
@@ -1199,6 +1387,7 @@ def test_a_newer_draft_from_another_window_is_kept_and_does_not_hold_the_switch(
         page.wait_for_function("() => Object.keys(localStorage).some(k => k.startsWith('fmx.builderDraft') && localStorage.getItem(k).includes('6.5'))")
         other.goto(site["session"].url + "#run", wait_until="domcontentloaded")
         expect(_ph(other)).to_have_value("6.5")
+        _structure_read(other)
         _ph(other).fill("7.2")
         other.keyboard.press("Tab")
         other.wait_for_function("() => Object.keys(localStorage).some(k => k.startsWith('fmx.builderDraft') && localStorage.getItem(k).includes('7.2'))")
@@ -1212,6 +1401,7 @@ def test_a_newer_draft_from_another_window_is_kept_and_does_not_hold_the_switch(
         # and said as that, not as a draft that could not be saved.
         page.evaluate("window.FastMDXDashboard.navigate('run')")
         expect(_ph(page)).to_have_value("7.2")
+        _structure_read(page)
         _ph(page).fill("6.1")
         other.evaluate("""() => {
             const key = Object.keys(localStorage).find(k => k.startsWith('fmx.builderDraft'));

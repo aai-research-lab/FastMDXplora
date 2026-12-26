@@ -28,6 +28,7 @@ import pytest
 from fastmdxplora import software_docs
 from fastmdxplora.agent.tools import LOOK_WORDS, MOST_SAID, Toolbox, look_said
 from fastmdxplora.software_docs import DocsNotFound, read_docs
+from tests._agent_page import ready
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs"
@@ -537,6 +538,15 @@ def test_a_bold_name_is_a_name_and_a_word_alone_is_not() -> None:
     assert labels("**Name it**") == frozenset({" name it "})
 
 
+def test_a_setting_named_in_code_in_a_row_s_first_cell_is_a_name() -> None:
+    labels = software_docs._labels_of
+    assert labels("| `ligand_pose` | str | auto | The pose |") == frozenset({" ligand pose "})
+    # Only the first cell, and only a name of words joined by underscores.
+    assert labels("| str | `ligand_pose` |") == frozenset()
+    assert labels("| `auto` | the default |") == frozenset()
+    assert labels("text `ligand_pose` text") == frozenset()
+
+
 def test_words_cut_to_nothing_still_end() -> None:
     assert software_docs._windows("abc def", 0) == ["abc def"]
     assert software_docs._windows("abc def", -5) == ["abc def"]
@@ -604,7 +614,7 @@ def test_a_section_is_found_by_the_headings_above_it_too(tmp_path, monkeypatch) 
     for asked in ("simulation how this phase was written",
                   "simulation > How this phase was written"):
         said = read_docs(page="config_reference", section=asked)
-        assert "> `simulation` \u2014 45 settings > How this phase was written." in said
+        assert "> `simulation`: 45 settings > How this phase was written." in said
         assert "other sections of this name" in said
     _synthetic(tmp_path, monkeypatch,
                "# A\n\n## Setup\n\n### Notes\n\nFirst notes.\n\n## Run\n\n### Notes\n\n"
@@ -950,6 +960,7 @@ def test_useful_and_wrong_are_line_icons_named_and_filled_when_pressed(session) 
             page.wait_for_selector("#agent-request", state="visible")
             page.route("**/api/agent/propose*", lambda route: route.fulfill(
                 status=200, content_type="application/json", body=json.dumps(reply)))
+            ready(page)
             page.fill("#agent-request", "How many residues?")
             page.keyboard.press("Enter")
             page.wait_for_selector("#agent-thread .agent-answer:has-text('76 residues')")

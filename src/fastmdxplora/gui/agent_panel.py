@@ -40,8 +40,10 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
     """
     from fastmdxplora.agent.models import (
         CACHE_FOR, PROVIDERS, ModelChoice, _takes_tools, default_model, load_choice,
-        model_path, save_cache_for, save_choice,
+        model_path, reads_newest, save_cache_for, save_choice,
     )
+
+    from fastmdxplora.credentials import shown_address
 
     if not payload.get("provider"):
         current = load_choice()
@@ -64,6 +66,8 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
             "providers": [
                 {"id": name, "label": spec["label"],
                  "default_model": default_model(name, live.get(name)),
+                 # Left empty with a key, the newest it lists is taken.
+                 "reads_newest": reads_newest(name),
                  "models": live.get(name) or list(spec.get("models") or ()),
                  "environment_variable": spec["env"],
                  "needs_url": not spec["url"],
@@ -73,8 +77,11 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
                  ]}
                 for name, spec in PROVIDERS.items()
             ],
-            # What is set, never the key.
-            "current": current.as_record() if current else None,
+            # What is set, never the key, nor a password an address saved
+            # by an earlier version holds.
+            "current": ({name: shown_address(value) if name == "base_url" else value
+                         for name, value in current.as_record().items()}
+                        if current else None),
             # Whether the server takes tool calls; once it has turned them
             # away, the Agent writes to it in plain text.
             "tool_use": _takes_tools() if current else None,
@@ -89,27 +96,62 @@ def model_endpoint(payload: dict[str, Any]) -> dict[str, Any]:
                 "error": f"No provider called {provider!r}.",
                 "code": "config.option.not_permitted"}
 
-    base_url = str(payload.get("base_url") or "")
+    # An address only for a server without one of its own: one left in the
+    # page from an OpenAI-compatible server would take this provider's key.
+    base_url = ("" if PROVIDERS[provider]["url"]
+                else str(payload.get("base_url") or "").strip())
     if not PROVIDERS[provider]["url"] and not base_url:
         return {"ok": False,
                 "error": ("An OpenAI-compatible server needs a base URL, "
                           "such as http://localhost:11434/v1 for Ollama."),
                 "code": "config.option.missing_companion"}
 
-    model = str(payload.get("model") or default_model(provider))
-    if not model:
+    from fastmdxplora.agent.models import environment_key
+    from fastmdxplora.credentials import is_a_key, sendable, usable_address
+    from fastmdxplora.refusals import StudyError, refusal_of
+
+    try:
+        given = sendable(payload.get("api_key"), named="the key given")
+        base_url = usable_address(base_url)
+    except StudyError as exc:
+        found = refusal_of(exc)
+        return {"ok": False, "error": f"{found.message} Nothing is saved.",
+                "code": found.code}
+
+    model = str(payload.get("model") or "").strip()
+    if is_a_key(model, given):
+        return {"ok": False, "code": "environment.credentials.malformed",
+                "error": "What was given as the AI model's name looks like a key. Nothing is "
+                         "saved."}
+    if not model and not reads_newest(provider):
         return {"ok": False, "error": "An AI model name is needed.",
                 "code": "config.option.missing_companion"}
+    if not model:
+        # None named: the newest of the family the provider lists for the
+        # key given (or the one in the environment or stored), else
+        # refused with why: none is written in.
+        from fastmdxplora.agent.models import list_models, none_suggested, stored_key
+
+        try:
+            listed = list_models(ModelChoice(provider, "", base_url), key=given)
+        except Exception:  # noqa: BLE001 - a name can still be typed
+            listed = ()
+        model = default_model(provider, listed)
+        if not model:
+            known = bool(given or environment_key(provider)
+                         or stored_key(ModelChoice(provider, "", base_url)))
+            return {"ok": False,
+                    "error": none_suggested(provider, listed, key_known=known, plain=True),
+                    "code": "config.option.missing_companion"}
     cache = str(payload.get("cache_for") or "auto")
     if cache not in CACHE_FOR:
         return {"ok": False, "error": f"Keep the cache for {', '.join(CACHE_FOR)}.",
                 "code": "config.option.not_permitted"}
 
-    save_choice(ModelChoice(provider, model, base_url),
-                key=str(payload.get("api_key") or ""))
+    save_choice(ModelChoice(provider, model, base_url), key=given)
     save_cache_for(cache)
     # Ask the provider what it actually has, now that there is a key to ask
-    # with. The written list is what to show before this can be answered.
+    # with. Before it can be answered nothing is listed: none is written in.
     from fastmdxplora.agent.models import list_models
 
     try:
@@ -580,16 +622,30 @@ def _proposal_kind(proposal: Any, payload: dict[str, Any], runtime: Any,
             # The fix itself, from the study's record rather than from the
             # reply: the command and its price, for the person to confirm.
             # Always asked: it starts work on this machine.
-            answer["fix"] = _first_fix(runtime)
+            # The study walked first (`server._fix_walked`): a fix read
+            # through a link out of it is not offered, and the refusal is said.
+            from fastmdxplora.gui.server import _fix_walked
+
+            refused = _fix_walked(runtime, {})
+            answer["fix"] = None if refused is not None else _first_fix(runtime)
+            if refused is not None:
+                answer["refused"] = refused["error"]
             answer["confirm"] = True
         if proposal.action in ("analyze again", "write the report again"):
             # The study open's analyses or report run again in its folder,
             # the analyses named checked against the software's own; asked
             # with what is replaced, or said why not.
             from fastmdxplora.gui.again_view import again_fix
+            from fastmdxplora.gui.server import _again_refused
 
-            said = again_fix(getattr(runtime, "active_root", None), proposal.action,
-                             proposal.arguments)
+            # Refused, as the page's GET refuses it (a link out of the
+            # study): said with the command to run at the terminal, no Yes.
+            refused = _again_refused(getattr(runtime, "active_root", None),
+                                     "report" if proposal.action == "write the report again"
+                                     else "analysis",
+                                     (proposal.arguments or {}).get("analyses"))
+            said = ({"reason": refused["error"]} if refused is not None else again_fix(
+                getattr(runtime, "active_root", None), proposal.action, proposal.arguments))
             answer["fix"] = said.get("fix")
             answer["refused"] = said.get("reason")
             answer["confirm"] = True
@@ -598,8 +654,12 @@ def _proposal_kind(proposal: Any, payload: dict[str, Any], runtime: Any,
             # pattern and checked here against the study; the command is
             # built from its record. Asked, with the price, or said why not.
             from fastmdxplora.gui.fixes_view import windows_payload
+            from fastmdxplora.gui.server import _fix_walked
 
-            said = windows_payload(getattr(runtime, "active_root", None), proposal.arguments)
+            # Walked first, as the POST is: no window is read through a link.
+            refused = _fix_walked(runtime, {"windows": None})
+            said = ({"reason": refused["error"]} if refused is not None else windows_payload(
+                getattr(runtime, "active_root", None), proposal.arguments))
             answer["fix"] = said.get("fix")
             answer["refused"] = said.get("reason")
             answer["confirm"] = True
@@ -874,6 +934,47 @@ def _asked_going(target: Path, runtime: Any) -> bool:
         record.get("pid"), target, record.get("argv"), record)
 
 
+#: The head of the run-ended note of a study whose rule's round ended
+#: short, or whose rule was never applied.
+_ROUND_HEAD = {"failed": "Its stopping rule's round failed",
+               "stopped": "Its stopping rule's round was stopped",
+               "interrupted": "Its stopping rule's round did not finish",
+               "not applied": "Its stopping rule was not applied"}
+
+
+def _as_the_study_reads(root: Path, status: str, head: str, *,
+                        stopped: bool, counted: bool = False) -> tuple[str, str]:
+    """How a run the Agent started ended, as every page reads the study
+    (`workspace.study_state`, its rule's round first, `stopping.round_ended`):
+    headed by how its round ended where it ended short or its rule was
+    never applied, and its state where its runs and records said another. A head that
+    counts a study's runs stands with that state; "ended", said where its
+    records do not say how, stands. Stopped here and said so stands."""
+    try:
+        from fastmdxplora.gui.workspace import study_state
+        from fastmdxplora.simulation.stopping import round_ended
+
+        ended = round_ended(root)
+        state = study_state(root)
+    except Exception:  # noqa: BLE001 - its runs and records still say how it ended
+        return status, head
+    if ended is not None:
+        # The study's state (a run that refused its resume fails a round
+        # stopped), headed briefly: what it found says the round's
+        # sentence (`records_answer`), once.
+        word = state if state in ("stopped", "failed", "interrupted") else ended.state
+        return word, _ROUND_HEAD.get(
+            "not applied" if ended.said.startswith("Its stopping rule was not applied")
+            else ended.state, head)
+    if stopped and status == "stopped" or state not in _ENDED_AS:
+        return status, head
+    if counted:
+        return state, head
+    if status in _ENDED_AS and state != status:
+        return state, _ENDED_AS[state]
+    return status, head
+
+
 def run_summary_endpoint(payload: dict[str, Any], runtime: Any, *,
                          path_for: Any = None) -> dict[str, Any]:
     """What a run the Agent started found, once it has ended, written from
@@ -935,6 +1036,16 @@ def run_summary_endpoint(payload: dict[str, Any], runtime: Any, *,
             return "interrupted" if code < 0 else "failed" if code else ""
         return status
 
+    if not ours:
+        from fastmdxplora.simulation.resume import going_elsewhere
+
+        # Going on another machine, as its state says (`workspace.study_state`):
+        # not ended, whatever its runs' records say between its pieces.
+        try:
+            if going_elsewhere(root):
+                return {"ok": True, "ended": False}
+        except Exception:  # noqa: BLE001 - as its records say
+            pass
     runs = runs_of_a_study(root)
     if runs:
         if not ours and any(recorded(Path(r["path"])) in _GOING
@@ -968,6 +1079,8 @@ def run_summary_endpoint(payload: dict[str, Any], runtime: Any, *,
             # Asked only to prepare: not "completed" above its records'
             # word that no run was run (tenth review, 10-08).
             head = f"The study was prepared once, for its {prepared} windows"
+        status, head = _as_the_study_reads(root, status, head, stopped=stopped,
+                                           counted=True)
         return {"ok": True, "ended": True, "status": status, "head": head,
                 "found": said("found"), "long_enough": "", "strengthen": ""}
     if not _wrote_records(root):
@@ -989,6 +1102,7 @@ def run_summary_endpoint(payload: dict[str, Any], runtime: Any, *,
     head = _ENDED_AS.get(status, "The run ended")
     if seconds:
         head += (" in " if status == "completed" else " after ") + _hms(seconds)
+    status, head = _as_the_study_reads(root, status, head, stopped=stopped)
     if (root / "batch_manifest.json").is_file():
         # A study of several runs is answered in one paragraph, the same for
         # every question: said once.
@@ -1066,12 +1180,23 @@ def _run_status(runtime: Any, *, first: str | None = None,
         status = status_as_it_stands(runtime.active_root) or {}
         if status.get("stage"):
             lines.append(f"stage: {status['stage']}")
+        # The health as its card says it: the study's rule's round first
+        # (`stopping.round_ended`), with the run's folder, so it is never
+        # "Completed" of a study whose rule was never applied.
+        health = analyze_health(status, [], root=runtime.active_root)
         # A record left saying the run goes on, by a run that has ended: the
         # time it had left is not said, as the page does not say it.
         ended = status.get("status") == "interrupted"
         if ended:
-            lines.append("state: interrupted: the run ended without recording why; its "
-                         f"last update was {status.get('last_update_timestamp') or 'not recorded'}")
+            # The study's round first: a round that failed or was stopped
+            # is said so, never cut beside it.
+            word = str(health.get("state") or "")
+            word = word if word in ("interrupted", "failed", "stopped") else "interrupted"
+            why = str(health.get("message") or "") if health.get("state") == word else ""
+            lines.append(f"state: {word}: "
+                         + (why or "the run ended without recording why").rstrip(".")
+                         + "; its last update was "
+                         f"{status.get('last_update_timestamp') or 'not recorded'}")
         # The numbers the sidebar shows, so "how far along?" is answered
         # with a step and a time rather than "I have only the stage". The
         # Agent said exactly that while the sidebar read 334,000 of
@@ -1110,7 +1235,6 @@ def _run_status(runtime: Any, *, first: str | None = None,
         speed = status.get("ns_per_day") or status.get("speed")
         if isinstance(speed, (int, float)) and speed > 0:
             lines.append(f"speed: {speed:.2f} ns/day")
-        health = analyze_health(status, [])
         if health.get("state"):
             lines.append(f"health: {health['state']}"
                          + (f" -- {health['message']}" if health.get("message") else ""))
@@ -1195,11 +1319,12 @@ def _stopping_summary(root: Any) -> str:
         return ""
     import json
 
+    from fastmdxplora.batch.explorer import campaign_of
     from fastmdxplora.simulation.stopping import RECORD
 
     here = Path(root)
     # A replica's own folder is runs/<id>; the record is the study's.
-    for where in (here, here.parent.parent):
+    for where in (here, campaign_of(here) or here):
         try:
             record = json.loads((where / RECORD).read_text(encoding="utf-8"))
             break
@@ -1210,12 +1335,27 @@ def _stopping_summary(root: Any) -> str:
     if not isinstance(record, dict):
         return ""
     lines = ["how long the study ran, and why (simulation.stop_when, as recorded):"]
-    for number, entry in enumerate(record.get("rounds") or [], start=1):
+    from fastmdxplora.simulation.stopping import round_numbers
+
+    rounds = [entry for entry in record.get("rounds") or [] if isinstance(entry, dict)]
+    # Numbered as the rule judged them: a catch-up is part of its round.
+    for number, entry in zip(round_numbers(rounds), rounds):
         said = "; ".join(str(v.get("said")) for v in entry.get("verdicts") or [])
+        if entry.get("brought_up"):
+            said = f"its catch-up of {', '.join(map(str, entry['brought_up']))}"
         lines.append(f"  round {number}, at {entry.get('production_ns')} ns: {said}"
                      f" -> {entry.get('decision')}"
                      + (f" by {entry['more_ns']} ns" if entry.get("more_ns") else ""))
-    if record.get("said"):
+    from fastmdxplora.simulation.stopping import round_ended
+
+    ended = round_ended(where)
+    if ended is not None:
+        # The study's state, as every page says it, in place of the
+        # record's sentence, which it holds: its runs each completed, and
+        # the study did not.
+        was = {"failed": "failed", "stopped": "was stopped"}.get(ended.state, "was interrupted")
+        lines.append(f"  outcome: the study {was} (not completed): {ended.as_text()}")
+    elif record.get("said"):
         lines.append(f"  outcome: {record['said']}")
     return "\n".join(lines)
 
@@ -1311,6 +1451,9 @@ def _config_the_run_used(root: Any) -> str:
         if not isinstance(config, dict):
             continue
         if decided:
+            from fastmdxplora.config.recorded import leave_what_it_will_simulate
+
+            leave_what_it_will_simulate(config, source=path)
             config = _what_was_decided(config)
         body = yaml.safe_dump(config, sort_keys=False, default_flow_style=False).strip()
         # A config that runs to pages is not something to paste into every
@@ -1423,8 +1566,9 @@ def _results_summary(root: Any, first: str | None = None) -> str:
     # before a reason, how the reason is joined on, and the reason (or None).
     from fastmdxplora import record_access
     from fastmdxplora.image_note import note_of, paragraph_of, said_short
+    from fastmdxplora.statistics import drift_unseen_said, withheld_reason
 
-    rows: list[tuple[str, str, list[tuple[str, str, str | None]]]] = []
+    rows: list[tuple[str, str, list[tuple[str, str, str | None, str]]]] = []
     # Each analysis's image note in full, said once for the analysis where
     # one of its means carries it.
     paragraphs: dict[str, str] = {}
@@ -1437,14 +1581,17 @@ def _results_summary(root: Any, first: str | None = None) -> str:
         findings = data.get("findings") or {}
         if not isinstance(findings, dict):
             continue
-        parts: list[tuple[str, str, str | None]] = []
+        parts: list[tuple[str, str, str | None, str]] = []
         for key, f in findings.items():
             if not isinstance(f, dict):
                 continue
             # A series too short to measure records why and no mean, and the
             # AI model was told nothing: asked whether the RMSD had equilibrated it
-            # had no number and no reason, only silence to read.
-            withheld = f.get("not_a_measurement")
+            # had no number and no reason, only silence to read. Withheld as
+            # every page reads it (`statistics.withheld_reason`): a mean an
+            # earlier version called determined on 7 independent samples was
+            # handed over with its error and no verdict.
+            withheld = withheld_reason(f)
             # The findings key is usually "mean", and some analyses key their
             # finding by their own name; naming it again reads as a stutter
             # ("order_parameters: order_parameters mean 0.8565"). Name the
@@ -1453,7 +1600,7 @@ def _results_summary(root: Any, first: str | None = None) -> str:
             if "mean" not in f:
                 if withheld:
                     label = "" if own else f"{key} "
-                    parts.append((label, "no mean: ", str(withheld)))
+                    parts.append((label, "no mean: ", withheld, ""))
                 continue
             mean = f.get("mean")
             se = f.get("standard_error")
@@ -1465,7 +1612,8 @@ def _results_summary(root: Any, first: str | None = None) -> str:
             # AI model answering in Angstrom had nothing to say it was nm.
             unit = unit_of(name, f) if own else (
                 f["unit"] if isinstance(f.get("unit"), str) else "")
-            has_error = isinstance(se, (int, float)) and math.isfinite(se)
+            has_error = (isinstance(se, (int, float)) and math.isfinite(se)
+                         and not withheld)
             # As the report and the citations under the answer give it: the
             # error to two figures and the mean to the same place. To four
             # figures each, an energy of -123,456.7 +/- 12 read -1.235e+05,
@@ -1485,13 +1633,18 @@ def _results_summary(root: Any, first: str | None = None) -> str:
                     piece += " -- too few for the mean to describe the system rather than this run"
             if isinstance(discard, int) and isinstance(n, int):
                 piece += f", first {discard} of {n} frames discarded as unequilibrated"
-            # Its image note beside its verdict, which it does not change, as
-            # every page says it; the analysis's paragraph once, below.
+            # Its image note after its verdict, which it does not change, as
+            # the citation under an answer says it; the analysis's paragraph
+            # once, below.
             noted = said_short(note_of(f))
             if noted:
-                piece += f" -- {noted}"
                 paragraphs.setdefault(options.parent.name, paragraph_of(findings))
-            parts.append((piece, " -- not determined: ", str(withheld) if withheld else None))
+            # And what its joined run's drift test could miss, as every page
+            # says it (`statistics.drift_unseen_said`).
+            unseen = drift_unseen_said(f, unit or None)
+            parts.append((piece, " -- not determined: ", withheld,
+                          (f" -- {noted}" if noted else "")
+                          + (f" -- {unseen}" if unseen else "")))
         if parts:
             rows.append((options.parent.name, name, parts))
     # An analysis asked about that recorded no mean and no reason is said
@@ -1509,13 +1662,13 @@ def _results_summary(root: Any, first: str | None = None) -> str:
     lines = [f"  {first}: nothing it recorded gives a mean or a reason"] if silent else []
     for folder, name, parts in rows[:20]:
         said_parts = []
-        for head, joiner, withheld in parts:
+        for head, joiner, withheld, tail in parts:
             if withheld is None:
-                said_parts.append(head)
+                said_parts.append(head + tail)
             elif folder == first:
-                said_parts.append(head + joiner + " ".join(withheld.split()))
+                said_parts.append(head + joiner + " ".join(withheld.split()) + tail)
             else:
-                said_parts.append(head + joiner + _reason_said_once(withheld, notes))
+                said_parts.append(head + joiner + _reason_said_once(withheld, notes) + tail)
         paragraph = paragraphs.get(folder)
         if paragraph:
             said_parts.append(("the image note: " + " ".join(paragraph.split()))
@@ -2524,6 +2677,12 @@ PREVIEW_LIMIT_BYTES = 200_000
 PREVIEW_KEEP_EACH_END = 80_000
 
 
+def _one_line_ending(text: str) -> str:
+    """Line endings as reading text in Python gives them: "\\r\\n" and a
+    lone "\\r" each one "\\n"."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
 def read_text_file(path: Any, *, within: Any = None,
                    limit: int = PREVIEW_LIMIT_BYTES) -> dict[str, Any]:
     """A text file, with what can be shown of it, and what it is.
@@ -2559,10 +2718,20 @@ def read_text_file(path: Any, *, within: Any = None,
         return {"ok": False, "error": f"Could not read {file.name}: {exc}"}
     digest = hashlib.sha256(raw).hexdigest()[:12]
     truncated = False
+    start_ends_mid_line = end_begins_mid_line = False
     keep = min(PREVIEW_KEEP_EACH_END, max(1, limit // 2))
     if len(raw) > limit:
-        head = raw[:keep].decode("utf-8", "replace")
-        tail = raw[-keep:].decode("utf-8", "replace")
+        # Whether the start's last line was cut short, and the end's first
+        # line is the rest of one: a reader of the text alone cannot tell a
+        # line cut just before its newline from a whole one.
+        start_ends_mid_line = raw[keep:keep + 1] not in (b"\n", b"\r")
+        end_begins_mid_line = raw[-keep - 1:-keep] not in (b"\n", b"\r")
+        # Each side's line endings made one before they are joined: a start
+        # cut between "\r" and "\n" kept its "\r", which the line below
+        # joined to the newline after it, and the start's last whole line
+        # read as cut.
+        head = _one_line_ending(raw[:keep].decode("utf-8", "replace"))
+        tail = _one_line_ending(raw[-keep:].decode("utf-8", "replace"))
         dropped = len(raw) - 2 * keep
         text = (head + f"\n\n[\u2026 {dropped:,} bytes from the middle of the file "
                        f"not shown \u2026]\n\n" + tail)
@@ -2573,13 +2742,15 @@ def read_text_file(path: Any, *, within: Any = None,
     # a file's \r\n, so on Windows the same report.md rendered one way on
     # the report page, which reads it as text, and another in the preview.
     # Size and digest stay those of the file as it is on disk.
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = _one_line_ending(text)
     if "\x00" in text[:4000]:
         return {"ok": False, "error": f"{file.name} looks binary; this reads text."}
     return {"ok": True, "name": file.name, "path": str(file),
             "suffix": file.suffix.lower().lstrip("."),
             "size": len(raw), "sha256": digest, "text": text,
-            "truncated": truncated, "lines": text.count("\n") + 1}
+            "truncated": truncated, "start_ends_mid_line": start_ends_mid_line,
+            "end_begins_mid_line": end_begins_mid_line,
+            "lines": text.count("\n") + 1}
 
 
 def read_attachment(path: Any) -> dict[str, Any]:

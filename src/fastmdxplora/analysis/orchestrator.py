@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -360,7 +361,8 @@ class AnalysisOrchestrator:
                 self.results[name] = AnalysisResult(
                     name=name,
                     status="error",
-                    message=f"instantiation failed: {exc}",
+                    # An error with no words of its own said by its kind.
+                    message=f"instantiation failed: {str(exc) or type(exc).__name__}",
                 )
                 continue
 
@@ -969,6 +971,15 @@ class AnalysisOrchestrator:
                 if not isinstance(self._trajectory_input, (list, tuple))
                 else [str(p) for p in self._trajectory_input]
             ),
+            # Where that was: as typed, a relative name is another file's
+            # wherever else it is read.
+            "trajectory_read_at": (
+                os.path.abspath(str(self._trajectory_input))
+                if isinstance(self._trajectory_input, (str, Path)) else None
+            ),
+            # And where the study was: its own frames are known by it from
+            # another's, in a copy too.
+            "analysed_in": os.path.abspath(self.output_dir),
             "topology_input": (
                 str(self._topology_input) if self._topology_input else None
             ),
@@ -996,7 +1007,10 @@ class AnalysisOrchestrator:
             "resolved": {
                 "trajectory": self._as_setting(self._trajectory_input),
                 "topology": self._as_setting(self._topology_input),
-                "include": list(self.results.keys()),
+                # The analyses alone: the reweighting of a biased run is a
+                # pass over them, not one, and a record listing it was
+                # refused by `report` and `analyze --rerun`.
+                "include": [name for name in self.results if name in _REGISTRY],
                 "stride": self._load_kwargs.get("stride"),
                 "first": self._load_kwargs.get("first"),
                 "last": self._load_kwargs.get("last"),

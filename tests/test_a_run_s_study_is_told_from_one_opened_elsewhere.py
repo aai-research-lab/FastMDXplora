@@ -28,7 +28,21 @@ from tests.test_a_conversation_follows_a_run_that_wrote_nothing import (  # noqa
     _page_on,
     _say,
 )
-from tests.test_open_studies_have_tabs import _builder, _open, browser, site  # noqa: F401
+from tests.test_open_studies_have_tabs import _builder, _open, site  # noqa: F401
+
+
+@pytest.fixture
+def browser():
+    """A browser of the test's own, closed when it ends. The tabs tests'
+    browser lasts as long as their module, here this one: once a test had
+    used it, every test after it that starts Playwright of its own
+    (`_page_on`) was refused ("Sync API inside the asyncio loop"), so the
+    file failed whole and passed a test at a time."""
+    sync_api = pytest.importorskip("playwright.sync_api")
+    with sync_api.sync_playwright() as pw:
+        launched = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+        yield launched
+        launched.close()
 
 #: Each thing the page's notice says, in order, as it is shown.
 _HEARD = """() => {
@@ -538,6 +552,18 @@ def _texts(workspace, part):
     return [e.get("text") for path, entries in kept.items() if part in path for e in entries]
 
 
+def _until_saved(workspace, part, text, seconds=30.0):
+    """Once the thread saved under ``part`` holds ``text``; fails where it
+    does not within ``seconds``. A save goes after those queued before it,
+    and the page closed before it landed left the words unsaved."""
+    deadline = time.monotonic() + seconds
+    while text not in _texts(workspace, part):
+        assert time.monotonic() < deadline, (
+            f"{text!r} not saved within {seconds:.0f} s under {part}: "
+            f"{_texts(workspace, part)}")
+        time.sleep(0.1)
+
+
 def _asking(page, asked):
     page.on("request", lambda r: asked.append(json.loads(r.post_data or "{}"))
             if "/api/agent/propose" in r.url else None)
@@ -931,6 +957,7 @@ def test_enter_during_a_launch_sends_nothing_until_the_person_sends_again(tmp_pa
         before, note = _requests(asked), _note(page)
         _send_when_offered(page)
         page.wait_for_selector("#agent-thread .agent-answer:has-text('Answered.')", timeout=15000)
+        _until_saved(workspace, "run1/agent", "Answered.")
     finally:
         close()
         session.server.shutdown()
@@ -1012,6 +1039,7 @@ def test_words_that_follow_the_thread_are_sent_only_by_the_person(tmp_path, monk
         before, box = _requests(asked), page.input_value("#agent-request")
         _send_when_offered(page)
         page.wait_for_selector("#agent-thread .agent-answer:has-text('Answered.')", timeout=15000)
+        _until_saved(workspace, "run1/agent", "Answered.")
         note = _note(page)
     finally:
         close()
@@ -1061,6 +1089,7 @@ def test_an_unreadable_answer_sends_nothing_by_itself(tmp_path, monkeypatch):
         before = [a.get("request") for a, _ in asked]
         _send_when_offered(page)
         page.wait_for_selector("#agent-thread .agent-answer:has-text('Answered.')", timeout=30000)
+        _until_saved(workspace, "run1/agent", "Answered.")
     finally:
         close()
         session.server.shutdown()
@@ -1107,6 +1136,7 @@ def test_a_stale_read_of_the_start_study_leaves_the_words_with_the_run(tmp_path,
         _shows(page, study_key(workspace / "run1"))
         _send_when_offered(page)
         page.wait_for_selector("#agent-thread .agent-answer:has-text('Answered.')", timeout=30000)
+        _until_saved(workspace, "run1/agent", "Answered.")
         kept = _unsent(page)
     finally:
         close()

@@ -16,6 +16,7 @@ picoseconds on every plot.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -186,6 +187,9 @@ def _csv(page, selector):
 
 
 def _drag(page, selector, a, b, shift=False):
+    # In view first: a chart below its From/To range form can start below
+    # the window, where the pointer reaches nothing.
+    page.locator(selector + " svg").scroll_into_view_if_needed()
     box = page.locator(selector + " svg").bounding_box()
     if shift:
         page.keyboard.down("Shift")
@@ -249,7 +253,18 @@ def test_the_range_is_marked_on_the_viewer_s_timeline(study):
             browser, page, errors = _page(pw, session)
             page.goto(session.url + "#analysis", wait_until="domcontentloaded")
             page.wait_for_selector('.series-chart[data-analysis="rmsd"] .plot-tools')
-            _drag(page, '.series-chart[data-analysis="rmsd"]', (0.4, 0.4), (0.8, 0.45))
+            # Dragged under the loading screen, the range was not drawn.
+            page.wait_for_selector("body.state-ready")
+            # A chart whose width changes is drawn again, and a drag begun on
+            # the plot it replaced is lost: dragged once every plot is in,
+            # and again on a plot drawn while it was dragged.
+            page.wait_for_function("() => !document.querySelector('[data-series-ready=\"pending\"]')")
+            chart = '.series-chart[data-analysis="rmsd"]'
+            for _ in range(3):
+                page.evaluate(f"() => {{ document.querySelector('{chart} svg').dataset.dragOn = '1'; }}")
+                _drag(page, chart, (0.4, 0.4), (0.8, 0.45))
+                if page.evaluate(f"() => !!document.querySelector('{chart} svg').dataset.dragOn"):
+                    break
             page.wait_for_selector("#analysis-cell-range:not([hidden])")
             page.click('[data-view-link="viewer"]')
             page.wait_for_selector("#timeline-ruler svg .timeline-range")
@@ -366,6 +381,7 @@ def test_a_plot_is_zoomed_moved_and_shown_whole_by_the_keyboard(study):
             page.goto(session.url + "#analysis", wait_until="domcontentloaded")
             page.wait_for_selector('.series-chart[data-analysis="rmsd"] .plot-tools')
             page.wait_for_selector('.figure-chart[data-figure-kind="states"] .plot-tools')
+            page.wait_for_selector("body.state-ready")
             view = "(s) => document.querySelector(s).dataset.view"
             rmsd = '.series-chart[data-analysis="rmsd"]'
             page.locator(rmsd + " svg").focus()
@@ -581,10 +597,26 @@ def test_a_study_of_runs_overlay_zooms_and_saves(tmp_path):
             page.goto(session.url + "#analysis", wait_until="domcontentloaded")
             page.wait_for_selector('#runs-overlay-chart[data-drawn="2"] .plot-tools')
             head, every = (lambda h: (h[0], h[1]))(_csv_rows(page, "#runs-overlay-chart"))
-            page.locator("#runs-overlay-chart svg").focus()
-            page.keyboard.press("+")
-            page.wait_for_function("() => document.getElementById('runs-overlay-chart')"
-                                   ".dataset.view !== ''")
+            # The page loads the overlay twice as it opens, and the second
+            # draw replaces the plot: a + pressed on the plot it replaced
+            # zooms nothing. Pressed again on each plot drawn anew, until
+            # the chart says it is zoomed.
+            deadline = time.monotonic() + 60
+            while True:
+                page.wait_for_selector('#runs-overlay-chart[data-drawn="2"] svg.plot-zoomable')
+                page.evaluate("() => { document.querySelector('#runs-overlay-chart svg')"
+                              ".__pressed = true; }")
+                page.locator("#runs-overlay-chart svg").focus()
+                page.keyboard.press("+")
+                page.wait_for_function(
+                    """() => {
+                        const chart = document.getElementById('runs-overlay-chart');
+                        const svg = chart.querySelector('svg');
+                        return chart.dataset.view !== '' || !svg || !svg.__pressed;
+                    }""", timeout=max(1000, (deadline - time.monotonic()) * 1000))
+                if page.evaluate("() => document.getElementById('runs-overlay-chart')"
+                                 ".dataset.view !== ''") or time.monotonic() > deadline:
+                    break
             _, some = _csv_rows(page, "#runs-overlay-chart")
             browser.close()
     finally:

@@ -27,6 +27,7 @@ only there.
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -60,11 +61,34 @@ SEED_AXES = frozenset({
     "setup.model",
 })
 
-#: How far the single-run error estimate may sit from the spread of the
-#: replicas' means before the estimate is called optimistic. A factor of
-#: two: the estimate is a variance, so agreeing to better than a factor of
-#: two on ten replicas is already at the limit of what ten can resolve.
-CALIBRATION_FACTOR = 2.0
+#: The confidence at which the replicas' spread is set against the error
+#: the runs predicted (`calibration_factor`).
+CALIBRATION_CONFIDENCE = 0.95
+
+
+def calibration_factor(replicas: int) -> float:
+    """How far past the predicted error the sample standard deviation of
+    ``replicas`` means passes by chance in 2.5% of studies: the upper end
+    of its 95% interval, as a multiple of the true one, rounded up to two
+    figures.
+
+    For n values sampled from a normal distribution of standard deviation
+    sigma, (n - 1) s^2 / sigma^2 follows a chi-squared distribution with
+    n - 1 degrees of freedom (Cochran's theorem; the usual interval for a
+    standard deviation, e.g. NIST/SEMATECH e-Handbook of Statistical
+    Methods, section 7.2.3), so s / sigma passes
+    sqrt(chi2_0.975(n - 1) / (n - 1)) in 2.5% of studies: 2.3 for 2
+    replicas, 2.0 for 3, 1.7 for 5, 1.5 for 10. The prediction is taken as
+    sigma; it is itself an estimate, so a spread past the factor is the
+    most this rule can say. Rounded up, so the words and the verdict use
+    one number and a false alarm stays at 2.5% or less."""
+    from scipy.stats import chi2
+
+    dof = max(int(replicas) - 1, 1)
+    upper = (1.0 + CALIBRATION_CONFIDENCE) / 2.0
+    exact = (chi2.ppf(upper, dof) / dof) ** 0.5
+    places = 1 - math.floor(math.log10(exact))
+    return math.ceil(exact * 10 ** places - 1e-9) / 10 ** places
 
 
 def member_directory(batch_dir: str | Path, run: dict[str, Any]) -> Path:
@@ -124,7 +148,10 @@ def batch_manifest(batch_dir: str | Path) -> dict[str, Any]:
     manifest = json.loads(record_access.read_text(Path(batch_dir) / "batch_manifest.json",
                                                   encoding="utf-8"))
     if not isinstance(manifest, dict):
-        raise ValueError("a batch manifest is an object")
+        from fastmdxplora.refusals import StudyError
+
+        raise StudyError("The campaign's batch_manifest.json is not an object.",
+                         code="batch.manifest.invalid")
     return manifest
 
 
@@ -169,8 +196,9 @@ def spread_against_own(means: Any, errors: Any) -> dict[str, Any] | None:
     themselves, the one check a single run's error gets: ``observed``, the
     spread of their means (sample standard deviation); ``predicted``, the
     mean of the errors given (each above zero); their ``ratio``; and
-    ``too_tight``, the spread past ``CALIBRATION_FACTOR`` times the
-    prediction, so the errors the runs printed are too tight. Of two
+    ``too_tight``, the spread past ``factor`` times the prediction
+    (`calibration_factor` of the number of means), so the errors the runs
+    printed are too tight. Of two
     replicas whose own errors are all there is to set them against (the
     Compare page) as of all of a study's (`aggregate_members`). None where
     there are fewer than two means or no error of their own."""
@@ -180,9 +208,10 @@ def spread_against_own(means: Any, errors: Any) -> dict[str, Any] | None:
         return None
     observed = float(np.std(values, ddof=1))
     predicted = float(np.mean(given))
+    factor = calibration_factor(values.size)
     return {"observed": observed, "predicted": predicted, "ratio": float(observed / predicted),
-            "too_tight": observed > CALIBRATION_FACTOR * predicted,
-            "factor": CALIBRATION_FACTOR}
+            "too_tight": observed > factor * predicted,
+            "factor": factor, "replicas": int(values.size)}
 
 
 def how_replicas_differ(axes: Any, *, models: Any = None,
@@ -239,23 +268,50 @@ def _members_are_replicas(manifest: dict[str, Any]) -> tuple[bool, str]:
 
 
 def _spread_not_an_error(unbacked: int, runs: int, said_so: int = 0, *,
-                         one_structure: bool = True) -> str:
+                         withheld: int = 0, one_structure: bool = True) -> str:
     """Why replicas' spread is not yet their error: ``unbacked`` of the
     ``runs`` did not determine their own mean, ``said_so`` of them by saying
     their mean is not a measurement (an error of their own given or not),
-    the rest by giving no error of their own."""
+    ``withheld`` by a mean this version withholds that the run called
+    determined on too few independent samples
+    (`statistics.too_few_by_these_rules`), the rest by giving no error of
+    their own. "It said its mean is not determined" was said of a run that
+    called its mean determined."""
+    from fastmdxplora.statistics import MINIMUM_EFFECTIVE_SAMPLES
+
     which = (f"None of the {runs} replicas determined its own mean" if unbacked == runs
              else f"{unbacked} of the {runs} replicas did not determine "
                   f"{'its' if unbacked == 1 else 'their'} own mean")
-    plain = unbacked - said_so
-    if not said_so:
+    plain = unbacked - said_so - withheld
+    rule = f"on fewer than {MINIMUM_EFFECTIVE_SAMPLES:g} independent samples"
+    if withheld:
+        # Its run called it determined: not a replica that did not determine
+        # its mean, which the lead said beside "it called determined".
+        which = (f"None of the {runs} replicas' means is determined" if unbacked == runs
+                 else f"{unbacked} of the {runs} replicas' means "
+                      f"{'is' if unbacked == 1 else 'are'} not determined")
+    if withheld and withheld == unbacked:
+        whose = (f"The {runs} replicas' means" if unbacked == runs
+                 else f"{unbacked} of the {runs} replicas' means")
+        how = (f"{whose}, which {'its run' if unbacked == 1 else 'their runs'} called "
+               f"determined, this version withholds {rule}")
+        which = ""
+    elif not said_so and not withheld:
         how = " with an error of its own"
-    elif not plain:
-        how = (": it said its mean is not determined" if unbacked == 1
-               else ": each said its mean is not determined")
     else:
-        how = (f": {said_so} said {'its' if said_so == 1 else 'their'} mean is not "
-               f"determined, and {plain} gave no error of {'its' if plain == 1 else 'their'} own")
+        parts = []
+        if said_so:
+            parts.append("it said its mean is not determined" if unbacked == 1
+                         else "each said its mean is not determined" if said_so == unbacked
+                         else f"{said_so} said {'its' if said_so == 1 else 'their'} mean is "
+                              "not determined")
+        if withheld:
+            parts.append(f"this version withholds the {'mean' if withheld == 1 else 'means'} "
+                         f"{withheld} of them called determined {rule}")
+        if plain:
+            parts.append(f"{plain} gave no error of {'its' if plain == 1 else 'their'} own")
+        how = ": " + (parts[0] if len(parts) == 1
+                      else ", ".join(parts[:-1]) + ", and " + parts[-1])
     begun = "begun from one structure, " if one_structure else ""
     return (f"{which}{how}, so their spread is not yet an "
             f"error: {begun}runs too short to resolve their "
@@ -304,6 +360,7 @@ def aggregate_members(batch_dir: str | Path, *, share: bool = True) -> dict[str,
     """
     from fastmdxplora import record_access
     from fastmdxplora.image_note import note_of
+    from fastmdxplora.statistics import too_few_by_these_rules, withheld_reason
 
     root = Path(batch_dir)
     manifest_path = root / "batch_manifest.json"
@@ -325,24 +382,35 @@ def aggregate_members(batch_dir: str | Path, *, share: bool = True) -> dict[str,
         _share_the_start(root, runs)
 
     per_analysis: dict[str, list[dict[str, Any]]] = {}
+    # The (analysis, member) means withheld by this version, not their runs.
+    by_this_version: set[tuple[str, Any]] = set()
     for run in runs:
         findings = read_member_findings(member_directory(root, run))
         for analysis, record in findings.items():
             mean = record.get("mean") or {}
             if "mean" not in mean:
                 continue
+            withheld = withheld_reason(mean)
+            if withheld and too_few_by_these_rules(mean):
+                by_this_version.add((analysis, run.get("run_id")))
             per_analysis.setdefault(analysis, []).append({
                 "member": run.get("run_id"),
                 "sweep_values": run.get("sweep_values") or {},
                 "mean": float(mean["mean"]),
                 # NaN where the run could not estimate one: None, as for a
                 # run that recorded none (NaN is not JSON a page can read).
-                "standard_error": _finite_or_none(mean.get("standard_error")),
+                # None too where the mean is withheld: an earlier version's
+                # error given beside it entered the replicas' prediction.
+                "standard_error": None if withheld
+                else _finite_or_none(mean.get("standard_error")),
                 "effective_samples": mean.get("effective_samples"),
                 # Carried through rather than summarised away: a member that
                 # said its own number was not a measurement must not be
                 # averaged into one silently.
-                "not_a_measurement": mean.get("not_a_measurement"),
+                # Withheld as every page reads it (`statistics.withheld_reason`):
+                # a mean an earlier version called determined on too few
+                # independent samples was counted as backing the spread.
+                "not_a_measurement": withheld,
                 # Its image note (`image_note`), for the mean of the means
                 # to say how many of the replicas' means carry one.
                 "solute_image": note_of(mean),
@@ -355,7 +423,9 @@ def aggregate_members(batch_dir: str | Path, *, share: bool = True) -> dict[str,
         means = np.array([r["mean"] for r in rows], dtype=float)
         if replicas:
             for r in rows:
-                r["error_as_a_replica"] = replica_error(means, r["standard_error"])
+                # No error for a mean withheld, as its own (`standard_error`).
+                r["error_as_a_replica"] = (None if r["not_a_measurement"]
+                                           else replica_error(means, r["standard_error"]))
         entry: dict[str, Any] = {
             "members": rows,
             "mean_of_means": float(np.mean(means)),
@@ -375,12 +445,14 @@ def aggregate_members(batch_dir: str | Path, *, share: bool = True) -> dict[str,
         # its mean is not a measurement, or gave no error of its own.
         unbacked = [r["member"] for r in rows if r["not_a_measurement"]
                     or r["standard_error"] is None or r["standard_error"] <= 0]
-        # Those of them that said so themselves.
-        said_so = [r["member"] for r in rows if r["not_a_measurement"]]
+        # Those of them that said so themselves, and those this version withholds.
+        withheld = [r["member"] for r in rows if (analysis, r["member"]) in by_this_version]
+        said_so = [r["member"] for r in rows if r["not_a_measurement"]
+                   and r["member"] not in withheld]
         if replicas and unbacked:
             entry["qualified_by_their_own_runs"] = unbacked
             entry["spread_not_an_error"] = _spread_not_an_error(
-                len(unbacked), len(rows), len(said_so),
+                len(unbacked), len(rows), len(said_so), withheld=len(withheld),
                 one_structure="setup.model" not in (manifest.get("sweep") or {}))
         if replicas and not errors:
             observed = float(np.std(means, ddof=1))
@@ -404,11 +476,14 @@ def aggregate_members(batch_dir: str | Path, *, share: bool = True) -> dict[str,
             some = ("" if len(errors) == len(rows) else
                     f" (from the {len(errors)} of {len(rows)} runs that "
                     "gave an error of their own)")
+            # How far the spread of this many means passes by chance.
+            reach = (f"the factor of {check['factor']:#.2g} that the spread of "
+                     f"{check['replicas']} replicas passes by chance in 2.5% "
+                     "of studies")
             if check["too_tight"]:
                 entry["calibration"] = (
                     f"The replicas spread {observed:.3g} where a single run "
-                    f"predicted {predicted:.3g}{some}, more than the factor of "
-                    f"{CALIBRATION_FACTOR:g} that ten replicas can resolve. "
+                    f"predicted {predicted:.3g}{some}, more than {reach}. "
                     "The single-run estimate reads the correlation time off "
                     "a trajectory too short to contain it, so the error bars "
                     "printed for this observable are too tight"
@@ -420,9 +495,7 @@ def aggregate_members(batch_dir: str | Path, *, share: bool = True) -> dict[str,
             else:
                 entry["calibration"] = (
                     f"The replicas spread {observed:.3g} against a predicted "
-                    f"{predicted:.3g}{some}, within the factor of "
-                    f"{CALIBRATION_FACTOR:g} that this many replicas can "
-                    "resolve"
+                    f"{predicted:.3g}{some}, within {reach}"
                     + (". " + entry["spread_not_an_error"] if qualified else
                        ": the error this observable reports for itself "
                        "is supported by repeating it.")

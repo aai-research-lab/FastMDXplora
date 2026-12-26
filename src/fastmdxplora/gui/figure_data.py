@@ -106,7 +106,38 @@ def figure_payload(root: str | Path, figure: str) -> dict[str, Any]:
         return {"ok": False, "reason": f"its numbers could not be read: {exc}"}
     if payload is None:
         return {"ok": False, "reason": "the analysis wrote no numbers for it"}
+    if found["matrix"]:
+        # Cached matrix values retain source identities; whether those frames
+        # belong to the currently played trajectory is live study metadata.
+        payload = dict(payload, linked=_linked(root))
+    if found["matrix"] or found["cluster"]:
+        # Said below the chart, as below the figure: the clustering took
+        # every k-th frame (`max_frames`), and a count of 5,000 frames read
+        # as the whole of a run of 10,000.
+        note = cluster_stride_said(root, the_map=bool(found["matrix"]))
+        if note:
+            payload = dict(payload, figure_note=note)
     return {"ok": True, "figure": figure, **payload}
+
+
+def cluster_stride_said(root: Path, the_map: bool = False) -> str:
+    """That the clustering took every k-th frame, and what clusters every
+    frame, as its record says it (``findings.populations.said``, and for
+    the map ``findings.matrix.stride_said``), without the record's code
+    marks, which a page showed as they are; "" where it clustered every
+    frame, or its record does not say."""
+    try:
+        record = json.loads(_records.read_text(root / "analysis" / "cluster" / "options.json",
+                                               encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    findings = record.get("findings") if isinstance(record, dict) else None
+    counted = findings.get("populations") if isinstance(findings, dict) else None
+    said = counted.get("said") if isinstance(counted, dict) else None
+    mapped = findings.get("matrix") if isinstance(findings, dict) else None
+    if the_map and isinstance(mapped, dict) and mapped.get("stride_said"):
+        said = mapped["stride_said"]
+    return str(said).replace("`", "") if said else ""
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +280,8 @@ def _secondary_structure(root: Path) -> dict[str, Any] | None:
     return {
         "kind": "states", "title": "Secondary structure (DSSP)",
         "x": x, "x_label": x_label, "frames": frames, "linked": _linked(root),
-        "residues": residues, "y_label": "Residue", "states": states,
+        "residues": residues, "entities": _residue_entities(root, residues),
+        "y_label": "Residue", "states": states,
         "classes": [{"code": code, "label": label} for code, label in SS_CLASSES],
         "thinned": len(rows) if len(keep) < len(rows) else None,
     }
@@ -362,6 +394,9 @@ def _hierarchy(root: Path, method: str) -> dict[str, Any] | None:
         "groups": [groups[int(merge)] for merge in laid["color_list"]],
         "leaves": len(laid["leaves"]), "frames": n, "truncated": truncated,
         "cut": cut, "x_label": "Frame", "y_label": "Distance",
+        # The merges' heights are the linkage's distance: RMSD, or Ward's
+        # distance between the points, in nm either way.
+        "unit": "nm",
     }
 
 
@@ -501,20 +536,40 @@ def _rmsd_matrix(root: Path) -> dict[str, Any] | None:
     else:
         fits = values is not None and n >= 2
     if fits:
-        timed = times is not None and len(times) == n and bool(np.all(np.isfinite(times)))
+        # `frames` in this file count the frames the analysis loaded (after
+        # its first frame and stride); the clock turns them into the
+        # trajectory's own frames, as for a series. Where the file's frames
+        # do not fit its cells, no cell names its frames.
+        agrees = loaded is None or (loaded.ndim == 1 and len(loaded) == n)
+        timed = (agrees and times is not None and len(times) == n
+                 and bool(np.all(np.isfinite(times))))
+        source_frames = None
+        if agrees:
+            indices = loaded.tolist() if loaded is not None else list(range(n))
+            source_frames = _clock(root, indices)[0]
         if timed:
             axis = times
+        elif source_frames is not None:
+            axis = np.asarray(source_frames, dtype=float)
         else:
-            indices = loaded.tolist() if loaded is not None and len(loaded) == n else list(range(n))
-            axis = np.asarray(_clock(root, indices)[0], dtype=float)
+            axis = np.arange(n, dtype=float)
         step = float(np.median(np.diff(axis))) if n > 1 else 1.0
         shown = math.ceil(n / block)
+        groups = None
+        if source_frames is not None:
+            groups = []
+            for start in range(0, n, block):
+                group = source_frames[start:min(n, start + block)]
+                groups.append({"first": int(group[0]), "last": int(group[-1]),
+                               "count": len(group)})
         payload = {
             "kind": "matrix", "title": "RMSD between frames",
             "values": _grid(values),
             # Each cell is `block` frames wide, the last one too.
             "extent": [float(axis[0]) - step / 2, float(axis[0]) + (shown * block - 0.5) * step],
             "axis_label": "Time (ns)" if timed else "Frame", "label": "RMSD", "unit": "nm",
+            "frames": source_frames if block == 1 else None,
+            "frame_groups": groups if block > 1 else None,
             "block": block if block > 1 else None, "low": 0.0,
         }
     _keep(path, payload)
@@ -569,7 +624,32 @@ def _projection(root: Path, method: str) -> dict[str, Any] | None:
         "x": x, "y": y, "t": t, "t_label": t_label, "frames": frames,
         "axes": _axes_of(root, method), "unit": unit, "linked": _linked(root),
         "thinned": len(rows) if len(keep) < len(rows) else None,
+        "figure_note": _mds_refused(root),
     }
+
+
+def _mds_refused(root: Path) -> str:
+    """The methods refused for memory beside a projection that ran, one
+    short line each (:func:`fastmdxplora.analysis.dimred.refused_notes`):
+    the card carried each refusal's whole text, the cgroup's path in it, a
+    paragraph under the figure. The whole text is in the record and the
+    report. A record of MDS refused alone (``mds_refused``, before each
+    method was recorded) is said as MDS's matrix."""
+    from fastmdxplora.analysis.dimred import refused_notes
+
+    try:
+        record = json.loads(_records.read_text(root / "analysis" / "dimred" / "options.json",
+                                               encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    findings = record.get("findings") if isinstance(record, dict) else None
+    if not isinstance(findings, dict):
+        return ""
+    refused = findings.get("methods_refused")
+    refused = dict(refused) if isinstance(refused, dict) else {}
+    if isinstance(findings.get("mds_refused"), dict) and "mds" not in refused:
+        refused = {"mds": {}, **refused}
+    return "\n".join(refused_notes(refused))
 
 
 def _landscape(root: Path, method: str) -> dict[str, Any] | None:
@@ -677,6 +757,9 @@ def _thermodynamics(root: Path) -> dict[str, Any] | None:
         return None
     record = _findings(root, "thermodynamics").get("thermodynamics")
     record = record if isinstance(record, dict) else {}
+    # Withheld as every page reads it: an earlier version's verdict too.
+    from fastmdxplora.statistics import withheld_reason
+
     bars = []
     for row in _table(path):
         key = str(row.get("observable") or "")
@@ -685,7 +768,7 @@ def _thermodynamics(root: Path) -> dict[str, Any] | None:
             continue
         samples = _number(row.get("effective_samples"))
         entry = record.get(key) if isinstance(record.get(key), dict) else {}
-        if entry.get("not_a_measurement") or not math.isfinite(error):
+        if withheld_reason(entry) or not math.isfinite(error):
             # Not determined, as the table above it says: no error to plot.
             # The card plotted one for every mean the table called not
             # determined, its note saying otherwise.
@@ -706,7 +789,7 @@ def _thermodynamics(root: Path) -> dict[str, Any] | None:
     apart = [f"{_OBSERVABLES.get(k, k)}: held constant by the run, not sampled"
              if "value" in v else f"{_OBSERVABLES.get(k, k)}: not determined"
              for k, v in record.items()
-             if isinstance(v, dict) and v.get("not_a_measurement")
+             if isinstance(v, dict) and withheld_reason(v)
              and _OBSERVABLES.get(k, k) not in [b["label"] for b in bars]]
     if not bars and not apart:
         return None
@@ -727,8 +810,11 @@ def _contacts(root: Path) -> dict[str, Any] | None:
         return {"kind": "hbars", "title": "Protein-ligand contact frequency by residue",
                 "x_label": "Contact frequency (fraction of frames)", "x_low": 0.0, "x_high": 1.0,
                 "bars": [], "note": "No protein-ligand contacts detected."}
-    bars = [{"label": name, "value": f, "said": [name, f"in contact in {_percent(f)} of frames"]}
-            for name, f in rows[:MOST_BARS]]
+    names = [name for name, _ in rows[:MOST_BARS]]
+    entities = _residue_entities(root, names)
+    bars = [{"label": name, "value": f, "entity": entity,
+             "said": [name, f"in contact in {_percent(f)} of frames"]}
+            for (name, f), entity in zip(rows[:MOST_BARS], entities)]
     note = (f"The {MOST_BARS} most often in contact of {len(rows)} residues."
             if len(rows) > MOST_BARS else "")
     return {"kind": "hbars", "title": "Protein-ligand contact frequency by residue",
@@ -754,8 +840,10 @@ def _interactions(root: Path) -> dict[str, Any] | None:
 
     rows = [r for r in _table(path) if _number(r.get("occupancy")) is not None]
     rows.sort(key=lambda r: _number(r.get("occupancy")) or 0.0, reverse=True)
+    shown = rows[:MOST_BARS]
+    entities = _residue_entities(root, [str(row.get("residue") or "") for row in shown])
     bars = []
-    for row in rows[:MOST_BARS]:
+    for row, entity in zip(shown, entities):
         occupancy = _number(row.get("occupancy")) or 0.0
         error = _number(row.get("standard_error"))
         present, total = _number(row.get("frames_present")), _number(row.get("frames_total"))
@@ -768,8 +856,8 @@ def _interactions(root: Path) -> dict[str, Any] | None:
             said.append(f"\u00b1 {error:.2f}")
         if episodes is not None:
             said.append(f"formed {episodes:.0f} " + ("time" if episodes == 1 else "times"))
-        bars.append({"label": label, "value": occupancy, "error": error, "hollow": not well,
-                     "said": said})
+        bars.append({"label": label, "value": occupancy, "error": error,
+                     "hollow": not well, "entity": entity, "said": said})
     thin = sum(1 for b in bars if b["hollow"])
     notes = []
     if not bars:
@@ -781,6 +869,45 @@ def _interactions(root: Path) -> dict[str, Any] | None:
     return {"kind": "hbars", "title": "Protein-ligand interactions by type",
             "x_label": "Fraction of frames present", "x_low": 0.0, "x_high": 1.0,
             "bars": bars, "note": " ".join(notes)}
+
+
+def _residue_entities(root: Path, labels: list[str]) -> list[dict[str, Any] | None]:
+    """Resolve saved residue labels only when the analyzed topology makes
+    each label unique. An ambiguous or unavailable label remains value-only.
+    The structure is found as a series chart's is (`series.topology_held`):
+    in a read held to the study, one linked out of it or named outside it
+    is refused and named, never opened where it leads."""
+    if not labels:
+        return []
+    from fastmdxplora.gui.series import topology_held
+
+    path = topology_held(root)
+    if path is None:
+        return [None] * len(labels)
+    try:
+        from fastmdxplora.analysis.residues import (
+            chain_name,
+            insertion_code,
+            named,
+            number,
+            remember_insertion_codes,
+            several_chains,
+        )
+        from fastmdxplora.utils.native_output import topology_quietly
+
+        remember_insertion_codes(path)
+        topology = topology_quietly(path)
+        qualified = several_chains(topology)
+        by_label: dict[str, dict[str, Any] | None] = {}
+        for residue in topology.residues:
+            label = named(residue, qualified=qualified)
+            entity = {"kind": "residue", "chain": chain_name(residue),
+                      "resi": number(residue), "icode": insertion_code(residue),
+                      "resn": str(residue.name)}
+            by_label[label] = entity if label not in by_label else None
+        return [by_label.get(label) for label in labels]
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return [None] * len(labels)
 
 
 # ---------------------------------------------------------------------------

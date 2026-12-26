@@ -24,7 +24,7 @@ from fastmdxplora.mcp import App, Workspace
 from fastmdxplora.mcp.tools import plan_id_of
 from fastmdxplora.orchestrator import RUN_PROCESS_FILE
 from tests._mcp_wire import Wire, text_of
-from tests.test_an_ai_app_reads_and_checks_studies import _structure, _study
+from tests.test_an_ai_app_reads_and_checks_studies import _can_be_carried_on, _structure, _study
 
 STUDY = "systems:\n  - system: ghg.pdb\nsimulation:\n  duration_ns: 5\noutput: ghg_run\n"
 ELICIT = {"elicitation": {"form": {}}}
@@ -127,12 +127,24 @@ class TestWhatRuns:
         assert spawned == []
 
     def test_a_continuation_runs_in_the_study_it_continues(self, wire, workspace, spawned):
-        _study(workspace / "ubq", duration=10, means={}, started="2026-09-02T10:00:00+00:00")
+        _can_be_carried_on(_study(workspace / "ubq", duration=10, means={},
+                                  started="2026-09-02T10:00:00+00:00"), done_ns=10)
         (workspace / "more.yml").write_text("simulation:\n  resume_from: ubq\n  extra_ns: 5\n")
         said = text_of(wire.request("tools/call", {"name": "start_study", "arguments": {
             "config": "more.yml", "plan_id": plan_id_of(workspace / "more.yml")}}))
         assert said.startswith("Started ubq (process 4242).")
         assert spawned[0]["output"] == workspace / "ubq"
+
+    def test_the_person_is_asked_of_the_piece_a_continuation_runs(self, wire, workspace, spawned):
+        _can_be_carried_on(_study(workspace / "ubq", duration=10, means={},
+                                  started="2026-09-02T10:00:00+00:00"), done_ns=10)
+        (workspace / "more.yml").write_text("systems: [{system: 1UBQ}]\n"
+                                            "simulation:\n  resume_from: ubq\n  extra_ns: 5\n")
+        asked = wire.request("tools/call", {"name": "start_study", "arguments": {
+            "config": "more.yml", "plan_id": plan_id_of(workspace / "more.yml")}},
+            capabilities=ELICIT)["result"]["inputRequests"]["start"]["params"]["message"]
+        assert "Production: 5 ns more, to 15 ns in all" in asked
+        assert "time here" not in asked and "NVT" not in asked and spawned == []
 
 
 class TestThePersonIsAsked:
