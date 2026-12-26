@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 import yaml
 
-from fastmdxplora.statistics import mean_record, with_its_error
+from fastmdxplora.statistics import independent_samples_said, mean_record, with_its_error
 
 
 def _ar1(n: int, seed: int, phi: float = 0.95, sigma: float = 0.05) -> np.ndarray:
@@ -91,7 +91,7 @@ def _said_in_its_report(run: Path) -> str:
 
 def _as_recorded(record: dict) -> str:
     return (f"{with_its_error(record['mean'], record['standard_error'])} nm, from "
-            f"{record['effective_samples']:.0f} independent samples after discarding "
+            f"{independent_samples_said(record['effective_samples'])} after discarding "
             f"{record['discard']:,} frames")
 
 
