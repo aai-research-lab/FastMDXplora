@@ -66,6 +66,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- `--help` lists the values a fixed-choice setting accepts, as in
+  `--agent {assisted,autonomous,unvalidated}` and `--ensemble {npt,nvt}`,
+  where it showed `--agent TEXT` and `--ensemble TEXT` and left the accepted
+  values to the error a wrong one raised. Only what help shows changes: the
+  accepted values, how they are read and their defaults are as before.
 - "Scattering 73.3 times what their own errors predict" gave a ratio of
   variances as a scatter; replicas and segments are now said to scatter 8.6
   times as far. The verdicts are the same.

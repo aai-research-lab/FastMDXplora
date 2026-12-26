@@ -160,6 +160,7 @@ _ANALYSIS_OPTIONS: list[tuple[str, str, dict[str, Any]]] = [
         "help": "Topology file (default: simulation/topology.pdb)."}),
     ("ligand-resname", "ligand_resname", {"type": str, "metavar": "NAME",
         "help": "Ligand residue name for ligand-aware analyses."}),
+    # Keep NAME here: listing the schema's 31 choices for both flags would flood the help.
     ("analyses", "include", {"nargs": "+", "metavar": "NAME",
         "help": "Subset of analyses to run (e.g. rmsd rmsf rg). Default: all."}),
     ("exclude-analyses", "exclude", {"nargs": "+", "metavar": "NAME",
@@ -333,7 +334,10 @@ def _generated_options(phase: str, written: list[tuple]) -> list[tuple]:
             options["type"] = item
         else:
             options["type"] = _parser_for(field.type)
-            options["metavar"] = _METAVAR.get(options["type"], "VALUE")
+            if not field.choices:
+                # With accepted values, argparse's own {a,b,c} says more than
+                # TEXT does.
+                options["metavar"] = _METAVAR.get(options["type"], "VALUE")
         generated.append((flag, field.name, options))
     return list(written) + generated
 
@@ -657,7 +661,10 @@ def _study_level_args(p: argparse.ArgumentParser) -> None:
         if field.choices:
             options["choices"] = list(field.choices)
         options["type"] = _parser_for(field.type)
-        options["metavar"] = _METAVAR.get(options["type"], "VALUE")
+        if not field.choices:
+            # With accepted values, argparse's own {a,b,c} says more than
+            # TEXT does.
+            options["metavar"] = _METAVAR.get(options["type"], "VALUE")
         study.add_argument("--" + name.replace("_", "-"), **options)
 
 
