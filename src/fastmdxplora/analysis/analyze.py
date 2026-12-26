@@ -169,6 +169,31 @@ def _whose_frames(project_root: Path) -> tuple[str, bool | None]:
         return read, True
 
 
+def analysis_paths(
+    project_root: Path,
+    *,
+    trajectory: str | None = None,
+    topology: str | None = None,
+) -> tuple[Path, Path]:
+    """Resolve explicit inputs or the study's trajectory and matching topology."""
+    own_path, own_topology = own_frames(project_root)
+    traj_path = Path(trajectory) if trajectory else own_path
+    if topology:
+        top_path = Path(topology)
+        # Its own frames named over a record that gave another study's.
+        if (trajectory and own_path.is_file() and traj_path.is_file()
+                and traj_path.samefile(own_path)
+                and _another_study_s(top_path, project_root)):
+            top_path = own_topology
+    elif trajectory:
+        saved = project_root / "simulation" / "trajectory_topology.pdb"
+        top_path = (saved if saved.is_file()
+                    else project_root / "simulation" / "topology.pdb")
+    else:
+        top_path = own_topology
+    return traj_path, top_path
+
+
 def run(
     *,
     orchestrator: "FastMDXplora",
@@ -216,15 +241,7 @@ def run(
     project_root = Path(orchestrator.output_dir).absolute()
     joined_trajectory, joined_topology = study_trajectory(project_root)
     own_path, own_topology = own_frames(project_root)
-    traj_path = Path(trajectory) if trajectory else own_path
-    if topology:
-        top_path = Path(topology)
-    elif trajectory:
-        saved = project_root / "simulation" / "trajectory_topology.pdb"
-        top_path = (saved if saved.is_file()
-                    else project_root / "simulation" / "topology.pdb")
-    else:
-        top_path = own_topology
+    traj_path, top_path = analysis_paths(project_root, trajectory=trajectory, topology=topology)
     if trajectory and own_path.is_file() and Path(traj_path).is_file():
         if not Path(traj_path).samefile(own_path):
             within = Path(traj_path).resolve().is_relative_to(project_root.resolve())
@@ -234,11 +251,9 @@ def run(
                 traj_path, "not the study's whole trajectory" if within
                 else "not this study's own trajectory",
                 shlex.quote(str(project_root)), shlex.quote(str(own_path)))
-        elif topology and _another_study_s(top_path, project_root):
-            # Its own frames named over a record that gave another study's.
+        elif topology and top_path != Path(topology):
             logger.info("Read with this study's own topology, %s, not another study's, %s.",
-                        own_topology, top_path)
-            top_path = own_topology
+                        own_topology, Path(topology))
 
     presenter = getattr(orchestrator, "_presenter", None)
 
