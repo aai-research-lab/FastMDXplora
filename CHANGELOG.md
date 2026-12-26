@@ -66,6 +66,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- What the Agent's AI model was sent is kept whole again: the prompt had
+  grown past the 64,000 characters kept of one text (now 128,000), and a
+  study in a long path had the middle of its prompt left out.
 - A page of the GUI shown again on Back opens its own study again. A status
   asked before the page was left and answered after it came back was taken as
   the server's, and the page went over to the study open elsewhere.

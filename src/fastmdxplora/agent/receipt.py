@@ -28,8 +28,9 @@ __all__ = [
 CONTEXT_RECEIPT_VERSION = 3
 #: The most times the AI model is recorded being asked for one reply.
 MAX_RECEIPT_SENT = 32
-#: The most of one text kept; the system prompt is about 46,000 characters.
-MAX_RECEIPT_TEXT = 64_000
+#: The most of one text kept. A prompt of the text protocol, the config
+#: language whole, is about 64,000 characters.
+MAX_RECEIPT_TEXT = 128_000
 MAX_RECEIPT_ITEMS = 256
 
 
