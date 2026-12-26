@@ -1,0 +1,16 @@
+# V4-a: 100 ns from that preparation, RMSF against the deposited B-factors.
+output: runs/v4a-ubiquitin
+systems:
+  - system: structures/1UBQ.pdb
+simulation:
+  platform: CUDA
+  setup_from: runs/v4a-prepared
+  random_seed: 1
+  nvt_duration_ns: 0.5
+  npt_duration_ns: 1
+  duration_ns: 100
+analysis:
+  include: [rmsd, rmsf, rg, bfactor_comparison]
+  options:
+    bfactor_comparison:
+      structure: runs/v4a-prepared/setup/input.pdb

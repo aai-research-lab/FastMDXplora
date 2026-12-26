@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 
 from fastmdxplora.utils.logging import get_logger
 from fastmdxplora.refusals import refusal_of
-from fastmdxplora.refusals import OutputExistsError
+from fastmdxplora.refusals import MissingResultError, OutputExistsError
 from fastmdxplora.refusals import RunStopped, StudyError, StudyFailed
 
 logger = get_logger("project")
@@ -74,6 +74,17 @@ class PhaseSkipped(Exception):
         self.artifacts = list(artifacts or [])
 
 
+def _was_deferred(result: "PhaseResult") -> bool:
+    """Whether an analysis wrote that it found no trajectory, and not that
+    each analysis asked for failed on the one it read."""
+    try:
+        said = json.loads((Path(result.output_dir) / "analysis_manifest.json").read_text(
+            encoding="utf-8"))
+    except (OSError, TypeError, ValueError):
+        return False
+    return isinstance(said, dict) and said.get("status") == "deferred"
+
+
 def _how_it_ended(result: "PhaseResult") -> dict[str, Any]:
     """The line a finished phase is shown with.
 
@@ -89,6 +100,11 @@ def _how_it_ended(result: "PhaseResult") -> dict[str, Any]:
             and not result.taken_from and "system.xml" not in result.artifacts):
         return {"status": "warning",
                 "message": "setup finished without preparing a system (see above)"}
+    if (result.name == "analysis" and result.status == "ok"
+            and result.artifacts == ["analysis_manifest.json"] and _was_deferred(result)):
+        # Deferred (`analysis.analyze.run`): nothing was measured.
+        return {"status": "warning",
+                "message": "analysis found no trajectory to read, and measured nothing"}
     return {"status": result.status}
 
 
@@ -362,6 +378,7 @@ class FastMDXplora:
         self._config_path: str | None = (
             str(config) if config is not None else None
         )
+        self._expanded_from_a_validated_study = bool(_expanded_from_a_validated_study)
         # The `id` the study gave this system, which the batch layer knows
         # and its resolved config is written with. Without it every run's
         # resolved_config.yml said `id: s1`, whatever the study called it.
@@ -436,6 +453,9 @@ class FastMDXplora:
 
         # Phase selection (the batch layer passes the config's include/exclude)
         self._config_include: list[str] | None = include
+        # This object's one `explore()` is the whole of a run of a study
+        # (`batch.explorer._execute_run`): nothing of the run follows it.
+        self._is_a_run_whole = False
         self._config_exclude: list[str] | None = exclude
 
         from fastmdxplora.naming import default_output_name, system_of
@@ -471,31 +491,7 @@ class FastMDXplora:
 
         self._configure_logging()
         self._presenter = self._configure_presenter()
-
-        # Display the opening banner once the session is ready.
-        from fastmdxplora import __version__
-
-        # The settings this run will use, not the ones a command line
-        # mentioned. The banner reconstructed them from sys.argv, so a run
-        # driven by a config file showed the defaults for everything -- the
-        # step counts, the timestep, the temperature -- while using the
-        # config's values. A banner that reports different settings from the
-        # ones in force is worse than no banner.
-        simulation = dict(self.options.get("simulation") or {})
-        # And setup's, which it read only from a config named on the command
-        # line: a study given from Python announced pH 7.4 and the automatic
-        # force field while it prepared at pH 7.0 with CHARMM36.
-        setup = dict(self.options.get("setup") or {})
-        self._presenter.banner(
-            System=self.system,
-            Output=str(self.output_dir),
-            Version=__version__,
-            **{key: str(value) for key, value in simulation.items()
-               if isinstance(value, (int, float, str, bool))},
-            **{f"setup_{key}": str(setup[key])
-               for key in ("ph", "ion_concentration_M", "forcefield")
-               if setup.get(key) is not None},
-        )
+        self._banner_said: dict[str, dict[str, Any]] | None = None
 
         # The banner already shows system/output to the user; this log
         # is for the file/audit trail and verbose console only.
@@ -623,10 +619,9 @@ class FastMDXplora:
             exclude = self._config_exclude
 
         plan = self._build_plan(include=include, exclude=exclude, want_report=report)
-        if options:
-            # Checked before anything reads them, and before the dry run,
-            # which is how a study is checked without running it.
-            self._merge_options(options)
+        # Checked before anything reads them, and before the dry run, which is
+        # how a study is checked without running it.
+        self._say_the_banner(self._merge_options(options), plan)
         prepared = self._prepared_system_named(options)
         if prepared is not None and "setup" in plan:
             # The simulation reads the named system whatever setup does, so
@@ -649,14 +644,17 @@ class FastMDXplora:
             )]
 
         if not dry_run:
+            from fastmdxplora.batch.explorer import refuse_while_part_cleared
+
+            refuse_while_part_cleared(Path(self.output_dir), plan)
+            self._refuse_with_nothing_to_analyse(plan, options)
+            if not self._expanded_from_a_validated_study:
+                from fastmdxplora.config.before_run import refuse_another_s_trajectory
+
+                refuse_another_s_trajectory(
+                    {**self._merge_options(options), "output": str(self.output_dir)}, phases=plan)
             self._refuse_to_overwrite(plan, force=force)
             if force:
-                # What the plan writes, and what it leaves stale after it,
-                # cleared before the first phase: a phase written over in
-                # place kept the files a run before made and this one did
-                # not (an analysis left out stayed beside the new ones), and
-                # a report from the analyses before stayed beside new ones.
-                from fastmdxplora.replaced import make_way
                 from fastmdxplora.simulation.resume import _still_running
 
                 # Not while a run of the study is going: its phase would be
@@ -666,29 +664,21 @@ class FastMDXplora:
                         f"{self.output_dir} is still running. Run its phases "
                         "again once it has stopped.",
                         code="environment.workspace.run_going")
-                make_way(self.output_dir, plan, keep=keep_previous,
-                         say=self._presenter.info)
 
         merged_options = self._merge_options(options)
         self._derived = (_fill_setup_temperature(merged_options)
                          if "setup" in plan else {})
-        dashboard_writer = self._dashboard_writer(merged_options, plan)
-        if dashboard_writer is not None and not dashboard_writer.phases_only:
-            self._initialize_dashboard_timeline(dashboard_writer, plan)
 
         # Remember the resolved phase selection + merged options so the
         # resolved_config.yml dump reflects what *actually* ran (including
         # any per-call overrides), not just the construction-time config.
         self._resolved_include = include
         self._resolved_exclude = exclude
-        self._recorded_phases = None
-        if "simulation" not in plan and _a_simulation_recorded(self.output_dir):
-            # The analysis or report run again over a recorded simulation,
-            # from the GUI, the command line or Python: the study is still
-            # the run it recorded, so its record keeps the phases it ran
-            # (written as `[analysis, report]`, it read as a trajectory
-            # analysed, and reproduced only the analysis).
-            self._recorded_phases = self._recorded_phase_selection(plan)
+        # Some of a study's phases, over others it holds: the study is still
+        # the whole it recorded, and its record says every phase of it
+        # (written as `[analysis, report]`, it read as a trajectory analysed,
+        # and reproduced only the analysis).
+        self._recorded_phases = self._recorded_phase_selection(plan)
         self._resolved_options = {
             p: opts for p, opts in merged_options.items() if opts
         }
@@ -698,7 +688,25 @@ class FastMDXplora:
         # what a study was became available only once it was over, and a
         # question about a running study's settings had nothing to read.
         # What was decided is known here; writing it here is the record.
-        self._write_resolved_config()
+        # A setup that `setup_from` stands in for is not this study's to keep.
+        self._planned = [*(["setup"] if prepared is not None and "simulation" in plan else []),
+                         *plan]
+        from fastmdxplora.batch.explorer import CLEARING
+
+        marker = Path(self.output_dir) / CLEARING
+        if force:
+            # What the plan writes, and what it leaves stale after it,
+            # cleared before the first phase: a phase written over in
+            # place kept the files a run before made and this one did
+            # not (an analysis left out stayed beside the new ones), and
+            # a report from the analyses before stayed beside new ones.
+            self._make_way_as_asked(marker, plan, keep=keep_previous)
+        dashboard_writer = self._dashboard_writer(merged_options, plan)
+        if dashboard_writer is not None and not dashboard_writer.phases_only:
+            self._initialize_dashboard_timeline(dashboard_writer, plan)
+        if self._write_resolved_config():
+            # Cleared, and its record says what it now runs.
+            marker.unlink(missing_ok=True)
 
         # Plan goes to file/audit; the presenter shows headers visually.
         logger.debug("Plan: %s", " -> ".join(plan))
@@ -737,31 +745,27 @@ class FastMDXplora:
                 logger.error("Phase '%s' failed: %s", phase, result.message)
                 break
 
-        if dashboard_writer is not None:
-            failed = next((item for item in self.results if item.status == "error"), None)
-            # A stop is not a failure: the page says where it stopped and
-            # offers to carry it on, as the study's records do.
-            ended = ("stopped" if _was_a_stop(failed) else "failed") if failed else "completed"
-            dashboard_writer.write_status(
-                status=ended,
-                latest_error=failed.message if failed else None,
-            )
-            dashboard_writer.event(
-                {"stopped": "FastMDXplora exploration stopped",
-                 "failed": "FastMDXplora exploration failed"}.get(
-                    ended, "FastMDXplora exploration completed"),
-                level="error" if ended == "failed" else "info",
-            )
+        from fastmdxplora.simulation.runner import writing_how_it_ended
 
-        self._write_manifest()
-        self._write_resolved_config()
-        # Only now can the bundle hold them. It is built during the report
-        # phase, and these two are written once every phase has finished, so
-        # the archive went out with the outputs and without the record of what
-        # produced them or the file that reproduces it -- a recipient got 13 MB
-        # of results and no way to trace them. The bundle is refreshed rather
-        # than rebuilt: everything else in it is already correct.
-        self._add_run_record_to_bundle()
+        # A stop from here is of nothing left to run: once this is written.
+        with writing_how_it_ended(its_run_is_over=self._is_a_run_whole):
+            if dashboard_writer is not None:
+                failed = next((item for item in self.results if item.status == "error"), None)
+                # A stop is not a failure: the page says where it stopped and
+                # offers to carry it on, as the study's records do.
+                ended = ("stopped" if _was_a_stop(failed) else "failed") if failed else "completed"
+                dashboard_writer.write_status(
+                    status=ended,
+                    latest_error=failed.message if failed else None,
+                )
+                dashboard_writer.event(
+                    {"stopped": "FastMDXplora exploration stopped",
+                     "failed": "FastMDXplora exploration failed"}.get(
+                        ended, "FastMDXplora exploration completed"),
+                    level="error" if ended == "failed" else "info",
+                )
+
+            self._write_how_it_ended()
         self._presenter.done()
 
         # Wrap the phase results into a single RunResult (a study of one).
@@ -773,6 +777,22 @@ class FastMDXplora:
             output_dir=self.output_dir,
             phases=list(self.results),
         )]
+
+    def _write_how_it_ended(self) -> None:
+        self._write_manifest()
+        self._write_resolved_config()
+        # Only now can the bundle hold them. It is built during the report
+        # phase, and these two are written once every phase has finished, so
+        # the archive went out with the outputs and without the record of what
+        # produced them or the file that reproduces it -- a recipient got 13 MB
+        # of results and no way to trace them. The bundle is refreshed rather
+        # than rebuilt: everything else in it is already correct.
+        # With them the dashboard, which said the run was going: it is
+        # written in the report phase, and how the run ended is known only now.
+        from fastmdxplora.gui.dashboard_ended import say_how_it_ended
+
+        if not say_how_it_ended(self.output_dir):
+            self._add_run_record_to_bundle()
 
     def _print_dry_run_single(self, plan: list[str]) -> None:
         """Print the plan for a single study without running it."""
@@ -812,6 +832,25 @@ class FastMDXplora:
         if continued is not None:
             return self._continue_study(continued, config, dry_run=dry_run)
 
+        # The record of a study, fed back, names that study's trajectory: this
+        # one analyses its own. Any other beside a simulation is refused.
+        from fastmdxplora.config.before_run import phases_planned, refuse_another_s_trajectory
+        from fastmdxplora.config.recorded import (
+            leave_what_it_will_simulate,
+            read_the_study_it_records,
+        )
+
+        planned = phases_planned(
+            {"include_phase": include} if include is not None else
+            {"exclude_phase": exclude} if exclude is not None else config)
+        config = dict(config)
+        before = config.get("analysis")
+        dropped = leave_what_it_will_simulate(config, source=self._config_path, phases=planned)
+        read_the_study_it_records(config, source=self._config_path, phases=planned)
+        if dropped or config.get("analysis") is not before:
+            self._config_data = config
+        refuse_another_s_trajectory(config, phases=planned)
+
         batch = BatchExplorer(
             config=self._config_path,
             config_data=self._config_data,
@@ -820,6 +859,10 @@ class FastMDXplora:
             force=force,
             **({"rerun_windows": rerun_windows} if rerun_windows else {}),
             **({"keep_previous": True} if keep_previous else {}),
+            # The phases this call asks for, where it names them: a stopping
+            # rule is judged by these, not by the file's.
+            **({"include_phase": include, "exclude_phase": exclude}
+               if include is not None or exclude is not None else {}),
         )
         # explore()-level phase overrides win over the config file.
         if include is not None:
@@ -857,10 +900,11 @@ class FastMDXplora:
         mean what they mean there: `duration_ns` the total production the
         study should end with, `extra_ns` an amount more.
         """
-        from fastmdxplora.simulation.resume import extend_study, extension_of
+        from fastmdxplora.simulation.extending import (
+            extend_as_configured,
+            extension_as_configured_said,
+        )
 
-        simulation = dict(config.get("simulation") or {})
-        total, more = simulation.get("duration_ns"), simulation.get("extra_ns")
         root = study.resolve()
         self.output_dir = root
         manifest = {}
@@ -870,17 +914,13 @@ class FastMDXplora:
             pass
         system = str(manifest.get("system") or root.name)
         if dry_run:
-            plan = extension_of(root, total_ns=total, more_ns=more)
+            possible, said = extension_as_configured_said(root, config)
             result = RunResult(
                 run_id="s1", system=system, output_dir=root,
-                status="planned" if plan.possible else "error",
-                message=(f"Would extend {root.name}: {plan.as_text()}"
-                         if plan.possible else str(plan.refusal)))
+                status="planned" if possible else "error", message=said)
             self.results = [result]
             return self.results
-        answer = extend_study(root, total_ns=total, more_ns=more,
-                              checkpoint_interval_steps=simulation.get(
-                                  "checkpoint_interval_steps"))
+        answer = extend_as_configured(root, config)
         if not answer.get("ok"):
             result = RunResult(run_id="s1", system=system, status="error",
                                output_dir=root, message=str(answer.get("error")),
@@ -935,6 +975,8 @@ class FastMDXplora:
 
             validate_config({"systems": [{"system": str(self.system)}], phase: dict(settings)},
                             require_systems=True)
+        # Of this phase, with what it is given: nothing else runs in it.
+        self._say_the_banner({phase: settings or {}}, [phase])
         return settings
 
     def compare(self, *, output_dir: str | os.PathLike | None = None) -> Path | None:
@@ -1237,8 +1279,10 @@ class FastMDXplora:
         unset or names no prepared system: then setup runs as asked, and the
         simulation phase refuses a name that points at nothing, as before.
         """
-        simulation = {**(self.options.get("simulation") or {}),
-                      **((override or {}).get("simulation") or {})}
+        from fastmdxplora.config.loader import over
+
+        simulation = over("simulation", self.options.get("simulation"),
+                          (override or {}).get("simulation"))
         named = simulation.get("setup_from") or simulation.get("prepared_from")
         if not named:
             return None
@@ -1284,9 +1328,53 @@ class FastMDXplora:
             f"(--rerun keeps what it replaces in previous/)."
         , code="environment.path.exists")
 
+    def _say_the_banner(self, options: dict[str, dict[str, Any]], phases: list[str]) -> None:
+        """The opening banner, as a run of ``phases`` begins, once for the same: with
+        the settings that run will use, those given to the call included. Said
+        as the object was made, a call's own (`explore(options=...)`) came
+        after it, and it named pH 7.4 and 300 K of a run at pH 3.5 and 290 K."""
+        said = {phase: dict(options.get(phase) or {}) for phase in phases}
+        if self._banner_said == said:
+            return
+        self._banner_said = said
+        from fastmdxplora import __version__
+
+        # The settings this run will use, not the ones a command line
+        # mentioned. The banner reconstructed them from sys.argv, so a run
+        # driven by a config file showed the defaults for everything -- the
+        # step counts, the timestep, the temperature -- while using the
+        # config's values. A banner that reports different settings from the
+        # ones in force is worse than no banner.
+        simulation = dict(options.get("simulation") or {})
+        # And setup's, which it read only from a config named on the command
+        # line: a study given from Python announced pH 7.4 and the automatic
+        # force field while it prepared at pH 7.0 with CHARMM36.
+        setup = dict(options.get("setup") or {})
+        self._presenter.banner(
+            System=self.system,
+            Output=str(self.output_dir),
+            Version=__version__,
+            **{key: str(value) for key, value in simulation.items()
+               if isinstance(value, (int, float, str, bool))},
+            **{f"setup_{key}": str(setup[key])
+               for key in ("ph", "ion_concentration_M", "forcefield")
+               if setup.get(key) is not None},
+            # A list of files is what is simulated, whichever gave it: the
+            # study, the system's own block or a flag.
+            **({"setup_force_field": ", ".join(
+                [files] if isinstance(files, str) else [str(one) for one in files])}
+               if (files := setup.get("force_field")) else {}),
+            # Its options whole: what they leave out is not looked for in
+            # the config file, whose value a flag or a system may have replaced.
+            of_the_run="yes",
+            phases=",".join(phases),
+        )
+
     def _merge_options(
         self, override: dict[str, dict[str, Any]] | None
     ) -> dict[str, dict[str, Any]]:
+        from fastmdxplora.config.loader import over
+
         merged: dict[str, dict[str, Any]] = {p: dict(self.options.get(p, {})) for p in PHASES}
         if override:
             for phase, opts in override.items():
@@ -1294,7 +1382,7 @@ class FastMDXplora:
                     raise StudyError(
                         f"Unknown phase '{phase}' in options. Valid: {PHASES}"
                     , code="config.phase.unknown")
-                merged[phase].update(opts)
+                merged[phase] = over(phase, merged[phase], opts)
             # Settings given to explore() pass the validator, as those given
             # anywhere else do. They were merged over the constructor's
             # unchecked, so explore(options={"simulation": {"duraton_ns": 50}})
@@ -1514,21 +1602,12 @@ class FastMDXplora:
         """
         import zipfile
 
-        bundle = self.output_dir / "report" / "project_bundle.zip"
-        if not bundle.is_file():
+        if not (self.output_dir / "report" / "project_bundle.zip").is_file():
             return
-
-        wanted = [name for name in ("manifest.json", "resolved_config.yml")
-                  if (self.output_dir / name).is_file()]
-        if not wanted:
-            return
+        from fastmdxplora.report.bundle import refresh_bundle
 
         try:
-            with zipfile.ZipFile(bundle, "a", zipfile.ZIP_DEFLATED) as archive:
-                held = set(archive.namelist())
-                for name in wanted:
-                    if name not in held:
-                        archive.write(self.output_dir / name, name)
+            refresh_bundle(self.output_dir)
         except (OSError, zipfile.BadZipFile) as exc:  # pragma: no cover
             logger.warning("Could not add the run record to the bundle: %s", exc)
 
@@ -1677,35 +1756,42 @@ class FastMDXplora:
 
     def _recorded_phase_selection(self, plan: "list[str] | None" = None
                                   ) -> "tuple[Any, Any] | None":
-        """The phases the study's resolved config already records, where
-        they include the simulation, with the phases run now (``plan``)
-        added; or None. A study recorded as `[setup, simulation]` and then
-        analysed was kept so, its analysis left out of its record."""
-        import yaml
+        from fastmdxplora.config.recorded import phases_of_the_study
 
-        try:
-            data = yaml.safe_load((self.output_dir / "resolved_config.yml").read_text(
-                encoding="utf-8"))
-        except (OSError, yaml.YAMLError):
-            return None
-        if not isinstance(data, dict):
-            return None
-        include, exclude = data.get("include_phase"), data.get("exclude_phase")
-        if isinstance(include, list) and include and "simulation" not in include:
-            return None
-        if isinstance(exclude, list) and "simulation" in exclude:
-            return None
-        return _with_the_phases_run(include, exclude, plan)
+        return phases_of_the_study(self.output_dir, plan)
 
-    def _write_resolved_config(self) -> None:
-        """Write the fully-merged configuration for reproducibility.
+    def _refuse_with_nothing_to_analyse(self, plan: list[str],
+                                        options: dict[str, Any] | None) -> None:
+        """Refuse a plan that analyses alone where there is nothing to read,
+        with nothing moved and no record written: a run of a study of several
+        is then an error of its own, and the others are analysed. A plan that
+        prepares or simulates is one whose trajectory is not expected yet."""
+        if "analysis" not in plan or {"setup", "simulation"} & set(plan):
+            return
+        from fastmdxplora.analysis.analyze import nothing_to_analyse
 
-        Produces ``resolved_config.yml`` capturing the system, output,
-        phase selection, and per-phase options actually used. The file is
-        a valid FastMDXplora config — feeding it back to ``--config``
-        reproduces the run.
-        """
-        from fastmdxplora.config import write_resolved_config
+        why = nothing_to_analyse(Path(self.output_dir),
+                                 self._merge_options(options).get("analysis") or {})
+        if why is not None:
+            raise MissingResultError(why, code="analysis.data.absent")
+
+    def _make_way_as_asked(self, marker: Path, plan: list[str], *, keep: bool) -> None:
+        """Clear what is run again, with the record the study will have saved
+        beside it first (`batch.explorer.CLEARING`): stopped part-way, it held
+        what it had not cleared under the record of before, and a resume took
+        it as done, or ran it, at those settings."""
+        from fastmdxplora.config.generate import resolved_config_text
+        from fastmdxplora.replaced import ORDER, make_way, outputs_of
+
+        out = Path(self.output_dir)
+        stale = [phase for phase in ORDER[min(map(ORDER.index, plan)):]] if plan else []
+        if any(outputs_of(out, phase) for phase in stale):
+            text = resolved_config_text(self._as_recorded(), out, to_run_again=stale)
+            _put_in_place(marker, json.dumps({"keep": keep, "plan": plan, "record": text}))
+        make_way(out, plan, keep=keep, say=self._presenter.info)
+
+    def _as_recorded(self) -> dict[str, Any]:
+        """The run as `write_resolved_config` is given it."""
         from fastmdxplora.utils.presenter import get_presenter
 
         recorded = getattr(self, "_recorded_phases", None)
@@ -1713,7 +1799,7 @@ class FastMDXplora:
         exclude = getattr(self, "_resolved_exclude", None) or self._config_exclude
         if recorded is not None:
             include, exclude = recorded
-        resolved = {
+        return {
             "system": self.system,
             "system_id": getattr(self, "_system_id", None),
             # Run again over a recorded simulation, the study is where it
@@ -1726,17 +1812,31 @@ class FastMDXplora:
             "exclude_phase": exclude,
             "options": getattr(self, "_resolved_options", None) or self.options,
             "derived": getattr(self, "_derived", None) or {},
+            "plan": getattr(self, "_planned", None) or [],
             # How the study was written travels with it. The config that
             # comes back out has to say the same thing the one that went in
             # did, or re-running an agent-written study produces a record
             # claiming a person wrote it.
             **dict(getattr(self, "study_options", {}) or {}),
         }
+
+    def _write_resolved_config(self) -> bool:
+        """Write the fully-merged configuration for reproducibility.
+
+        Produces ``resolved_config.yml`` capturing the system, output,
+        phase selection, and per-phase options actually used. The file is
+        a valid FastMDXplora config: feeding it back to ``--config``
+        reproduces the run.
+        """
+        from fastmdxplora.config import write_resolved_config
+
         try:
-            path = write_resolved_config(resolved, self.output_dir)
+            path = write_resolved_config(self._as_recorded(), self.output_dir)
             logger.debug("Wrote resolved config: %s", path)
+            return True
         except Exception as exc:  # noqa: BLE001 -- never fail a run over this
             logger.debug("Could not write resolved config: %s", exc)
+            return False
 
     def _configure_logging(self) -> None:
         """Wire up console and file logging for this project session.
@@ -1810,18 +1910,6 @@ def _same_directory(first: Path, second: Path) -> bool:
         return Path(first).resolve() == Path(second).resolve()
     except OSError:
         return False
-
-
-def _with_the_phases_run(include: Any, exclude: Any, plan: "list[str] | None") -> tuple[Any, Any]:
-    """A recorded phase selection with the phases run now added."""
-    from fastmdxplora.config.schema import PHASE_SCHEMAS
-
-    now = [str(p) for p in plan or []]
-    if isinstance(include, list) and include:
-        include = [p for p in PHASE_SCHEMAS if p in {str(x) for x in include} | set(now)]
-    if isinstance(exclude, list) and exclude:
-        exclude = [p for p in exclude if str(p) not in now] or None
-    return include, exclude
 
 
 def _a_simulation_recorded(output_dir: Path) -> bool:

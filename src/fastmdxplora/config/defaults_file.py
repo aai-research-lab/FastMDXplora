@@ -43,7 +43,8 @@ from pathlib import Path
 from typing import Any
 
 __all__ = ["DEFAULTS_FILE", "YourDefaults", "defaults_for", "find_defaults",
-           "read_defaults", "refused_with", "with_defaults", "write_defaults"]
+           "read_defaults", "refused_with", "run_in_a_study",
+           "with_defaults", "write_defaults"]
 
 DEFAULTS_FILE = "fastmdx-defaults.yml"
 
@@ -157,7 +158,8 @@ def _one_study_s(block: str, key: str, value: Any) -> tuple[str, str] | None:
             import json
 
             return name, (f"is one study's setting; given as `{json.dumps(value)}` it sets "
-                          "nothing, so take it out of the file")
+                          "nothing, so take it out of the file. Given a value, it would belong in "
+                          "that study's config")
         return name, _ONE_STUDY_SAID[name]
     if name == "analysis.options" and isinstance(value, dict):
         for analysis, given in value.items():
@@ -196,6 +198,13 @@ def _one_of() -> tuple[frozenset[str], ...]:
 def _answers(name: str, given: set[str]) -> bool:
     """Whether settings ``given`` (dotted names) already set ``name``."""
     if name in given:
+        return True
+    from fastmdxplora.config.loader import every_word_for
+
+    # `select_atoms`, typed as Atoms analysed, is `selection`: a default
+    # filled in beside it was the one read.
+    phase, _, key = name.partition(".")
+    if any(f"{phase}.{word}" in given for word in every_word_for(phase, key)):
         return True
     return any(name in group and group & given for group in _one_of())
 
@@ -299,9 +308,12 @@ def read_defaults(path: str | Path) -> YourDefaults:
             one = _one_study_s(key, str(setting), value)
             if one is not None:
                 name, said = one
+                # Said once: the words for a setting given as nothing end
+                # with where a value of it belongs.
+                belongs = "" if "belong in that study's config" in said else (
+                    ": it belongs in that study's config")
                 raise ConfigError(
-                    f"{where} sets `{name}`, which {said}. {_THE_RULE}: "
-                    "it belongs in that study's config.",
+                    f"{where} sets `{name}`, which {said}. {_THE_RULE}{belongs}.",
                     code="config.option.inapplicable", option=name, context=DEFAULTS_FILE)
     try:
         # Checked as part of a config: every setting known, every value one
@@ -310,6 +322,15 @@ def read_defaults(path: str | Path) -> YourDefaults:
         import copy
 
         validate_config(copy.deepcopy(data))
+    except ConfigError as exc:
+        raise ConfigError(f"{where}: {exc}", code=exc.code,
+                          **exc.refusal.details) from exc
+    from fastmdxplora.config.before_run import refuse_what_can_be_seen
+
+    try:
+        # A selection it gives that MDTraj cannot parse was refused of each
+        # study in turn, by a setting the study did not have.
+        refuse_what_can_be_seen(data)
     except ConfigError as exc:
         raise ConfigError(f"{where}: {exc}", code=exc.code,
                           **exc.refusal.details) from exc
@@ -450,6 +471,79 @@ def defaults_for(start: str | Path, *, home: str | Path | None = None) -> YourDe
     return read_defaults(found) if found is not None else None
 
 
+def run_in_a_study(config: dict[str, Any], defaults: YourDefaults | None, study: str | Path,
+                   *, windows_only: bool = False
+                   ) -> tuple[dict[str, Any], YourDefaults | None, list[str], list[str]]:
+    """``config`` and your ``defaults`` as they apply to a run in ``study``,
+    a folder that holds a study already: the config with the phases that ran
+    and are not run again as they ran; the defaults for the others; and, as
+    said, what is kept where it is now given another value, and what a phase
+    run again had before where that was another.
+
+    A phase run again is run as in a new study, so its defaults are filled.
+    They were left out of every run into such a folder: a Config run again
+    with `--force-overwrite` ran at 300 K where the first run took the lab's
+    310 K, as did a simulation run after its own setup.
+
+    With ``windows_only`` (`--rerun-window`) the simulation runs again for
+    some of an umbrella study's windows, combined with the ones kept: what
+    the config leaves unset is what those ran with. A window at another
+    temperature than its neighbours was combined with them unseen.
+    """
+    from dataclasses import replace
+
+    from fastmdxplora.config.before_run import phases_planned
+    from fastmdxplora.config.recorded import as_it_ran, what_ran
+    from fastmdxplora.config.schema import PHASE_SCHEMAS
+    from fastmdxplora.replaced import phases_kept, phases_that_ran
+
+    kept = ["setup", "simulation"] if windows_only else phases_kept(
+        Path(study), phases_planned(config))
+    laid, said = as_it_ran(config, study, [p for p in kept if p in ("setup", "simulation")],
+                           unset_only=windows_only, defaults=defaults)
+    if defaults is not None:
+        defaults = replace(
+            defaults,
+            values={block: given for block, given in defaults.values.items() if block not in kept},
+            whys={name: why for name, why in defaults.whys.items()
+                  if name.partition(".")[0] not in kept})
+    # What is run again, compared with what it ran with before: a default
+    # filled now, or one it took then that is no longer given.
+    recorded = what_ran(study)
+    filled, names = with_defaults(laid, defaults)
+    then = recorded.get("decisions") if isinstance(recorded.get("decisions"), dict) else {}
+    took = [str(name) for name, reason in then.items()
+            if isinstance(reason, dict) and reason.get("source") == DEFAULTS_FILE]
+    again = phases_that_ran(Path(study)) - set(kept)
+    before: list[str] = []
+    if (config.get("simulation") or {}).get("resume_from"):
+        again = set()  # Carried on from where it was, not run again.
+    for name in dict.fromkeys([*names, *took]):
+        block, _, key = name.partition(".")
+        if block not in again or not key or _answers(name, _swept(config)):
+            continue
+        was, now = _of_each(recorded, name), _of_each(filled, name)
+        own = PHASE_SCHEMAS[block].defaults().get(key)
+        for system_id, held in was.items():
+            if held is not None and held != now.get(system_id, own):
+                before.append(f"{name} {held}" + (f" for {system_id}" if len(was) > 1 else ""))
+    return laid, defaults, said, before
+
+
+def _of_each(config: dict[str, Any], name: str) -> dict[str, Any]:
+    """``name`` as each system of a config is given it, by the system's id."""
+    from fastmdxplora.config.loader import over
+    from fastmdxplora.config.recorded import _block, _blocks_by_id
+    from fastmdxplora.config.schema import PHASE_SCHEMAS
+
+    block, _, key = name.partition(".")
+    study = _block(config, block)
+    schema = PHASE_SCHEMAS.get(block)
+    own = schema.defaults().get(key) if schema is not None else None
+    return {system_id: {key: own, **over(block, study, _block(entry, block))}.get(key)
+            for system_id, entry in _blocks_by_id(config.get("systems")).items()}
+
+
 def _swept(config: dict[str, Any]) -> set[str]:
     sweep = config.get("sweep")
     return {str(name) for name in sweep} if isinstance(sweep, dict) else set()
@@ -473,7 +567,9 @@ def with_defaults(config: dict[str, Any],
     simulation = config.get("simulation") if isinstance(config.get("simulation"), dict) else {}
     if simulation.get("resume_from"):
         return config, []
-    skipped_blocks = {"setup"} if simulation.get("setup_from") else set()
+    # (`prepared_from` is its earlier name.)
+    skipped_blocks = {"setup"} if (simulation.get("setup_from")
+                                   or simulation.get("prepared_from")) else set()
     swept = _swept(config)
     out = dict(config)
     decisions = dict(out.get("decisions") or {}) if isinstance(
@@ -584,6 +680,8 @@ def refused_with(config: dict[str, Any], filled: dict[str, Any],
 
     if defaults is None or filled is config:
         return None
+    # A stopping rule is judged only of a study with its systems.
+    require_systems = require_systems or bool(config.get("systems"))
     try:
         validate_config(copy.deepcopy(config), require_systems=require_systems)
     except ConfigError:

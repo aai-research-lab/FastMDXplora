@@ -279,6 +279,8 @@ def test_a_resume_gives_before_and_after_by_the_clock(tmp_path, monkeypatch, cap
         _state,
     )
 
+    # Its frames are stood in for by a file that is no trajectory.
+    monkeypatch.setattr("fastmdxplora.analysis.loading._frames_in", lambda *_: 10**6)
     root = _a_variable_step_study_stopped_in_its_extension(tmp_path)
     # Steps times the timestep, as the plan counts them: 2,500 x 2 fs.
     monkeypatch.setattr(resume, "extension_of", lambda study, **_: resume.Continuation(
@@ -394,7 +396,10 @@ def test_its_join_analysed_again_by_hand_owes_nothing(extended, monkeypatch, cap
     assert "so saved in previous/report" in printed
     config = _config(study)
     assert config["output"] == str(study)
-    assert config["analysis"]["trajectory"] == str(study / "joined" / "production.dcd")
+    # Its own trajectory, which the record does not name.
+    assert config["analysis"].get("trajectory") is None
+    read = json.loads((study / "analysis" / "analysis_manifest.json").read_text())
+    assert Path(read["trajectory_read_at"]) == (study / "joined" / "production.dcd").resolve()
     # Its report written again as the line says, it is finished: the marker
     # left, every resume joined and analysed it again.
     assert main(["report", "--output", study.name]) == 0

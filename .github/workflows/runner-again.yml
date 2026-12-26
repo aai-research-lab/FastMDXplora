@@ -1,0 +1,42 @@
+# A job of `Tests` that GitHub never gave a runner is asked for again, once.
+#
+# The macOS jobs of #115 and #118 ended with "The job was not
+# acquired by Runner of type hosted even after multiple attempts": red, with
+# no step run. `scripts/ask_for_a_runner_again.py` says when a run is asked
+# for again and when it is not; a job that ran and failed never is.
+#
+# `workflow_run` runs the default branch's copy of this file and of the
+# script, with the write permission below, also for a pull request from a
+# fork. It never checks out or runs the pull request's code, and reads the
+# run only through the API.
+name: A runner asked for again
+
+on:
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  ask:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The default branch's script, never the pull request's files.
+      # actions/checkout v5.1.0
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: scripts/ask_for_a_runner_again.py
+          sparse-checkout-cone-mode: false
+      - name: Ask again for the jobs never given a runner
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/ask_for_a_runner_again.py

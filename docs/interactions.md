@@ -16,12 +16,12 @@ fastmdx explore --system 181L --setup-forcefield amber-openff \
 
 ## What it computes
 
-Eight interaction types, each implemented against a published criterion named
-in the rule's own docstring.
+Eight interaction types, each with its criterion and where it comes from. The
+hydrogen bond's is a common convention rather than one paper's.
 
 | Interaction | Criterion | Source |
 |---|---|---|
-| Hydrogen bond | D···A < 3.5 Å, D-H···A > 120° | McDonald & Thornton 1994 |
+| Hydrogen bond | D···A < 3.5 Å, D-H···A > 120° | A common heavy-atom criterion, with ProLIF's distance |
 | Hydrophobic | C···C < 4.0 Å, both bonded only to carbon or hydrogen | PLIP |
 | Salt bridge | opposite charged groups < 4.5 Å, centre to centre | ProLIF |
 | π-stacking | ring centres < 5.5 Å, planes within 30° of parallel or perpendicular, offset < 2.0 Å | PLIP |
@@ -49,7 +49,7 @@ Every threshold is a parameter of its rule in
 `fastmdxplora.analysis.interactions`, because the published values disagree
 and the disagreement is a real one rather than a rounding difference; the
 analysis runs them at these defaults. PLIP allows a
-hydrogen bond at 4.1 Å and 100°; the literature standard is 3.5 Å and 120°.
+hydrogen bond at 4.1 Å and 100°; ProLIF needs 3.5 Å and 130°; here it is 3.5 Å and 120°.
 This is not the criterion of the `hbonds` analysis, which is Baker and
 Hubbard's 2.5 Å from the hydrogen to the acceptor, nor of `pl_hbonds`, which is
 Wernet and Nilsson's angle-dependent distance, and the three do not count the
@@ -63,8 +63,8 @@ functions directly (`hydrogen_bonds(..., distance_nm=0.41, angle_deg=100.0)`):
 they are not options of `pl_interactions`, which refuses them as
 `analysis.option.inapplicable`.
 
-Where the tools disagree about chemistry rather than geometry, the literature
-decides and the disagreement is recorded. PLIP counts fluorine as a halogen
+Where the tools disagree about chemistry rather than geometry, the choice and
+its reason are recorded. PLIP counts fluorine as a halogen
 bond donor; ProLIF does not. Organic fluorine bound to carbon has a negative
 σ-hole and does not halogen bond, so it is excluded by default; the halogen rule's
 `include_fluorine` matches PLIP for anyone comparing, called directly as the
@@ -78,8 +78,12 @@ coordinates. The chemistry is resolved before any geometry is computed, by the
 first of these that works:
 
 1. an SDF you supply with `ligand_chemistry`
-2. the run's own `setup/ligands/<resname>.sdf`, written when setup prepared it
-   from the Chemical Component Dictionary
+2. the file setup prepared the ligand from, as `setup/setup_parameters.json`
+   records it (`ligand_poses`): the one it fetched from the Chemical Component
+   Dictionary and protonated for the pH, or the one you gave it, whatever its
+   name, which is used with the protonation it has. Several ligands, and several
+   copies of one, are each read from their own file. A MOL2 is read from the SDF setup saves of
+   the molecule it simulated
 3. inference from the coordinates with RDKit
 
 A file is used only where its atoms are this ligand's: its graph of elements
@@ -215,7 +219,8 @@ it requires MDAnalysis: a second trajectory library beside MDTraj, with its own
 file handling and its own selection language.
 
 What the checking found is recorded in [Protein-ligand interactions: implementation](interactions_design.md). Against
-ProLIF the partners agree exactly, and the counts agree once the threshold and
-counting differences are accounted for; MDTraj's `baker_hubbard` agrees on the
-protein-internal hydrogen bonds. Neither difference from ProLIF is a defect;
-both are settings.
+ProLIF the hydrogen bonds agreed on the system checked, once the angle and the
+counting were matched; the two take some different acceptors. **Hydrophobic
+contacts do not agree**, at any distance: the two take different atoms, and an
+occupancy can be near 100% here and 0 there. MDTraj's `baker_hubbard` agrees
+with the `hbonds` analysis on the protein-internal hydrogen bonds.

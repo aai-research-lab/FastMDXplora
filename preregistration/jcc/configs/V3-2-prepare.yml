@@ -1,0 +1,10 @@
+# V3 arm 2: alanine dipeptide, prepared once; the metadynamics run and the
+# five reference runs all start from it.
+output: runs/v3-2-prepared
+systems:
+  - system: structures/alanine-dipeptide.pdb
+include_phase: [setup]
+setup:
+  random_seed: 1
+  solvent_padding_nm: 2.0
+  ion_concentration_M: 0.0

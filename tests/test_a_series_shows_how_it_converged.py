@@ -197,7 +197,7 @@ class TestWhatCannotBeRead:
         said = record["equilibration"]
         assert said["mean"] == 3.0
         assert said["standard_error"] is None
-        assert said["refusal"] == "analysis.sampling.correlation_unresolved"
+        assert said["refusal"] == "analysis.sampling.no_variance"
         assert record["autocorrelation"]["correlation"] == [1.0]
         assert all(e is None for e in record["running_mean"]["standard_error"])
         assert record["histogram"]["equilibrated"]["counts"] == [

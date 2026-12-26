@@ -2044,7 +2044,9 @@ class TestFindingsAreSummarisedNotDumped:
         from fastmdxplora.report.document import _findings_notes
 
         notes = _findings_notes({
-            "ligand_chemistry": {"source": "run", "charge_was_ambiguous": False},
+            "ligand_chemistry": {
+                "source": "run", "charge_was_ambiguous": False, "protonation": "setup",
+                "confidence": "resolved during setup, protonated for pH 7.4"},
             "binding_modes": [{"fraction": 0.42}],
             "mode_transitions": {"observed_transitions": 96, "supported": True},
         })

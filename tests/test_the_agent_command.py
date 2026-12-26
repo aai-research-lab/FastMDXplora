@@ -290,8 +290,12 @@ class TestChoosingTheModel(unittest.TestCase):
             builtins.input = original
 
     def test_model_chooses_and_saves(self):
-        code, out = self.choose(["agent", "model"],
-                                ["1", "claude-sonnet-4-6", "sk-x", ""])
+        from unittest import mock
+
+        # The key is asked for first; the list is not read here (no network).
+        with mock.patch.object(model_config, "list_models", return_value=()):
+            code, out = self.choose(["agent", "model"],
+                                    ["1", "sk-x", "claude-sonnet-4-6", ""])
         self.assertEqual(code, 0)
         self.assertIn("No AI model chosen yet.", out)
         chosen = load_choice()

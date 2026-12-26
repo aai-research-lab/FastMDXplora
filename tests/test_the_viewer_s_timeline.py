@@ -117,6 +117,25 @@ def test_a_medoid_is_marked_by_its_recorded_time_where_frames_were_dropped(tmp_p
     assert (mark["frame"], mark["time_ns"]) == (4, 0.01)
 
 
+def test_a_medoid_past_the_frames_analysed_is_not_marked(tmp_path):
+    """A medoid numbered past the frames the clustering was given is no
+    frame of this trajectory: not marked at the track's end, where the
+    States panel finds that state's representative again."""
+    from fastmdxplora.gui.timeline_view import timeline_payload
+
+    _medoids(tmp_path, [(0, 3, 0.5), (1, 1000, 0.5)])
+    (tmp_path / "analysis" / "cluster" / "options.json").write_text(json.dumps(
+        {"analysis": "cluster", "findings": {"frames": {"n_frames_given": 10}}}),
+        encoding="utf-8")
+    marks = [m for m in timeline_payload(tmp_path)["marks"] if m["kind"] == "medoid"]
+    assert [m["frame"] for m in marks] == [3], marks
+    # The analysis's own count where the clustering's record gives none.
+    (tmp_path / "analysis" / "cluster" / "options.json").unlink()
+    _loaded(tmp_path, frame_times_ps=[2.0 * (k + 1) for k in range(10)], saving_interval_ps=2.0)
+    marks = [m for m in timeline_payload(tmp_path)["marks"] if m["kind"] == "medoid"]
+    assert [m["frame"] for m in marks] == [3], marks
+
+
 def test_a_one_frame_cluster_is_not_said_none_of_the_frames(tmp_path):
     from fastmdxplora.gui.timeline_view import timeline_payload
 

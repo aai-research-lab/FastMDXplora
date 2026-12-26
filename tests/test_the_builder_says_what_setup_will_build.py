@@ -125,7 +125,7 @@ class TestWhatItCannotSay:
     def test_a_form_that_does_not_build(self, monkeypatch) -> None:
         from fastmdxplora.gui import config_builder
 
-        def refuse(state, full=False):
+        def refuse(state, full=False, defaults=None):
             raise ValueError("the sweep cannot be read")
 
         monkeypatch.setattr(config_builder, "build_config", refuse)

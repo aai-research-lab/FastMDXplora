@@ -622,10 +622,16 @@ class LigandRMSD(Analysis):
 
     def _record_where_the_ligand_was(self, traj: md.Trajectory, measured) -> None:
         """Whether the ligand stayed at its site, in the findings."""
+        if measured is None and traj.topology.select("protein").size == 0:
+            self.findings["site"] = {"not_measured": (
+                "The system has no protein, so whether the ligand stayed at "
+                "its site was not measured.")}
+            return
         if measured is None:
             self.findings["site"] = {"not_measured": (
                 "The ligand touched no protein atom in the reference frame, so "
-                "it had no site to stay at or leave.")}
+                "it had no site to stay at or leave. Its RMSD is from that "
+                "unbound position, not from a pose.")}
             return
         distance, site = measured
         away = distance > AWAY_NM

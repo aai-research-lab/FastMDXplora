@@ -12,6 +12,7 @@ discontinuity; a correlation time computed across it means nothing.
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -109,6 +110,165 @@ class TestJoiningRefusesWhatItShould(unittest.TestCase):
             join_segments(self.root, self.root / "joined.dcd")
         self.assertEqual(refusal_of(caught.exception).code,
                          "simulation.resume.unsealed")
+
+    def _recorded(self, index, *, frames, step, finished=True, interval=100):
+        """A segment holding ``frames`` whose record is of ``step`` steps."""
+        from fastmdxplora.simulation.runner import write_checkpoint_sidecar
+
+        self.segment(index, frames=frames)
+        write_checkpoint_sidecar(
+            self.root / f"segment-{index:03d}" / "simulation" / "checkpoint.chk",
+            stage="production", step=step, ensemble="nvt", temperature_K=300.0,
+            timestep_fs=2.0, finished=finished, trajectory_interval_steps=interval)
+
+    def test_a_segment_shorter_than_its_record_refuses(self):
+        """Its file cut short, the next piece followed on as if nothing was
+        missing: 60 frames gone at the join, every later frame 12 ps early."""
+        for finished, keep in ((True, None), (False, {0: 10})):
+            with self.subTest(finished=finished):
+                self.setUp()
+                self._recorded(0, frames=7, step=1000, finished=finished)
+                self._recorded(1, frames=10, step=1000)
+                with self.assertRaises(MissingResultError) as caught:
+                    join_segments(self.root, self.root / "joined.dcd", keep_frames=keep)
+                said = refusal_of(caught.exception).message
+                self.assertIn("segment-000/simulation/production.dcd holds 7 frames; "
+                              "its run recorded 10. ", said)
+                # Its frames alone are not the study.
+                self.assertNotIn("fastmdx analyze", said)
+                self.assertIn("run the study again in a new folder", said)
+                self.assertEqual(refusal_of(caught.exception).code,
+                                 "simulation.resume.frames_missing")
+                self.assertFalse((self.root / "joined.dcd").exists())
+
+    def test_a_last_segment_shorter_than_its_record_is_said(self):
+        # Nothing follows it, so nothing is out of place.
+        from fastmdxplora.analysis.joining import frames_missing, logger
+
+        self._recorded(0, frames=10, step=1000)
+        self._recorded(1, frames=6, step=1000)
+        with self.assertLogs(logger, level="WARNING") as logs:
+            record = join_segments(self.root, self.root / "joined.dcd")
+        self.assertEqual(record["frames"], 16)
+        self.assertEqual(record["missing_at_the_end"], 4)
+        self.assertIn("holds 6 frames where its run recorded 10", logs.output[0])
+        self.assertIsNone(frames_missing(self.root, but_the_last=True))
+        from fastmdxplora.analysis.joining import missing_at_the_end
+
+        (self.root / "joined").mkdir()
+        (self.root / "joined" / "joined.json").write_text(json.dumps(record))
+        self.assertEqual(missing_at_the_end(self.root), 4)
+        # An extension would follow it, and is refused before it runs; only
+        # it has to be run again.
+        said = frames_missing(self.root)
+        self.assertIn("segment-001/simulation/production.dcd holds 6 frames", said)
+        self.assertIn("move segment-001 and any segment after it out", said)
+
+    def test_a_join_made_while_it_was_whole_is_kept(self):
+        """Joined again after its last piece was cut, the only copy of the
+        frames lost was written over."""
+        self._recorded(0, frames=10, step=1000)
+        self._recorded(1, frames=10, step=1000)
+        joined = self.root / "joined.dcd"
+        self.assertEqual(join_segments(self.root, joined)["frames"], 20)
+        whole = joined.read_bytes()
+        file = self.root / "segment-001" / "simulation" / "production.dcd"
+        mdtraj.load(str(file), top=str(file.with_name("topology.pdb")))[:6].save_dcd(str(file))
+        self.assertEqual(join_segments(self.root, joined)["frames"], 20)
+        self.assertEqual(joined.read_bytes(), whole)
+        joined.write_bytes(whole[: len(whole) // 2])
+        self.assertEqual(join_segments(self.root, joined)["frames"], 16)
+
+    def test_a_file_with_no_whole_frame_or_gone_holds_none(self):
+        """What a full disk leaves: MDTraj cannot open it, which read as
+        nothing to compare, and the extension ran before the join failed."""
+        from fastmdxplora.analysis.joining import frames_missing
+
+        for index in (0, 1):
+            for left in (0, 100, None):
+                with self.subTest(index=index, left=left):
+                    self.setUp()
+                    self._recorded(0, frames=10, step=1000)
+                    self._recorded(1, frames=10, step=1000)
+                    file = (self.root / f"segment-{index:03d}" / "simulation"
+                            / "production.dcd")
+                    if left is None:
+                        file.unlink()
+                    else:
+                        file.write_bytes(file.read_bytes()[:left])
+                    said = frames_missing(self.root)
+                    self.assertIn("is not there" if left is None
+                                  else "holds no frame that can be read", said)
+                    with self.assertRaises(MissingResultError):
+                        join_segments(self.root, self.root / "joined.dcd")
+
+    def _older(self, folder, *, step, planned, equilibration=0):
+        """Its record as written before the checkpoint named its interval:
+        the interval is in the run's own record."""
+        import json
+
+        side = folder / "simulation" / "checkpoint.chk.json"
+        record = json.loads(side.read_text())
+        del record["trajectory_interval_steps"]
+        side.write_text(json.dumps({**record, "step": step}))
+        (folder / "simulation" / "simulation_parameters.json").write_text(json.dumps(
+            {"parameters": {"trajectory_interval_steps": 100, "timestep_fs": 2.0}}))
+        (folder / "resolved_config.yml").write_text(
+            "systems:\n- system: a.pdb\nsimulation:\n  timestep_fs: 2.0\n"
+            f"  production_steps: {planned}\n  nvt_steps: {equilibration}\n"
+            "  npt_steps: 0\n  trajectory_interval_steps: 100\n")
+
+    def test_an_older_record_is_counted_too(self):
+        """Its finished piece cut short was joined with nothing said, and
+        its own trajectory gone, the extension ran before the join failed."""
+        from fastmdxplora.analysis.joining import frames_missing
+
+        self._recorded(0, frames=7, step=1000)
+        (self.root / "segment-000").rename(self.root / "s")
+        study = self.root / "s"
+        self._older(study, step=1000, planned=1000)
+        self.assertIn("holds 7 frames; its run recorded 10", frames_missing(study))
+        (study / "simulation" / "production.dcd").unlink()
+        self.assertIn("is not there; its run recorded 10 frames", frames_missing(study))
+
+    def test_an_oldest_record_s_equilibration_is_not_counted(self):
+        # Its step counted the whole run: 10 frames of production, whole.
+        from fastmdxplora.analysis.joining import frames_missing
+
+        self._recorded(0, frames=10, step=1500)
+        self._older(self.root / "segment-000", step=1500, planned=1000, equilibration=500)
+        self.assertIsNone(frames_missing(self.root))
+
+    def test_a_study_whose_own_trajectory_is_gone_is_said(self):
+        from fastmdxplora.analysis.joining import frames_missing
+
+        self._recorded(0, frames=10, step=1000)
+        (self.root / "segment-000").rename(self.root / "s")
+        study = self.root / "s"
+        self.assertIsNone(frames_missing(study))
+        (study / "simulation" / "production.dcd").unlink()
+        self.assertIn("s/simulation/production.dcd is not there", frames_missing(study))
+
+    def test_a_finished_segment_with_no_checkpoint_record_is_counted(self):
+        from fastmdxplora.analysis.joining import frames_missing
+
+        for index in (0, 1):
+            self._recorded(index, frames=9 + index, step=1000)
+        simulation = self.root / "segment-000" / "simulation"
+        (simulation / "checkpoint.chk.json").unlink()
+        (simulation / "state_final.xml").write_text("")
+        (simulation / "simulation_parameters.json").write_text(
+            json.dumps({"n_production_frames": 10}))
+        self.assertIn("holds 9 frames; its run recorded 10", frames_missing(self.root))
+
+    def test_frames_past_a_checkpoint_or_between_two_are_not_missing(self):
+        from fastmdxplora.analysis.joining import frames_missing
+
+        self._recorded(0, frames=13, step=1040, finished=False)
+        self._recorded(1, frames=10, step=1000)
+        self.assertIsNone(frames_missing(self.root, {0: 10}))
+        self.assertEqual(join_segments(self.root, self.root / "joined.dcd",
+                                       keep_frames={0: 10})["frames"], 20)
 
     def test_segments_at_different_spacings_refuse(self):
         # What a continuation left to choose its own interval wrote: the

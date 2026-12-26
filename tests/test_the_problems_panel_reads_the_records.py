@@ -448,6 +448,40 @@ def test_a_shortfall_s_length_is_never_said_in_powers_of_ten(more_ns, said):
     assert "e+0" not in text
 
 
+def test_openmm_s_plugins_with_no_driver_are_one_warning_and_no_problem(tmp_path):
+    """A healthy run on a computer with no NVIDIA driver had four problems,
+    each a library's name with "No remedy is recorded."."""
+    _write(tmp_path, "manifest.json", {"phases": [{"name": "setup", "status": "ok"}]})
+    _status(tmp_path, "completed")
+    where = "/opt/miniforge3/envs/fastmdx/lib/plugins"
+    _logged(tmp_path, *[(logging.WARNING, (
+        f"  a plugin did not load: Error loading library {where}/libOpenMM{name}.so: "
+        "libcuda.so.1: cannot open shared object file: No such file or directory"))
+        for name in ("CUDA", "RPMDCUDA", "DrudeCUDA", "AmoebaCUDA")],
+        (logging.WARNING, "The padding was grown to 1.55 nm."))
+    items = problems_payload(tmp_path)["items"]
+    assert [(item["kind"], item["fix"], item["reason"]) for item in items] == [
+        ("warning", "", "The padding was grown to 1.55 nm."),
+        ("warning", "", "4 OpenMM plugins for CUDA did not load: libcuda.so.1, which the NVIDIA "
+                        "driver installs, was not found. A run then uses another platform where "
+                        "one is there, unless CUDA was asked for; the CPU can be a hundred times "
+                        "slower than a graphics card.")]
+    assert items[1]["title"] == "OpenMM's CUDA platform did not load"
+    # Every reason is said, once each, and one platform is one item.
+    _logged(tmp_path, *[(logging.WARNING, f"  a plugin did not load: Error loading library {line}")
+                        for line in (
+        f"{where}/libOpenMMCUDA.so: /lib/libm.so.6: version `GLIBC_2.38' not found",
+        f"{where}/libOpenMMOpenCL.dylib: dlopen({where}/libOpenMMOpenCL.dylib, 0x0009): Library "
+        "not loaded: @rpath/libOpenCL.1.dylib",
+        f"{where}/libOpenMMPmeCPU.so: libfftw3f.so.3: cannot open shared object file")])
+    found = {item["title"]: item["reason"] for item in problems_payload(tmp_path)["items"]}
+    assert "5 OpenMM plugins for CUDA" in found["OpenMM's CUDA platform did not load"]
+    assert "GLIBC_2.38' not found" in found["OpenMM's CUDA platform did not load"]
+    assert "libOpenCL.1.dylib" in found["OpenMM's OpenCL platform did not load"]
+    # The CPU's is as logged.
+    assert "libOpenMMPmeCPU.so" in found["Warning in the study's log"]
+
+
 def test_a_retryable_refusal_keeps_its_registry_remedy(tmp_path):
     refusal = {"code": "environment.service.unreachable",
                "message": "The service did not answer."}

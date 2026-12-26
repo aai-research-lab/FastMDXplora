@@ -423,6 +423,20 @@ class Analysis(ABC):
         """Y-axis label when the user has not overridden it. See :meth:`default_xlabel`."""
         return None
 
+    def _with_its_molecules_whole(self, traj: md.Trajectory) -> md.Trajectory:
+        """The trajectory to analyse, its molecules made whole where they
+        were given split (:func:`_whole_if_broken`), and that said in the
+        findings. For ``run`` and every ``run`` that replaces it.
+
+        Said before ``compute``, and written again if ``compute`` then
+        fails, so a failed run still says it; cleared first, so an instance
+        run again does not carry it."""
+        self.findings.pop("made_whole", None)
+        traj, made_whole = _whole_if_broken(traj)
+        if made_whole:
+            self.findings["made_whole"] = made_whole
+        return traj
+
     # ------------------------------------------------------------------
     # Public entry points
     # ------------------------------------------------------------------
@@ -438,13 +452,7 @@ class Analysis(ABC):
         options_path = self._write_options_manifest()
 
         try:
-            # Said before `compute`, and written again below if `compute`
-            # then fails, so a failed run still says it; cleared first, so
-            # an instance run again does not carry it.
-            self.findings.pop("made_whole", None)
-            traj, made_whole = _whole_if_broken(traj)
-            if made_whole:
-                self.findings["made_whole"] = made_whole
+            traj = self._with_its_molecules_whole(traj)
             self.result = self.compute(traj)
             self._record_what_the_mean_is_worth(traj)
             self._qualify_by_the_solute_image(traj)
@@ -757,8 +765,15 @@ class Analysis(ABC):
                        linestyle=":", linewidth=0.8, zorder=1)
 
         equilibrated_from = float(x[discard]) if discard < n_frames else float(x[0])
+        from fastmdxplora.statistics import withheld_reason
+
         error = record.get("standard_error")
-        has_error = error is not None and np.isfinite(error) and error > 0
+        # As every page reads the verdict: a mean withheld for too few
+        # independent samples keeps its computed error in the record, and the
+        # figure drew the band and gave "93.13 +/- 0.14" where the report
+        # said that no error is given.
+        has_error = (error is not None and np.isfinite(error) and error > 0
+                     and withheld_reason(record) is None)
         if has_error:
             ax.fill_between([equilibrated_from, float(x[-1])],
                             mean - error, mean + error,
@@ -838,6 +853,12 @@ class Analysis(ABC):
             if counted is None:
                 return head
             return f"{head}\n({counted})"
+        from fastmdxplora.statistics import DRIFTING_CODES, withheld_code
+
+        if withheld_code(record) in DRIFTING_CODES:
+            # Not for want of samples: a drifting mean can have hundreds.
+            return (f"mean after equilibration {mean:.4g}{unit}\n"
+                    "(still drifting: no error bar)")
         if counted is None:
             return f"mean after equilibration {mean:.4g}{unit}\n(no error bar)"
         return (f"mean after equilibration {mean:.4g}{unit}\n"

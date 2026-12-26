@@ -132,7 +132,7 @@ Giving both `--include` and `--exclude` exits **2** with a message.
 
 | Flag | What it does |
 |---|---|
-| `--dry-run` | Validate everything, print the plan, run nothing. Creates no output directory. Also refuses a system setup could not read (a structure file that is not there, a name that is no PDB identifier, a sequence) and a selection MDTraj cannot parse, and says what is worth knowing before the run, as the GUI's Check it does |
+| `--dry-run` | Validate everything, print the plan, run nothing. Creates no output directory. Also refuses a system setup could not read (a structure file that is not there, a name that is no PDB identifier, a sequence) and a selection MDTraj cannot parse, and says what is worth knowing before the run, as the GUI's Check it does. Of a study carried on (`simulation.resume_from`), says how much would be added to it and which settings given are not used, or why it would be refused, as the run is (a setting the study does not have, a length with no frame in it) |
 | `--force-overwrite`, `--force` | Run phases whose output the folder already holds, removing that output first |
 | `--rerun` | As `--force-overwrite`, keeping what it replaces in the study's `previous/<phase>` |
 | `--rerun-window N [N ...]` | Umbrella studies: run these windows again in place, keep the rest, recombine |
@@ -204,7 +204,8 @@ Prepare a system and stop. Flag names here drop the `--setup-` prefix.
 
 ```bash
 --ligand ligand.sdf [more.sdf ...]
---ligand-name BNZ
+--ligand-name BNZ                 # its residue name in the structure (several: from their file names)
+--ligand-pose file                # start where the file has it, not the structure
 --ligand-net-charge 0
 --ligand-forcefield openff-2.2.1
 --no-ligand-clash-check
@@ -471,6 +472,11 @@ fastmdx explore --config study.yml --dashboard --dashboard-stop-on-complete
 `--dashboard` turns live telemetry on for the simulation whether or not
 `live_telemetry` was set.
 
+Without `--dashboard-stop-on-complete` the GUI stays up after the study until
+you press Ctrl-C, also after a Ctrl-C that stopped the study. A SIGTERM during
+the study (a cluster job's end) stops both, so the job ends once its study has
+stopped; so does a SIGINT where there is no terminal.
+
 ---
 
 ## `mcp`
@@ -732,7 +738,10 @@ stdout; what the runs print goes to stderr, the C libraries' output included. Se
 ## Flags and Configs together
 
 **Flags win over the file.** Only flags you actually typed override it; an
-unset flag leaves the file's value alone.
+unset flag leaves the file's value alone. A flag replaces a system's own value
+too, which is said (an umbrella study's windows are not listed one by one), and
+replaces a setting under either of its names (`--simulate-pressure-atm` a
+file's `pressure_bar`, `--simulate-production-steps` its `duration_ns`).
 
 ```bash
 fastmdx explore --config study.yml --setup-ph 6.0

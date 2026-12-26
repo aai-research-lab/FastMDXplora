@@ -39,7 +39,8 @@ def test_a_chart_s_range_is_forgotten_and_a_study_without_the_series_shows_its_f
             low, high = (float(fields.nth(0).get_attribute(end)) for end in ("min", "max"))
             fields.nth(0).fill(f"{low + (high - low) * 0.2:g}")
             fields.nth(1).fill(f"{low + (high - low) * 0.5:g}")
-            page.locator(f"{CHART} form.series-range button[type=submit]").click()
+            page.locator(f"{CHART} form.series-range").get_by_role(
+                "button", name="Apply range").click()
             page.wait_for_function(f"() => document.querySelector('{CHART} svg')"
                                    ".getAttribute('aria-label').startsWith('RMSD, 4 points')")
             # Another study opened: the charts forget what was chosen on them.

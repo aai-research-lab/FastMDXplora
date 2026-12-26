@@ -1379,9 +1379,9 @@ def between_rounds(project_root: str | Path, status: dict[str, Any] | None = Non
     root = Path(project_root)
     if root.name == "simulation":
         root = root.parent
-    if root.parent.name != "runs":
+    study = _study_of(root)
+    if study == root:
         return None
-    study = root.parent.parent
     status = read_study_status(root) if status is None else status
     # Only a run that finished what it was asked so far waits: one that failed
     # or stopped is said as it is, one going as going.

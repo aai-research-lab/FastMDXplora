@@ -255,3 +255,235 @@ def test_a_part_that_cannot_be_read_leaves_its_page_empty(tmp_path: Path, monkey
     assert 'id="overview-methods-card"' not in html
     assert 'data-series="rmsd"' not in html
     assert '<article class="analysis-card"' in html
+
+
+@pytest.fixture
+def report_in_the_gui(tmp_path: Path):
+    """A finished study's report, its GUI open in a browser."""
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+
+    root = _study(tmp_path / "study", manifest=FINISHED)
+    (root / "resolved_config.yml").write_text("systems: [{system: 1L2Y}]\n", encoding="utf-8")
+    (root / "report").mkdir()
+    (root / "report" / "report.md").write_text("# A study\n\nText.\n", encoding="utf-8")
+    odd = root / "%2e%2e" / "api"
+    odd.mkdir(parents=True)
+    (odd / "notes.txt").write_text("a file\n", encoding="utf-8")
+    _write(root)
+    session = start_dashboard_session(output=str(root), host="127.0.0.1", port=0)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_context(viewport={"width": 1600, "height": 900},
+                                       accept_downloads=True).new_page()
+            page.set_default_timeout(30000)
+            page.goto(session.url + "#overview", wait_until="domcontentloaded")
+            page.wait_for_selector("body.state-ready")
+            page.study = root
+            yield page, session.url
+            browser.close()
+    finally:
+        session.stop()
+
+
+def _framed(page):
+    page.evaluate("() => window.FastMDXFrame.previewPath('report/dashboard.html')")
+    handle = page.wait_for_selector("#side-preview-body iframe")
+    frame = handle.content_frame()
+    frame.wait_for_selector("body[data-theme]")
+    return frame
+
+
+def test_a_report_s_links_work_in_the_gui_s_side_panel(report_in_the_gui) -> None:
+    """The report shown in the side panel is sandboxed: its links to files
+    were refused by the launch key, "Open full size" did nothing and
+    Download saved nothing. The GUI follows them."""
+    page, url = report_in_the_gui
+    frame = _framed(page)
+    frame.evaluate("() => { location.hash = '#analysis'; }")
+    with page.expect_popup() as opened:
+        frame.click(".ac-footer a[target='_blank']")
+    opened.value.wait_for_load_state()
+    assert opened.value.url.split("?")[0] == url + "/artifacts/analysis/rmsd/rmsd.png"
+    opened.value.close()
+    frame.evaluate("() => { location.hash = '#report'; }")
+    page.wait_for_timeout(500)  # a double click follows once
+    with page.expect_download() as saved:
+        frame.click("a[download][href$='report.md']")
+    assert Path(saved.value.path()).read_text(encoding="utf-8").startswith("# A study")
+    # The report is still there, where it was.
+    assert frame.is_visible("section[data-page='report']")
+
+
+def test_a_page_of_a_study_asks_the_gui_for_nothing_else(report_in_the_gui) -> None:
+    """Any HTML in a study can ask as the report does: nothing without a
+    person's press, no address of its own, no file the study does not list."""
+    page, url = report_in_the_gui
+    frame = _framed(page)
+    opened: list = []
+    page.context.on("page", lambda new: opened.append(new))
+    # Asked by a timer, once a press (and Playwright's own `evaluate`, which
+    # counts as one) is over: a browser holds it for about 5 s.
+    frame.evaluate("""() => setTimeout(() =>
+        parent.postMessage({fastmdx: 'follow', href: 'report.md', download: false}, '*'), 7000)""")
+    page.wait_for_timeout(9000)
+    assert opened == []
+    for href in ("https://example.org/", "javascript:alert(1)", "/api/app-state", "/?x=1",
+                 "../../outside.txt", "/artifacts/../api/app-state", "gone.md",
+                 "https://doi.org.example.org/x", "//example.org/artifacts/report/report.md",
+                 "https://github.com/aai-research-lab/../evil/x",
+                 "https://github.com/aai-research-lab/%2e%2e/evil/x",
+                 "https://github.com/aai-research-lab/%2e%2e%2fevil"):
+        _pressed(frame, [href])
+        page.wait_for_timeout(1100)
+    assert opened == []
+    # A folder named as an escaped "..": its file, never the GUI's own route.
+    _pressed(frame, ["/artifacts/%252e%252e/api/notes.txt"])
+    page.wait_for_timeout(1500)
+    assert [tab.url for tab in opened] == [
+        url + "/artifacts/%252e%252e/api/notes.txt"]
+    # A burst asked in one press: one link followed.
+    saved: list[str] = []
+    page.on("download", lambda file: saved.append(file.suggested_filename))
+    _pressed(frame, ["report.md"] * 10, download=True)
+    page.wait_for_timeout(2000)
+    assert saved == ["report.md"] and len(opened) == 1
+
+
+def _pressed(frame, hrefs, *, download: bool = False) -> None:
+    """A press in the page, asking for each of ``hrefs``."""
+    frame.evaluate("""([hrefs, download]) => { document.onclick = () => hrefs.forEach((href) =>
+        parent.postMessage({fastmdx: 'follow', href, download}, '*')); }""", [hrefs, download])
+    frame.click("h1:visible")
+
+
+def _switched(page, folder) -> None:
+    """Another study opened by another window."""
+    page.evaluate("""(folder) => fetch('/api/explore/switch', {method: 'POST',
+        headers: {'content-type': 'application/json'}, body: JSON.stringify({folder})})""",
+                  str(folder))
+
+
+def _another(page) -> Path:
+    other = _study(page.study.parent / "other", manifest=FINISHED)
+    (other / "resolved_config.yml").write_text("systems: [{system: 1UAO}]\n", encoding="utf-8")
+    (other / "report").mkdir()
+    (other / "report" / "report.md").write_text("# Another\n", encoding="utf-8")
+    _write(other)
+    return other
+
+
+def _save_pressed(page, frame) -> str:
+    """Report, Download pressed: what was saved, or what was said."""
+    frame.evaluate("() => { location.hash = '#report'; }")
+    page.evaluate("() => { const t = document.getElementById('dashboard-toast');"
+                  " if (t) t.textContent = ''; }")
+    saved: list = []
+
+    def keep(file) -> None:
+        saved.append(file)
+
+    page.on("download", keep)
+    frame.click("a[download][href$='report.md']")
+    for _ in range(80):
+        page.wait_for_timeout(100)
+        said = page.evaluate(
+            "() => (document.getElementById('dashboard-toast') || {}).textContent || ''")
+        if saved or "links" in said:
+            break
+    page.remove_listener("download", keep)
+    return Path(saved[0].path()).read_text(encoding="utf-8") if saved else said
+
+
+def test_a_report_of_a_study_left_opens_no_file_of_the_one_open(report_in_the_gui) -> None:
+    """Another study opened elsewhere while its report was shown: a link of
+    the report saved the other study's file of the same name."""
+    page, _ = report_in_the_gui
+    frame = _framed(page)
+    # Pressed at once, before this window has heard of the switch.
+    _switched(page, _another(page))
+    assert "no longer open here" in _save_pressed(page, frame)
+
+
+def test_a_report_shown_just_after_a_switch_is_of_the_study_switched_to(report_in_the_gui) -> None:
+    """Shown before this window had heard of the switch, a report was taken
+    for the study left: its links were refused, and saved that study's files
+    once it was open again."""
+    page, _ = report_in_the_gui
+    _switched(page, _another(page))
+    frame = _framed(page)
+    assert _save_pressed(page, frame) == "# Another\n"
+    page.wait_for_timeout(1100)
+    _switched(page, page.study)
+    assert "no longer open here" in _save_pressed(page, frame)
+
+
+def test_a_study_switched_as_its_report_is_shown_is_told(report_in_the_gui) -> None:
+    """Switched between the page and the word of whose it is: no link of it
+    is followed as either study's."""
+    page, _ = report_in_the_gui
+    other = _another(page)
+    page.evaluate("""() => { const real = window.fetch; let asked = 0;
+        window.fetch = function (url, ...rest) {
+            // The second ask, once the page is in, kept back.
+            if (String(url).includes('/api/app-state') && ++asked === 2) {
+                return new Promise((go) => { window.askNow = go; })
+                    .then(() => real.call(this, url, ...rest));
+            }
+            return real.call(this, url, ...rest); }; }""")
+    frame = _framed(page)
+    page.wait_for_function("() => window.askNow")
+    _switched(page, other)
+    page.evaluate("() => window.askNow()")
+    said = _save_pressed(page, frame)
+    assert "could not be told" in said or "no longer open here" in said, said
+
+
+def test_a_file_written_since_and_an_outside_link_are_followed_or_said(report_in_the_gui) -> None:
+    page, url = report_in_the_gui
+    frame = _framed(page)
+    page.evaluate("() => { window.FastMDXFrame.showTab('files'); }")
+    (Path(page.study) / "analysis" / "rmsd" / "a#b 50%.txt").write_text("1\n", encoding="utf-8")
+    with page.expect_popup() as opened:
+        _pressed(frame, ["../analysis/rmsd/a%23b%2050%25.txt"])
+    opened.value.wait_for_load_state()
+    assert opened.value.url == url + "/artifacts/analysis/rmsd/a%23b%2050%25.txt"
+    assert opened.value.text_content("body").strip() == "1"
+    opened.value.close()
+    page.wait_for_timeout(1100)
+    _pressed(frame, ["https://example.org/paper"])
+    page.wait_for_function("() => /outside the study, to example.org/.test("
+                           "(document.getElementById('dashboard-toast') || {}).textContent)")
+
+
+def test_a_report_in_a_tab_of_its_own_opens_its_figures_and_says_no_download(
+        report_in_the_gui) -> None:
+    page, url = report_in_the_gui
+    page.goto(url + "/artifacts/report/dashboard.html#analysis")
+    page.click(".ac-footer a[target='_blank']")
+    page.wait_for_url("**/analysis/rmsd/rmsd.png*")
+    page.go_back()
+    page.evaluate("() => { location.hash = '#report'; }")
+    page.click("a[download][href$='report.md']")
+    page.wait_for_selector("#dashboard-toast.show")
+    assert "Files page" in page.text_content("#dashboard-toast")
+    assert "dashboard.html" in page.url
+
+
+def test_a_series_range_is_applied_in_the_gui_s_side_panel(report_in_the_gui) -> None:
+    """The sandbox submits no form: Apply range did nothing there, by its
+    button or by Enter."""
+    page, _ = report_in_the_gui
+    frame = _framed(page)
+    frame.evaluate("() => { location.hash = '#analysis'; }")
+    status = frame.wait_for_selector(".series-range .series-range-status", state="attached")
+    ends = frame.query_selector_all(".series-range input")
+    ends[0].fill("1")
+    frame.click(".series-range button:has-text('Apply range')")
+    assert status.text_content() == "Showing the selected range."
+    ends[1].fill("99")
+    ends[1].press("Enter")
+    assert status.text_content() == "End must be within the available range."

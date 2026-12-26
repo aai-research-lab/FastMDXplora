@@ -14,7 +14,7 @@
   var SVG = "http://www.w3.org/2000/svg";
   var FALLBACK = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00"];
   var last = null;       // the last payload drawn
-  var pending = false;   // a request in flight
+  var pending = null;    // the request in flight
 
   var STATE_WORDS = {
     met: "determined as asked",
@@ -477,14 +477,23 @@
     roundsTable(data);
   }
 
+  /* One request at a time. A load asked for while one is in flight is
+   * remembered and asked once it ends: that request may have read the
+   * record before the change that asked, and dropping the ask left the
+   * card on the old record until the next half-minute poll. */
+  var askedAgain = false;
   function load() {
-    if (pending) return Promise.resolve();
-    pending = true;
-    return fetch("/api/stopping", { cache: "no-store" })
+    if (pending) { askedAgain = true; return pending; }
+    askedAgain = false;
+    pending = fetch("/api/stopping", { cache: "no-store" })
       .then(function (res) { return res.json(); })
       .then(render)
       .catch(function () { render(null); })
-      .then(function () { pending = false; });
+      .then(function () {
+        pending = null;
+        if (askedAgain) return load();
+      });
+    return pending;
   }
 
   /* Asked for when the study or the page changes; on each poll while a

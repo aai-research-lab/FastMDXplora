@@ -173,14 +173,15 @@ def _deep_merge_options(
     base: dict[str, dict[str, Any]],
     overrides: dict[str, dict[str, Any]],
 ) -> dict[str, dict[str, Any]]:
-    """Merge per-phase option dicts; overrides win per option key."""
+    """Merge per-phase option dicts; overrides win per setting, whichever of
+    its names each side gives (:func:`fastmdxplora.config.loader.over`)."""
+    from fastmdxplora.config.loader import over
+
     out: dict[str, dict[str, Any]] = {p: dict(v) for p, v in base.items()}
     for phase, opts in overrides.items():
         if not isinstance(opts, dict):
             continue
-        merged = dict(out.get(phase, {}))
-        merged.update(opts)
-        out[phase] = merged
+        out[phase] = over(phase, out.get(phase), opts)
     return out
 
 
@@ -409,10 +410,11 @@ def normalize_summary_for_validation(data: dict[str, Any]) -> None:
                 valid = sorted(schema.field_names())
                 raise SweepError(
                     f"Sweep axis '{axis}' names option '{option}', which is "
-                    f"not a valid {phase} option{_suggest(option, set(valid))}. "
+                    f"not a valid {phase} option{_suggest(option, set(valid), phase)}. "
                     f"Valid: {', '.join(valid)}.",
                     code="config.option.unknown", option=str(axis),
                     context="sweep", permitted=[f"{phase}.{v}" for v in valid],
-                    suggestion=(f"{phase}.{s}" if (s := _suggestion_only(
-                        option, set(valid))) else None),
+                    # Another block's setting is named whole already.
+                    suggestion=((s if "." in s else f"{phase}.{s}") if (
+                        s := _suggestion_only(option, set(valid), phase)) else None),
                 )

@@ -30,12 +30,12 @@ def _record_of(root: Path, refused: list[Path] | None = None) -> dict[str, Any] 
     """The study's record: in its own folder, or, for one replica's folder
     (`runs/<id>`), in the study's. Each one linked out of the study, and so
     not read (`record_access`), is added to ``refused``."""
+    from fastmdxplora.batch.explorer import campaign_of
     from fastmdxplora.refusals import OutsideWorkspace
     from fastmdxplora.simulation.stopping import RECORD
 
-    places = [root]
-    if root.parent.name == "runs":
-        places.append(root.parent.parent)
+    study = campaign_of(root)
+    places = [root] if study is None else [root, study]
     for place in places:
         try:
             # Through `record_access`, held to the study where the read is.

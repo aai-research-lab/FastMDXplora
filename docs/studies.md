@@ -309,6 +309,17 @@ Deposition settings given at the top level apply to both, because they describe
 the hills and there is only one set of those. Each variable keeps its own
 selections, its own `sigma` and its own walls.
 
+**The surface is the sum of the hills as PLUMED laid them.** PLUMED ends each
+hill where the exponent of its Gaussian (`(dx/sigma)²/2`, summed over the
+variables) reaches 6.25, which is 3.54 `sigma` in one variable, and from
+version 2.8 stretches it slightly so that it reaches zero there. `HILLS` names
+the kernel (`kerneltype`), and the surface and the reweighting are computed
+with it. For `stretched-gaussian`, which PLUMED 2.8 and later write, the
+surface is the one `plumed sum_hills` gives on the same grid.
+A file that names no kernel, or one FastMDXplora does not know, is summed as
+whole Gaussians; `hill_kernel` in `metadynamics_surface.json` says which was
+used.
+
 **The surface is judged one dimension at a time**, on the free energy along
 each variable with the other integrated out. That is the point of doing it that
 way: a run can fill a torsion thoroughly while the distance it was also biasing

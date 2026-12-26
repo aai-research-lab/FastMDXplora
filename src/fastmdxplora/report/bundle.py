@@ -14,11 +14,10 @@ chignolin study's bundle was 7.3 GB, most of it two copies of one matrix
 the dendrogram never needed. The report says the same list where it names
 the bundle.
 
-The top-level ``manifest.json`` and ``resolved_config.yml`` are added by the
-orchestrator once every phase has finished, because they do not exist while
-this runs. Until they were, the archive went out with thirteen megabytes of
-results and no record of what produced them -- and this docstring said
-otherwise.
+What the study writes as it ends, after this (:data:`WRITTEN_AS_IT_ENDS`: its
+manifest, its config, its dashboard), is put in once it has
+(:func:`refresh_bundle`). Until it was, the archive went out with thirteen
+megabytes of results and no record of what produced them, or an earlier one.
 """
 
 from __future__ import annotations
@@ -26,6 +25,9 @@ from __future__ import annotations
 from fastmdxplora.replaced import PREVIOUS
 from fastmdxplora.study_files import is_scratch
 from fastmdxplora.utils.logging import get_logger
+import copy
+import os
+import shutil
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -117,6 +119,105 @@ def _split(root: Path, bundle_path: Path) -> tuple[list[Path], list[tuple[str, i
     return files, sorted(left)
 
 
+#: What a study writes as it ends, once the bundle is made: put last in it,
+#: and put in again as the study leaves it (`refresh_bundle`).
+WRITTEN_AS_IT_ENDS = ("resolved_config.yml", "simulation/live_status.json",
+                      "simulation/live_events.log", "report/not_produced.json",
+                      "stopping.json", "report/dashboard.html", "manifest.json")
+
+
+#: Up to this, a bundle is refreshed in a copy and put in its place, so one
+#: killed meanwhile is left as it was. Past it a copy takes the disk and the
+#: time of the trajectory again, and its end is written in place.
+MOST_COPIED_BYTES = 10**9
+
+
+def refresh_bundle(root: Path) -> None:
+    """The bundle of the study at ``root``, where it has one, with what the
+    study wrote as it ended as it is now. The rest of it is not written
+    again: it is the trajectory, and right already."""
+    bundle_path = root / "report" / "project_bundle.zip"
+    if not bundle_path.is_file() or bundle_path.is_symlink():
+        return
+    # Another folder's too (`cp -l`): that one's stays as it is.
+    shared = bundle_path.stat().st_nlink > 1
+    if shared or bundle_path.stat().st_size <= MOST_COPIED_BYTES:
+        try:
+            _refreshed_in_a_copy(root, bundle_path)
+            return
+        except OSError:
+            # No room for a copy: in place, but never a shared one.
+            if shared:
+                raise
+    _refresh(root, bundle_path)
+
+
+def _refreshed_in_a_copy(root: Path, bundle_path: Path) -> None:
+    from fastmdxplora.record_access import _into_place, _temporary_beside
+
+    descriptor, name = _temporary_beside(bundle_path)
+    try:
+        with os.fdopen(descriptor, "wb") as copied, bundle_path.open("rb") as made:
+            shutil.copyfileobj(made, copied, 1 << 20)
+        _refresh(root, Path(name))
+        shutil.copymode(bundle_path, name)
+        _into_place(name, bundle_path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def _refresh(root: Path, bundle_path: Path) -> None:
+    with zipfile.ZipFile(bundle_path) as archive:
+        held = archive.infolist()
+    now = [name for name in WRITTEN_AS_IT_ENDS if (root / name).is_file()]
+    old = [one for one in held if one.filename in WRITTEN_AS_IT_ENDS]
+    first = min((one.header_offset for one in old), default=None)
+    if first is None or all(one.filename in WRITTEN_AS_IT_ENDS for one in held
+                            if one.header_offset >= first):
+        # They are its last (`build_bundle`): cut off, and written again.
+        with zipfile.ZipFile(bundle_path, "a", zipfile.ZIP_DEFLATED) as archive:
+            cut = archive.start_dir if first is None else first
+        with bundle_path.open("rb") as made:
+            made.seek(cut)
+            tail = made.read()
+        try:
+            with zipfile.ZipFile(bundle_path, "a", zipfile.ZIP_DEFLATED) as archive:
+                archive.filelist[:] = [one for one in archive.filelist
+                                       if one.filename not in WRITTEN_AS_IT_ENDS]
+                archive.NameToInfo = {one.filename: one for one in archive.filelist}
+                archive.start_dir = cut
+                for name in now:
+                    archive.write(root / name, name)
+        except BaseException:
+            # Stopped, or no room left: as it was, a whole archive.
+            with bundle_path.open("r+b") as made:
+                made.seek(cut)
+                made.write(tail)
+                made.truncate()
+            raise
+        return
+    # A bundle of an earlier version, which has them among the rest.
+    partial = bundle_path.with_name(bundle_path.name + ".part")
+    partial.unlink(missing_ok=True)
+    try:
+        with zipfile.ZipFile(bundle_path) as was, zipfile.ZipFile(
+                partial, "x", zipfile.ZIP_DEFLATED) as archive:
+            for name, one in {one.filename: one for one in held}.items():
+                if name not in WRITTEN_AS_IT_ENDS:
+                    to = copy.copy(one)
+                    # Its size past 4 GB as recorded there: written anew,
+                    # and given twice `unzip` refused the archive.
+                    to.extra = b""
+                    with was.open(name) as source, archive.open(
+                            to, "w", force_zip64=True) as sink:
+                        shutil.copyfileobj(source, sink, 1 << 20)
+            for name in now:
+                archive.write(root / name, name)
+        partial.replace(bundle_path)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
 def left_out_said(left: list[tuple[str, int, str]]) -> str:
     """The list written inside the bundle."""
     lines = ["These files of the study were left out of this bundle. They are "
@@ -171,17 +272,19 @@ def build_bundle(
     bundle_path = output_dir / "project_bundle.zip"
 
     files, left = _split(project_root, bundle_path)
+    # What the study writes again as it ends is last (`refresh_bundle`).
+    files.sort(key=lambda path: path.relative_to(project_root).as_posix() in WRITTEN_AS_IT_ENDS)
 
     with zipfile.ZipFile(
         bundle_path,
         mode="w",
         compression=zipfile.ZIP_DEFLATED,
     ) as zf:
+        if left:
+            zf.writestr(LEFT_OUT_LIST, left_out_said(left))
         for f in files:
             arcname = f.relative_to(project_root).as_posix()
             zf.write(f, arcname=str(arcname))
-        if left:
-            zf.writestr(LEFT_OUT_LIST, left_out_said(left))
 
     if left:
         logger.info("bundle: left out %d working file(s), %s, listed in %s inside it",

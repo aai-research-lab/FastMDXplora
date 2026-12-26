@@ -366,6 +366,37 @@ class TestTheCorpusHasSomewhereToRun:
         assert "mdanalysis" in job
         assert "prolif" in job
 
+    def test_it_runs_the_cross_tool_tests_that_skip_elsewhere(self) -> None:
+        """The cases that compare with MDAnalysis skip where it is absent,
+        which is every leg of the `test` job. The tools are imported first,
+        since a skip passes."""
+        runs = [str(step.get("run", ""))
+                for step in self._workflow()["jobs"]["corpus"]["steps"]]
+        at = next((i for i, run in enumerate(runs)
+                   if "tests/test_cross_tool_observables.py" in run), None)
+        assert at is not None, "no step runs the cross-tool tests"
+        assert "tests/test_cross_tool_helpers.py" in runs[at]
+        assert (runs[at].index("import MDAnalysis, prolif")
+                < runs[at].index("pytest"))
+        for name in ("test_cross_tool_observables.py", "test_cross_tool_helpers.py"):
+            assert (ROOT / "tests" / name).is_file()
+
+    def test_one_failed_step_does_not_cost_the_night_its_corpus(self) -> None:
+        """A step runs only if those before it passed, unless it says
+        otherwise: a red cross-tool case, or a structure that would not
+        fetch, would have left the corpus unrun. A failed install still
+        stops them all."""
+        steps = self._workflow()["jobs"]["corpus"]["steps"]
+        assert "pip install" in next(
+            s for s in steps if s.get("id") == "install")["run"]
+        held = [s for s in steps
+                if "test_cross_tool" in str(s.get("run", ""))
+                or "-m network" in str(s.get("run", ""))]
+        assert len(held) == 3
+        for step in held:
+            assert "!cancelled()" in step["if"], step["name"]
+            assert "steps.install.outcome == 'success'" in step["if"], step["name"]
+
     def test_it_is_built_from_the_environment_file(self) -> None:
         """openff-toolkit and openmm-plumed have no wheel at all, so a job
         that installs by pip runs this corpus with no ligand chemistry and no

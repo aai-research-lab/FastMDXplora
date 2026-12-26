@@ -288,7 +288,8 @@ pooled, why = summarise_segments(rmsd_series, joins_beside("scaffold-3.dcd"))
 piece, so nothing has to branch on whether a run was segmented.
 
 **Drift and scatter are not the same thing.** Segment means that disagree *in
-no order* say the per-segment errors are too small; the mean stands and its
+no order* say that the per-segment errors are too small or that the segments sit
+at different values, unless chance alone could do it; the mean stands and its
 error should be read as a lower bound. Segment means that *climb or fall* say
 the system had not equilibrated at the scale of the whole run: that is a refusal,
 `analysis.sampling.drifting`, and the remedy is a longer run rather than more

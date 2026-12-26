@@ -78,9 +78,14 @@ class TestTheRuleIsCheckedBeforeAnythingRuns:
             check_stopping(_study(), replicas=False, runs=3, phases=PHASES)
         assert refusal_of(raised.value).code == "simulation.stopping.no_replicas"
 
-    def test_a_piece_of_a_study_does_not_apply_it(self):
-        # An extension simulates only; an analysis rerun does not simulate.
-        assert check_stopping(_study(), replicas=False, runs=1, phases=["simulation"]) is None
+    def test_a_study_without_its_analyses_cannot_be_judged(self):
+        # It was dropped without a word. One begun so is still carried on.
+        with pytest.raises(StudyError, match="analysis phase is left out"):
+            check_stopping(_study(), replicas=True, runs=3, phases=["setup", "simulation"])
+        assert check_stopping(_study(), replicas=True, runs=3, phases=["simulation"],
+                              carried_on=True) is None
+
+    def test_an_analysis_rerun_does_not_apply_it(self):
         assert check_stopping(_study(), replicas=False, runs=1,
                               phases=["analysis", "report"]) is None
 
@@ -822,7 +827,7 @@ class TestTheStudyAppliesIt:
         with pytest.raises(ConfigError):
             BatchExplorer(config_data=_study(), output_dir=tmp_path / "study").dry_run()
 
-    def test_a_call_that_drops_analysis_does_not_apply_it(self, tmp_path):
+    def test_a_call_that_drops_analysis_is_refused(self, tmp_path):
         """Validation reads the config's own phases; `explore()` can narrow
         them after, and the batch layer reads them again then."""
         from fastmdxplora.batch.explorer import BatchExplorer
@@ -831,7 +836,8 @@ class TestTheStudyAppliesIt:
         explorer = BatchExplorer(config_data=config, output_dir=tmp_path / "study")
         assert explorer._stopping_rule()
         explorer._raw["include_phase"] = ["setup", "simulation"]
-        assert explorer._stopping_rule() is None
+        with pytest.raises(StudyError, match="analysis phase is left out"):
+            explorer._stopping_rule()
 
     def test_one_run_given_without_a_config_is_refused(self, tmp_path):
         from fastmdxplora import FastMDXplora

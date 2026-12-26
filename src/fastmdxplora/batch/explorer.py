@@ -416,10 +416,11 @@ def _said_stopped(folder: Path, said: str) -> None:
 
 def ended_by_a_stop_asked(results: Any) -> bool:
     """Whether a study ended because it was asked to stop (Ctrl+C, SIGTERM,
-    the GUI's Stop): a run of it stopped, and none ended in an error of its
+    the GUI's Stop): a run of it stopped, or was not started for it (one
+    asked for as the run before it had ended), and none ended in an error of its
     own (a worker killed, an analysis that failed: that is an error, exit
     1), the same for `fastmdx explore` and `fastmdx resume`."""
-    stopped = [run for run in results if _was_stopped(run)]
+    stopped = [run for run in results if _was_stopped(run) or _not_started_by_a_stop(run)]
     erred = [run for run in results if run.status == "error" and not _was_stopped(run)
              and getattr(run, "error_type", None) not in (
                  STOPPED_ERROR_TYPE, STOPPED_IN_THE_ROUNDS, CUT_IN_THE_ROUNDS)]
@@ -1192,10 +1193,11 @@ def _check_selections_against(prepared: Path, spec: dict[str, Any]) -> None:
         return
 
 
-def _what_would_fix_it(study: Any, *, leave_out: Any = ()) -> list[str]:
+def _what_would_fix_it(study: Any, *, leave_out: Any = (), said: str = "") -> list[str]:
     """What would fix each thing that stopped the study, and its price, as
     the console says it. Nothing where nothing stopped it. ``leave_out``:
-    runs, by name, whose remedies are not said."""
+    runs, by name, whose remedies are not said. ``said``: a refusal just
+    printed; a remedy that only repeats it is not printed after it."""
     try:
         from fastmdxplora.remedies import remedies_of
 
@@ -1206,6 +1208,12 @@ def _what_would_fix_it(study: Any, *, leave_out: Any = ()) -> list[str]:
     left = set(leave_out or ())
     found = [remedy for remedy in found or []
              if not (remedy.where in left or (remedy.covers and set(remedy.covers) <= left))]
+    if said:
+        from fastmdxplora.remedies import NOT_CARRIED_ON
+
+        found = [remedy for remedy in found
+                 if not (remedy.fix.startswith(NOT_CARRIED_ON)
+                         and remedy.fix[len(NOT_CARRIED_ON):].rstrip(".") in said)]
     if not found:
         return []
     lines = ["What would fix it:"]
@@ -1256,6 +1264,105 @@ def _skipped_run_result(spec: RunSpec, run_out: Path, message: str) -> "RunResul
 def _nothing_to_silence():
     """A context manager that lets the output through."""
     yield
+
+
+#: What a study is cleared of to be run again, and the record it then has,
+#: saved in its folder until that is done.
+CLEARING = ".fastmdxplora-clearing.json"
+#: The system an umbrella study's windows share, and the pull and the starts
+#: taken from it: of another system once its setup is another.
+SHARED = ("shared_setup", "seed_pull", "seeds")
+#: Those of before, until the study is no longer refused.
+SHARED_BEFORE = ".fastmdxplora-shared-before"
+
+
+def _to_be_cleared(study: Path) -> dict[str, Any] | None:
+    """What `CLEARING` says, None where nothing is to be cleared."""
+    try:
+        return json.loads((Path(study) / CLEARING).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+
+
+def refuse_while_part_cleared(study: Path, planned: list[str], *, windows: bool = False) -> None:
+    """Refuse to run a study stopped as it was cleared to be run again from a
+    later phase than it is cleared from, to extend it (no phase), or to run
+    some of its windows: what is not cleared yet, read as this study's, was
+    recorded at the settings of before, and then simulated at them."""
+    from fastmdxplora.replaced import ORDER
+
+    asked = _to_be_cleared(study)
+    if asked is None or (planned and not windows and min(map(ORDER.index, planned))
+                         <= min(map(ORDER.index, asked["plan"] or ["setup"]))):
+        return
+    raise OutputExistsError(
+        f"{study} was stopped as its earlier results were being cleared, to be "
+        f"run again, and some are still there. Run `fastmdx resume {study}` "
+        "first: it clears the rest and runs the study.", code="environment.path.exists")
+
+
+def clear_the_runs(study: Path) -> None:
+    """Clear a study run again as `CLEARING` says, and drop that: its runs
+    and what its windows shared, or a study of one run's own phases.
+
+    Called again as a study is resumed: stopped among its runs, it held some
+    at the settings of before, taken as done."""
+    from fastmdxplora.config.recorded import RECORDED
+    from fastmdxplora.orchestrator import _put_in_place
+    from fastmdxplora.replaced import make_way, remove
+    from fastmdxplora.simulation.resume import _still_running
+
+    asked = _to_be_cleared(study)
+    if asked is None:
+        return
+    _put_in_place(Path(study) / RECORDED, asked["record"])
+    for name in (SHARED_BEFORE, *(SHARED if asked.get("shared") else ())):
+        remove(Path(study) / name)
+    if "runs" not in asked:
+        make_way(Path(study), asked["plan"], keep=asked["keep"], say=logger.info)
+    for one in asked.get("runs", ()):
+        run = Path(study) / "runs" / one["run"]
+        # One still running is refused as it starts, with nothing moved.
+        if run.is_dir() and not _still_running(run):
+            _ask_the_run_again(run, one["options"], one["plan"])
+            make_way(run, one["plan"], keep=asked["keep"],
+                     say=lambda said, name=one["run"]: logger.info("%s: %s", name, said))
+    (Path(study) / CLEARING).unlink()
+
+
+def _ask_the_run_again(run: Path, options: dict[str, Any], plan: list[str]) -> None:
+    """Make a cleared run's own record ask what the study now does, which a
+    study stopped before it reaches the run is carried on from: left as it
+    was, the run was simulated at the settings of before. With its setup
+    kept, that is still as the record says."""
+    import yaml
+
+    from fastmdxplora.config.recorded import RECORDED
+    from fastmdxplora.config.schema import PHASE_SCHEMAS
+    from fastmdxplora.orchestrator import _put_in_place
+
+    file = run / RECORDED
+    if "setup" in plan or not (run / "setup").is_dir():
+        file.unlink(missing_ok=True)
+        return
+    try:
+        text = file.read_text(encoding="utf-8")
+        record = yaml.safe_load(text)
+    except (OSError, ValueError, yaml.YAMLError):
+        return
+    if not isinstance(record, dict):
+        return
+    for phase in plan:
+        record[phase] = {**PHASE_SCHEMAS[phase].defaults(), **(options.get(phase) or {})}
+    # Not its setup, which it keeps: named here, a resume prepared it again,
+    # another box of water than the study's other analyses knew.
+    record["include_phase"] = list(plan)
+    record.pop("exclude_phase", None)
+    if isinstance(record.get("decisions"), dict):
+        record["decisions"] = {name: why for name, why in record["decisions"].items()
+                               if str(name).partition(".")[0] not in plan}
+    header = "".join(line for line in text.splitlines(keepends=True) if line.startswith("#"))
+    _put_in_place(file, header + yaml.safe_dump(record, sort_keys=False))
 
 
 def _resume_run(spec_dict: dict[str, Any], run_out: str,
@@ -1487,6 +1594,7 @@ def _execute_run(
                 # expansion; a run's settings are that study's, not a person's.
                 _expanded_from_a_validated_study=True,
             )
+            fmdx._is_a_run_whole = True
             # A single-system explore() returns a one-element list of
             # RunResult; take its phases and re-stamp the run's identity.
             inner = fmdx.explore(
@@ -1556,11 +1664,11 @@ ALREADY_HOLD_RESULTS = "These output directories already hold results:"
 def campaign_of(run: Path) -> Path | None:
     """The study of several runs ``run`` (``<study>/runs/<run>``) is one of,
     or None: the one reading of "a run of a study". Its record of runs
-    (`batch_manifest.json`) names it; where that record is missing or not
-    readable as JSON, its record of rounds (`stopping.json`) names it; a
-    record of runs linked out of the study, and so not read, or naming no
-    run yet, leaves it a run of the study by its place. A study of its own saved in a folder named
-    ``runs`` is no run. Read in a hold of its own, the study's two records
+    (`batch_manifest.json`) names it, or its record of rounds
+    (`stopping.json`) does; a record of runs linked out of the study, and so
+    not read, or naming no run yet, leaves it a run of the study by its place.
+    A study of its own saved in a folder named ``runs`` is no run. Read in a
+    hold of its own, the study's two records
     only, never through a link, so a reader held to the run (Problems) has
     nothing refused for it."""
     import json
@@ -1583,7 +1691,7 @@ def campaign_of(run: Path) -> Path | None:
 
     def named_in(name: str, key_of: tuple[str, ...]) -> bool | None:
         try:
-            record = json.loads(record_access.read_text(study / name, encoding="utf-8"))
+            record = json.loads(record_access.read_text(held / name, encoding="utf-8"))
         except OutsideWorkspace:
             return True
         except (OSError, ValueError):
@@ -1592,7 +1700,8 @@ def campaign_of(run: Path) -> Path | None:
             return None
         found = set()
         for key in key_of:
-            for entry in record.get(key) or []:
+            entries = record.get(key)
+            for entry in entries if isinstance(entries, list) else []:
                 found.add(str(entry.get("run_id")) if isinstance(entry, dict) else str(entry))
         if not found:
             # A record of runs naming none yet: a run of it by its place.
@@ -1600,10 +1709,10 @@ def campaign_of(run: Path) -> Path | None:
         return run.name in found
 
     try:
-        with record_access.confined_records(study, admitted):
+        with record_access.confined_records(held, admitted):
             said = named_in("batch_manifest.json", ("planned", "runs"))
-            if said is None:
-                said = named_in("stopping.json", ("runs",))
+            if not said:
+                said = named_in("stopping.json", ("runs",)) or said
     except OSError:
         return None
     return study if said else None
@@ -1852,18 +1961,23 @@ def _what_it_was_prepared_for(shared: Path) -> dict[str, Any] | None:
     """What a shared system was prepared from: its `prepared_for.json`, or,
     for one prepared before that was written, its own setup record. None
     where neither can be read."""
-    try:
-        found = json.loads((shared / "prepared_for.json").read_text(encoding="utf-8"))
-        if isinstance(found, dict):
-            return found
-    except (OSError, ValueError):
-        pass
-    try:
-        setup = json.loads((shared / "setup" / "setup_parameters.json")
-                           .read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(setup, dict) or not isinstance(setup.get("parameters"), dict):
+    def read(name: str) -> dict[str, Any] | None:
+        try:
+            held = json.loads((shared / name).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return held if isinstance(held, dict) else None
+
+    found, setup = read("prepared_for.json"), read("setup/setup_parameters.json")
+    if setup is not None and not isinstance(setup.get("parameters"), dict):
+        setup = None
+    if found is not None:
+        asked = found.get("setup")
+        if setup is not None and isinstance(asked, dict) and asked.get("temperature_K") is None:
+            # As the study wrote it, unset; setup recorded what it used.
+            found["setup"] = {**asked, "temperature_K": setup["parameters"].get("temperature_K")}
+        return found
+    if setup is None:
         return None
     given = setup.get("input") or {}
     return {"system": given.get("system"), "setup": setup["parameters"],
@@ -1885,54 +1999,41 @@ def _what_differs(found: dict[str, Any], wanted: dict[str, Any]) -> list[str]:
     """The settings, and the system, a shared preparation differs from a
     study in. A setup record holds every setting the phase used, defaults
     included, so it is checked on what the study states; a setting it does
-    not hold cannot be confirmed and counts as different."""
+    not hold cannot be confirmed and counts as different. One a side does not
+    state is its default: a study resumed is read from its record, which
+    states every setting, and was refused as another's."""
+    from fastmdxplora.config.loader import _ONE_THING_TWO_WORDS
+    from fastmdxplora.config.schema import SETUP
+
     if found.get("structure_sha256") and wanted.get("structure_sha256"):
         same_system = found["structure_sha256"] == wanted["structure_sha256"]
     else:
         same_system = str(found.get("system")) == str(wanted["system"])
-    stated = wanted.get("setup") or {}
-    held = found.get("setup") or {}
+    def named_once(block: dict[str, Any] | None) -> dict[str, Any]:
+        """A setting under two names, compared as one."""
+        out = dict(block or {})
+        for one, other in _ONE_THING_TWO_WORDS["setup"]:
+            named = out.pop(other, None)
+            if named is not None:
+                out[one] = named
+        return out
+
+    stated, held = named_once(wanted.get("setup")), named_once(found.get("setup"))
     if found.get("read_from") == "setup record":
-        keys = set(stated)
+        # What setup worked out is held where the study leaves it to setup.
+        keys = {key for key, value in stated.items() if value is not None}
     else:
+        stated, held = {**SETUP.defaults(), **stated}, {**SETUP.defaults(), **held}
         keys = set(stated) | set(held)
+    if stated.get("temperature_K") is None or held.get("temperature_K") is None:
+        # Left to the run's own, and by one side not said which that was.
+        keys.discard("temperature_K")
     changed = sorted(key for key in keys
                      if key not in held or key not in stated
                      or not _same_setting(held[key], stated[key]))
     if not same_system:
         changed.insert(0, "system")
     return changed
-
-
-def _phases_it_recorded(output_dir: Path, study: dict[str, Any]) -> "tuple[Any, Any] | None":
-    """The phases a study of several runs recorded, where this run asks for
-    none of its simulation and the record says it simulated: its analysis
-    or report run again is still that study, and writing `[analysis,
-    report]` over its record made the Config that reproduces it reproduce
-    only its analysis (as a study of one run's does, `orchestrator`)."""
-    def simulates(include: Any, exclude: Any) -> bool:
-        return ((not isinstance(include, list) or not include or "simulation" in include)
-                and not (isinstance(exclude, list) and "simulation" in exclude))
-
-    if simulates(study.get("include_phase"), study.get("exclude_phase")):
-        return None
-    try:
-        import yaml
-
-        recorded = yaml.safe_load((Path(output_dir) / "resolved_config.yml").read_text(
-            encoding="utf-8"))
-    except Exception:  # noqa: BLE001 - nothing recorded, nothing kept
-        return None
-    if not isinstance(recorded, dict) or not any(
-            (Path(output_dir) / "runs").glob("*/simulation/live_status.json")):
-        return None
-    include, exclude = recorded.get("include_phase"), recorded.get("exclude_phase")
-    if not simulates(include, exclude):
-        return None
-    from fastmdxplora.orchestrator import _with_the_phases_run
-
-    now = study.get("include_phase")
-    return _with_the_phases_run(include, exclude, now if isinstance(now, list) else None)
 
 
 class BatchExplorer:
@@ -1969,6 +2070,8 @@ class BatchExplorer:
         resume: bool = False,
         rerun_windows: "list[int] | None" = None,
         keep_previous: bool = False,
+        include_phase: "list[str] | None" = None,
+        exclude_phase: "list[str] | None" = None,
     ) -> None:
         if config is None and config_data is None:
             raise StudyError("BatchExplorer requires `config` (path) or `config_data` (dict).", code="config.option.missing_companion")
@@ -1979,7 +2082,15 @@ class BatchExplorer:
         else:
             self.config_path = str(config)
             raw = load_config_file(self.config_path)
-        validate_config(raw, require_systems=True)
+        # A study carried on was accepted when it began, so its stopping rule
+        # is not held to what is refused of a new one.
+        from fastmdxplora.simulation.stopping import phases_of
+
+        validate_config(raw, require_systems=True,
+                        carried_on=bool(resume or rerun_windows),
+                        phases=None if include_phase is None and exclude_phase is None
+                        else phases_of({"include_phase": include_phase,
+                                        "exclude_phase": exclude_phase}))
         self._raw = raw
         # `--rerun` is `--force-overwrite` keeping what it replaces in each
         # run's previous/ (`fastmdxplora.replaced`).
@@ -2113,6 +2224,101 @@ class BatchExplorer:
                 "replaces in previous/)."
             , code="environment.path.exists")
 
+    def _make_way_for_every_run(self, include: Any, exclude: Any) -> None:
+        """Say what each run of a study run again (`--force-overwrite`,
+        `--rerun`) will write, to be cleared before the first of them starts
+        (`_clear_every_run`), and put the study's new record in its place.
+
+        Each run cleared its own as it started, so a study stopped in its
+        first run held the others' results of before, at the settings of
+        before, and carried on as if they had been asked for again."""
+        from fastmdxplora.config.before_run import phases_planned
+        from fastmdxplora.config.recorded import RECORDED
+        from fastmdxplora.orchestrator import _put_in_place
+        from fastmdxplora.replaced import remove
+
+        self._before_it_was_asked = None
+        planned = phases_planned({"include_phase": include, "exclude_phase": exclude})
+        if self.is_single or not {"setup", "simulation"} & set(planned):
+            # Its analyses or report again: a run not reached keeps its own.
+            # A study of one run is cleared by the run itself.
+            return
+        # Left by a stop: this run's is there only once it sets it aside.
+        remove(self.output_dir / SHARED_BEFORE)
+        marker, record = self.output_dir / CLEARING, self.output_dir / RECORDED
+        if not self.force or self.resume:
+            # What an earlier run was clearing is not to be done to this one's.
+            marker.unlink(missing_ok=True)
+            return
+        runs = []
+        for spec in self.run_specs:
+            options = dict(spec.options or {})
+            simulation = options.get("simulation") or {}
+            runs.append({"run": self._run_output_dir(spec).name, "options": options,
+                         "plan": [phase for phase in planned if phase != "setup" or not (
+                             simulation.get("setup_from") or simulation.get("prepared_from"))]})
+        shared = (self._is_umbrella and "setup" in planned and len(self._setup_blocks()) == 1
+                  and not any(self._named_prepared_system(spec) for spec in self.run_specs)
+                  and self._shared_system_differs())
+        # The marker first, with the record in it, which a study stopped from
+        # here on is carried on from: at any one step, both or neither.
+        asked = {"keep": self.keep_previous, "plan": max((one["plan"] for one in runs), key=len),
+                 "runs": runs, "record": self._study_config_text(), "shared": shared}
+        self._before_it_was_asked = {
+            path: path.read_text(encoding="utf-8") if path.is_file() else None
+            for path in (record, marker)}
+        _put_in_place(marker, json.dumps(asked, default=str))
+        _put_in_place(record, asked["record"])
+        if shared:
+            logger.info("The shared system was prepared from other settings than this study's, "
+                        "or from some it did not record; it is prepared again.")
+            before = self.output_dir / SHARED_BEFORE
+            before.mkdir()
+            try:
+                self._move_what_is_shared(self.output_dir, before)
+            except OSError:
+                # All of it aside or none, as `_leave_as_it_was` reads it.
+                self._move_what_is_shared(before, self.output_dir)
+                before.rmdir()
+                raise
+            # What is there from now on is this study's own.
+            _put_in_place(marker, json.dumps({**asked, "shared": False}, default=str))
+
+    @staticmethod
+    def _move_what_is_shared(source: Path, to: Path) -> None:
+        for name in SHARED:
+            if os.path.lexists(source / name):
+                (source / name).rename(to / name)
+
+    def _clear_every_run(self) -> None:
+        """Clear what `_make_way_for_every_run` said, once the windows' system
+        is there and nothing refuses the study: cleared before, a study that
+        named a system that is not there lost every window it held."""
+        if self._before_it_was_asked is not None:
+            self._before_it_was_asked = None  # From here on it is not as it was.
+            clear_the_runs(self.output_dir)
+
+    def _leave_as_it_was(self) -> None:
+        """Refused before anything was cleared: the study is as it was."""
+        from fastmdxplora.orchestrator import _put_in_place
+        from fastmdxplora.replaced import remove
+
+        if self._before_it_was_asked is None:
+            return
+        before = self.output_dir / SHARED_BEFORE
+        if before.is_dir():
+            for name in SHARED:
+                remove(self.output_dir / name)
+            self._move_what_is_shared(before, self.output_dir)
+            before.rmdir()
+        # The record first: its marker says it is another until it is back.
+        for path, text in self._before_it_was_asked.items():
+            if text is None:
+                path.unlink(missing_ok=True)
+            elif not path.is_file() or path.read_text(encoding="utf-8") != text:
+                # Not one that is as it was: the disk may be full.
+                _put_in_place(path, text)
+
     def _make_way_for_the_windows_named(self) -> None:
         """Move the windows to be run again aside, once the rest are checked.
 
@@ -2174,6 +2380,12 @@ class BatchExplorer:
                 f"them: {'; '.join(differ)}. Name them with --rerun-window too, "
                 "or restore the settings they ran with.",
                 code="config.option.conflicting")
+        from fastmdxplora.config.before_run import phases_planned
+
+        if (self._one_preparation_for_every_window(phases_planned(self._raw or {}))
+                and _a_prepared_system_is_there(self.output_dir / "shared_setup" / "setup")):
+            # Asked after the window had moved, the study was left without it.
+            self._refuse_another_shared_system()
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         aside = self.output_dir / "superseded"
         for index in self.rerun_windows:
@@ -2258,9 +2470,11 @@ class BatchExplorer:
         one too, and goes when it ends, however it ends, with each run's made
         in this process (`_forget_this_process_s_records`).
         """
+        from fastmdxplora.gui.dashboard_ended import as_they_stand, say_how_it_ended
         from fastmdxplora.simulation.runner import StopNow, listening_for_the_study
 
         self._holding_its_record = False
+        was = as_they_stand(self.output_dir)
         try:
             # The study's stop listener for the whole of it, its first pieces
             # to its summary (`runner._StopInTheStudy`): a second stop
@@ -2272,6 +2486,13 @@ class BatchExplorer:
                 except StopNow as now:
                     self._stopped_now(now)
                     raise
+                finally:
+                    self._forget_this_process_s_records()
+                    # A run's report is written before its study's rule is
+                    # done with it, and its record put back after a report
+                    # written again. Within the listener: a stop here is of a
+                    # study that has ended.
+                    say_how_it_ended(self.output_dir, was)
         finally:
             self._forget_this_process_s_records()
 
@@ -2386,6 +2607,11 @@ class BatchExplorer:
         include = self._raw.get("include_phase")
         exclude = self._raw.get("exclude_phase")
 
+        from fastmdxplora.config.before_run import phases_planned
+
+        refuse_while_part_cleared(
+            self.output_dir, phases_planned({"include_phase": include, "exclude_phase": exclude}),
+            windows=bool(self.rerun_windows))
         if self.rerun_windows:
             self._make_way_for_the_windows_named()
             self.resume = True
@@ -2431,8 +2657,16 @@ class BatchExplorer:
         listens = getattr(self, "_listens", None)
         if listens is not None:
             listens.stage = "preparation"
+        self._stopped_as_it_prepared = False
         try:
+            self._make_way_for_every_run(include, exclude)
             shared = self._maybe_prepare_once(include, exclude)
+            self._clear_every_run()
+        except Exception:
+            # A stop is no refusal: the study is still to be run as asked.
+            if not self._stopped_as_it_prepared:
+                self._leave_as_it_was()
+            raise
         finally:
             if listens is not None:
                 listens.stage = None
@@ -2545,7 +2779,8 @@ class BatchExplorer:
 
         replicas, _ = replicas_of(self._raw)
         return check_stopping(self._raw, replicas=replicas and not self.is_single,
-                              runs=len(self.run_specs), phases=phases_of(self._raw))
+                              runs=len(self.run_specs), phases=phases_of(self._raw),
+                              carried_on=bool(self.resume or self.rerun_windows))
 
     def _write_planned_stopping(self, targets: list) -> None:
         """What the study runs until, written before its first piece. A
@@ -2801,7 +3036,9 @@ class BatchExplorer:
 
         if round_ended(self.output_dir, resuming=True) is None:
             return False
-        stopped = [result for result in self.results if _was_stopped(result)]
+        # Asked as a run had just ended, a stop holds back the next alone.
+        stopped = ([result for result in self.results if _was_stopped(result)]
+                   or [result for result in self.results if _not_started_by_a_stop(result)])
         round_not_carried_on(self.output_dir, stopped[0].run_id,
                              {"ok": False, "stopped": True})
         before = {result.run_id: result for result in self._as_they_were}
@@ -3124,62 +3361,27 @@ class BatchExplorer:
 
         shared = self.output_dir / "shared_setup"
         prepared = shared / "setup"
-        # What the shared system was prepared from, so that reusing it is a
-        # checked claim. Its existence was the whole check, so a study re-run
-        # with pH 5.0 simulated every window in the pH 7.4 system it had
-        # prepared before, while its resolved config said 5.0.
-        wanted = {"system": str(self.run_specs[0].system),
-                  "setup": json.loads(next(iter(preparations)))}
-        # The structure's bytes too, where it is a file: the path alone
-        # passed a structure edited in place.
-        digest = _file_digest(self.run_specs[0].system)
-        if digest is not None:
-            wanted["structure_sha256"] = digest
+        wanted = self._what_the_windows_share_is_for()
         record = shared / "prepared_for.json"
         if _a_prepared_system_is_there(prepared):
-            found = _what_it_was_prepared_for(shared)
-            changed = None if found is None else _what_differs(found, wanted)
-            if (found is None or changed) and self.force:
-                logger.info("The shared system was prepared from %s, not what this study "
-                            "asks for; --force-overwrite prepares it again.",
-                            "settings it did not record" if found is None else "other settings")
-                import shutil
-
-                shutil.rmtree(shared)
-            elif found is None:
-                # An older shared system with neither record was reused with
-                # a warning, whatever it had been prepared from.
-                raise StudyError(
-                    f"The shared system in {shared} records neither what it was "
-                    "prepared from (prepared_for.json) nor its setup "
-                    "(setup/setup_parameters.json), so whether it is the system "
-                    "this study asks for cannot be checked. Re-run with "
-                    "--force-overwrite to prepare it again.",
-                    code="setup.prepared.unverifiable", path=str(shared))
-            elif changed:
-                raise StudyError(
-                    f"The shared system in {shared} was prepared with different "
-                    f"settings from this study's ({', '.join(changed)}), so every "
-                    "window would simulate a system other than the one asked for. "
-                    "Re-run with --force-overwrite to prepare it again, or restore the settings "
-                    "it was prepared with.",
-                    code="setup.prepared.mismatch", changed=changed)
-            elif found.get("read_from") == "setup record":
+            # With --force-overwrite, set aside by now (`_make_way_for_every_run`).
+            found = self._refuse_another_shared_system()
+            if found.get("read_from") == "setup record":
                 logger.info(
                     "The shared system in %s was prepared before what it was "
                     "prepared from was recorded; its setup record agrees with "
                     "this study, so it is reused.", shared)
                 record.write_text(json.dumps(wanted, indent=2, sort_keys=True, default=str),
                                   encoding="utf-8")
-        if ((self.force or self.resume) and shared.exists()
+        if ((self.force or self.resume) and os.path.lexists(shared)
                 and not _a_prepared_system_is_there(prepared)):
             # A half-written shared setup from an interrupted study: with
             # --force the intent is plainly to start again, and a resume
             # carries on a study whose setup never finished; leaving the
             # remains there means the preparation refuses its own directory.
-            import shutil
+            from fastmdxplora.replaced import remove
 
-            shutil.rmtree(shared)
+            remove(shared)
         if not _a_prepared_system_is_there(prepared):
             print("\nPreparing one system for every window\n" + "=" * 40)
             first = self.run_specs[0]
@@ -3188,6 +3390,7 @@ class BatchExplorer:
                 self.verbose, None, quiet=False, force=self.force,
             )
             if result.status == "error" or not _a_prepared_system_is_there(prepared):
+                self._stopped_as_it_prepared = _was_stopped(result)
                 # Every window would fail the same way, one after another,
                 # for hours. Say it once here instead.
                 raise MissingResultError(
@@ -3352,6 +3555,7 @@ class BatchExplorer:
                 self.verbose, None, quiet=False, force=self.force,
             )
             if result.status == "error":
+                self._stopped_as_it_prepared = _was_stopped(result)
                 raise MissingResultError(
                     "The pull that seeds the windows did not finish, so "
                     "there are no starting structures to take: "
@@ -3380,7 +3584,7 @@ class BatchExplorer:
             ligand_resname=str(window.get("ligand_resname")
                                or window.get("ligand_name") or ""),
             site_selection=str(window.get("site_selection") or ""),
-            temperature_K=float(simulation.get("temperature_K", 300.0)),
+            temperature_K=plan.windows[0].temperature_K,
             random_seed=int(simulation.get("random_seed") or 0),
             # Measured here, off the trajectory the seeder has already
             # opened. The pull is the one continuous path from the site to
@@ -3455,7 +3659,15 @@ class BatchExplorer:
         from fastmdxplora.simulation.umbrella import windows_run_otherwise
 
         differ = windows_run_otherwise(directories, plan)
+        temperatures = sorted({w.temperature_K for w in plan.windows})
         try:
+            if len(temperatures) > 1:
+                raise _WindowsRanOtherwise(
+                    "The windows are not all at one temperature ("
+                    + ", ".join(f"{t:g} K" for t in temperatures) + "), and a free "
+                    "energy is recombined at one. Give them one "
+                    "`simulation.temperature_K` and run those at another again "
+                    "with --rerun-window.")
             if differ:
                 raise _WindowsRanOtherwise(
                     "The windows did not all run with the settings the config "
@@ -3478,9 +3690,9 @@ class BatchExplorer:
             payload = {"pmf": None, "refused": str(exc),
                        "plan": plan.as_record()}
         else:
-            temperature = float(
-                ((self._raw or {}).get("simulation") or {})
-                .get("temperature_K", 300.0))
+            # Each window's own: read from the study's block alone, one that
+            # its system's block set was missed, and 300 K used for it.
+            temperature = plan.windows[0].temperature_K
             # The binding free energy rides along on the recombination's own
             # resamples. Without this it is the one headline number the study
             # produces with no statistical uncertainty at all -- only a
@@ -3880,6 +4092,62 @@ class BatchExplorer:
                 and not any(self._named_prepared_system(s) for s in self.run_specs)
                 and len(self._setup_blocks()) == 1)
 
+    def _what_the_windows_share_is_for(self) -> dict[str, Any]:
+        """What the system an umbrella's windows share is prepared from, so
+        that reusing it is a checked claim. Its existence was the whole
+        check, so a study re-run with pH 5.0 simulated every window in the pH
+        7.4 system it had prepared before, while its resolved config said 5.0."""
+        from fastmdxplora.orchestrator import _fill_setup_temperature
+
+        setup = json.loads(next(iter(self._setup_blocks())))
+        # Unset, the starting velocities' temperature is the run's: compared
+        # as None, a study's own system was refused as another's.
+        _fill_setup_temperature({
+            "setup": setup, "simulation": self.run_specs[0].options.get("simulation") or {}})
+        wanted = {"system": str(self.run_specs[0].system), "setup": setup}
+        # The structure's bytes too, where it is a file: the path alone
+        # passed a structure edited in place.
+        digest = _file_digest(self.run_specs[0].system)
+        return {**wanted, **({"structure_sha256": digest} if digest is not None else {})}
+
+    def _refuse_another_shared_system(self) -> dict[str, Any]:
+        """Refuse the shared system that is there where it is another than
+        this study's; what it was prepared for, where it is this study's."""
+        shared = self.output_dir / "shared_setup"
+        found = _what_it_was_prepared_for(shared)
+        if found is None:
+            # An older shared system with neither record was reused with
+            # a warning, whatever it had been prepared from.
+            raise StudyError(
+                f"The shared system in {shared} records neither what it was "
+                "prepared from (prepared_for.json) nor its setup "
+                "(setup/setup_parameters.json), so whether it is the system "
+                "this study asks for cannot be checked. Re-run with "
+                "--force-overwrite to prepare it again.",
+                code="setup.prepared.unverifiable", path=str(shared))
+        changed = _what_differs(found, self._what_the_windows_share_is_for())
+        if changed:
+            raise StudyError(
+                f"The shared system in {shared} was prepared with different "
+                f"settings from this study's ({', '.join(changed)}), so every "
+                "window would simulate a system other than the one asked for. "
+                + ("Restore the settings it was prepared with, or run the whole study "
+                   "again: --force-overwrite in place of --rerun-window."
+                   if self.rerun_windows else
+                   "Re-run with --force-overwrite to prepare it again, or restore the "
+                   "settings it was prepared with."),
+                code="setup.prepared.mismatch", changed=changed)
+        return found
+
+    def _shared_system_differs(self) -> bool:
+        """Whether the shared system there is another than this study's, or
+        does not say what it was prepared from."""
+        shared = self.output_dir / "shared_setup"
+        if not _a_prepared_system_is_there(shared / "setup"):
+            return False
+        found = _what_it_was_prepared_for(shared)
+        return found is None or bool(_what_differs(found, self._what_the_windows_share_is_for()))
+
     def _what_setup_would_do(self, spec, plan: list[str]) -> tuple[bool, str]:
         """Whether the run would skip preparing its own system, and what it
         would do instead, in words ("" where it prepares as planned)."""
@@ -3927,6 +4195,9 @@ class BatchExplorer:
             plan = [p for p in PHASES if p not in exclude]
         else:
             plan = list(PHASES)
+
+        if not self.rerun_windows:  # Those are moved aside, not written over.
+            self._refuse_to_overwrite_runs(include, exclude)
 
         n = len(self.run_specs)
         # What each run would really do about setup, as `run` decides it: a
@@ -4050,6 +4321,17 @@ class BatchExplorer:
             f"pool takes no more runs. `fastmdx resume {self.output_dir}` runs it.")
             for spec in specs]
 
+    def _ends_the_study(self, result: "RunResult") -> bool:
+        """Whether the runs after ``result`` are not started for it.
+
+        Not for a run refused because it has no trajectory to analyse, before
+        any phase of it: the others hold theirs. One umbrella window without
+        one left the finished windows after it unanalysed, and the study said
+        to simulate them again."""
+        if result.status != "error" or self.continue_on_error:
+            return False
+        return bool(result.phases) or result.error_type != "MissingResultError"
+
     # ------------------------------------------------------------------
     def _run_sequential(self, include, exclude) -> list["RunResult"]:
         results: list[RunResult] = []
@@ -4073,6 +4355,9 @@ class BatchExplorer:
             listens = getattr(self, "_listens", None)
             if listens is not None:
                 listens.in_a_run = True
+                # Said of a stop as its last run writes its records.
+                listens.stage = ("finishing" if i == n and not (self._raw.get(
+                    "simulation") or {}).get("stop_when") else None)
             from fastmdxplora.simulation import runner as _runner
 
             before = _runner._stops_now
@@ -4105,7 +4390,7 @@ class BatchExplorer:
             if _was_stopped(result):
                 results.extend(self._not_started(self.run_specs[i:]))
                 break
-            if result.status == "error" and not self.continue_on_error:
+            if self._ends_the_study(result):
                 logger.error(
                     "Stopping after failed run '%s': %s",
                     spec.run_id, _why_it_failed(result))
@@ -4294,7 +4579,7 @@ class BatchExplorer:
                     stop.signal = -1
                 if stop.requested:
                     continue
-                if result.status == "error" and not self.continue_on_error:
+                if self._ends_the_study(result):
                     stopped_after = spec.run_id
                     logger.error(
                         "Stopping parallel batch after failed run '%s': %s",
@@ -4404,15 +4689,29 @@ class BatchExplorer:
         part-way. A study of one run is its own run's file, at the root.
         """
         from fastmdxplora.config import write_resolved_config
+
+        write_resolved_config(self._study_as_recorded(), self.output_dir)
+
+    def _study_config_text(self) -> str:
+        """What `_write_study_config` writes, not written."""
+        from fastmdxplora.config.generate import resolved_config_text
+
+        return resolved_config_text(self._study_as_recorded(), self.output_dir)
+
+    def _study_as_recorded(self) -> dict[str, Any]:
+        from fastmdxplora.config.before_run import phases_planned
+        from fastmdxplora.config.recorded import phases_of_the_study
         from fastmdxplora.config.schema import PHASE_KEYS
 
         study = {key: value for key, value in self._raw.items() if key not in PHASE_KEYS}
         study["options"] = {key: value for key, value in self._raw.items() if key in PHASE_KEYS}
         study["output"] = str(self.output_dir)
-        kept = _phases_it_recorded(self.output_dir, study)
+        study["plan"] = phases_planned(study)
+        # Some of its phases, over others it holds: still the whole of it.
+        kept = phases_of_the_study(self.output_dir, study["plan"])
         if kept is not None:
             study["include_phase"], study["exclude_phase"] = kept
-        write_resolved_config(study, self.output_dir)
+        return study
 
     def _write_batch_manifest(self, *, round_said: bool = True) -> None:
         """The study's record of its runs. ``round_said`` False leaves out
@@ -4551,6 +4850,7 @@ class BatchExplorer:
                     else "Batch failed" if ended is not None and ended.state == "failed"
                     else "Batch failed" if worker_ended
                     else "Batch stopped" if stopped or ended is not None
+                    or (not err and any(map(_not_started_by_a_stop, self.results)))
                     or getattr(self, "_was_stopped_now", False)
                     else "Batch failed" if err
                     else "Batch complete")
