@@ -66,6 +66,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- End-to-end distance and pair distance write their `periodic` findings as
+  records in `options.json`. For trajectories without a unit cell, both put
+  the explanation under `said`.
 - "Scattering 73.3 times what their own errors predict" gave a ratio of
   variances as a scatter; replicas and segments are now said to scatter 8.6
   times as far. The verdicts are the same.

@@ -239,11 +239,11 @@ class PairDistance(Analysis):
         self, traj: md.Trajectory, distances: np.ndarray
     ) -> None:
         if traj.unitcell_lengths is None:
-            self.findings["periodic"] = (
+            self.findings["periodic"] = {"said": (
                 "This trajectory carries no unit cell, so distances are taken "
                 "as written. Two groups on opposite faces of a cell that was "
                 "stripped read as a box apart."
-            )
+            )}
             return
         half_box = float(np.min(_unambiguous_reach(traj.unitcell_vectors)))
         longest = float(np.max(distances))
