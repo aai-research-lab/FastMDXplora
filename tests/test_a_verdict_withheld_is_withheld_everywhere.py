@@ -50,7 +50,7 @@ def test_the_report_s_findings(root) -> None:
 
     findings = json.loads((root / "analysis" / "rmsd" / "options.json").read_text())["findings"]
     notes = _findings_notes(findings)
-    assert notes[0] == ("Mean over the equilibrated part of the run: 0.007766 nm, from 7 "
+    assert notes[0] == ("Mean over the equilibrated part of the run: 0.007766 nm, from 7.3 "
                         "independent samples after discarding 66 frames.")
     assert "±" not in notes[0] and notes[1].startswith("Not determined: ")
 
