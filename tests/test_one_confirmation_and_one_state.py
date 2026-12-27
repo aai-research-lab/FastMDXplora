@@ -293,11 +293,15 @@ def test_one_frame_for_a_question_a_whole_count_and_a_notice_beside_the_list(tmp
             page.goto(session.url + "#overview", wait_until="domcontentloaded")
             page.wait_for_selector("body.state-ready")
             page.wait_for_function("() => !!window.FastMDXNotices && !!window.FastMDXStop")
-            page.evaluate("() => window.dispatchEvent(new CustomEvent('dashboard:app-state',"
-                          " {detail: {process_running: true}}))")
-            page.click("#sb-stop")
-            frame = page.evaluate("""() => { const s = getComputedStyle(document.querySelector('#sb-stop-ask .fmx-ask'));
-                return [s.borderTopWidth, s.paddingTop]; }""")
+            # Said, pressed and read in one step: a poll of the study, which
+            # is not running, coming between them hides the button again.
+            shown, frame = page.evaluate("""() => {
+                window.dispatchEvent(new CustomEvent('dashboard:app-state', {detail: {process_running: true}}));
+                const stop = document.getElementById('sb-stop');
+                const shown = stop.checkVisibility();
+                stop.click();
+                const s = getComputedStyle(document.querySelector('#sb-stop-ask .fmx-ask'));
+                return [shown, [s.borderTopWidth, s.paddingTop]]; }""")
             page.keyboard.press("Escape")
             # The bell's count whole, however narrow the bar.
             page.set_viewport_size({"width": 900, "height": 900})
@@ -316,7 +320,7 @@ def test_one_frame_for_a_question_a_whole_count_and_a_notice_beside_the_list(tmp
             browser.close()
     finally:
         session.server.shutdown()
-    assert frame == ["0px", "0px"]
+    assert shown and frame == ["0px", "0px"]
     assert whole and apart
     empty = render({"files": []}, None)
     assert 'class="fmx-state" data-kind="empty"' in empty and "files-empty" not in empty

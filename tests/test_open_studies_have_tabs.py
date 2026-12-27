@@ -343,14 +343,17 @@ def test_the_first_page_shown_is_not_said_to_be_left(browser, site):
 def test_closing_the_last_tab_tells_the_page_once(browser, site):
     page = _open(browser, site)
     try:
-        page.evaluate("""() => {
-            window.__closed = [];
+        # Pressed and read in one step: a poll coming after names the study the
+        # server still has open, and it is rightly said closed again.
+        closed = page.evaluate("""() => {
+            const said = [];
             const real = window.FastMDXDashboard.studyClosed;
-            window.FastMDXDashboard.studyClosed = (key) => { window.__closed.push(key); return real(key); };
+            window.FastMDXDashboard.studyClosed = (key) => { said.push(key); return real(key); };
+            document.querySelector('.study-tab-close').click();
+            return said.slice();
         }""")
-        page.locator(".study-tab-close").click()
         page.wait_for_function("location.hash === '#studies'")
-        assert page.evaluate("window.__closed") == [site["keys"][0]]
+        assert closed == [site["keys"][0]]
         assert page.errors == []
     finally:
         page.context.close()
