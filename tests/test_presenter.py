@@ -875,3 +875,13 @@ def test_a_run_after_a_batch_run_in_process_speaks_as_before(tmp_path, monkeypat
     assert made_inside and made_inside[0].quiet, "inside the batch run it is quiet"
     assert "FASTMDX_LOG_STYLE" not in os.environ
     assert not presenter.get_presenter().quiet, "after it, a run speaks"
+
+
+@pytest.mark.parametrize("seconds,expected", [
+    (59.9, "59s"), (60, "1m00s"), (3599, "59m59s"),
+    (3600, "1h00m"), (3660, "1h01m"),
+])
+def test_remaining_duration_unit_boundaries(seconds, expected):
+    from fastmdxplora.utils.presenter import _readable_duration
+
+    assert _readable_duration(seconds) == expected
