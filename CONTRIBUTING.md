@@ -28,6 +28,21 @@ python -c "import fastmdxplora; print(fastmdxplora.__file__)"
 pytest
 ```
 
+### Run one test while iterating
+
+After the editable install, run a file from the repository root:
+
+```bash
+python -m pytest tests/test_naming.py
+python -m pytest tests/test_naming.py::test_no_system_is_still_a_timestamped_study
+```
+
+The second command selects exactly one test. Pytest's `file::test_name`
+syntax also works for other test files. The default `-m "not network"` in
+pytest.ini excludes tests that fetch structures or need network access; a
+focused invocation retains that default. Run the full suite and applicable
+pre-PR checks in the development workflow before submitting.
+
 ### The browser tests
 
 The tests that check the GUI page itself, such as the composer's layout, the
