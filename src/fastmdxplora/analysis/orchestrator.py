@@ -246,20 +246,23 @@ class AnalysisOrchestrator:
         # can record exactly what was analyzed.
         self._trajectory_input = trajectory
         self._topology_input = topology
-        # The interval belongs in the recorded load parameters, not beside
-        # them: it decides whether every time axis in this run is in
-        # nanoseconds or in frames, and a manifest that does not say which
-        # leaves a reader unable to tell the two apart afterwards.
-        self._load_kwargs = {
-            "stride": stride, "first": first, "last": last,
-            "saving_interval_ps": saving_interval_ps,
-        }
 
         logger.debug("AnalysisOrchestrator: loading trajectory...")
         self.traj: md.Trajectory = load_trajectory(
             trajectory, topology, stride=stride, first=first, last=last,
             saving_interval_ps=saving_interval_ps,
         )
+
+        # The interval belongs in the recorded load parameters, not beside
+        # them: it decides whether every time axis in this run is in
+        # nanoseconds or in frames, and a manifest that does not say which
+        # leaves a reader unable to tell the two apart afterwards.
+        self._load_kwargs = {
+            "stride": stride, "first": first, "last": last,
+            "saving_interval_ps": (
+                float(saving_interval_ps) if saving_interval_ps is not None else None
+            ),
+        }
         # The insertion codes read with this topology, put back when it is
         # run: the table holds the codes of the topology read last, so an
         # orchestrator built after this one and before its run() left this

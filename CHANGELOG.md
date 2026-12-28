@@ -9,6 +9,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- `analysis.saving_interval_ps` sets the picoseconds between saved source
+  frames for formats without usable timestamps; native format clocks remain
+  authoritative, and the interval is applied before analysis stride. A Config
+  giving a fixed interval for its own variable-step simulation is refused
+  before the simulation runs.
 - The Agent knows where you are on three more pages, as where to look and
   never as what is so (`current_view`). On the Analysis page, the section
   being read and the analysis it is of, whose record is read first. In the
