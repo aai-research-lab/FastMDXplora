@@ -43,3 +43,9 @@ def test_the_platform_convention_is_followed(clean_environment, tmp_path):
 @pytest.mark.skipif(os.name == "nt", reason="XDG applies off Windows")
 def test_the_home_directory_is_the_fallback(clean_environment):
     assert user_config_dir() == Path.home() / ".config" / "fastmdxplora"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="XDG applies off Windows")
+def test_empty_xdg_config_home_falls_back_to_home(clean_environment):
+    clean_environment.setenv("XDG_CONFIG_HOME", "")
+    assert user_config_dir() == Path.home() / ".config" / "fastmdxplora"
