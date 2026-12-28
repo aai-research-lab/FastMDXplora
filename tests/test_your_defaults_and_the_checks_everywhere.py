@@ -6,8 +6,6 @@ form says (the reviews of batch-1227, 12-23)."""
 from __future__ import annotations
 
 import os
-import threading
-import time
 
 import pytest
 import yaml
@@ -127,10 +125,11 @@ def test_a_name_leading_out_of_the_workspace_is_refused_with_why(lab) -> None:
     assert runtime._output_folder("a/../b") == (lab / "work" / "b").resolve()
 
 
-def test_a_start_waits_a_moment_for_a_page_that_asks(lab) -> None:
+def test_a_start_waits_a_moment_for_a_page_that_asks(lab, monkeypatch) -> None:
     import fcntl
-    import os
+    import types
 
+    from fastmdxplora import runs_here
     from fastmdxplora.runs_here import STARTING_FILE, StartRefused, starting_in
 
     held = os.open(lab / STARTING_FILE, os.O_RDWR | os.O_CREAT)
@@ -138,11 +137,19 @@ def test_a_start_waits_a_moment_for_a_page_that_asks(lab) -> None:
     with pytest.raises(StartRefused):
         with starting_in(lab):
             pass
-    letting_go = threading.Thread(target=lambda: (time.sleep(0.03), os.close(held)))
-    letting_go.start()
+    # Let go while the start waits: at its first wait, not by the clock, which
+    # a busy machine outran.
+    waits = []
+
+    def let_go(seconds):
+        waits.append(seconds)
+        if len(waits) == 1:
+            os.close(held)
+
+    monkeypatch.setattr(runs_here, "time", types.SimpleNamespace(monotonic=lambda: 0.0, sleep=let_go))
     with starting_in(lab):
         pass
-    letting_go.join()
+    assert len(waits) == 1
 
 
 def test_the_banner_says_the_settings_of_the_call(lab, monkeypatch) -> None:
