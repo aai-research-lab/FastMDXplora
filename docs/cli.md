@@ -639,6 +639,30 @@ already there fixes nothing.
 read. It is how `fastmdx remote` learns what an installation on another machine
 can load.
 
+For a small script, save the JSON to a temporary file and read only the fields
+you need (run in a shell with the installed environment activated):
+
+```sh
+info_file=$(mktemp)
+fastmdx info --json > "$info_file"
+python - "$info_file" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as stream:
+    record = json.load(stream)
+print("Version:", record["version"])
+for name, status in record["phases"].items():
+    print(f"{name}: {status}")
+PY
+rm "$info_file"
+```
+
+The four phase names are setup, simulation, analysis and report. The version
+and phase readiness values depend on the installation; missing optional
+backends are reported in the statuses. There is no need to publish the full
+machine record to use these two fields.
+
 ---
 
 ## `remote`
