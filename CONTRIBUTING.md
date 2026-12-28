@@ -232,6 +232,31 @@ refuses cleanly and software that breaks look the same in a pass/fail count.
 
 ## Reporting issues
 
+Use the [bug report form](https://github.com/aai-research-lab/FastMDXplora/issues/new?template=bug_report.yml).
+Reports are public. Before posting a command, traceback or diagnostic output,
+replace credentials with `<REDACTED_TOKEN>`, personal directories with
+`<WORKSPACE>`, and private structure/data names with `<PRIVATE_INPUT>`.
+Keep the exception type, message structure, relevant module names and line
+numbers so somebody can still follow the failure. Review attached files too.
+
+If `fastmdx info` itself fails, say so and include the command, exit status,
+your Python and operating-system versions, and the redacted error. For example
+(invented values, not an actual report):
+
+```text
+Command: fastmdx info
+Exit status: 1
+Python: 3.12; OS: Linux
+fastmdx --version: <INSTALLED_VERSION>
+Traceback (most recent call last):
+  File "<WORKSPACE>/example.py", line 12, in <module>
+    main()
+RuntimeError: <ERROR_MESSAGE_WITH_PRIVATE_VALUES_REMOVED>
+```
+
+Do not invent successful info output if the command failed. If even the
+version command fails, include that failure instead.
+
 Please include:
 
 - The output of `fastmdx info`
