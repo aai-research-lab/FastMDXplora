@@ -30,7 +30,7 @@ def user_config_dir() -> Path:
     if root:
         return Path(root)
     if os.name == "nt":  # pragma: no cover - platform-specific
-        base = Path(os.environ.get("APPDATA", Path.home() / "AppData/Roaming"))
+        base = Path(os.environ.get("APPDATA") or Path.home() / "AppData/Roaming")
     else:
-        base = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
+        base = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     return base / "fastmdxplora"
