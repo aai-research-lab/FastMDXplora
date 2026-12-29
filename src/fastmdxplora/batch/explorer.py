@@ -2733,7 +2733,20 @@ class BatchExplorer:
         # a study's phases run again (`fastmdx report --rerun`) carry no
         # round on, and are said with that round (`_round_ended`).
         self._round_as_it_stood = self._round_before_it_is_taken()
-        _hold_run_process(self.output_dir, rewrite=True)
+        # Its run going in another process, and this one only reading it (its
+        # analyses, its report): that run's record is left. Written over and
+        # taken away with this process, the run read as one that had ended,
+        # and `fastmdx resume` started a second beside it.
+        # So of a run on another machine, a cluster's node, read from here;
+        # not where this process carries the study on (`resume --taken-over`,
+        # whose analyses run as a study of those phases alone).
+        from fastmdxplora.config.before_run import phases_planned
+        from fastmdxplora.simulation.resume import _held_elsewhere, _still_running
+
+        reads_alone = not {"setup", "simulation"} & set(phases_planned(self._raw))
+        going = _still_running(Path(self.output_dir)) or (
+            reads_alone and bool(_held_elsewhere(Path(self.output_dir))))
+        _hold_run_process(self.output_dir, rewrite=not going)
         self._holding_its_record = True
 
         listens = getattr(self, "_listens", None)
@@ -5279,6 +5292,13 @@ class BatchExplorer:
                                     if getattr(r, "error_type", None) == WORKER_ENDED)
             print(f"`fastmdx resume {self.output_dir}` carries on the "
                   f"{carried} run(s) stopped or ended and runs the ones not started.")
+        elif err and ended is None:
+            # Nothing offered while the study's own run is going (it is read
+            # by this command alone): why each failed here is still said. A
+            # round that ended says its own, last.
+            for result in self.results:
+                if result.status == "error":
+                    print(f"  {result.run_id}: {_why_it_failed(result)}")
         print(f"Batch output:   {self.output_dir}")
         print(f"Manifest:       {self.output_dir / 'batch_manifest.json'}")
         if ended is not None:

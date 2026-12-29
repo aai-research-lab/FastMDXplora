@@ -1215,6 +1215,8 @@ def test_runs_one_of_whose_extensions_failed_in_its_analyses_are_said_not_carrie
 
     # Its analyses failed: in error, from its record, before a resume as after.
     once = counted(first)
+    # Why is the round's sentence to say, not the summary's as well.
+    assert f"  {SECOND}: " not in first[first.index("Batch failed"):]
     # The run's own answer and remedy say what its study's sentence says,
     # not `fastmdx resume`, which refuses it.
     from fastmdxplora.remedies import remedies_of

@@ -1173,6 +1173,8 @@ def how_the_run_ended(project_root: str | Path,
     except (OSError, ValueError):
         record = None
     said = _what_its_process_says(root, record) if isinstance(record, dict) else None
+    if record is None and _a_phase_ended_since(Path(project_root), status):
+        said = "gone"
     if said == "gone":
         return "process"
     if said == "running":
@@ -1195,6 +1197,22 @@ def how_the_run_ended(project_root: str | Path,
     if age is None or age <= span:
         return None
     return SILENT_ELSEWHERE if elsewhere else "silence"
+
+
+def _a_phase_ended_since(root: Path, status: dict[str, Any]) -> bool:
+    """Whether the study's Manifest says a phase of it ended after its live
+    record last wrote. A run killed and then analysed: the analysis wrote its
+    own process over the run's and took it away as it ended, and the run
+    read "running" for a day."""
+    last = _parse_iso_datetime(str(status.get("last_update_timestamp") or ""))
+    try:
+        phases = json.loads(_records.read_text(root / "manifest.json",
+                                               encoding="utf-8")).get("phases") or []
+    except (OSError, ValueError, AttributeError):
+        return False
+    ended = [_parse_iso_datetime(str(phase.get("finished_at") or ""))
+             for phase in phases if isinstance(phase, dict)]
+    return last is not None and any(at is not None and at > last for at in ended)
 
 
 def run_ended_unsaid(project_root: str | Path, status: dict[str, Any] | None = None) -> bool:

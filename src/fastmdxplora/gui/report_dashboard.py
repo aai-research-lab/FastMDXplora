@@ -483,8 +483,14 @@ def _summary_cards(
         else:
             planned = sim_params.get("duration_ns") if isinstance(sim_params, dict) else None
             if isinstance(planned, (int, float)) and not isinstance(planned, bool):
-                cards.append(DashboardCard("Production", say_length(planned),
-                                           "planned; the run recorded none"))
+                # The length planned stood as the card's figure of a run that
+                # never started.
+                frames = project_root / "simulation" / "production.dcd"
+                ran = _records.is_file(frames) and _records.stat(frames).st_size > 0
+                cards.append(
+                    DashboardCard("Production", say_length(planned),
+                                  "planned; the run recorded none") if ran else
+                    DashboardCard("Production", "None", f"{say_length(planned)} planned"))
         from fastmdxplora.refusals import OutsideWorkspace
 
         try:

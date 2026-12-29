@@ -9,6 +9,7 @@ whole; its records are those of such an extension, made with 2.6.1.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -106,6 +107,33 @@ def test_an_extension_killed_as_it_started_is_said_interrupted(tmp_path) -> None
     status, health = _said(root)
     assert (status, health["state"], study_state(root)) == ("interrupted",) * 3
     assert any(item["id"] == "health:interrupted" for item in problems_payload(root)["items"])
+
+
+def test_a_run_killed_and_then_analysed_is_not_said_running(tmp_path) -> None:
+    """The analysis wrote its process over the run's and took it away as it
+    ended: the Overview said "1 running" of a run killed hours before."""
+    from fastmdxplora.gui.exploration import runs_of_a_study
+
+    run = tmp_path / "study" / "runs" / "one"
+    _finished(run, status="running")
+    live = run / "simulation" / "live_status.json"
+    status = json.loads(live.read_text())
+    _write(live, {**status, "stage": "production", "current_step": 400,
+                  "stage_states": {"production": "current"}})
+    _write(tmp_path / "study" / "batch_manifest.json", {
+        "planned": [{"run_id": "one"}], "runs": [{"run_id": "one", "status": "ok"}]})
+    _write(run / "manifest.json", {"phases": [
+        {"name": "analysis", "status": "ok", "finished_at": _ago(1)}]})
+    [said] = runs_of_a_study(tmp_path / "study")
+    assert (said["state"], study_state(run)) == ("interrupted", "interrupted")
+    # One whose study recorded why it failed (its worker killed) is failed.
+    _write(tmp_path / "study" / "batch_manifest.json", {
+        "planned": [{"run_id": "one"}], "runs": [{"run_id": "one", "status": "error"}]})
+    assert runs_of_a_study(tmp_path / "study")[0]["state"] == "failed"
+    # A phase that ended before it last wrote says nothing of it.
+    _write(run / "manifest.json", {"phases": [
+        {"name": "setup", "status": "ok", "finished_at": _ago(100)}]})
+    assert status_as_it_stands(run)["status"] == "running"
 
 
 @pytest.mark.parametrize("width", [390, 1440])

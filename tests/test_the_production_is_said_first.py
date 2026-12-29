@@ -138,7 +138,13 @@ class TestTheCards:
         (root / "simulation").mkdir(parents=True)
         (root / "simulation" / "simulation_parameters.json").write_text(json.dumps({
             "parameters": {"duration_ns": 10.0}, "duration_ns_actual": None}))
-        cards = self._cards(root, [{"name": "simulation", "status": "failed"}])
+        failed = [{"name": "simulation", "status": "failed"}]
+        # With no frame, none was run: the plan stood as the card's figure.
+        cards = self._cards(root, failed)
+        assert (cards["Production"].value, cards["Production"].detail) == (
+            "None", "10 ns planned")
+        (root / "simulation" / "production.dcd").write_bytes(b"frames")
+        cards = self._cards(root, failed)
         assert (cards["Production"].value, cards["Production"].detail) == (
             "10 ns", "planned; the run recorded none")
 
