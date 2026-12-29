@@ -66,12 +66,27 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The methods section and the slides give the pressure of a study that was
+  stopped and carried on, and the methods the membrane barostat that held
+  it. The run stopped before recording either, and neither was said (a run
+  killed before it wrote its record still says neither). Nor was
+  a pressure asked for in atmospheres, in a record older than the one kept
+  of the pressure used.
+- A study stopped before its end and not carried on no longer reads as run to
+  it. The report's summary, the methods and the slides give the production it
+  kept. Where it kept none they say so and give no protocol as run. They gave
+  the length planned, and a run that never started read as a finished one.
+- The slides give the production of a study run in several pieces over all of
+  them, not the first alone, and the padding of the box built where setup
+  enlarged the one asked for.
 - A study whose box setup enlarged to fit the cutoff is prepared the same
   again from its `resolved_config.yml`: the same box, with its water and ions
   in the same places. The padding was recorded a little under the one used,
   and the attempt at the smaller box had used up random numbers. The ions of
   an enlarged box are therefore placed elsewhere than an earlier version put
   them under the same `setup.random_seed`.
+- A run started from a checkpoint without a seed is no longer said to draw its
+  starting velocities: they are the checkpoint's.
 - Each run's barostat has a seed of its own, worked out from
   `simulation.random_seed` (drawn where none is given), recorded as
   `resolved.barostat_seed` and said in the methods section. OpenMM keeps one
