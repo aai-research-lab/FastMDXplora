@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import io
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -132,7 +133,7 @@ def _openmm_present() -> bool:
 class TestReasonsReachTheUser:
     """A refusal is only useful if its reason is visible."""
 
-    def test_a_single_phase_reports_why_it_failed(self, tmp_path) -> None:
+    def test_a_single_phase_reports_why_it_failed(self, tmp_path, capsys) -> None:
         """`explore` reported through the orchestrator; `setup` did not."""
         structure = tmp_path / "in.pdb"
         structure.write_text(
@@ -142,13 +143,33 @@ class TestReasonsReachTheUser:
             ),
             encoding="utf-8",
         )
-        code, output = _run([
+        code, _logged = _run([
             "setup", "--system", str(structure),
             "--output", str(tmp_path / "run"), "--heterogens", "auto",
         ])
-        assert code == 1
+        assert code == 2  # refused at the check, before setup begins
         # The reason, not merely the fact.
-        assert "PDB identifier" in output
+        assert "PDB identifier" in capsys.readouterr().err
+
+    def test_a_phase_that_fails_once_begun_reports_why(self, tmp_path) -> None:
+        """Past the check: a file of two molecules is setup's to divide."""
+        pytest.importorskip("rdkit")
+        structure = tmp_path / "in.pdb"
+        structure.write_text(
+            MINIMAL_PDB.replace(
+                "END\n",
+                "HETATM   10  C1  BNZ A 200       5.000   5.000   5.000  1.00  0.00           C\nEND\n",
+            ),
+            encoding="utf-8",
+        )
+        one = (Path(__file__).parent / "data" / "ligands_real" / "BEN_ideal.sdf").read_text()
+        (tmp_path / "two.sdf").write_text(one + one)
+        code, output = _run([
+            "setup", "--system", str(structure), "--ligand", str(tmp_path / "two.sdf"),
+            "--output", str(tmp_path / "run"),
+        ])
+        assert code == 1
+        assert "place in in.pdb" in output
 
 
 class TestAStudyThatStopsBeforeItStartsSaysSoPlainly:

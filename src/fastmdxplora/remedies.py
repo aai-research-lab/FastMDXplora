@@ -354,6 +354,11 @@ def remedy_for(refusal: Refusal | dict[str, Any] | None, *,
                    f"there ({', '.join(names)}), and it is placed where the structure has it.")
             fix += (" To simulate it at its file's own coordinates, set "
                     "`setup.ligand_pose: file`.")
+        needed = found.details.get("components")
+        if (found.code == "setup.ligand.chemistry_needed"
+                and isinstance(needed, (list, tuple)) and needed):
+            settings, fix = _files_for(
+                list(dict.fromkeys(map(str, needed))), found.details.get("copies"))
     elif found.code == "simulation.resume.ensemble_differs" and found.details.get("written"):
         # Its `path` is the checkpoint, which has nothing to correct.
         settings = ("simulation.ensemble",)
@@ -1627,6 +1632,25 @@ def _as_its_study_plans_it(folder: Path) -> dict[str, Any]:
     return {}
 
 
+def _files_for(names: list[str], copies: Any) -> tuple[tuple[str, ...], str]:
+    """The settings, and what to give in them, for the ligands of a structure
+    that carries no chemistry: a file for each copy it holds, as the refusal
+    says (`setup.pipeline._as_files`)."""
+    counted = copies if isinstance(copies, dict) else {}
+    of = [(name, n if isinstance(n := counted.get(name), int) else 1) for name in names]
+    form = (" The protonation in the file is the one simulated: the dictionary's ideal file "
+            "is usually the neutral form.")
+    if len(of) == 1 and of[0][1] == 1:
+        return ("setup.ligand", "setup.ligand_name"), (
+            f"Give an SDF or MOL2 file of {names[0]} in `setup.ligand`, and set "
+            f"`setup.ligand_name: {names[0]}`." + form)
+    said = ", ".join(name if n == 1 else f"{name} {n} times" for name, n in of)
+    return ("setup.ligand",), (
+        "Give a list of SDF or MOL2 files in `setup.ligand`, one for each copy the structure "
+        f"holds ({said}), each file named for its ligand, and leave `setup.ligand_name` out."
+        + form)
+
+
 def _planned(folder: Path | None) -> tuple[float, float]:
     """(production, equilibration) in ns, as the run's own config plans them,
     resolved by the runner's own function: a run that names no length runs
@@ -1634,10 +1658,12 @@ def _planned(folder: Path | None) -> tuple[float, float]:
     steps, longer at a longer timestep."""
     import yaml
 
+    from fastmdxplora.config.before_run import phases_planned
     from fastmdxplora.config.schema import SIMULATION
     from fastmdxplora.simulation.runner import plan_stages
 
     sim: dict[str, Any] = {}
+    config: Any = None
     if folder is not None and not os.path.lexists(Path(folder) / "resolved_config.yml"):
         # A run that never started has no config of its own: its study's
         # plan of it (`batch_manifest.json`'s ``planned``) says its lengths,
@@ -1655,6 +1681,9 @@ def _planned(folder: Path | None) -> tuple[float, float]:
             raise
         except (OSError, yaml.YAMLError, AttributeError):
             sim = {}
+
+    if isinstance(config, dict) and config and "simulation" not in phases_planned(config):
+        return 0.0, 0.0  # Setup alone: nothing of the default lengths runs.
 
     def number(key: str, kind: type) -> Any:
         try:

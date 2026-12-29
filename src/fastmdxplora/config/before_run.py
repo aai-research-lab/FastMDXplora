@@ -1,12 +1,12 @@
 """What can be refused about a study before anything is built.
 
 The validator judges each setting against the schema; it does not open a
-file or parse a selection. Four things a person writes can be found wrong
+file or parse a selection. Five things a person writes can be found wrong
 without building anything, and were found only when setup or an analysis
 reached them, after the time it took to get there: a system setup cannot
 read (a structure file that is not there, a name that is neither a file nor
 a PDB ID, a sequence this software cannot build), a ligand's file that is
-not there, an analysis named that the
+not there, a ligand setup refuses as it starts, an analysis named that the
 simulation would leave nothing for, and a selection MDTraj cannot parse.
 
 One check, said the same way by every door a study comes through:
@@ -17,12 +17,22 @@ Agent makes (`check_study`).
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import inspect
+import json
+import logging
+import threading
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from fastmdxplora.config.loader import ConfigError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+_LOG = logging.getLogger(__name__)
 
 PHASES = ("setup", "simulation", "analysis", "report")
 _STRUCTURE_SUFFIXES = {".pdb", ".cif", ".pdbx"}
@@ -180,6 +190,145 @@ def _refuse_a_ligand_not_there(file: str, setting: str, base: Path | None) -> No
             f"No ligand file at {file!r} ({setting}; {read_from}). Give the path of its SDF "
             f"or MOL2 file from that folder, or an absolute one.{several}",
             code="environment.path.not_found", given=file, option=setting)
+
+
+def _refuse_ligands_setup_refuses(config: dict[str, Any], base: Path | None) -> None:
+    """Refuse a structure's file whose ligand setup refuses as it starts: one
+    with no chemistry given for it, and a supplied one named for no residue
+    there. New study said "Checks pass" of both, and the run failed within a
+    second.
+
+    Asked of setup's own steps, on a copy, so that chains, an assembly or a
+    model chosen count as they do there. A structure given by its identifier
+    is not fetched for it, nor is a study judged whose sweep varies its setup.
+    """
+    from fastmdxplora.config.loader import over
+
+    sweep = config.get("sweep")
+    if base is None or (isinstance(sweep, dict)
+                        and any(str(axis).startswith("setup.") for axis in sweep)):
+        return
+    for entry in _entries(config):
+        holder = entry if isinstance(entry, dict) else {"system": entry}
+        system = Path(str(holder.get("system") or "")).expanduser()
+        if (system.suffix.lower() not in _STRUCTURE_SUFFIXES
+                or not setup_reads_the_system(config, holder)):
+            continue
+        settings = over("setup", *(one.get("setup") if isinstance(one.get("setup"), dict) else {}
+                                   for one in (config, holder)))
+        given = settings.get("ligand")
+        files = [str(Path(base) / Path(str(file)).expanduser())
+                 for file in (given if isinstance(given, (list, tuple)) else [given]) if file]
+        refused = _as_setup_starts(
+            str(Path(base) / system), tuple(files), _seen([Path(base) / system, *files]),
+            json.dumps({key: settings[key] for key in sorted(_LIGANDS_REST_ON & set(settings))},
+                       default=str))
+        if refused is not None:
+            raise ConfigError(refused[0], code=refused[1], **refused[2])
+
+
+#: The setup settings that decide whether a structure's ligand is refused.
+_LIGANDS_REST_ON = {
+    "heterogens", "keep_heterogens", "keep_water", "chains", "model", "fixed_pdb", "ph",
+    "ligand_name", "ligand_resname", "ligand_pose"}
+
+
+def _seen(files: "list[Any]") -> "tuple[Any, ...]":
+    """What tells a file from itself changed."""
+    found = []
+    for file in files:
+        try:
+            at = Path(file).stat()
+            found.append((at.st_mtime_ns, at.st_size))
+        except OSError:
+            found.append(None)
+    return tuple(found)
+
+
+@functools.lru_cache(maxsize=64)
+def _as_setup_starts(system: str, ligands: "tuple[str, ...]", _files: "tuple[Any, ...]",
+                     given: str) -> "tuple[str, str, dict[str, Any]] | None":
+    """The refusal of setup's first steps over ``system``, as its words, code
+    and details; None where they refuse nothing, or cannot be taken here."""
+    import tempfile
+    from types import SimpleNamespace
+
+    from fastmdxplora.refusals import CodedError
+    from fastmdxplora.setup import assembly, heterogens, pipeline  # noqa: F401 - their words
+    from fastmdxplora.setup.ligand import expand_ligand_files
+    from fastmdxplora.setup.prepare import _resolve_ligand_names
+
+    params = {**pipeline.DEFAULTS, **json.loads(given)}
+    if params.get("ligand_resname") and "ligand_name" not in json.loads(given):
+        params["ligand_name"] = params["ligand_resname"]
+    policy = ("keep" if params.get("keep_heterogens")
+              else str(params.get("heterogens") or "auto").strip().lower())
+    if params.get("fixed_pdb") or policy == "keep" or (policy != "auto" and not ligands):
+        return None
+    study = SimpleNamespace(system=system)
+    try:
+        with tempfile.TemporaryDirectory(prefix="fastmdx-check-") as folder, _unsaid():
+            at = Path(folder)
+            structure = pipeline._resolve_input(system, "pdb_file", at)
+            pipeline._take_out_opm_markers(structure)
+            pipeline._the_model(structure, params, [])
+            if not params.get("chains") and _built_large(structure, pipeline._select_chains):
+                return None  # Minutes, and setup's to do: no check waits for it.
+            structure = pipeline._the_chains_to_simulate(study, structure, "pdb_file", params)
+            if not ligands:
+                pipeline._auto_ligands(params, structure, at, None)
+                return None
+            files = list(ligands)
+            if len(files) > 1 or expand_ligand_files(files, at / "ligands") is not files:
+                return None  # Named by their files or titles: setup's to say.
+            pipeline._refuse_a_ligand_with_no_place(
+                _resolve_ligand_names(files, params.get("ligand_name")), files, structure,
+                params.get("ligand_pose"), shown=Path(system).name)
+    except CodedError as exc:
+        code = str(exc.code or "")
+        if code.startswith("setup."):
+            return str(exc), code, dict(exc.refusal.details)
+    except Exception:  # noqa: BLE001 - setup says what is wrong with it
+        _LOG.debug("The structure's ligands could not be checked", exc_info=True)
+    return None
+
+
+#: The atoms an assembly may be built to for a check: about a second.
+_BUILT_AT_MOST = 10_000
+
+
+def _built_large(structure: Path, select: Any) -> bool:
+    """Whether the assembly setup simulates is made of copies, and of more
+    atoms than a check builds: each copy is compared with every one before."""
+    from fastmdxplora.setup.assembly import choose_assembly
+
+    choice = choose_assembly(structure, select=select)
+    if choice is None or not choice.chosen.generated:
+        return False
+    atoms = sum(line.startswith(("ATOM", "HETATM"))
+                for line in structure.read_text(errors="replace").splitlines())
+    return atoms * choice.chosen.copies > _BUILT_AT_MOST
+
+
+@contextlib.contextmanager
+def _unsaid() -> "Iterator[None]":
+    """Setup's steps say what they do as they do it: a check does nothing,
+    and says none of it. This thread's words alone, as a GUI may prepare a
+    study in another."""
+    asking = threading.get_ident()
+
+    def others(record: logging.LogRecord) -> bool:
+        return record.thread != asking
+
+    said_by = [logging.getLogger(name) for name in list(logging.root.manager.loggerDict)
+               if name.startswith(("fastmdx",))]
+    for one in said_by:
+        one.addFilter(others)
+    try:
+        yield
+    finally:
+        for one in said_by:
+            one.removeFilter(others)
 
 
 def _option_default(name: str, key: str) -> Any:
@@ -450,7 +599,8 @@ def _structure_beside_its_record(source: Path | None, entry: dict[str, Any],
 
 
 def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
-                            source: Path | None = None) -> None:
+                            source: Path | None = None,
+                            read_structures: bool = True) -> None:
     """Raise, as a Config error, what can be found wrong before anything is
     built: a system setup will read and cannot, a ligand's file that is not
     there, a pull that could not start an umbrella's windows, an analysis
@@ -459,7 +609,9 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
 
     ``base`` is the folder a run starts in, which a relative structure path
     is read from; with none, only what needs no folder is checked. ``source``
-    is the file the Config was read from.
+    is the file the Config was read from. ``read_structures`` False opens no
+    structure's file (a hosted GUI, which would say what a file outside its
+    workspace holds).
     """
     for position, entry in enumerate(_entries(config), 1):
         holder = entry if isinstance(entry, dict) else {"system": entry}
@@ -476,6 +628,8 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
             raise refusal
 
     refuse_a_ligand_file_not_there(config, base)
+    if read_structures:
+        _refuse_ligands_setup_refuses(config, base)
     refuse_another_s_trajectory(config)
     refuse_a_pull_for_nothing(config)
     _refuse_analyses_with_nothing_to_read(config)
@@ -502,18 +656,19 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
 
 
 def refused_before_a_run(config: dict[str, Any], filled: dict[str, Any], defaults: Any,
-                         *, base: Path | None = None) -> ConfigError | None:
+                         *, base: Path | None = None,
+                         read_structures: bool = True) -> ConfigError | None:
     """What :func:`refuse_what_can_be_seen` refuses in ``filled``, the
     study with your defaults (``defaults``) filled in, naming the file where
     the study as written (``config``) is not refused: a selection your file
     gives was said as the Config's own, which the person could not find."""
     try:
-        refuse_what_can_be_seen(filled, base=base)
+        refuse_what_can_be_seen(filled, base=base, read_structures=read_structures)
     except ConfigError as exc:
         if defaults is None or getattr(defaults, "path", None) is None:
             return exc
         try:
-            refuse_what_can_be_seen(config, base=base)
+            refuse_what_can_be_seen(config, base=base, read_structures=read_structures)
         except ConfigError as own:
             return own
         from fastmdxplora.config.defaults_file import DEFAULTS_FILE
