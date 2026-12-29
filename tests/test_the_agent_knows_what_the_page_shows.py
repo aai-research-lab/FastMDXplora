@@ -12,7 +12,9 @@ nothing is said to match nothing.
 
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import types
 from pathlib import Path
 
@@ -227,6 +229,37 @@ def test_each_page_sends_its_own_hints_and_the_viewer_its_view():
     # The names with @ shown as chips while typed, by the server's pattern.
     assert "function renderMentions()" in panel
     assert "renderMentions(); });" in panel
+
+
+def test_a_study_in_a_long_path_is_the_study_open(tmp_path):
+    """The page cut a path at 500 characters, which names another folder:
+    every message about the study was refused as about another."""
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    from fastmdxplora.agent.tools import MOST_VIEW_HINT_PATH, _bounded_view_hints
+    from fastmdxplora.gui.agent_panel import _active_view_error
+
+    study = tmp_path.joinpath(*["a" * 100] * 6)
+    study.mkdir(parents=True)
+    (study / "manifest.json").write_text("{}", encoding="utf-8")
+    panel = (STATIC / "agent-panel.js").read_text(encoding="utf-8")
+    start = panel.index("  function clipped(value)")
+    hints = panel[start:panel.index("\n  }\n", panel.index("function pageHints()")) + 4]
+    said = subprocess.run(
+        [node, "-e", "var window = {FastMDXDashboard: {state: {activePage: 'report', "
+         "appState: {active_run: process.argv[1]}}}, FastMDXFrame: {previewing: "
+         "function () { return process.argv[1] + '/report.md'; }}};\n" + hints
+         + "\nconsole.log(JSON.stringify(pageHints()));", str(study)],
+        capture_output=True, text=True, check=True).stdout
+    sent = _bounded_view_hints(json.loads(said))
+    assert sent["study"] == str(study) and len(sent["study"]) > 600
+    assert sent["file"] == f"{study}/report.md"
+    runtime = types.SimpleNamespace(active_root=study)
+    assert _active_view_error(sent, runtime, None) is None
+    assert f"slice(0, {MOST_VIEW_HINT_PATH})" in panel
 
 
 def test_the_page_s_pattern_for_names_is_the_server_s():
