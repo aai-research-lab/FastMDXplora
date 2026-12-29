@@ -148,6 +148,22 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   prepared; and the pull that seeds the windows ran at the study's
   temperature, not theirs. The pull's price and its GPU are read from the
   windows' settings too.
+- **The report's `project_bundle.zip` no longer carries what is yours alone.**
+  It held your conversations with the Agent, your tags and private note, the
+  record of the process that ran the study, and your user name, home folder
+  and computer's name. It leaves out what `--share` leaves out, by one list,
+  and says paths and names as `--share` does. A path outside your home and
+  the study (`/scratch/<name>/input.pdb`) is still written in full, in both.
+  To send a study, use `--share`.
+  **A bundle made before still holds them:** write the report again
+  (`fastmdx report --output STUDY --rerun`) before sending it. The old one is
+  then in the study's `previous/`, which is not to be sent either.
+- A shared study could still name you where a name is written another way (your
+  user name with a dot in the report's text, a folder with `&` in the
+  dashboard) and in a PyMOL script. `--share-all` put the report's PDF and
+  slides in as they were, with your home folder in the PDF's text and links.
+- An unpacked bundle can be analysed at once on another computer. It was
+  refused for an hour, as a study still running on the first.
 - A study started from a checkpoint keeps it in its `resolved_config.yml` when
   its report or its analyses are run again. The checkpoint was taken out, so
   a rerun of that config started another run.

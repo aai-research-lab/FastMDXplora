@@ -2477,7 +2477,9 @@ class TestTheBundleCarriesTheRunRecord:
         with zipfile.ZipFile(root / "report" / "project_bundle.zip") as z:
             inside = json.loads(z.read("manifest.json"))
         assert [p["name"] for p in on_disk["phases"]] == ["setup", "report"]
-        assert inside == on_disk
+        from tests._bundled import as_bundled
+
+        assert inside == json.loads(as_bundled(root, "manifest.json"))
 
     def test_a_missing_bundle_is_not_an_error(self, tmp_path) -> None:
         """Bundles are optional, and a study that finished should not fail for

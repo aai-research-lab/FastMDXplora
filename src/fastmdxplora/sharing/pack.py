@@ -21,7 +21,8 @@ text file is packed with the study's folder said as `__FASTMDX_STUDY__`,
 any other home folder's path as `__FASTMDX_HOME__` and the computer's name
 as `__FASTMDX_HOST__`, and read again: an archive that still holds any of
 them is not written. The same study packed with the same choices on the
-same day is the same bytes.
+same day is the same bytes, but for the report's PDF, which `--share-all`
+makes again without the paths it names.
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ import socket
 import stat
 import tempfile
 import zipfile
+import zlib
 from collections.abc import Callable
 from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -102,11 +104,19 @@ _MEDOID = re.compile(r"_medoid_\d+\.pdb$")
 #: A path in any home folder, on any system: `/home/<name>`, `/Users/<name>`,
 #: `C:\Users\<name>` (and as JSON writes it, `C:\\Users\\<name>`). A name
 #: with a space in it is taken whole where a path goes on after it.
-_NAME_ON = r"(?:[^/\\\n\"'`<>,;()|]{1,64}?(?=[/\\])|[^/\\\s\"'`,;)\]}<>|]+)"
-_HOMES = re.compile(r"(?<![\w.-])(?:/(?:home|Users)/|[A-Za-z]:(?:\\\\|\\)Users(?:\\\\|\\))"
+#: Markdown writes `j.smith` as `j\.smith`: such a backslash is of the name.
+_MARKED = r"\\[_.~+-]"
+_NAME_ON = (r"(?:(?:" + _MARKED + r"|[^/\\\n\"'`<>,;()|]){1,64}?(?=/|\\(?![_.~+-]))"
+            r"|(?:" + _MARKED + r"|[^/\\\s\"'`,;)\]}<>|])+)")
+#: Under another folder too, as clusters have them (`/gpfs/home/<name>`,
+#: `/export/home/<name>`), but not in an address (`https://x.org/home/page`).
+_HOMES = re.compile(r"(?:(?<![\w.-])(?:/homes?/|/Users/|[A-Za-z]:(?:\\\\|\\)Users(?:\\\\|\\))"
+                    r"|(?<![\w./:-])(?:/[\w.-]+){1,3}/(?:homes?|Users)/)"
                     + _NAME_ON)
 #: Another person's home folder as a shell names it (`~<name>/prep`).
-_TILDE_HOMES = re.compile(r"(?<![\w.-])~(?=[A-Za-z_])[\w.-]+(?=[/\\])")
+#: Not a quantity said about (`~kJ/mol`), nor words struck through (`~~a/b~~`).
+_TILDE_HOMES = re.compile(r"(?<![\w.~-])~(?=[A-Za-z_])(?!__FASTMDX_)(?!(?:k?J|k?cal|[numkf]?m|[pnfu]?s|m?g|M)/)"
+                          r"[\w.-]+(?=[/\\])")
 #: The same reached by a relative path (`../../home/<name>`), as a record of
 #: where a prepared system was relative to its run says it.
 _RELATIVE_HOMES = re.compile(r"(?<![\w.-])(?:\.\.(?:/|\\\\|\\))+(?:home|Users)(?:/|\\\\|\\)"
@@ -114,11 +124,15 @@ _RELATIVE_HOMES = re.compile(r"(?<![\w.-])(?:\.\.(?:/|\\\\|\\))+(?:home|Users)(?
 #: Where a path ends: not inside a longer name (`/data/run` is not
 #: `/data/run2`, nor `/data/run.bak`); a full stop ending a sentence ends it.
 _STARTS = r"(?<![\w.-])"
-_ENDS = r"(?![\w-]|\.[\w])"
+_ENDS = r"(?![\w-]|\.\w|\\[_-]|\\\.\w)"
 #: Names computers are given by default, which are words of a sentence too.
 _COMMON_HOSTS = frozenset({"localhost", "ubuntu", "debian", "fedora", "centos", "server",
                            "linux", "node", "master", "main", "raspberrypi", "workstation",
-                           "desktop", "laptop", "computer", "host"})
+                           "desktop", "laptop", "computer", "host",
+                           # Words of a study's own records and results.
+                           "alpha", "beta", "gamma", "delta", "sigma", "analysis", "simulation",
+                           "setup", "report", "study", "protein", "ligand", "water", "energy",
+                           "time", "frame", "chain", "residue", "production", "system"})
 
 
 def _unread_folder(path: Path) -> tuple[Path, OSError] | None:
@@ -564,6 +578,34 @@ def _spellings(path: str) -> set[str]:
     return {path, json.dumps(path)[1:-1], path.replace("\\", "/")}
 
 
+_ENTITIES = {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;"}
+
+
+def _as_written(name: str) -> str:
+    """A pattern for ``name`` as a text file may write it: plainly, in
+    Markdown (`j\\.smith`), in HTML and XML (`Lee &amp; Smith`), in an address
+    (`Lee%20%26%20Smith`) or in JSON past ASCII."""
+    out = []
+    for char in name:
+        if char.isascii() and char.isalnum():
+            out.append(char)
+            continue
+        ways = {re.escape(char), rf"&#0*{ord(char)};", rf"&#[xX]0*{ord(char):x};",
+                "".join(f"%{byte:02X}" for byte in char.encode("utf-8", "surrogatepass"))}
+        if char in _ENTITIES:
+            ways.add(_ENTITIES[char])
+        ways.add(r"\\" + re.escape(char) if char.isascii()
+                 else re.escape(json.dumps(char)[1:-1]))
+        out.append("(?:" + "|".join(sorted(ways, key=len, reverse=True)) + ")")
+    return "".join(out)
+
+
+def _told_by(name: str) -> bytes:
+    """The longest run of plain letters and digits in ``name``: in whatever
+    way it is written, a file that names it holds these."""
+    return max(re.findall(r"[A-Za-z0-9]+", name) or [""], key=len).encode("ascii")
+
+
 class _Scrubber:
     """Says the study's folder, home folders and the computer's name as
     placeholders, and finds any left: one set of patterns for both, so what
@@ -582,25 +624,38 @@ class _Scrubber:
             for spelling in _spellings(folder):
                 if ((_absolute(folder) or folder.startswith(("~/", "inputs/")))
                         and len(spelling.strip("/\\")) > 1):
-                    said.setdefault(spelling.rstrip("/\\"), (f"{STUDY}/{inside}", alone))
+                    said.setdefault(spelling.rstrip("/\\"), (
+                        inside if inside.startswith(HOME) else f"{STUDY}/{inside}", alone))
         # A relative name (`inputs/<name>`) only where it starts a path.
         self.roots = [(re.compile((r"(?<![\w./\\-])" if r.startswith("inputs/") else _STARTS)
-                                  + re.escape(r)
+                                  + _as_written(r)
                                   + (r"(?=/?(?![\w/\\-]|\.[\w]))" if said[r][1] else _ENDS)),
                        said[r][0])
                       for r in sorted(said, key=len, reverse=True)]
         # The home folder as named and where a link to it leads.
-        homes = {str(Path.home()).rstrip("/\\")}
+        homes: set[str] = set()
         try:
+            homes.add(str(Path.home()).rstrip("/\\"))
             homes.add(str(Path.home().resolve()).rstrip("/\\"))
         except (OSError, RuntimeError):
+            # An account with no home folder, as in some containers.
             pass
-        self.homes = [re.compile(_STARTS + re.escape(h) + _ENDS)
+        self.homes = [re.compile(_STARTS + _as_written(h) + _ENDS)
                       for h in sorted({s for home in homes for s in _spellings(home)},
                                       key=len, reverse=True)
                       if len(h.strip("/\\")) > 1]
-        self.hosts = [re.compile(r"(?<![\w.-])" + re.escape(h) + r"(?:\.[\w-]+)*(?![\w-])")
+        self.hosts = [re.compile(r"(?<![\w.-])" + _as_written(h)
+                                 + r"(?:\\?\.(?:\w|\\?-)+)*(?![\w-]|\\[_-])")
                       for h in hosts]
+        #: A file with none of these names nothing, and need not be read as
+        #: text: a table of numbers of hundreds of megabytes.
+        self._told_by = {_told_by(name) for name in [*said, *homes, *hosts]} | {
+            b"/home", b"Users", b'"host'}
+
+    def may_name(self, raw: bytes) -> bool:
+        """Whether a file of these bytes could hold what is replaced."""
+        return (any(told in raw for told in self._told_by)
+                or b"~" in raw and re.search(rb"~[A-Za-z_][\w.-]*[/\\]", raw) is not None)
 
     def __call__(self, text: str) -> tuple[str, set[str]]:
         used: set[str] = set()
@@ -633,6 +688,166 @@ class _Scrubber:
             if found:
                 return found.group(0)
         return ""
+
+
+def scrubber_of(root: Path) -> _Scrubber:
+    """What says the study's folder, home folders and its computers' names as
+    placeholders, for the report's own bundle of the study at ``root``."""
+    from fastmdxplora.batch.explorer import campaign_of
+
+    def record(folder: Path) -> dict[str, Any]:
+        found = _load(folder / "manifest.json")
+        return found if isinstance(found, dict) else {}
+
+    def places(folder: Path) -> list[str]:
+        return [p for p in (str(folder.absolute()), str(folder.resolve()),
+                            str(record(folder).get("output_dir") or "")) if p]
+
+    manifest = record(root)
+    roots = places(root)
+    demo = _load(root / "demo.json")
+    if isinstance(demo, dict) and demo.get("made_in"):
+        roots.append(str(demo["made_in"]))
+    rules: dict[str, tuple[str, bool]] = {}
+    study = campaign_of(root)
+    if study is not None:
+        # A run names what its study prepared once for every run.
+        rules.update({place: ("../..", False) for place in places(study)})
+    for system in _prepared_elsewhere(root):
+        # Not in the bundle: said as a folder that was somebody's.
+        if not any(system == at or system.startswith(at.rstrip("/") + "/")
+                   for at in (*roots, *rules)):
+            rules[system] = (f"{HOME}/{_base_name(system)}", False)
+    runs = manifest.get("runs")
+    return _Scrubber(roots, _hosts(root, {**manifest, "runs": [
+        run for run in (runs if isinstance(runs, list) else []) if isinstance(run, str)]}), rules)
+
+
+def _prepared_elsewhere(root: Path) -> list[str]:
+    """The studies whose prepared systems the run at ``root`` names, as it
+    names them: the folder above its `setup/`, `shared_setup/` or `seeds/`."""
+    from fastmdxplora.simulation.pipeline import _prepared_system_recorded, _setup_from_recorded
+
+    try:
+        reference = _prepared_system_recorded(root) or {}
+        names = [reference.get("resolved"), reference.get("given"), *_setup_from_recorded(root)]
+    except Exception:  # noqa: BLE001 - a record that cannot be read names none
+        return []
+    out = []
+    for name in names:
+        if not isinstance(name, str) or not _absolute(name):
+            continue
+        folder = PurePosixPath(os.path.normpath(name))
+        if folder.name == "setup":
+            folder = folder.parent
+        if folder.name == "shared_setup":
+            folder = folder.parent
+        elif folder.parent.name == "seeds":
+            folder = folder.parent.parent
+        if len(folder.parts) > 2:
+            out.append(str(folder))
+    return out
+
+
+#: Never text, and too large to look into for it.
+_NOT_TEXT = frozenset({".dcd", ".xtc", ".trr", ".nc", ".h5", ".npy", ".npz", ".png", ".jpg",
+                       ".jpeg", ".gif", ".webp", ".mp4", ".webm", ".pdf", ".pptx", ".zip",
+                       ".gz", ".chk"})
+
+
+def text_of(rel: str, source: Path, scrub: _Scrubber | None = None,
+            raw: bytes | None = None) -> tuple[str, str] | None:
+    """The text of a study's file and its encoding, or None for one packed as
+    it is: a picture, a trajectory, an array; one that ``scrub`` cannot find
+    anything in. By what it holds, as its name does not always say (`COLVAR`,
+    `steered.plumed`, a PyMOL script)."""
+    if PurePosixPath(rel).suffix.lower() in _NOT_TEXT:
+        return None
+    if raw is None:
+        with source.open("rb") as opened:
+            if b"\0" in opened.read(1 << 16):
+                return None
+        raw = source.read_bytes()
+    if b"\0" in raw[:1 << 16] or scrub is not None and not scrub.may_name(raw):
+        return None
+    try:
+        return raw.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        # A structure file of another day, say. Every byte is a letter there.
+        return raw.decode("latin-1"), "latin-1"
+
+
+def text_scrubbed(rel: str, text: str, scrub: _Scrubber) -> tuple[str, set[str], str]:
+    """A text file of a study as it is given to somebody else: with its paths
+    and names said as placeholders, which of them it then holds, and what is
+    still there that should not be, or ''."""
+    text, used = scrub(text)
+    used |= {key for key in (HOME, HOST) if key in text or _ESCAPED[key] in text}
+    if PurePosixPath(rel).suffix.lower() in (".md", ".markdown"):
+        text = _markdown_plain(text)
+    return text, used, scrub.left(text)
+
+
+#: Why a document of the report is left out.
+UNSCRUBBED_DOCUMENT = ("it names this computer's folders, and could not be made again without "
+                       "them; report.md holds the same report")
+#: A link of a Markdown file to another file, which a PDF holds as the whole
+#: path of that file; not a picture, which it holds as a picture.
+_LINKS_A_FILE = re.compile(r"(?<!!)\[[^\]\n]*\]\((?!https?:|mailto:|#)")
+
+
+def document_scrubbed(rel: str, source: Path, scrub: _Scrubber) -> bytes | None:
+    """The report's PDF or slides without the paths and names they hold: the
+    PDF made again of the scrubbed report, the slides' text scrubbed. None
+    where they hold none and go as they are; refused (`ShareRefused`) where
+    they do and cannot be made without."""
+    import io
+
+    name = PurePosixPath(rel).name
+    if name == "slides.pptx":
+        try:
+            with zipfile.ZipFile(source) as made:
+                parts = [(info, made.read(info)) for info in made.infolist()]
+        except (OSError, zipfile.BadZipFile, zlib.error, RuntimeError) as exc:
+            raise ShareRefused(str(exc), code="environment.share.unscrubbed", path=rel) from exc
+        changed = False
+        for at, (info, body) in enumerate(parts):
+            if not info.filename.endswith((".xml", ".rels")):
+                continue
+            text, used = scrub(body.decode("utf-8", "surrogateescape"))
+            if used:
+                parts[at] = (info, text.encode("utf-8", "surrogateescape"))
+                changed = True
+        if not changed:
+            return None
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as again:
+            for info, body in parts:
+                again.writestr(info, body)
+        return out.getvalue()
+    if name != "report.pdf":
+        return None
+    try:
+        report = source.with_name("report.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ShareRefused(str(exc), code="environment.share.unscrubbed", path=rel) from exc
+    text, used = scrub(report)
+    if (not used and not _LINKS_A_FILE.search(report)
+            and source.stat().st_mtime >= source.with_name("report.md").stat().st_mtime):
+        # Older than the report, it is of another one.
+        return None
+    from fastmdxplora.report.pdf import render_pdf
+
+    title = next((re.sub(r"\\([^\w\s]|_)", r"\1", line[2:].strip())
+                  for line in text.splitlines() if line.startswith("# ")),
+                 "FastMDXplora report")
+    with tempfile.TemporaryDirectory(prefix="fastmdx-share-") as folder:
+        try:
+            made = render_pdf(source.with_name("report.md"), Path(folder) / "report.pdf",
+                              title=title, text=_markdown_plain(text))
+            return made.read_bytes()
+        except Exception as exc:  # noqa: BLE001 - left out, and said
+            raise ShareRefused(str(exc), code="environment.share.unscrubbed", path=rel) from exc
 
 
 def _title_and_summary(root: Path, manifest: dict[str, Any], scrub: _Scrubber
@@ -1534,23 +1749,21 @@ def _packed(root: str | Path, to: str | Path, *, everything: bool, license_id: s
         payload: dict[str, bytes | Path] = {}
         files: list[dict[str, Any]] = []
         placeholders: dict[str, list[str]] = {STUDY: [], HOME: [], HOST: []}
+        not_carried: list[str] = []
         for entry in entries:
             rel = entry["path"]
             source = entry.get("source") or root / rel
             data: bytes | None = None
-            if PurePosixPath(rel).suffix.lower() in TEXT_SUFFIXES:
+            if PurePosixPath(rel).suffix.lower() not in _NOT_TEXT:
                 try:
-                    raw = source.read_bytes()
+                    held = text_of(rel, source)
                 except OSError as exc:
                     raise ShareRefused(f"{source} could not be read ({exc.strerror or exc}); "
                                        "nothing was written. Make it readable and share it "
                                        "again.",
                                        code="environment.share.not_finished",
                                        path=rel) from exc
-                try:
-                    text = raw.decode("utf-8")
-                except UnicodeDecodeError:
-                    text = None
+                text, encoding = held or (None, "")
                 if text is not None and PurePosixPath(rel).name in _AS_THEY_ARE:
                     # Packed byte for byte: a run finds its system by
                     # `system.xml`'s SHA-256. They name no path; one that
@@ -1564,12 +1777,7 @@ def _packed(root: str | Path, to: str | Path, *, everything: bool, license_id: s
                 if text is not None:
                     if rel in prepared["relative"]:
                         text = _relative_put(text, *prepared["relative"][rel])
-                    text, used = scrub(text)
-                    used |= {key for key in (HOME, HOST)
-                             if key in text or _ESCAPED[key] in text}
-                    if PurePosixPath(rel).suffix.lower() in (".md", ".markdown"):
-                        text = _markdown_plain(text)
-                    left = scrub.left(text)
+                    text, used, left = text_scrubbed(rel, text, scrub)
                     if left:
                         raise ShareRefused(
                             f"{rel} still names {left!r} after its paths and the computer's name "
@@ -1577,7 +1785,13 @@ def _packed(root: str | Path, to: str | Path, *, everything: bool, license_id: s
                             code="environment.share.unscrubbed", path=rel)
                     for key in used:
                         placeholders[key].append(rel)
-                    data = text.encode("utf-8")
+                    data = text.encode(encoding)
+            elif entry["phase"] == "report":
+                try:
+                    data = document_scrubbed(rel, source, scrub)
+                except ShareRefused as exc:
+                    not_carried.append(f"{rel} is left out: {UNSCRUBBED_DOCUMENT} ({exc}).")
+                    continue
             if data is not None:
                 size, digest = len(data), hashlib.sha256(data).hexdigest()
                 if size > _HELD_IN_MEMORY:
@@ -1671,6 +1885,8 @@ def _packed(root: str | Path, to: str | Path, *, everything: bool, license_id: s
         if said:
             size = (f"{written['bytes'] / 1e6:.1f} MB" if written["bytes"] >= 1e5
                     else f"{written['bytes'] / 1e3:.1f} kB")
+            for line in not_carried:
+                said(line)
             said(f"Shared {len(files)} files of {root} as {target} ({size}), "
                  f"SHA-256 {written['sha256']}.")
         return written

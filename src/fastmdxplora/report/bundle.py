@@ -1,10 +1,16 @@
-"""Project bundle: zip the entire study into a shareable archive.
+"""Project bundle: the study's results and records in one zip.
 
 Produces a single ``project_bundle.zip`` containing every artifact written
 during the run: setup, simulation, analysis and report, without the
-Viewer's and the live view's scratch (`fastmdxplora.study_files`). The bundle is
-suitable for attaching to a publication's supplementary materials or sharing
-with a collaborator.
+Viewer's and the live view's scratch (`fastmdxplora.study_files`). It is a
+copy of the study; one made to be sent, and opened by another FastMDXplora,
+is `fastmdx report --share`.
+
+It may be sent all the same, so what a shared study never holds it does not
+either, by the same list (`sharing.pack.never_shared`): the Agent's
+conversations, tags and notes, the record of the process that ran the study.
+And its text says the study's folder, home folders and the computer's name
+as a shared study's does (`text_scrubbed`, `document_scrubbed`).
 
 It holds results and records, not working matrices (:func:`left_out`): the
 clustering's whole frame-by-frame matrix, and any matrix the analyses saved
@@ -34,6 +40,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from fastmdxplora.orchestrator import FastMDXplora
+    from fastmdxplora.sharing.pack import _Scrubber
 
 logger = get_logger("report.bundle")
 
@@ -126,6 +133,15 @@ WRITTEN_AS_IT_ENDS = ("resolved_config.yml", "simulation/live_status.json",
                       "stopping.json", "report/dashboard.html", "manifest.json")
 
 
+#: The archive's comment, by which one made since is told from an earlier
+#: version's, which held the Agent's conversations, tags and notes.
+NAMES_NOBODY = b"FastMDXplora project bundle, 2"
+
+
+#: Why a prepared system's file is left out.
+NAMES_A_FOLDER = "it names a folder of this computer, and is of use only as it is"
+
+
 #: Up to this, a bundle is refreshed in a copy and put in its place, so one
 #: killed meanwhile is left as it was. Past it a copy takes the disk and the
 #: time of the trajectory again, and its end is written in place.
@@ -167,13 +183,19 @@ def _refreshed_in_a_copy(root: Path, bundle_path: Path) -> None:
 
 
 def _refresh(root: Path, bundle_path: Path) -> None:
+    from fastmdxplora.sharing.pack import never_shared, scrubber_of
+
+    scrub = scrubber_of(root)
     with zipfile.ZipFile(bundle_path) as archive:
         held = archive.infolist()
+        made_as = archive.comment
     now = [name for name in WRITTEN_AS_IT_ENDS if (root / name).is_file()]
     old = [one for one in held if one.filename in WRITTEN_AS_IT_ENDS]
     first = min((one.header_offset for one in old), default=None)
-    if first is None or all(one.filename in WRITTEN_AS_IT_ENDS for one in held
-                            if one.header_offset >= first):
+    # An earlier version's held what is never shared, and names.
+    earlier = made_as != NAMES_NOBODY
+    if not earlier and (first is None or all(one.filename in WRITTEN_AS_IT_ENDS for one in held
+                            if one.header_offset >= first)):
         # They are its last (`build_bundle`): cut off, and written again.
         with zipfile.ZipFile(bundle_path, "a", zipfile.ZIP_DEFLATED) as archive:
             cut = archive.start_dir if first is None else first
@@ -187,7 +209,7 @@ def _refresh(root: Path, bundle_path: Path) -> None:
                 archive.NameToInfo = {one.filename: one for one in archive.filelist}
                 archive.start_dir = cut
                 for name in now:
-                    archive.write(root / name, name)
+                    _put(archive, root / name, name, scrub)
         except BaseException:
             # Stopped, or no room left: as it was, a whole archive.
             with bundle_path.open("r+b") as made:
@@ -202,7 +224,20 @@ def _refresh(root: Path, bundle_path: Path) -> None:
     try:
         with zipfile.ZipFile(bundle_path) as was, zipfile.ZipFile(
                 partial, "x", zipfile.ZIP_DEFLATED) as archive:
+            archive.comment = NAMES_NOBODY
+            listed, dropped = "", []
             for name, one in {one.filename: one for one in held}.items():
+                if never_shared(name):
+                    continue
+                if name == LEFT_OUT_LIST:
+                    listed = was.read(one).decode("utf-8", "replace")
+                    continue
+                if earlier:
+                    done, why = _put_as_it_was(archive, was, one, root, scrub)
+                    if why:
+                        dropped.append((name, one.file_size, why))
+                    if done:
+                        continue
                 if name not in WRITTEN_AS_IT_ENDS:
                     to = copy.copy(one)
                     # Its size past 4 GB as recorded there: written anew,
@@ -211,24 +246,103 @@ def _refresh(root: Path, bundle_path: Path) -> None:
                     with was.open(name) as source, archive.open(
                             to, "w", force_zip64=True) as sink:
                         shutil.copyfileobj(source, sink, 1 << 20)
+            if listed or dropped:
+                archive.writestr(LEFT_OUT_LIST, left_out_said(dropped, listed))
             for name in now:
-                archive.write(root / name, name)
+                _put(archive, root / name, name, scrub)
         partial.replace(bundle_path)
     finally:
         partial.unlink(missing_ok=True)
 
 
-def left_out_said(left: list[tuple[str, int, str]]) -> str:
-    """The list written inside the bundle."""
-    lines = ["These files of the study were left out of this bundle. They are "
-             "working matrices the analyses saved, which its results and records "
-             "do not need; each is in the study's folder at the path given.", ""]
+def _put_as_it_was(archive: zipfile.ZipFile, was: zipfile.ZipFile, one: zipfile.ZipInfo,
+                   root: Path, scrub: "_Scrubber") -> tuple[bool, str | None]:
+    """A text or a document of an earlier version's bundle written into the
+    one made of it, as it was but for its paths and names: whether that is
+    done (not for what goes in as it was), and why it was left out. A document
+    no longer the study's own cannot be made again, and is left out."""
+    from fastmdxplora.sharing.pack import _AS_THEY_ARE, _NOT_TEXT, text_of, text_scrubbed
+
+    name = one.filename
+    path = PurePosixPath(name)
+    if name in WRITTEN_AS_IT_ENDS:
+        return False, None
+    if name in ("report/report.pdf", "report/slides.pptx"):
+        now = root / name
+        if now.is_file() and now.read_bytes() == was.read(one):
+            return True, _put(archive, now, name, scrub)
+        logger.warning("bundle: %s is left out: it is not the one in the study now", name)
+        return True, "it is of an earlier report, and may name this computer's folders"
+    held = (None if path.suffix.lower() in _NOT_TEXT
+            else text_of(name, root / name, scrub, raw=was.read(one)))
+    if held is None:
+        return False, None
+    if path.name in _AS_THEY_ARE:
+        named = scrub.left(held[0], hosts=False)
+        return bool(named), NAMES_A_FOLDER if named else None
+    text, used, _ = text_scrubbed(name, held[0], scrub)
+    if not used:
+        return False, None
+    to = zipfile.ZipInfo(name, one.date_time)
+    to.external_attr = one.external_attr
+    to.compress_type = zipfile.ZIP_DEFLATED
+    archive.writestr(to, text.encode(held[1]))
+    return True, None
+
+
+def _put(archive: zipfile.ZipFile, path: Path, name: str, scrub: "_Scrubber") -> str | None:
+    """Write the study's file at ``path`` into the bundle as ``name``, its
+    paths and names said as a shared study says them; why it was left out,
+    where they cannot be."""
+    from fastmdxplora.sharing import ShareRefused
+    from fastmdxplora.sharing.pack import (
+        _AS_THEY_ARE,
+        UNSCRUBBED_DOCUMENT,
+        document_scrubbed,
+        text_of,
+        text_scrubbed,
+    )
+
+    body: bytes | None = None
+    held = text_of(name, path, scrub)
+    if path.name in _AS_THEY_ARE:
+        # A run finds its system by its content: whole, or not at all.
+        if held is not None and scrub.left(held[0], hosts=False):
+            return NAMES_A_FOLDER
+    elif held is not None:
+        text, used, _ = text_scrubbed(name, held[0], scrub)
+        if used:
+            body = text.encode(held[1])
+    else:
+        try:
+            body = document_scrubbed(name, path, scrub)
+        except ShareRefused as exc:
+            logger.warning("bundle: %s is left out: %s (%s)", name, UNSCRUBBED_DOCUMENT, exc)
+            return UNSCRUBBED_DOCUMENT
+    if body is None:
+        archive.write(path, arcname=name)
+    else:
+        info = zipfile.ZipInfo.from_file(path, name)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        archive.writestr(info, body)
+    return None
+
+
+def left_out_said(left: list[tuple[str, int, str]], before: str = "") -> str:
+    """The list written inside the bundle; ``before`` is one it held already."""
+    lines = ["These files of the study were left out of this bundle. Its results and "
+             "records do not need them; each is in the study's folder at the path given.", ""]
     lines += [f"{rel}\t{size_said(size)}\t{why}" for rel, size, why in left]
+    if before:
+        lines = [before.rstrip("\n"), *lines[2:]]
     return "\n".join(lines) + "\n"
 
 
 def _iter_project_files(root: Path, bundle_path: Path) -> list[Path]:
-    """Walk the project tree, excluding the bundle itself and the live log."""
+    """Walk the project tree, excluding the bundle itself, the live log and
+    what is never shared."""
+    from fastmdxplora.sharing.pack import never_shared
+
     files: list[Path] = []
     for p in root.rglob("*"):
         if not p.is_file():
@@ -237,9 +351,11 @@ def _iter_project_files(root: Path, bundle_path: Path) -> list[Path]:
             continue
         if p.name in EXCLUDE_NAMES:
             continue
-        if any(part in EXCLUDE_DIR_NAMES for part in p.relative_to(root).parts[:-1]):
-            continue
         rel = p.relative_to(root)
+        if any(part in EXCLUDE_DIR_NAMES for part in rel.parts[:-1]):
+            continue
+        if never_shared(rel.as_posix()):
+            continue
         # What a phase run again replaced (`fastmdxplora.replaced`): kept in
         # the study's folder, not in the archive of what the report describes.
         # Nor the windows a study of windows ran again, nor a data deposit,
@@ -271,6 +387,9 @@ def build_bundle(
     project_root = orchestrator.output_dir
     bundle_path = output_dir / "project_bundle.zip"
 
+    from fastmdxplora.sharing.pack import scrubber_of
+
+    scrub = scrubber_of(project_root)
     files, left = _split(project_root, bundle_path)
     # What the study writes again as it ends is last (`refresh_bundle`).
     files.sort(key=lambda path: path.relative_to(project_root).as_posix() in WRITTEN_AS_IT_ENDS)
@@ -280,14 +399,23 @@ def build_bundle(
         mode="w",
         compression=zipfile.ZIP_DEFLATED,
     ) as zf:
-        if left:
-            zf.writestr(LEFT_OUT_LIST, left_out_said(left))
+        zf.comment = NAMES_NOBODY
         for f in files:
             arcname = f.relative_to(project_root).as_posix()
-            zf.write(f, arcname=str(arcname))
+            if arcname in WRITTEN_AS_IT_ENDS:
+                break
+            why = _put(zf, f, arcname, scrub)
+            if why:
+                left.append((arcname, f.stat().st_size, why))
+        if left:
+            zf.writestr(LEFT_OUT_LIST, left_out_said(sorted(left)))
+        for f in files:
+            arcname = f.relative_to(project_root).as_posix()
+            if arcname in WRITTEN_AS_IT_ENDS:
+                _put(zf, f, arcname, scrub)
 
     if left:
-        logger.info("bundle: left out %d working file(s), %s, listed in %s inside it",
+        logger.info("bundle: left out %d file(s), %s, listed in %s inside it",
                     len(left), size_said(sum(size for _, size, _ in left)), LEFT_OUT_LIST)
     logger.debug("bundle: wrote %s (%d files)", bundle_path, len(files))
     return ["project_bundle.zip"]

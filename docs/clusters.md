@@ -364,9 +364,11 @@ Everything needed to repeat a study is in its output directory:
 system and state, the trajectory, the analyses and the report, with
 `manifest.json` recording what happened and on what.
 
-`report/project_bundle.zip` gathers the parts worth sending to somebody else,
-with `manifest.json` and `resolved_config.yml` appended to it. **It is the
-thing to bring home if the trajectory is too large to move.**
+`report/project_bundle.zip` is the study in one file, trajectory included, with
+`manifest.json` and `resolved_config.yml` as the study left them. To send a
+study to somebody else, use `fastmdx report --output runs/study --share
+study.zip`: another FastMDXplora checks that file and opens it
+([Sharing a study](sharing.md)).
 
 A [Manifest](manifest.md) written on a cluster records that machine's absolute
 paths. Reading `output_dir` literally after an `rsync` is what fails; use

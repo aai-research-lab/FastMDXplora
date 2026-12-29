@@ -11,6 +11,8 @@ import zipfile
 from pathlib import Path
 
 import pytest
+
+from tests._bundled import as_bundled
 import yaml
 
 pytest.importorskip("mdtraj")
@@ -59,7 +61,7 @@ def test_phases_run_one_by_one_are_recorded_as_the_study_they_make(fastmdx, tmp_
         assert record["include_phase"] == WHOLE[:so_far], command
         assert "exclude_phase" not in record
     with zipfile.ZipFile(study / "report" / "project_bundle.zip") as bundle:
-        assert bundle.read("resolved_config.yml") == (study / "resolved_config.yml").read_bytes()
+        assert bundle.read("resolved_config.yml") == as_bundled(study, "resolved_config.yml")
     # One of them again: still the whole.
     fastmdx("report", "--output", "one", "--rerun")
     assert _record(study / "resolved_config.yml")["include_phase"] == WHOLE

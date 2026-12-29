@@ -439,8 +439,12 @@ FastMDXplora find things:
 - **Cross-tool validation** locates a run's trajectory and topology through it,
   because the provenance index is the contract rather than guessed filenames.
 - **`project_bundle.zip`** has `manifest.json` and `resolved_config.yml`
-  appended to it after the report phase finishes, so the bundle you send
-  somebody carries the record of what produced it.
+  appended to it after the report phase finishes, so it carries the record of
+  what produced it. In the bundle, their paths are said as a shared study's
+  are: `__FASTMDX_STUDY__` for the study's folder, `__FASTMDX_HOME__` for a
+  home folder (and the folder of a system prepared elsewhere),
+  `__FASTMDX_HOST__` for the computer. To send a study to somebody else, share
+  it ([Sharing a study](sharing.md)).
 
 ---
 

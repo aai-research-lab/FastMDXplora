@@ -442,7 +442,8 @@ def _tiles_of(root: Path, prefix: str, run: str, by_path: dict[str, dict[str, An
     bundle = there("report/project_bundle.zip")
     if bundle is not None:
         tiles.append({"key": "bundle", "run": run, "icon": "archive", "title": "Everything, zipped",
-                      "what": "The study as the report packed it, without the Viewer's scratch",
+                      "what": " · ".join(filter(None, _held(_bundle_said,
+                                                             root / bundle["path"]))),
                       "paths": [bundle["path"]]})
     solvated = there("setup/solvated.pdb")
     system = there("setup/system.xml")
@@ -468,6 +469,26 @@ def _tiles_of(root: Path, prefix: str, run: str, by_path: dict[str, dict[str, An
                       "what": "Every setting, defaults filled in, to run it again",
                       "paths": [config["path"]], "read": True})
     return tiles
+
+
+def _bundle_said(path: Path) -> str:
+    """What the study's bundle is; of one an earlier version made, what it
+    still holds. By its comment, which only a bundle made since has."""
+    import zipfile
+
+    from fastmdxplora import record_access
+    from fastmdxplora.report.bundle import NAMES_NOBODY
+
+    said = ("The study as the report packed it. To send a study to somebody, "
+            "fastmdx report --output STUDY --share FILE")
+    try:
+        with record_access.open_binary(path) as opened, zipfile.ZipFile(opened) as made:
+            earlier = made.comment != NAMES_NOBODY
+    except (OSError, zipfile.BadZipFile):
+        return said
+    return said + (". An earlier version made this one: it may hold your conversations with the "
+                   "Agent, your notes and your folders' names, until the report is written again"
+                   if earlier else "")
 
 
 def _load_json_list(path: Path) -> list[dict[str, Any]]:

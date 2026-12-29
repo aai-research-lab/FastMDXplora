@@ -15,6 +15,9 @@ from pathlib import Path
 
 import pytest
 
+from fastmdxplora.report import bundle as bundled
+from tests._bundled import as_bundled
+
 pytest.importorskip("mdtraj")
 
 RECORDED = Path(__file__).parent / "data" / "report_traced" / "clean-tri-alanine"
@@ -64,9 +67,9 @@ def _pages(root: Path) -> list[str]:
         assert len(names) == len(set(names)), names
         inside = bundle.read("report/dashboard.html").decode("utf-8")
         for name in ("manifest.json", "simulation/live_status.json", "resolved_config.yml"):
-            assert bundle.read(name) == (root / name).read_bytes(), name
+            assert bundle.read(name) == as_bundled(root, name), name
     page = (root / "report" / "dashboard.html").read_text(encoding="utf-8")
-    assert inside == page
+    assert inside.encode() == as_bundled(root, "report/dashboard.html")
     assert "<title>A &lt;study&gt; &amp; its report - FastMDXplora</title>" in page
     return [re.sub(r"<(script|style)\b.*?</\1>", "", page, flags=re.S)]
 
@@ -190,14 +193,14 @@ def test_a_bundle_cut_as_it_is_refreshed_stays_whole(study, monkeypatch) -> None
     study()
     bundle = study.root / "report" / "project_bundle.zip"
     before = bundle.read_bytes()
-    write = zipfile.ZipFile.write
+    put = bundled._put
 
-    def full(self, name, *given, **more):
-        if str(name).endswith("dashboard.html"):
+    def full(archive, path, *given):
+        if path.name == "dashboard.html":
             raise OSError(28, "No space left on device")
-        return write(self, name, *given, **more)
+        return put(archive, path, *given)
 
-    monkeypatch.setattr(zipfile.ZipFile, "write", full)
+    monkeypatch.setattr(bundled, "_put", full)
     with pytest.raises(OSError):
         refresh_bundle(study.root)
     assert bundle.read_bytes() == before
@@ -367,14 +370,14 @@ def test_a_bundle_killed_as_it_is_refreshed_is_the_one_before(study, monkeypatch
     for name in ("resolved_config.yml", "manifest.json"):
         record = study.root / name
         record.write_text(record.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-    write, seen = zipfile.ZipFile.write, []
+    put, seen = bundled._put, []
 
-    def looked_at(self, name, *given, **more):
-        write(self, name, *given, **more)
-        self.fp.flush()
+    def looked_at(archive, *given):
+        put(archive, *given)
+        archive.fp.flush()
         seen.append(path.read_bytes() == before)
 
-    monkeypatch.setattr(zipfile.ZipFile, "write", looked_at)
+    monkeypatch.setattr(bundled, "_put", looked_at)
     refresh_bundle(study.root)
     assert seen and all(seen)
     assert not list(path.parent.glob("project_bundle.zip.*"))
@@ -404,7 +407,7 @@ def test_a_bundle_with_no_room_for_a_copy_is_refreshed_in_place(study, monkeypat
             monkeypatch.setattr(bundle, "_refresh", no_room)
         bundle.refresh_bundle(study.root)
         with zipfile.ZipFile(path) as made:
-            assert made.read("manifest.json") == record.read_bytes()
+            assert made.read("manifest.json") == as_bundled(study.root, "manifest.json")
         assert not path.is_symlink()
         assert theirs.read_text(encoding="utf-8") == "theirs"
 

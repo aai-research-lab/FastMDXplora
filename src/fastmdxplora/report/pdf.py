@@ -19,6 +19,7 @@ four formats should not fail because a fifth could not be produced.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from fastmdxplora.refusals import CodedError
 
@@ -82,6 +83,10 @@ blockquote { border-left: 3px solid #ddd; margin-left: 0; padding-left: 1em; }
 """
 
 
+#: A link to anything but the web, mail or a place in the document.
+_LINK_TO_A_FILE = re.compile(r"<a\b[^>]*\shref=(?![\"'](?:https?:|mailto:|#))[^>]*>", re.I)
+
+
 class _NoMarkdownConverter(PdfUnavailable):
     """The Markdown converter is missing, told apart so that a refusal can
     name it together with anything else that is missing."""
@@ -121,8 +126,13 @@ def render_pdf(
     pdf_path: str | Path | None = None,
     *,
     title: str = "FastMDXplora report",
+    text: str | None = None,
 ) -> Path:
     """Write ``report.pdf`` beside the Markdown it came from.
+
+    ``text``: the report as it is said to somebody else, in place of what the
+    file holds. A link in it to a file of the study is then left as words: in
+    a PDF it is the file's whole path on this computer.
 
     Raises :class:`PdfUnavailable` where the tools are absent, naming what to
     install. The caller decides whether that is fatal; for the report phase it
@@ -152,7 +162,8 @@ def render_pdf(
     # converts is what is checked.
     html = None
     try:
-        html = _markdown_to_html(markdown_path.read_text(encoding="utf-8"), title)
+        html = _markdown_to_html(
+            markdown_path.read_text(encoding="utf-8") if text is None else text, title)
     except _NoMarkdownConverter:
         missing.append("Markdown")
     if missing:
@@ -176,6 +187,8 @@ def render_pdf(
             f"libgdk-pixbuf-2.0-0. The underlying error was: {unloadable}"
         ) from unloadable
 
+    if text is not None:
+        html = _LINK_TO_A_FILE.sub("<a>", html)
     # Resolved against the report's own directory, so the figures it references
     # by relative path are found rather than silently dropped.
     document = HTML(string=html, base_url=str(markdown_path.parent))

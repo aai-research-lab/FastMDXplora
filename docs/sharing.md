@@ -45,6 +45,8 @@ once every one of its runs has finished (below).
 
 The same study packed twice with the same flags on the same day gives the same
 bytes: the files in name order, each with the time of the study's last phase.
+The report's PDF is the exception: `--share-all` makes it again without your
+folders' names, and two PDFs of one text differ in their bytes.
 
 ### What it holds
 
@@ -135,6 +137,16 @@ naming each): shared without it, the study would be opened missing what it
 leads to. Put the files it leads to in its place (or remove one that leads
 nowhere). So does a file or folder that would be packed and cannot be read:
 make it readable.
+
+The report's own `project_bundle.zip` never holds these either, by the same
+list, and its files' paths and names are replaced in the same way. It is a
+copy of your study, not one made to be opened by somebody else: it has no
+checksums, and `fastmdx gui --open` does not open it.
+
+The report's PDF is made again for a share with everything in it and for the
+bundle, since a PDF names your folders in its text and its links. Where it
+cannot be (WeasyPrint is not installed, say) it is left out, and said so;
+`report.md` holds the same report.
 
 Settings of the installation itself, the model the Agent uses and any key for it,
 live outside the study and are never read.

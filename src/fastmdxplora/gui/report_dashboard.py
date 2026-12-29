@@ -1463,7 +1463,7 @@ def _artifact_links(
         ("Dashboard HTML", "report/dashboard.html", "this file"),
         ("Markdown report", "report/report.md", "written report"),
         ("Slide deck", "report/slides.pptx", "presentation"),
-        ("Project bundle", "report/project_bundle.zip", "shareable archive"),
+        ("Project bundle", "report/project_bundle.zip", "the study in one zip; to send it, fastmdx report --share"),
         ("Run manifest", "manifest.json", "project provenance"),
         ("Analysis manifest", "analysis/analysis_manifest.json", "analysis provenance"),
         ("Analysis summary", "report/analysis_summary.png", "combined figure"),

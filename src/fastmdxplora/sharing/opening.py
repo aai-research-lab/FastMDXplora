@@ -446,10 +446,17 @@ def _put_back(folder: Path, files: list[str], target: Path) -> list[str]:
     plain = str(target)
     for rel in files:
         path = folder / rel
+        encoding = "utf-8"
         try:
-            with path.open(encoding="utf-8", newline="") as handle:
-                text = handle.read()
-        except (OSError, UnicodeDecodeError):
+            raw = path.read_bytes()
+            try:
+                text = raw.decode(encoding)
+            except UnicodeDecodeError:
+                # Read so as it was packed (`pack.text_of`).
+                encoding = "latin-1"
+                text = raw.decode(encoding)
+                plain.encode(encoding)
+        except (OSError, UnicodeEncodeError):
             continue
         if STUDY not in text:
             continue
@@ -460,8 +467,7 @@ def _put_back(folder: Path, files: list[str], target: Path) -> list[str]:
             text = _in_yaml(text, plain)
         else:
             text = text.replace(STUDY, plain)
-        with path.open("w", encoding="utf-8", newline="") as handle:
-            handle.write(text)
+        path.write_bytes(text.encode(encoding))
         rewritten.append(rel)
     return rewritten
 
