@@ -1605,6 +1605,10 @@ class FastMDXplora:
 
         started = datetime.now(timezone.utc).isoformat()
         logger.debug("--> Phase '%s' starting (output=%s)", phase, phase_dir)
+        if phase != "setup":
+            from fastmdxplora.setup.left_out import warn_of_what_was_left_out
+
+            warn_of_what_was_left_out(self.output_dir)
 
         try:
             run_fn = self._resolve_phase_runner(phase)

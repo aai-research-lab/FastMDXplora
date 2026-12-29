@@ -624,6 +624,14 @@ def _write_markdown(
         if ended is not None:
             lines += [f"**{ended.label}.** {ended.as_text()}", ""]
 
+    if root is not None:
+        from fastmdxplora.setup.left_out import left_out_of, left_out_said
+
+        said = {text for run in runs
+                if (text := left_out_said(left_out_of(member_directory(root, run))))}
+        lines += [line for text in sorted(said)
+                  for line in (f"**The system simulated.** {text}", "")]
+
     # An umbrella study is one experiment sampled in pieces, not several
     # experiments. Its windows differ because each is held at a different
     # position by a spring, so a table of their mean RMSD and radius of

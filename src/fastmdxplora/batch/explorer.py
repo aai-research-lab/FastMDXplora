@@ -2834,6 +2834,11 @@ class BatchExplorer:
             # `_maybe_build_pmf` at its first check and is unaffected.
             self._maybe_build_pmf()
             self._maybe_build_comparison()
+            from fastmdxplora.setup.left_out import warn_of_what_was_left_out
+
+            # Each run's own warning is in its log, not on this terminal.
+            warn_of_what_was_left_out(
+                self.output_dir, runs=[self._run_output_dir(s) for s in self.run_specs])
             self._print_summary()
         return list(self.results)
 

@@ -764,6 +764,14 @@ def _header_said(project_root: Any) -> str:
             + (f", at {resolution:.2f} \u00c5 resolution" if resolution else "") + ".")
 
 
+def _left_out_said(project_root: Any) -> str:
+    """The modified residues an earlier setup took out of a chain, read from
+    the structures it kept: no record of it named them."""
+    from fastmdxplora.setup.left_out import left_out_of, left_out_said
+
+    return left_out_said(left_out_of(project_root))
+
+
 def _said_or(otherwise: Any, sentence: Any, *arguments: Any) -> Any:
     """``sentence(*arguments)``, or ``otherwise`` where the record it reads is
     not in the form setup writes: a report is written of a damaged record
@@ -1098,6 +1106,9 @@ def methods_paragraphs(
                 f"SHA-256 digest ({digest[:12]}), which identifies it "
                 f"independently of the path it was read from."
             )
+        left_out = _left_out_said(project_root)
+        if left_out:
+            preparation.append(left_out)
         ph = _get(setup, "ph")
         fixed = _get(setup, "fixed_pdb")
         if fixed:

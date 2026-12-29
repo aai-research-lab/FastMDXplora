@@ -97,6 +97,16 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A study whose setup removed a modified residue from a chain is told so on
+  `report`, `analyze` and an extension (there before it simulates), in the
+  report's Methods and in the comparison of several runs. 2.6.1 did this to a
+  phosphoserine, listed among the heterogens it removed, and to a
+  selenomethionine, not named at all, and never said that a chain had lost a
+  residue. The residues on either side were bonded to each other, so what ran
+  is a deletion variant with its backbone pulled together; or a standard
+  residue was built there from the sequence, away from the structure's
+  coordinates. Which of them, what the results in hand are worth and what
+  mends it are said. A structure given as `setup.fixed_pdb` is not judged.
 - An umbrella window that was stopped and carried on, or extended, counts whole
   in the free energy. Each piece writes its own `COLVAR` and only the first was
   read, so a window killed a tenth of the way and resumed to its end counted

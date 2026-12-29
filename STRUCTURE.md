@@ -87,6 +87,7 @@ FastMDXplora/
 │       │   ├── membrane_fit.py    # The membrane normal, centre and thickness, fitted to the protein
 │       │   ├── assembly.py        # Which biological assembly a deposited structure is simulated as
 │       │   ├── ensemble.py        # One model of a structure file that holds several
+│       │   ├── left_out.py        # Modified residues an earlier setup took out of a chain
 │       │   ├── mmcif.py           # A deposited mmCIF file, as the PDB records setup reads
 │       │   └── estimate.py        # What setup will build from a structure, before it runs
 │       ├── simulation/

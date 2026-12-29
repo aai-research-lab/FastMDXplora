@@ -1496,6 +1496,10 @@ def _before_extending(root: Path, *,
     why = _runs_what_is_refused(root, _as_it_was_written(root), analysing=analyse)
     if why is not None:
         return str(root), {"ok": False, "stage": "planning", "error": why}
+    from fastmdxplora.setup.left_out import warn_of_what_was_left_out
+
+    # Before the hours are spent, not as the longer study is analysed.
+    warn_of_what_was_left_out(root)
     return _prepared_for_more(root)
 
 

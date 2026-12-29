@@ -492,6 +492,43 @@ rather than from work done in a hurry.
 A run can be steered **or** biased with metadynamics, not both: they are two
 ways of moving the same coordinate, and their forces would add.
 
+## Modified residues
+
+A structure can hold residues that are not one of the standard ones: a
+selenomethionine put in to solve it, a phosphoserine that is the point of it.
+What setup does with one that is part of a chain:
+
+- **A selenomethionine, a hydroxyproline and others like them** are replaced in
+  place by the standard residue, with a warning that says what is lost.
+- **A residue whose charge or cofactor matters** (SEP, TPO, PTR, TYS, KCX, LLP,
+  CGU) is refused until the study says what to simulate.
+  `setup.replace_nonstandard_residues: true` simulates the standard residue: a
+  phosphoserine becomes a serine.
+- **A residue inside a chain that has no standard one to put in its place** (a
+  chromophore) is refused by name. At a chain's end it is removed, and listed
+  among the components removed.
+- **To simulate a phosphoserine, phosphothreonine or phosphotyrosine as it is,**
+  keep it, say that it is not to be replaced, and use a force field that
+  describes it. Every other non-polymer component of the file is kept as well:
+
+  ```yaml
+  systems:
+    - system: protein.pdb
+  setup:
+    keep_heterogens: true
+    replace_nonstandard_residues: false
+    force_field: [charmm36_2024.xml, charmm36_2024/water.xml]
+  ```
+
+  The hydrogens on the phosphate decide its charge: with none it is -2, as it
+  mostly is at pH 7.4, and with one it is -1. PDBFixer takes the hydrogens of such
+  a residue from the Chemical Component Dictionary, so look at what it added; a
+  structure with its own hydrogens can be given as `setup.fixed_pdb` instead.
+
+Up to 2.6.1 such a residue could be removed and the residues on either side
+bonded to each other, or a standard residue built there from the sequence.
+`fastmdx report` over a study says so where it happened.
+
 ---
 
 ## Umbrella sampling
