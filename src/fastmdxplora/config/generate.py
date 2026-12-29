@@ -339,6 +339,21 @@ def _recorded_resolutions(run_dir: Path) -> dict[str, dict[str, Any]]:
     return found
 
 
+def _started_from(block: dict[str, Any]) -> dict[str, Any]:
+    """The checkpoint a recorded block says its simulation started from, and
+    whether it was taken unsealed. Without it a rerun of the record starts
+    another run: a report written again took it out."""
+    # A checkpoint, a file under any name, and not a study carried on in
+    # place (a folder, `extra_ns`), which a command that reads the record
+    # would carry on again.
+    named = Path(str(block.get("resume_from") or ""))
+    if (not (named.is_file() or named.suffix) or named.is_dir()
+            or block.get("extra_ns")):
+        return {}
+    return {key: block[key] for key in ("resume_from", "resume_unsealed")
+            if block.get(key) is not None}
+
+
 def _as_they_ran(merged: dict[str, Any], out: Path) -> dict[str, Any]:
     """``merged`` with each phase this run leaves as it was (`phases_kept`)
     recorded as it ran, and why, whatever this run's config gives for it.
@@ -371,11 +386,14 @@ def _as_they_ran(merged: dict[str, Any], out: Path) -> dict[str, Any]:
                             if str(name).partition(".")[0] == phase})
             continue
         now = options.get(phase) if isinstance(options.get(phase), dict) else {}
-        options[phase] = {**held, **{key: now[key] for key in _CARRIES_ON if key in now}}
+        options[phase] = {**held, **_started_from(_block(ran, phase)),
+                          **{key: now[key] for key in _CARRIES_ON
+                             if now.get(key) is not None}}
         for system_id, entry in _blocks_by_id(systems).items():
             if system_id in then:
                 own = {key: value for key, value in _block(then[system_id], phase).items()
                        if key not in _CARRIES_ON}
+                own.update(_started_from(_block(then[system_id], phase)))
                 entry.pop(phase, None)
                 if own:
                     entry[phase] = own

@@ -639,10 +639,12 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
         production = (sim.get("resolved") or {}).get("production_steps")
         from fastmdxplora.report.methods import stopped_after_ns
 
+        stopped_after = stopped_after_ns(sim, project_root)
         lines.append(
-            "The simulation did not run to its end. It was asked for with the "
-            "following parameters:"
-            if stopped_after_ns(sim, project_root) is not None else
+            # How far it ran is known, or is not where a record is not read.
+            ("The simulation did not run to its end. It was" if stopped_after >= 0
+             else "The simulation was") + " asked for with the following parameters:"
+            if stopped_after is not None else
             "No production was run; the simulation phase equilibrated with "
             "the following parameters:" if production == 0 else
             "Production MD was performed with the following simulation parameters:"
@@ -1975,7 +1977,7 @@ def _reproducibility_section(
     if phase_context.setup_present:
         lines.append("")
         lines.append(_what_a_rerun_repeats(Path(orchestrator.output_dir)))
-    else:
+    elif not manifests:  # Else said above.
         lines.append(
             "The complete session manifest is at `manifest.json` at the project root."
         )

@@ -525,8 +525,13 @@ def assess_run(
         # A trend only past twice its error: the noise of a short run fits
         # a slope of its own, and failed a run with none.
         trend = abs(slope) > 2.0 * error
-        verdicts["energy"] = (not trend or drift <= _ENERGY_DRIFT_LIMIT,
+        verdicts["energy"] = (drift <= _ENERGY_DRIFT_LIMIT,
                               f"{drift:.2g} kJ/mol per ns per atom")
+        if drift > _ENERGY_DRIFT_LIMIT and not trend:
+            # Over the limit and within its error: neither passed nor failed.
+            verdicts["energy"] = (None, "too short to say: the energy's fluctuations "
+                                  "alone could give the slope fitted, "
+                                  f"{drift:.2g} kJ/mol per ns per atom")
         if trend and drift > _ENERGY_DRIFT_LIMIT:
             findings.append(
                 f"The potential energy's trend moved it by {moved:,.0f} kJ/mol over "
