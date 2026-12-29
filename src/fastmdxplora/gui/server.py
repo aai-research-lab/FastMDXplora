@@ -2881,7 +2881,9 @@ def make_handler(
                 checked = check_config_file(
                     named, to_run=True,
                     defaults=_defaults_found_from(where) if where is not None else None,
-                    base=app_runtime.exploration_root)
+                    base=app_runtime.exploration_root,
+                    # What a file outside the workspace holds is not said.
+                    read_structures=hosting is None)
                 if checked.get("ok"):
                     checked["folder_refused"] = no_home if where is None else (
                         _folder_taken_said(where, hosted=hosting is not None))

@@ -323,24 +323,14 @@ class TestPolicy:
 class TestFailuresExplainThemselves:
     """A refusal is only useful if its reason reaches the user."""
 
-    def test_single_phase_runs_report_why_they_failed(self, tmp_path) -> None:
+    def test_single_phase_runs_report_why_they_failed(self, tmp_path, capsys) -> None:
         """`explore` reports through the orchestrator; `setup` had no such path.
 
         A local file carries no PDB entry, so its ligand chemistry cannot be
         looked up. That refusal has to reach the user, or setup merely appears
         to have broken.
         """
-        import io
-        import logging
-
         from fastmdxplora.cli.main import main
-
-        # The package logger does not propagate to root, so pytest's caplog
-        # never sees it; attach to the package logger directly.
-        captured = io.StringIO()
-        handler = logging.StreamHandler(captured)
-        package_logger = logging.getLogger("fastmdx")
-        package_logger.addHandler(handler)
 
         structure = tmp_path / "s.pdb"
         structure.write_text(
@@ -367,16 +357,13 @@ class TestFailuresExplainThemselves:
             encoding="utf-8",
         )
 
-        try:
-            code = main([
-                "setup", "--system", str(structure),
-                "--output", str(tmp_path / "run"), "--heterogens", "auto",
-            ])
-        finally:
-            package_logger.removeHandler(handler)
+        code = main([
+            "setup", "--system", str(structure),
+            "--output", str(tmp_path / "run"), "--heterogens", "auto",
+        ])
 
-        assert code == 1
-        assert "PDB identifier" in captured.getvalue()
+        assert code == 2  # refused at the check
+        assert "PDB identifier" in capsys.readouterr().err
 
     def test_a_local_file_cannot_have_its_chemistry_looked_up(self, tmp_path) -> None:
         """There is no entry to retrieve the component from."""

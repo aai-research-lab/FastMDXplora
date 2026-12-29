@@ -1417,7 +1417,8 @@ def _auto_ligands(params: dict, input_pdb, setup_dir, entry_id: str | None) -> l
             f"{said_ph}. Check it, and use a file of the right "
             "form where it is not."
         , code="setup.ligand.chemistry_needed",
-            components=[d.resname for d in wanted], option="setup.ligand")
+            components=[d.resname for d in wanted], option="setup.ligand",
+            copies={d.resname: d.count for d in wanted})
 
     # A ligand needs a force field that can parameterize small molecules. The
     # protein force field is a scientific choice, so it is not changed here on

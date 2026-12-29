@@ -53,7 +53,7 @@ def _record(path: Path) -> dict:
 
 def test_phases_run_one_by_one_are_recorded_as_the_study_they_make(fastmdx, tmp_path) -> None:
     study = tmp_path / "one"
-    fastmdx("setup", "-s", "p.pdb", "--output", "one")
+    fastmdx("setup", "-s", "p.pdb", "--output", "one", "--heterogens", "drop")
     assert _record(study / "resolved_config.yml")["include_phase"] == ["setup"]
     for command, so_far in (("simulate", 2), ("analyze", 3), ("report", 4)):
         fastmdx(command, "--output", "one")
@@ -84,7 +84,7 @@ def test_a_trajectory_from_elsewhere_analysed_then_reported_is_no_simulation(
 def test_the_runs_of_a_sweep_run_phase_by_phase_too(fastmdx, tmp_path) -> None:
     (tmp_path / "sweep.yml").write_text(yaml.safe_dump({
         "systems": [{"system": "p.pdb"}], "output": "sweep",
-        "include_phase": ["setup", "simulation"],
+        "include_phase": ["setup", "simulation"], "setup": {"heterogens": "drop"},
         "sweep": {"simulation.temperature_K": [300, 310]}}), encoding="utf-8")
     fastmdx("explore", "-c", "sweep.yml")
     fastmdx("analyze", "--output", "sweep")

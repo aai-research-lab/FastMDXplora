@@ -81,6 +81,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   counts and the decision). So no mean, no mean's error and no verdict on a
   mean changes, and `MEAN_RULES` stays 5.
 
+- The check, in New study, a Config, `--dry-run`, `check_study` and `fastmdx explore`,
+  refuses a structure's file whose ligand setup refuses as it starts: one with no
+  chemistry given for it, or a supplied one named for no residue there. It said
+  "Checks pass" and the run failed within a second.
 - `analyze()` called on its own from Python with no trajectory to read, or a mistyped
   one, is refused, as `explore()` refuses it. It returned "ok" having read nothing.
   **This stops a script that ran.**
@@ -369,6 +373,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   beside the first.
 - The report's page says "None" for the production of a run that never started, with
   the length planned beside it; the length planned was the figure.
+- New study: the status goes on past a first line that ends in a colon; the enhanced
+  sampling pressed is the card marked; Region highlights gives an example that can be
+  read (it said "[object Object]").
+- "What would fix it" for a ligand with no chemistry names the ligand and the two
+  settings, and a study of setup alone is no longer priced at 2 ns of production.
 - A finished study with a health warning says "Completed, with a warning". It said
   "Running, with a warning", hours after it had ended.
 - A finished study whose extension was refused, or failed, before its run began is

@@ -921,8 +921,14 @@
       } else if (field.unset) {
         input.placeholder = "Not set: " + field.unset;
       } else if (field.example !== null && field.example !== undefined) {
-        input.placeholder = "e.g. " + (Array.isArray(field.example)
-          ? field.example.join(", ") : String(field.example));
+        const said = (value) => (value && typeof value === "object"
+          ? "{" + Object.entries(value).map(([key, one]) => key + ": "
+              + (/[#:,]/.test(String(one)) ? JSON.stringify(one) : one)).join(", ") + "}"
+          : String(value));
+        // Of a list of blocks, one is enough of an example.
+        input.placeholder = "e.g. " + (!Array.isArray(field.example) ? said(field.example)
+          : typeof field.example[0] === "object" ? "[" + said(field.example[0]) + "]"
+          : field.example.join(", "));
       }
       // A number's box is as wide as what it says when empty, so "Not set:
       // read from the chemistry file" is read whole, not cut at 180px.
@@ -1600,6 +1606,9 @@
     box.appendChild(head);
     const kinds = samplingFields().map((field) => field.name);
     const chosen = kinds.filter((name) => !isEmpty(valueOf("simulation", name)));
+    // The one pressed too, whose fields are shown and not filled in yet.
+    const asked = chosen.length ? chosen
+      : (state.samplingChosen && state.samplingChosen !== "none" ? [state.samplingChosen] : []);
     const cards = node("div", "builder-cards");
     cards.setAttribute("role", "group");
     cards.setAttribute("aria-label", group.title);
@@ -1607,7 +1616,7 @@
       const button = node("button", "builder-card-choice");
       button.type = "button";
       button.dataset.sampling = key;
-      const on = key === "none" ? !chosen.length : chosen.includes(key);
+      const on = key === "none" ? !asked.length : asked.includes(key);
       button.setAttribute("aria-pressed", String(on));
       button.append(node("span", "builder-card-title", title), node("span", "builder-card-what", what));
       button.addEventListener("click", () => {
@@ -1638,8 +1647,7 @@
       if (kinds.includes(field.name)) card(field.name, field.label || field.name, field.summary || "");
     });
     box.appendChild(cards);
-    const shown = chosen.length ? chosen
-      : (state.samplingChosen && state.samplingChosen !== "none" ? [state.samplingChosen] : []);
+    const shown = asked;
     const grid = node("div", "builder-grid");
     group.fields.filter((field) => shown.includes(field.name))
       .forEach((field) => grid.appendChild(control("simulation", field)));
@@ -3238,9 +3246,15 @@
     return (found ? found[0] : line).trim();
   }
 
+  /* The status's words: a first line that only names what follows ("...:")
+   * goes on into it, and a long sentence is cut at a word. */
   function firstSentence(words) {
-    const found = String(words).match(/^.*?[.:](\s|$)/);
-    return (found ? found[0] : String(words)).trim();
+    const lines = String(words).split("\n").map((line) => line.trim()).filter(Boolean);
+    let line = lines[0] || "";
+    if (line.endsWith(":") && lines[1]) line += " " + lines[1];
+    const found = line.match(/^.*?\.(\s|$)/);
+    line = (found ? found[0] : line).trim();
+    return line.length > 160 ? line.slice(0, 160).replace(/\s+\S*$/, "") + "\u2026" : line;
   }
 
   function showCode(built) {
