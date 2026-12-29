@@ -1686,6 +1686,18 @@ def methods_paragraphs(
              else "No random seed was fixed, so velocities differ between "
                   "runs.")
         )
+        volume_seed = _get(sim, "barostat_seed")
+        if volume_seed is not None:
+            protocol.append(
+                f"The barostat's volume moves had a seed of their own, {volume_seed}"
+                + (", drawn by the run" if seed is None
+                   else ", worked out from the random seed and "
+                        "the checkpoint the run started from"
+                   if started_from is not None
+                   else ", worked out from the random seed")
+                + ("; each later piece had another."
+                   if extended and extended[1] > 1 and production_ensemble == NPT
+                   else "."))
         parts.append("**Simulation protocol.** " + " ".join(protocol))
 
     # ---- analysis -----------------------------------------------------
