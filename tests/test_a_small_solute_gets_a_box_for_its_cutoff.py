@@ -17,6 +17,9 @@ recorded and the methods say it, with what the padding measures.
 
 from __future__ import annotations
 
+import random
+from pathlib import Path
+
 import pytest
 
 from tests.test_setup_phase import MINI_PDB
@@ -32,6 +35,8 @@ def prepared(tmp_path_factory):
     root = tmp_path_factory.mktemp("small")
     (root / "mini.pdb").write_text(MINI_PDB)
     fixed = root / "prepared.pdb"
+    # Hydrogens are placed at random, and the solute's size follows them.
+    random.seed(3)
     fix_pdb_with_pdbfixer(str(root / "mini.pdb"), str(fixed), ph=7.0)
     return prepare_system(fixed, root / "out", box_shape="dodecahedron",
                           solvent_padding_nm=1.0, nonbonded_cutoff_nm=1.0)
@@ -44,6 +49,34 @@ def test_the_defaults_prepare_a_tripeptide(prepared) -> None:
 def test_the_padding_used_is_recorded(prepared) -> None:
     # 1.1 / (sqrt(2) / 2): half the size the cutoff needs.
     assert prepared["resolved"]["solvent_padding_nm"] == pytest.approx(1.5556, abs=1e-4)
+
+
+@pytest.mark.parametrize("shape, padding, cutoff", [
+    ("cube", 0.8, 1.0), ("octahedron", 1.25, 1.0), ("dodecahedron", 1.4, 1.0),
+    ("dodecahedron", 1.0, 1.0)])
+def test_the_padding_recorded_prepares_the_same_system_again(
+        prepared, tmp_path, shape, padding, cutoff) -> None:
+    """The box, and its water and ions in the same places. The padding was
+    recorded a little under the one used, and a first box too small had
+    drawn random numbers for its ions that a rerun does not draw."""
+    from fastmdxplora.setup.prepare import prepare_system
+
+    fixed = Path(prepared["state_xml"]).parent.parent / "prepared.pdb"
+
+    def build(folder, padding):
+        random.seed(3)
+        return prepare_system(fixed, tmp_path / folder, box_shape=shape,
+                              solvent_padding_nm=padding, nonbonded_cutoff_nm=cutoff,
+                              ion_concentration_M=0.15)
+
+    first = build("first", padding)
+    used = first["resolved"]["solvent_padding_nm"]
+    assert used > padding and used == round(used, 4)
+    again = build("again", used)
+    assert "solvent_padding_nm" not in again["resolved"], "it was enlarged again"
+    pdbs = [next(Path(p["state_xml"]).parent.rglob("solvated.pdb")).read_text()
+            for p in (first, again)]
+    assert "NA" in pdbs[0] and pdbs[0] == pdbs[1]
 
 
 class TestTheMethodsSayIt:
