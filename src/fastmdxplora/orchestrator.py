@@ -1023,6 +1023,8 @@ class FastMDXplora:
                     f"{joined.get('segments') or '?'}.")
             if answer.get("analysed"):
                 said += f" Analyses and report rerun over {answer['trajectory']}."
+            if answer.get("free_energy_owed"):
+                said += " " + answer["free_energy_owed"]
             result = RunResult(run_id="s1", system=system, status="ok",
                                output_dir=root, message=said,
                                phases=_phases_recorded_in(root))

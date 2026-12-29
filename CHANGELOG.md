@@ -97,6 +97,18 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- An umbrella window that was stopped and carried on, or extended, counts whole
+  in the free energy. Each piece writes its own `COLVAR` and only the first was
+  read, so a window killed a tenth of the way and resumed to its end counted
+  for that tenth, with no word of it. 2.6.1 refused to carry such a window on;
+  the fault is in development versions since. A free energy made by one of
+  them, with a `segment-` folder in a window, is made again by `fastmdx
+  resume`, which simulates nothing. A piece that was killed is read to its last
+  checkpoint, and a last line cut short is not read as a value. A cone's wall
+  and the checks of a binding free energy's reference read every piece too,
+  the latter also where `save_selection: all` was set, which skipped them. An
+  extended window says that the study's free energy does not hold the new piece
+  yet and what adds it.
 - An umbrella's windows begin where the pull put them in a study that names
   its prepared system (`simulation.setup_from`, or `prepared_from`), as the
   guide advises for `umbrella.seed_from`. The starts were made and none was

@@ -1827,6 +1827,12 @@ def _join_and_analyse(root: Path, config: dict[str, Any], *, segment: Path | Non
         analysis["topology"] = str(topology)
     else:
         analysis.pop("topology", None)
+    if _the_free_energy_it_is_part_of(root):
+        # The study's curve, which does not hold this piece yet.
+        if analysis.get("include"):
+            analysis["include"] = [name for name in analysis["include"] if name != "pmf"]
+        else:
+            analysis["exclude"] = [*(analysis.get("exclude") or []), "pmf"]
     whole["analysis"] = analysis
     ran = FastMDXplora(config_data=whole, output_dir=str(root)).explore(force=True)
     try:
@@ -1845,7 +1851,34 @@ def _join_and_analyse(root: Path, config: dict[str, Any], *, segment: Path | Non
     owed.unlink(missing_ok=True)
     _phases_after_ended_well(root)
     return {"ok": True, "segment": segment_text, "joined": record,
-            "analysed": True, "trajectory": str(joined_dir / "production.dcd")}
+            "analysed": True, "trajectory": str(joined_dir / "production.dcd"),
+            **_the_free_energy_it_is_part_of(root)}
+
+
+def _the_free_energy_it_is_part_of(run: Path) -> dict[str, Any]:
+    """What an extended umbrella window says last: the study's free energy
+    was made without the piece just run, and what makes it again."""
+    import json
+    import shlex
+
+    from fastmdxplora.batch.explorer import campaign_of
+
+    study = campaign_of(run)
+    if study is None or not (run / "simulation" / "umbrella_window.json").is_file() \
+            or not (study / "pmf.json").is_file():
+        # No free energy yet: the study recombines all of it once it ends.
+        return {}
+    again = shlex.join(["fastmdx", "resume", str(study)])
+    try:
+        refused = json.loads((study / "pmf.json").read_text(encoding="utf-8")).get("refused")
+    except (OSError, ValueError, AttributeError):
+        refused = True
+    return {"free_energy_owed": (
+        f"This run is a window of {study.name}, which has no free energy so far. `{again}` "
+        "runs what is left of its windows and recombines them with the new piece."
+        if refused else
+        f"This run is a window of {study.name}, whose free energy does not hold the new "
+        f"piece yet. `{again}` recombines the windows with it and simulates nothing more.")}
 
 
 def _analyses_not_finished(ran: Any) -> dict[str, Any] | None:

@@ -314,6 +314,16 @@ class TestWhatIsNotJudged:
         checked = _check({0: tmp_path / "w"}, {0: 0.4}, bulk_from=1.0)
         assert "not on disk" in checked["not_checked"]
 
+    def test_windows_that_saved_every_atom_are_checked_too(self, tmp_path) -> None:
+        """They write no topology of the trajectory's own: the system's is."""
+        directories, centres = _study(tmp_path, [0.4, 3.0], n_frames=20)
+        saved = _check(directories, centres, bulk_from=2.5)
+        for directory in directories.values():
+            (directory / "simulation" / "trajectory_topology.pdb").rename(
+                directory / "simulation" / "topology.pdb")
+        assert "not_checked" not in saved
+        assert _check(directories, centres, bulk_from=2.5) == saved
+
     def test_a_ligand_that_is_not_there(self, tmp_path) -> None:
         directories, centres = _study(tmp_path, [0.4, 3.0], n_frames=5)
         checked = check_the_reference(

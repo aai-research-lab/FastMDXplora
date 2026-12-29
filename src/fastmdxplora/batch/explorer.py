@@ -4010,7 +4010,10 @@ class BatchExplorer:
             detect_ligand,
             with_general_selection_names,
         )
-        from fastmdxplora.simulation.reference_state import check_the_reference
+        from fastmdxplora.simulation.reference_state import (
+            _topology_file,
+            check_the_reference,
+        )
 
         if plan.collective_variable != "ligand_distance":
             return {**binding, "reference": {"not_checked": (
@@ -4046,7 +4049,7 @@ class BatchExplorer:
 
                 some = next(iter(directories.values()))
                 resname = detect_ligand(md.load_topology(
-                    str(Path(some) / "simulation" / "trajectory_topology.pdb"))) or ""
+                    str(_topology_file(some)))) or ""
             checks = check_the_reference(
                 directories, centres, ligand_resname=resname,
                 site_selection=str(window.get("site_selection") or ""),

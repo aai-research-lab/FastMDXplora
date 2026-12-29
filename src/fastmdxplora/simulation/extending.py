@@ -393,7 +393,9 @@ def _of_several_runs(study: Path) -> dict[str, Any] | None:
         f"{study.name} is a study of several runs ({shown}), and one run is extended at a "
         f"time. Name its folder in `simulation.resume_from`: {study / 'runs' / names[0]}, "
         "with the settings of that run or none. `fastmdx resume` finishes the whole "
-        "study where it stopped.",
+        "study where it stopped"
+        + (", and recombines an umbrella study's windows with what was added to them."
+           if (study / "pmf.json").is_file() else "."),
         code="config.option.inapplicable", option="simulation.resume_from")
 
 

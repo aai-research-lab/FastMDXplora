@@ -443,6 +443,9 @@ class Window:
                          + held + [
                              "",
                              f"PRINT ARG={printed} STRIDE=100 FILE={colvar}",
+                             # Written as it is printed, so a window killed
+                             # and carried on holds its rows to its checkpoint.
+                             "FLUSH STRIDE=100",
                          ]) + "\n"
 
 
@@ -1427,6 +1430,95 @@ def spring_unit(variable: Any) -> str:
     return f"kJ/mol/{unit}^2" if unit else "kJ/mol"
 
 
+def _pieces_of_a_window(directory: Any) -> "list[Any]":
+    """The `simulation` folders a window's production was written in, in the
+    order they ran: its own, then each piece that carried it on."""
+    import re
+    from pathlib import Path
+
+    root = Path(directory)
+    later = [(int(folder.name.split("-")[1]), folder) for folder in root.glob("segment-*")
+             if re.fullmatch(r"segment-\d+", folder.name)]
+    return [root / "simulation", *(folder / "simulation" for _, folder in sorted(later))]
+
+
+#: Pieces already said to have no checkpoint's time: a window is read for its
+#: coordinate and again for its cone's wall.
+_SAID_OF_NO_CHECKPOINT: set[str] = set()
+
+
+def _checkpointed_at_ps(piece: Any) -> float | None:
+    """The clock of the checkpoint a killed piece was carried on from, or
+    None for one that ran to its end."""
+    from fastmdxplora.analysis.joining import piece_finished
+    from fastmdxplora.simulation.runner import read_checkpoint_sidecar
+
+    if piece_finished(piece):
+        return None
+    side = read_checkpoint_sidecar(piece / "checkpoint.chk") or {}
+    # Its time was not written up to 2.6.0: its step and the step's length.
+    until, step, length = side.get("time_ps"), side.get("step"), side.get("timestep_fs")
+    if until is None and step is not None and length:
+        until = float(step) * float(length) / 1000.0
+    if until is None and str(piece) not in _SAID_OF_NO_CHECKPOINT:
+        _SAID_OF_NO_CHECKPOINT.add(str(piece))
+        logger.warning(
+            "%s stopped before its end and does not say when its last checkpoint was, "
+            "so all it wrote is read and what the next piece ran again is counted twice.",
+            piece)
+    return None if until is None else float(until)
+
+
+def read_window(directory: Any) -> tuple[list[str], list[list[float]]]:
+    """A window's whole production from its COLVAR files: the names of the
+    columns and the rows, one after another, NaN where a value is no number.
+
+    A window stopped and carried on, or extended, writes each piece in a
+    folder of its own. The first alone was read: one stopped a tenth of the
+    way and resumed to its end gave the free energy that tenth.
+
+    A piece carried on is read to its last checkpoint, which the next began
+    from: what it wrote after that was run again. Each piece's clock starts
+    at zero, so its first row is that checkpoint's, already held.
+    """
+    names: list[str] = []
+    rows: list[list[float]] = []
+    pieces = [piece for piece in _pieces_of_a_window(directory)
+              if (piece / "COLVAR").is_file()]
+    for piece in pieces:
+        here: list[list[float]] = []
+        columns: list[str] = []
+        for line in (piece / "COLVAR").read_text(encoding="utf-8").splitlines():
+            if line.startswith("#"):
+                if "FIELDS" in line and not columns:
+                    columns = line.split("FIELDS")[1].split()
+                continue
+            parts = line.split()
+            if len(parts) < max(2, len(columns)):
+                # Cut short as the run was killed: its last number may be too.
+                continue
+            try:
+                row = [float(parts[0]), float(parts[1])]
+            except ValueError:
+                continue
+            for part in parts[2:]:
+                try:
+                    row.append(float(part))
+                except ValueError:
+                    row.append(float("nan"))
+            here.append(row)
+        here = here[production_begins_at(np.asarray([row[0] for row in here])):]
+        if piece is not pieces[-1]:
+            until = _checkpointed_at_ps(piece)
+            if until is not None:
+                here = [row for row in here if row[0] <= until + 1e-6]
+        if rows and here and here[0][0] == 0.0:
+            here = here[1:]
+        names = names or columns
+        rows += here
+    return names, rows
+
+
 def wall_bias_by_window(
     directories: "dict[int, Any]", plan: "UmbrellaPlan", *,
     equilibration_fraction: float | None = None,
@@ -1457,8 +1549,6 @@ def wall_bias_by_window(
     that ran without a cone and every study that ran before the column
     existed.
     """
-    from pathlib import Path
-
     fraction = (plan.equilibration_fraction if equilibration_fraction is None
                 else float(equilibration_fraction))
     centres = {w.index: float(w.centre) for w in plan.windows}
@@ -1467,39 +1557,15 @@ def wall_bias_by_window(
     for index, directory in sorted(directories.items()):
         if index not in centres:
             continue
-        colvar = Path(directory) / "simulation" / "COLVAR"
-        names: list[str] = []
-        rows: list[tuple[float, float, float]] = []
-        if colvar.is_file():
-            for line in colvar.read_text(encoding="utf-8").splitlines():
-                if line.startswith("#"):
-                    if "FIELDS" in line and not names:
-                        names = line.split("FIELDS")[1].split()
-                    continue
-                if not line.strip():
-                    continue
-                # The coordinate is read whether or not the bias is there, so
-                # a window that sampled the bound range is known to have, and
-                # one with no bias to show for it is named, not passed over.
-                parts = line.split()
-                column = (names.index("cone.bias") if "cone.bias" in names
-                          else None)
-                if len(parts) < 2:
-                    continue
-                try:
-                    time, where = float(parts[0]), float(parts[1])
-                except ValueError:
-                    continue
-                try:
-                    bias = (float(parts[column])
-                            if column is not None and len(parts) > column
-                            else float("nan"))
-                except ValueError:
-                    bias = float("nan")
-                rows.append((time, where, bias))
+        names, every = read_window(directory)
+        # The coordinate is read whether or not the bias is there, so a
+        # window that sampled the bound range is known to have, and one with
+        # no bias to show for it is named, not passed over.
+        column = names.index("cone.bias") if "cone.bias" in names else None
+        rows = [(row[0], row[1], row[column] if column is not None and len(row) > column
+                 else float("nan")) for row in every]
         recorded = recorded or "cone.bias" in names
         table = np.asarray(rows, dtype=float).reshape(-1, 3)
-        table = table[production_begins_at(table[:, 0]):]
         table = table[int(len(table) * fraction):]
         read = np.isfinite(table[:, 2])
         carried.append({
@@ -1582,6 +1648,9 @@ def collect_samples(
     are still on disk. Everything after the last such jump is production;
     a file whose clock only runs forward is read whole, which is every other
     window ever run.
+
+    A window carried on or extended is read whole, piece by piece
+    (:func:`read_window`).
     """
     from pathlib import Path
 
@@ -1590,26 +1659,13 @@ def collect_samples(
 
     for index, directory in sorted(directories.items()):
         colvar = Path(directory) / "simulation" / "COLVAR"
-        if not colvar.is_file():
+        if not any((piece / "COLVAR").is_file() for piece in _pieces_of_a_window(directory)):
             missing.append(f"window {index} ({colvar})")
             continue
-        times, rows = [], []
-        for line in colvar.read_text(encoding="utf-8").splitlines():
-            if line.startswith("#") or not line.strip():
-                continue
-            parts = line.split()
-            if len(parts) >= 2:
-                try:
-                    times.append(float(parts[0]))
-                    rows.append(float(parts[1]))
-                except ValueError:
-                    continue
-        if not rows:
+        values = np.asarray([row[1] for row in read_window(directory)[1]])
+        if not len(values):
             missing.append(f"window {index} (empty COLVAR)")
             continue
-        values = np.asarray(rows)
-        values = values[production_begins_at(np.asarray(times)):]
-
         cut = int(len(values) * equilibration_fraction)
         samples[index] = values[cut:]
 

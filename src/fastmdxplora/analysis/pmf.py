@@ -59,6 +59,9 @@ class PMF(Analysis):
         for candidate in (
             output.parent / "pmf.json",
             output.parent.parent / "pmf.json",
+            # A window's own analyses, in `<study>/runs/<window>/analysis/pmf`.
+            *([output.parents[3] / "pmf.json"]
+              if len(output.parents) > 3 and output.parents[2].name == "runs" else []),
             output / "pmf.json",
         ):
             if candidate.is_file():

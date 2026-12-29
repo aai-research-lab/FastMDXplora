@@ -264,7 +264,11 @@ def _load(directory: Path, *, frames: int, skip: float = 0.0,
 
     simulation = Path(directory) / "simulation"
     trajectory = simulation / "production.dcd"
-    topology_file = simulation / "trajectory_topology.pdb"
+    joined = Path(directory) / "joined" / "production.dcd"
+    if joined.is_file():
+        # Carried on or extended: all of it, as its coordinate is read.
+        trajectory = joined
+    topology_file = _topology_file(directory)
     if not (trajectory.is_file() and topology_file.is_file()):
         return None
     try:
@@ -287,12 +291,19 @@ def _load(directory: Path, *, frames: int, skip: float = 0.0,
     return _made_whole(loaded)
 
 
+def _topology_file(directory: Path) -> Path:
+    """The topology of a window's saved trajectory: its own, or, where every
+    atom was saved, the whole system's."""
+    simulation = Path(directory) / "simulation"
+    own = simulation / "trajectory_topology.pdb"
+    return own if own.is_file() else simulation / "topology.pdb"
+
+
 def _topology_of(directory: Path) -> Any | None:
     import mdtraj as md
 
-    path = Path(directory) / "simulation" / "trajectory_topology.pdb"
     try:
-        return md.load_topology(str(path))
+        return md.load_topology(str(_topology_file(directory)))
     except Exception:  # noqa: BLE001
         return None
 

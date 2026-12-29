@@ -2373,6 +2373,8 @@ def _cmd_explore(args: argparse.Namespace) -> int:
         if answer.get("analysed"):
             print(f"Analyses and report rerun over {answer['trajectory']}.")
             _say_analyses_that_failed(resume_from)
+        if answer.get("free_energy_owed"):
+            print(answer["free_energy_owed"])
         return 0
 
     named = _nothing_to_resume_from(config, dry_run=getattr(args, "dry_run", False))
@@ -3942,6 +3944,8 @@ def _cmd_resume(args: argparse.Namespace) -> int:
             print(said.get(answer.get("did"), "Done."))
         if answer.get("did") != "nothing":
             _say_analyses_that_failed(answer.get("study") or args.study)
+        if answer.get("free_energy_owed"):
+            print(answer["free_energy_owed"])
         if answer.get("rule_said"):
             # What its rule decided, last of what was done.
             print(f"Its stopping rule: {answer['rule_said']}")
