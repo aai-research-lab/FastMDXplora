@@ -306,11 +306,14 @@ def test_tags_kept_while_a_list_is_answered_are_shown(workspace):
         const real = window.fetch;
         const held = (answer, body) => new Promise((go) => answer(() => go(new Response(body,
             {headers: {'content-type': 'application/json'}}))));
+        const lists = [];
+        window.letList = () => lists.splice(0).forEach((go) => go());
         window.fetch = function (url, options) {
             if (String(url).startsWith('/api/studies')) {
                 const read = real(url, options).then((r) => r.text());
                 window.listRead = read;
-                return read.then((body) => held((go) => { window.letList = go; }, body));
+                // Every one held: the page's own poll may ask beside this.
+                return read.then((body) => held((go) => { lists.push(go); }, body));
             }
             if (String(url).startsWith('/api/study-tags')) {
                 window.fetch = real;
