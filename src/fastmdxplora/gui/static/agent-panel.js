@@ -1963,6 +1963,12 @@
   function clipped(value) {
     return typeof value === "string" ? value.slice(0, 500) : value;
   }
+  /* A path is sent whole, up to the longest the server reads
+   * (`MOST_VIEW_HINT_PATH`, `agent/tools.py`): cut short it names another
+   * folder, and every message about its study was refused. */
+  function pathHint(value) {
+    return String(value).slice(0, 4096);
+  }
   function pageHints() {
     var dash = (window.FastMDXDashboard && window.FastMDXDashboard.state) || {};
     var page = dash.activePage || null;
@@ -1972,14 +1978,14 @@
     if (page) hints.page = page;
     var app = dash.appState || {};
     var study = app.active_run || null;
-    if (study) hints.study = clipped(String(study));
+    if (study) hints.study = pathHint(study);
     /* No study open, once read so: named as such, and refused by the
      * server where the GUI has one open (CI-774 review L18: asked with a
      * study another window opened, it was filed in the workspace's chats). */
     else if (Object.keys(app).length) hints.study = "";
     var frame = window.FastMDXFrame;
     var file = frame && frame.previewing ? frame.previewing() : null;
-    if (file) hints.file = clipped(String(file));
+    if (file) hints.file = pathHint(file);
     var own = window.FastMDXPageHints && page ? window.FastMDXPageHints[page] : null;
     if (typeof own === "function") {
       try {
