@@ -77,6 +77,9 @@ MOST_SAID = 4000
 # than evidence, and the current-view tool sends facts to the existing tools.
 MOST_VIEW_HINTS = 12
 MOST_VIEW_HINT_TEXT = 512
+#: The longest path read, for the study and the file open: a system's own limit.
+MOST_VIEW_HINT_PATH = 4096
+_VIEW_HINT_PATHS = frozenset({"file", "study"})
 _VIEW_HINT_KEYS = frozenset({
     "analysis", "changed", "colour", "expression", "field", "file", "frame", "page",
     "representation", "section", "selection", "study", "superposed", "system", "unsaved",
@@ -435,7 +438,8 @@ def _bounded_view_hints(value: Any) -> dict[str, Any]:
             if not 0 <= item < 10_000_000:
                 raise _Refused("Current-view frame hints must be a bounded frame number.")
             kept[key] = item
-        elif isinstance(item, str) and len(item) <= MOST_VIEW_HINT_TEXT:
+        elif isinstance(item, str) and len(item) <= (
+                MOST_VIEW_HINT_PATH if key in _VIEW_HINT_PATHS else MOST_VIEW_HINT_TEXT):
             kept[key] = item
         elif isinstance(item, list) and key == "selection" and len(item) <= 20:
             kept[key] = [_residue_hint(row) for row in item]
