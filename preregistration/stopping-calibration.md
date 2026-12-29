@@ -990,3 +990,178 @@ No mean and no mean's error changes, and `MEAN_RULES` stays 5; occupancies
 seen to form fewer than 10 times lose their error. Whether a run's start was
 an equilibration or a slow motion is still to be told apart, by a check with a
 registration of its own, written before anything is counted for it.
+
+## A fifth remedy: whether the run had arrived
+
+**Proposed 2026-12-29, before it is in the package and before the counts below.**
+It is registered once the decision on the late jump (the question set apart below) is
+written here with its date, and nothing is counted before that. What had been
+computed by then is under "Disclosed".
+
+**A series trapped in one state is given an error.** The start of a mean is
+chosen where the most independent samples remain. For a series that changes
+state once or twice, that is just after a change: the changes are left out, what
+remains hardly moves, and its error is many times too small. A series of 0 and 1,
+each held half the time, with 2 formations of state 1 expected in 2,000 frames:
+about a third of runs are given an error, and none holds the truth.
+
+The frames left out tell this from a gradual equilibration, which has arrived at
+the mean by the time the start is reached. A series that changed state there was
+somewhere else until then.
+
+**They do not tell it from a run that reaches its true state by one jump.** A
+protein that folds a third of the way in and stays folded looks, in one run, like
+one trapped after a jump. Both lose the error. That takes fair errors, from
+about a fifth of the run on. In trial counts: at most a tenth of them for a jump
+in the first tenth of the run, 1% to 65% at a fifth, 22% to 94% at 30% (below). How
+often a real run arrives so is not known. Only runs from different starts tell the
+two apart, and the message must say so.
+
+> **Is that cost accepted?** Not decided yet. A yes accepts it as tabled below, and
+> it is then not a reason to reject the rule after the counts. A no ends this
+> remedy here.
+
+### The rule
+
+For a mean that would be given with standard error `SE` (as recorded, before
+Student's t) over the `m = n - d` frames after `d` left out, with `d` 8 or more: take
+the last `w = floor(d / 4)` of the frames left out, and `V = SE^2 m`, the long-run
+variance the error implies. The mean is withheld where the mean of those `w`
+frames differs from the mean of the `m` by more than `8 sqrt(V/w + V/m)`.
+
+It only withholds, and comes after every check there is now, under
+`analysis.sampling.correlation_unresolved`. `MEAN_RULES` becomes 6. It is judged
+on each run's own series. In replicas, whose means are taken again from the start
+they share (`simulation.stopping.share_the_start`), `d` and `SE` are each run's own,
+taken from that start, and `simulation.stopping.judge` treats a run withheld for
+it as any run withheld under that code: not yet a measurement, more production
+asked for.
+
+[`arrival_rows.py`](arrival_rows.py) holds the rule and every single series
+below. Where it and these words differ, it is what is registered.
+
+### What is counted
+
+- **58 single series** at 500, 2,000 and 10,000 frames, with noise of inefficiency
+  10 and of 39: 1,000 runs each, indices 0 to 999 (registered) and 1000 to 1999
+  (held out). An error holds where the true mean is within 1.96 `SE`; it is called
+  fair below, and one that does not wrong. The true mean is the process's; for
+  `jump at`, which has none, the run's expected one; for `arrives by a jump`, the
+  state arrived at.
+- **The ten cases, the withholding check and the corpus**, with the rule and
+  without it on the same seeds. Registered set as in the fourth remedy. Held-out
+  set, none of it read: indices 5000 to 5999 (2500 to 2999 for the cases of 500 of
+  the first seven), 3000 to 3999 for the two slow transients, 1000 to 1499 for
+  `fast_and_slow_one_run`, 2000 to 2499 for the withholding check.
+
+### What counts as passing
+
+Each on the registered set; then, if all hold, each on the held-out set. Claims 1
+and 2 are for each row, length and noise named, wherever 100 or more of the errors
+in question are given without the rule.
+
+1. **Fair errors stay.** With the rule, at least 98% of the fair errors are still
+   given at 500 and 2,000 frames and at least 95% at 10,000, for: the noise alone;
+   equilibrations of 3, 10 and 30 spreads relaxing over 3%, 6% and 10% of the run;
+   the four ringing ones; and states held half the time with 20 and 50 formations.
+   At least 80% for a run that arrives by a jump of 5 or 10 spreads at 5% or 10%
+   of it. This records a guarantee more than it tests one: on trial counts almost
+   every row lost none, and the worst, a jump of 10 spreads at 10%, lost a tenth.
+2. **Wrong errors of a trapped series go.** With the rule, at most 30% of the wrong
+   errors are still given for states held half the time with 1 and 2 formations,
+   and for the noise with one jump of 5 spreads half way.
+3. The stated precision holds for `fast_one_run`, `fast_three_replicas`,
+   `slow_one_run` and `slow_three_replicas`, by the floors above.
+4. 90% or more end determined for `fast_three_replicas`, `slow_one_run` and
+   `transient_three_replicas`; `slow_three_replicas` ends determined in at most 25
+   fewer of 500; the withholding check counts at most 10 more of 500 withheld at
+   50, 100 and 250 times the inefficiency, in each of the six rows.
+5. Of the two-state cases, neither has more studies determined with the truth
+   outside two errors than without the rule.
+6. The verdicts of the 51 corpus cases are unchanged.
+
+### What would make us not adopt it
+
+Any claim failing on either set. The 8, the quarter and the 8 frames are not changed after a count is read;
+another rule would be another registration. V5r's ten runs are not used, to choose
+it or to test it: they have been read. Both results are reported, what fails
+first, with every row.
+
+### Disclosed before registration
+
+- **This is the third form tried on these kinds of series,** and claims 1 and 2 are
+  set knowing its results. They confirm a rule already chosen; what they add is
+  fresh seeds and the held-out set.
+- **The form before it** kept the fourth remedy's waves and gave the error back
+  where one fitted exponential explained them. It was written up as a
+  registration, never published, and withdrawn after two reviews. It also withheld
+  most slow relaxations. But it took 39% and 67% of the errors of equilibrations 10
+  and 30 spreads away over a tenth of the run at 10,000 frames, and up to nearly
+  all of those of ringing ones over a tenth of it: the cost for which the fourth
+  was not adopted.
+- **Limits of 3, 5 and 8, and an eighth in place of the quarter, were compared** on
+  27 rows at three lengths (120 or 250 runs each). At 3 and 5 it caught a few more
+  wrong errors and took errors from equilibrations 30 spreads away at 10,000 frames
+  (from 93% given to 7% and 59%). 8 was chosen for that. That comparison also
+  asked the waves of the frames averaged to be under 3.32, which this rule does
+  not; a reviewer repeated it for that row without: from 88% to 10%, 61% and 88%.
+- **This form, on every row,** with other seeds, at every length and both noises
+  (300 runs; 150 at 10,000 frames), and by a reviewer on 22 rows (1,000 runs). At
+  inefficiency 39 the rows of claims 1 and 2 read as at 10, but at 500 frames only
+  about 1 run in 25 is given an error, so most rows of claim 1 fall under its 100
+  there. Runs given an error, and of those the share holding the truth, at
+  inefficiency 10:
+
+  | Row | 500 frames, without | with | 2,000, without | with | 10,000, without | with |
+  |---|---|---|---|---|---|---|
+  | noise alone | 87% / 94% | 87% / 94% | 99% / 95% | 99% / 95% | 99% / 94% | 99% / 94% |
+  | 3 away, over 10% | 69% / 88% | 69% / 88% | 99% / 92% | 99% / 92% | 95% / 89% | 95% / 89% |
+  | 10 away, over 10% | 92% / 83% | 92% / 83% | 100% / 87% | 100% / 87% | 95% / 83% | 95% / 83% |
+  | 30 away, over 10% | 75% / 84% | 75% / 84% | 97% / 87% | 97% / 87% | 92% / 80% | 92% / 80% |
+  | 30 away, over 15% | 58% / 62% | 58% / 62% | 95% / 58% | 94% / 59% | 71% / 17% | 50% / 19% |
+  | ringing, 10 away, 10% | 93% / 86% | 93% / 86% | 96% / 85% | 96% / 85% | 93% / 91% | 93% / 91% |
+  | ringing, 30 away, 10% | 78% / 86% | 78% / 86% | 99% / 92% | 99% / 92% | 99% / 91% | 97% / 91% |
+  | stretched, 10 away, 10% | 72% / 9% | 72% / 9% | 91% / 0% | 91% / 0% | 46% / 0% | 46% / 0% |
+  | 3 away, over 30% | 77% / 46% | 77% / 46% | 92% / 25% | 92% / 25% | 49% / 1% | 49% / 1% |
+  | 3 away, over 50% | 66% / 6% | 66% / 6% | 87% / 2% | 87% / 2% | 35% / 0% | 35% / 0% |
+  | slow mode, a fifth of the run | 60% / 59% | 60% / 59% | 81% / 44% | 81% / 44% | 77% / 47% | 75% / 48% |
+  | one jump of 5, half way | 78% / 0% | 11% / 0% | 100% / 0% | 9% / 0% | 99% / 0% | 0% |
+  | half, 1 formation | 46% / 0% | 8% / 0% | 42% / 0% | 7% / 0% | 41% / 0% | 2% / 0% |
+  | half, 2 formations | 33% / 0% | 6% / 0% | 32% / 0% | 6% / 0% | 33% / 0% | 5% / 0% |
+  | half, 5 formations | 12% / 3% | 5% / 7% | 11% / 6% | 5% / 12% | 11% / 0% | 3% / 0% |
+  | half, 20 formations | 79% / 89% | 79% / 90% | 78% / 91% | 78% / 91% | 82% / 90% | 82% / 90% |
+  | 10% of the time, 2 formations | 48% / 20% | 30% / 27% | 52% / 20% | 32% / 29% | 45% / 16% | 21% / 29% |
+  | noise, 2 apart, 2 formations | 27% / 6% | 26% / 6% | 51% / 3% | 47% / 4% | 55% / 5% | 38% / 7% |
+  | noise, 5 apart, 2 formations | 26% / 0% | 14% / 0% | 34% / 0% | 17% / 0% | 40% / 0% | 19% / 0% |
+  Of the fair errors of a run that arrives by one jump, the share withheld:
+
+  | Jump, and when | 500 frames, inefficiency 10 | 39 | 2,000, 10 | 39 | 10,000, 10 | 39 |
+  |---|---|---|---|---|---|---|
+  | 5 spreads, at 5% | 0% | few | 0% | 0% | 1% | 0% |
+  | 5 spreads, at 10% | 0% | 0% | 0% | 0% | 1% | 0% |
+  | 5 spreads, at 20% | 7% | 3% | 2% | 9% | 6% | 1% |
+  | 5 spreads, at 30% | 45% | 62% | 22% | 48% | 68% | 35% |
+  | 10 spreads, at 5% | 0% | 2% | 0% | 1% | 1% | 1% |
+  | 10 spreads, at 10% | 5% | 0% | 1% | 10% | 2% | 0% |
+  | 10 spreads, at 20% | 55% | 64% | 10% | 65% | 25% | 10% |
+  | 10 spreads, at 30% | 86% | 93% | 57% | 94% | 85% | 59% |
+
+- **Left out of claim 1, and why:** equilibrations over 15% of the run. At 30
+  spreads and 10,000 frames the rule takes about a tenth to a fifth of the fair
+  errors, and with noise of inefficiency 10 only about one error in five is fair
+  there.
+- None of the ten cases, the withholding check or the corpus has been read with it.
+
+### What it does not do
+
+- **It takes fair errors where a run reached its state by one late jump** (above).
+- **It does not mend a slow relaxation.** A start 3 spreads away relaxing over half
+  the run is given an error as often as before, nearly always wrong. Every form
+  tried that caught these also took fair errors from ordinary equilibrations.
+- **It does not mend a slow motion** that comes and goes.
+- **States closer than a few spreads of the noise** are hardly caught: at 2 apart,
+  92% to 98% of the wrong errors stay at 2,000 frames; at 5 apart, about half.
+- **A state held 5% or 10% of the time,** seen a few times, keeps about half its
+  wrong errors, and there the rule takes up to a fifth of the fair ones.
+- A state never visited shows in no check on one run. The sentence said beside
+  every error of one run stays.
