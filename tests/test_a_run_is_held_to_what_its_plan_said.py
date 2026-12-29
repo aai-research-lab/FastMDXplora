@@ -79,9 +79,12 @@ class TestTheTicks:
         long = assess_run({"potential_energy": climbing}, duration_ns=100, n_atoms=6000)
         assert _checks(long)["energy"][0] is True
         assert not any("trend moved" in f for f in long["findings"])
-        steady = assess_run({"potential_energy": _steady(centre=-1e5, width=500)},
-                            duration_ns=0.01, n_atoms=6000)
-        assert _checks(steady)["energy"][0] is True
+        steady = {"potential_energy": _steady(centre=-1e5, width=500)}
+        assert _checks(assess_run(steady, duration_ns=1, n_atoms=6000))["energy"][0] is True
+        # Over so short a run its noise fits a slope past the limit.
+        short = assess_run(steady, duration_ns=0.01, n_atoms=6000)
+        assert _checks(short)["energy"][0] is None
+        assert not any("trend moved" in f for f in short["findings"])
 
     def test_what_could_not_be_judged_says_why(self):
         checks = _checks(assess_run({"rmsd": _steady(centre=0.2, width=0.01)}))

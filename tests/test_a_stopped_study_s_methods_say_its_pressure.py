@@ -120,15 +120,18 @@ def test_a_run_that_kept_no_production_is_given_no_protocol(tmp_path, production
         "The simulation stopped before its end and kept no production"]
 
 
-@pytest.mark.parametrize("kept", [0.0, 0.002])
-def test_the_settings_are_listed_as_asked_for(tmp_path, production, kept):
+@pytest.mark.parametrize("kept, unread, said", [
+    (0.0, None, "did not run to its end. It was asked for with"),
+    (0.002, None, "did not run to its end. It was asked for with"),
+    (0.002, "segment-001's does not read", "The simulation was asked for with")])
+def test_the_settings_are_listed_as_asked_for(tmp_path, production, kept, unread, said):
     from fastmdxplora.report.context import PhaseContext
     from fastmdxplora.report.document import _methods_section
 
     _stopped(tmp_path)
-    production(kept)
+    production(kept, unread=unread)
     text = _methods_section(tmp_path, PhaseContext(simulation_present=True))
-    assert "It was asked for with the following parameters:" in text
+    assert f"{said} the following parameters:" in text
     assert "Production MD was performed" not in text
 
 
@@ -138,7 +141,9 @@ def test_a_variable_step_run_is_given_by_its_own_clock(tmp_path, production, mon
     _stopped(tmp_path, integrator="variable_langevin")
     production(0.0061)
     monkeypatch.setattr(lengths, "production_clock", lambda study: {"ps": 5.17})
-    assert "Production: stopped before its end, after 5.17 ps" in _simulation_bullets(tmp_path)
+    bullets = _simulation_bullets(tmp_path)
+    assert "Production: stopped before its end, after 5.17 ps" in bullets
+    assert "variable_langevin integrator, which chose its own step" in bullets
 
 
 def test_a_study_whose_config_does_not_read_has_no_length(tmp_path, production):
