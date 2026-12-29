@@ -186,8 +186,10 @@ def _simulated_with(project_root: Path) -> dict:
     if record:
         return record
     for piece in sorted(project_root.glob("segment-*")):
-        if piece.is_symlink():
-            # Out of the study, or another piece again: not what this one says.
+        if piece.is_symlink() or not piece.is_dir():
+            # Out of the study, or another piece again: not what this one
+            # says. Nor is a piece's Config (`segment-001.yml`) a piece: read
+            # as one, a study killed twice could not write its report.
             continue
         record = _load_json_safely(piece / "simulation" / "simulation_parameters.json")
         if isinstance(record, dict) and isinstance(record.get("parameters"), dict):

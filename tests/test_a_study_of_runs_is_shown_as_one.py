@@ -55,6 +55,8 @@ def _a_sweep_study(where: Path, temperatures=(300, 310)) -> Path:
             (run / "analysis" / name / "options.json").write_text(json.dumps({
                 "analysis": name, "options": {},
                 "findings": {"mean": _recorded(mean)}}), encoding="utf-8")
+        # Written once every analysis has run: a run without it did not end.
+        (run / "analysis" / "analysis_manifest.json").write_text("{}", encoding="utf-8")
     return root
 
 

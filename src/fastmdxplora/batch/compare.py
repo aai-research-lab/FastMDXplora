@@ -254,7 +254,8 @@ def build_comparison_report(batch_output_dir: str | Path) -> Path | None:
     runs = [r for r in manifest.get("runs", []) if _completed(root, r)]
     if len(runs) < 2:
         logger.info(
-            "Comparison report needs ≥2 successful runs (found %d) — skipping.",
+            "Comparison report needs ≥2 runs that ended and were analyzed "
+            "(found %d): none is written.",
             len(runs),
         )
         return None
@@ -491,16 +492,23 @@ def _completed(root: Path, run: dict[str, Any]) -> bool:
     and by its own. A report written again of a study whose runs had failed,
     been killed or never begun leaves each "ok", the report having been
     written."""
+    from fastmdxplora.analysis.joining import piece_finished
+    from fastmdxplora.replaced import analysis_finished
     from fastmdxplora.report.methods import stopped_after_ns
+    from fastmdxplora.simulation.lengths import _segments
 
     if run.get("status") != "ok":
         return False
     folder = member_directory(root, run)
-    try:
-        if not any((folder / "analysis").iterdir()):
+    if analysis_finished(folder / "analysis") is None:
+        # None, or killed part-way: a run that wrote its manifest writes its
+        # analysis's too. One with neither is read by what it holds.
+        try:
+            held = any((folder / "analysis").iterdir())
+        except OSError:
+            held = False
+        if not held or (folder / "manifest.json").is_file():
             return False
-    except OSError:
-        return False
     try:
         phases = json.loads((folder / "manifest.json").read_text(encoding="utf-8")).get("phases")
     except (OSError, ValueError, AttributeError):
@@ -513,7 +521,18 @@ def _completed(root: Path, run: dict[str, Any]) -> bool:
         record = json.loads((folder / "simulation" / "simulation_parameters.json")
                             .read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return True
+        # Killed before writing it, where its last checkpoint is short of its
+        # end, or it has none and its live record still says it is running.
+        # Trajectories the run was given, or kept alone, have neither.
+        ran = [piece / "simulation" for piece in (folder, *_segments(folder))]
+        saved = [piece for piece in ran if (piece / "checkpoint.chk").is_file()]
+        if saved:
+            return piece_finished(saved[-1])
+        try:
+            live = json.loads((ran[-1] / "live_status.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return True
+        return not isinstance(live, dict) or live.get("status") != "running"
     return not isinstance(record, dict) or stopped_after_ns(record, folder) is None
 
 

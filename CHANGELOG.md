@@ -73,6 +73,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   complete, and says how many of a setting's values the runs compared hold.
   It said "2 successful runs over `platform` (2 values)" where one platform
   had failed.
+- A run killed in its simulation or its analysis is not compared as one that
+  completed, though it was analyzed or its report written since.
+- A study killed twice writes its report, and `fastmdx resume` carries it on.
+  The Config of its second piece was read as the piece, the report ended in
+  "Not a directory", and a resume after it could refuse the study.
+- A stage as long in steps in one study's Config as in ns in another's is not
+  listed as a setting that differs. A run carried on by `fastmdx resume` has
+  its length in ns, and was said to differ from the others of its study.
 - The report's check of the potential energy's trend is not passed beside a
   slope over its limit. Where a run is too short to tell that slope from the
   energy's fluctuations the check says so, as neither passed nor failed.
