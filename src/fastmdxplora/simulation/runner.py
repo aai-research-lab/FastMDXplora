@@ -674,17 +674,8 @@ def _add_barostat(omm: dict, system: Any, *, temperature_K: float,
     equilibrium has none, and imposing one is a modelling decision that should
     be made deliberately rather than inherited from a default.
 
-    The barostat takes no seed here, and is left as OpenMM makes it. A seed
-    set on the force does not reach the barostat's own stream through this
-    path: the force is added to a context that already exists and the
-    context is renewed with ``preserveState=True``. Measured on one CPU
-    thread, three different seeds gave one identical run, and so did no
-    seed at all -- so the volume moves of every run are the same stream,
-    whatever the study asks for, and replicas are less independent than
-    they look. Saving the state, renewing the context without
-    ``preserveState`` and putting the state back makes the seed work.
-    That is a change to how a run is built, with its own question about
-    what else the renewal would lose, so it is said here and not made.
+    Its random numbers are seeded by :func:`_seed_the_barostat`: a seed set
+    on the force does not reach them once the context exists.
     """
     unit = omm["unit"]
     openmm = omm["openmm"]
@@ -710,6 +701,60 @@ def _add_barostat(omm: dict, system: Any, *, temperature_K: float,
             int(frequency),
         )
     return system.addForce(barostat)
+
+
+def the_barostat_s_seed(random_seed: int | None,
+                        resume_from: str | Path | None = None) -> int:
+    """The seed of a run's volume moves: worked out from the run's own, so
+    one number repeats the run, or drawn where it has none.
+
+    A run that starts from a checkpoint adds the checkpoint to it. Two seeds
+    started from one checkpoint then differ, and so does each piece of a
+    study carried on under one seed.
+
+    Never the run's number itself: on the Reference platform the integrator
+    draws from the stream the barostat does, and the same number would play
+    the integrator's random numbers over again.
+    """
+    if random_seed is None:
+        import secrets
+
+        return secrets.randbelow(_LARGEST_SEED - 1) + 1
+    import hashlib
+
+    said = hashlib.sha256(f"barostat {int(random_seed)}".encode())
+    if resume_from is not None:
+        said.update(Path(resume_from).read_bytes())
+    return int.from_bytes(said.digest()[:8], "big") % (_LARGEST_SEED - 1) + 1
+
+
+def _seed_the_barostat(omm: dict, seed: int) -> None:
+    """Start the stream every barostat of this process draws from at ``seed``.
+
+    OpenMM keeps one stream for all barostats, and seeds it when a context
+    is made with one. A run's barostat joins a context that already exists,
+    renewed with ``preserveState=True``, which puts the stream back as it
+    was: at the same place in every process, whatever seed the force has, so
+    the runs of a study began with the same volume moves. A context of one
+    particle made just before the renewal seeds the stream, and the renewal
+    then carries it into the run. On the Reference platform the integrator
+    draws from the same stream, and goes on from this seed too.
+    """
+    openmm = omm["openmm"]
+    system = openmm.System()
+    system.addParticle(1.0)
+    system.setDefaultPeriodicBoxVectors((1, 0, 0), (0, 1, 0), (0, 0, 1))
+    # A barostat is refused in a system with no periodic force.
+    force = openmm.NonbondedForce()
+    force.addParticle(0.0, 0.1, 0.0)
+    force.setNonbondedMethod(force.CutoffPeriodic)
+    force.setCutoffDistance(0.4)
+    system.addForce(force)
+    barostat = openmm.MonteCarloBarostat(1.0, 300.0)
+    barostat.setRandomNumberSeed(int(seed))
+    system.addForce(barostat)
+    openmm.Context(system, openmm.VerletIntegrator(0.001),
+                   openmm.Platform.getPlatformByName("Reference"))
 
 
 #: What OpenMM reads a seed of 0 as: not a seed, but "choose one for me",
@@ -4053,6 +4098,7 @@ def run_simulation(
         # the warning needs the same answer.
         barostat_index = None
         barostat_kind = None
+        barostat_seed = None
         if plan["npt_steps"] > 0 or wants_npt_production:
             membrane_system = is_membrane_system(topology)
             barostat_kind = "membrane" if membrane_system else "isotropic"
@@ -4063,6 +4109,13 @@ def run_simulation(
                 membrane=membrane_system,
                 frequency=barostat_frequency,
             )
+            # A checkpoint's stream is not relied on: one written at constant
+            # volume holds the stream every process starts with.
+            barostat_seed = the_barostat_s_seed(random_seed, resume_from)
+            _seed_the_barostat(omm, barostat_seed)
+            # Written now, so a run stopped before its record keeps it.
+            log_fh.write(f"Barostat seed: {barostat_seed}\n")
+            log_fh.flush()
             simulation.context.reinitialize(preserveState=True)
             if membrane_system:
                 _log_step("Pressure coupled in the membrane plane and along "
@@ -4532,6 +4585,8 @@ def run_simulation(
             # The seed this run used, where it drew one for itself: a study
             # that asked for 0 asked OpenMM to choose, and the record said 0.
             **({"random_seed": int(random_seed)} if seed_was_drawn else {}),
+            # What the volume moves were seeded with.
+            **({"barostat_seed": barostat_seed} if barostat_seed is not None else {}),
             # Only where restraints were applied. The schedule has a
             # built-in default that a release could change, and a run that
             # restrained nothing has no schedule to record -- writing one

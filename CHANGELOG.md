@@ -66,6 +66,20 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Each run's barostat has a seed of its own, worked out from
+  `simulation.random_seed` (drawn where none is given), recorded as
+  `resolved.barostat_seed` and said in the methods section. OpenMM keeps one
+  stream of random numbers for its barostats, and joining a running
+  simulation left it at the same place in every process: replicas with
+  different seeds, each run in a process of its own, began with the same
+  volume moves. A run that starts from a checkpoint is seeded from its seed
+  and the checkpoint, so two seeds from one checkpoint differ, and a study
+  carried on does not repeat its first piece's moves. A run at constant
+  pressure repeated with the seed of an earlier version has other volume
+  moves than it had.
+- The Agent answers about a study whose path is longer than 500 characters.
+  The page cut the path short, and the message was refused as about another
+  study.
 - What the Agent's AI model was sent is kept whole again: the prompt had
   grown past the 64,000 characters kept of one text (now 128,000), and a
   study in a long path had the middle of its prompt left out.
@@ -88,9 +102,6 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   stopped a study at its second window). A seed is a whole number in
   OpenMM's range, so a negative one and one past 2147483647 are refused
   where they used to be passed on.
-  What a constant-pressure run repeats is not settled by any of this: a
-  seed set on the barostat does not reach its own stream, measured, so the
-  barostat is left as OpenMM makes it and nothing claims otherwise.
 
 - An analysis setting is read when the config is read, not when the analysis
   phase starts after the simulation. `sasa.probe_radius: 1.4` is the water

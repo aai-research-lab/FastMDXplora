@@ -622,6 +622,13 @@ simulation:
   random_seed: 42
 ```
 
+The seed gives the integrator's random numbers, the starting velocities and,
+at constant pressure, the barostat's volume moves, which get a seed of their own
+worked out from it (and from the checkpoint, for a run that starts from one)
+and recorded as `resolved.barostat_seed` in
+`simulation/simulation_parameters.json`. Runs with different seeds therefore
+differ in their volume moves too.
+
 The report's methods section states both seeds; an integrator seed left unset
 is what makes the dynamics irreproducible. To use the prepared files themselves
 rather than prepare them again, point at the finished setup:
