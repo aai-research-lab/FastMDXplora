@@ -13,6 +13,8 @@ follow.
 **Run it on a GPU.** OpenMM on a modern GPU is one to two orders of magnitude
 faster than on a CPU. `--simulate-platform CUDA` asks for one; the default is
 `auto`, which takes the fastest available and says which it chose.
+Where CUDA is asked for and OpenMM does not offer it, the run stops and names
+the platforms it does offer ([The GPU](installation.md#platforms)).
 
 **Run it somewhere it will not be interrupted.** A closed laptop lid or a
 disconnected SSH session ends the run. Use a scheduler, or `nohup`, or `tmux`.

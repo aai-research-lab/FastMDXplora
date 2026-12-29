@@ -111,6 +111,16 @@ charges, has no Windows build, so a Windows install cannot prepare a ligand
 at all. Continuous integration, the package metadata and this guide cover
 Linux and macOS, and `fastmdx info` says so when it runs on Windows.
 
+**The GPU.** `simulation.platform` is `auto`: CUDA where OpenMM offers it, then
+OpenCL, then the CPU, and the run says which. For an AMD GPU with OpenMM's HIP
+platform, ask for `HIP` by name. "No NVIDIA driver on this computer, so OpenMM
+does not offer CUDA" is right on a computer with no NVIDIA GPU, and the study
+runs on what there is. Where there is such a GPU and its driver's library is not
+found, the run warns: install the NVIDIA driver, or start the container with its
+GPU option (`--nv` for Apptainer, `--gpus all` for Docker). A platform asked for
+by name and not offered is refused, with the ones that are; it is never replaced
+by a slower one.
+
 **Movies** in the GUI are encoded by ffmpeg, which is not installed with
 FastMDXplora: `conda install -c conda-forge ffmpeg`, `brew install ffmpeg`,
 or the system's package. The GUI uses the one on the PATH, or the one

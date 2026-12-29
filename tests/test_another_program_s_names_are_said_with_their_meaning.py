@@ -349,3 +349,21 @@ def test_under_setup_a_tolerance_is_not_taken_for_the_minimizer_s():
     """Setup's tolerance is Ewald's; 0.0005 renamed the minimizer's asks it
     for a near-impossible convergence."""
     assert _refused("setup", {"tolerance": 0.0005}).refusal.details.get("suggestion") is None
+
+
+def test_the_config_guide_s_table_says_what_a_refusal_says() -> None:
+    # A person coming from another program finds there what each name is answered with.
+    import re
+    from pathlib import Path
+
+    from fastmdxplora.config.loader import meant_elsewhere
+    from fastmdxplora.config.schema import PHASE_SCHEMAS
+
+    guide = (Path(__file__).parents[1] / "docs" / "config.md").read_text(encoding="utf-8")
+    rows = re.findall(r"^\| (`[^|]+) \| `((?:setup|simulation)\.\w+)` \|", guide, re.M)
+    assert len(rows) >= 6
+    for names, setting in rows:
+        block, name = setting.split(".")
+        for given in re.findall(r"`(\w+)`", names):
+            said = meant_elsewhere(given, set(PHASE_SCHEMAS[block].field_names()), block)
+            assert said and said[0] == name, (given, setting, said)

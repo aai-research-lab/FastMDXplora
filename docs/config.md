@@ -420,6 +420,21 @@ setup option 'ph' is 25, above the largest value it can have (14.0).
 execution option 'mode' does not accept 'turbo'. Accepted values: sequential, parallel.
 ```
 
+Coming from GROMACS, AMBER, NAMD or OpenMM, you can type the name you know: it
+is refused, and the refusal gives the setting meant and its unit where that
+differs.
+
+| You wrote | The setting | Its unit |
+|---|---|---|
+| `dt`, `stepSize` | `simulation.timestep_fs` | fs, not ps: 0.002 ps is 2 |
+| `nsteps` | `simulation.production_steps` | steps, or give `duration_ns` |
+| `ref_t`, `temp0` | `simulation.temperature_K` | K |
+| `gamma_ln`, `langevinDamping` | `simulation.friction_per_ps` | 1/ps |
+| `cut`, `cutoff`, `rcoulomb`, `rvdw` | `setup.nonbonded_cutoff_nm` | nm: 9 Å is 0.9 |
+| `nstxout`, `ntwx`, `dcdfreq` | `simulation.trajectory_interval_steps` | steps |
+
+Nothing is converted for you: write the setting named, in its own unit.
+
 `fastmdx` exits **2** on a Config error. See
 [FastMDXplora refusals](refusals.md) for what each code means and how to read
 one from a program.
