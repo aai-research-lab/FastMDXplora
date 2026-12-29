@@ -312,6 +312,7 @@ class AnalysisOrchestrator:
             residues._INSERTION_CODES.update(codes)
 
         plan = self._build_plan(include, exclude, options)
+        self.default_plan = self._build_plan(None, None)
         # The image check first, so its finding is there for every analysis
         # of the same frames after it.
         plan.sort(key=lambda name: name != _IMAGE_CHECK)
@@ -1014,6 +1015,10 @@ class AnalysisOrchestrator:
             "n_protein_residues": int(sum(
                 1 for r in self.traj.topology.residues if r.is_protein)),
             "plan": list(self.results.keys()),
+            # What a run whose config names none is given: the study's record
+            # lists its plan, and this tells whether anybody asked for it.
+            **({"default_plan": self.default_plan}
+               if getattr(self, "default_plan", None) else {}),
             **({"image_check_left_out": self.image_check_left_out}
                if getattr(self, "image_check_left_out", None) else {}),
             # The same facts under the names a config uses, so the run's

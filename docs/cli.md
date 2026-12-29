@@ -704,7 +704,11 @@ several systems, an umbrella study's windows) is carried on run by run, and
 what it says across them is rebuilt. It exits 0 when the study is finished,
 whether or not it ran anything, and 1 when it could not carry the study on,
 with the reason and what would fix it, its command and its price here
-(`remedies` in the JSON). Where it ends well it says the study's
+(`remedies` in the JSON). It also exits 1 when it carried the study on and an
+analysis your config named, or gave options, failed, as `fastmdx explore` does
+(not one the run was too short for, nor where your config names every analysis
+it would have been given anyway); `analyses_failed` in the JSON names every
+analysis that failed. Run again on the finished study it exits 0. Where it ends well it says the study's
 production now, as the methods give it (a variable-step run's by its clock):
 `production_done_ns` and `production_done_source` in the JSON; where it
 carried production on, `production_done_before_ns` and
