@@ -19,6 +19,7 @@ from fastmdxplora.agent.staged import _runs_of
 from fastmdxplora.batch import explorer as explorer_module
 from fastmdxplora.batch.explorer import BatchExplorer
 from fastmdxplora.orchestrator import RunResult
+from fastmdxplora.simulation import seeding
 from fastmdxplora.simulation.pipeline import _where_the_system_was_prepared
 
 
@@ -104,6 +105,97 @@ def test_one_explorer_run_twice_seeds_them_twice(tmp_path, began) -> None:
     began.clear()
     batch.run()
     assert began == _the_seeds(tmp_path / "out")
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_record_written_from_the_windows_that_ran_is_carried_on(
+        tmp_path, began, named) -> None:
+    """`report --rerun` writes what each window ran into the study's record,
+    its own seed as the system it simulated."""
+    out = tmp_path / "out"
+    prepared = _a_prepared_system(tmp_path / "prepared")
+    batch = BatchExplorer(config_data=_config(
+        steered=PULL, **({"setup_from": str(prepared)} if named else {})), output_dir=str(out))
+    batch.run()
+    record = copy.deepcopy(batch._raw)
+    for entry, spec in zip(record["systems"], batch.run_specs):
+        entry["simulation"] = copy.deepcopy(spec.options["simulation"])
+        assert "seeds" in entry["simulation"]["setup_from"]
+    began.clear()
+    again = BatchExplorer(config_data=record, output_dir=str(out), force=True)
+    again.run()             # the seeder is given the shared system, or refuses
+    assert began == _the_seeds(out)
+
+
+def _a_seed(folder: Path, prepared: Path | None) -> Path:
+    from fastmdxplora.simulation.pipeline import prepared_system_reference
+
+    _a_prepared_system(folder)
+    if prepared is not None:
+        (prepared / "setup_parameters.json").write_text("{}", encoding="utf-8")
+        (folder / "seeded_from.json").write_text(json.dumps(
+            prepared_system_reference(prepared, folder, prepared)), encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize("unused", [False, True])
+@pytest.mark.parametrize("others", ["name it", "are seeds"])
+def test_a_system_only_the_windows_name_is_not_prepared_again(
+        tmp_path, began, monkeypatch, others, unused) -> None:
+    """One window run again and the report made again: its seed beside the
+    system the others name, and nothing in the study's own block. Another
+    system was prepared, and one free energy held two boxes of water."""
+    out, prepared = tmp_path / "out", _a_prepared_system(tmp_path / "prepared")
+    record = copy.deepcopy(BatchExplorer(config_data=_config(steered=PULL),
+                                         output_dir=str(out))._raw)
+    for index, entry in enumerate(record["systems"]):
+        seed = _a_seed(out / "seeds" / f"window-{index:02d}", prepared)
+        entry["simulation"]["setup_from"] = str(
+            seed if index == 0 or others == "are seeds" else prepared)
+    if unused:              # prepared by 2.6.1 and simulated by no window
+        _a_prepared_system(out / "shared_setup" / "setup")
+    given: list[Path] = []
+    seed_windows = seeding.seed_windows
+    monkeypatch.setattr(seeding, "seed_windows", lambda pull, system, *args, **kwargs: (
+        given.append(Path(system)) or seed_windows(pull, system, *args, **kwargs)))
+    BatchExplorer(config_data=record, output_dir=str(out)).run()
+    assert began == _the_seeds(out) and given == [prepared]
+    assert (out / "shared_setup").exists() is unused
+
+
+def test_a_seed_whose_system_is_gone_is_not_given_the_unused_one(tmp_path) -> None:
+    out, prepared = tmp_path / "out", _a_prepared_system(tmp_path / "prepared")
+    record = copy.deepcopy(BatchExplorer(config_data=_config(), output_dir=str(out))._raw)
+    for index, entry in enumerate(record["systems"]):
+        entry["simulation"]["setup_from"] = str(
+            _a_seed(out / "seeds" / f"window-{index:02d}", prepared))
+    _a_prepared_system(out / "shared_setup" / "setup")
+    prepared.rename(tmp_path / "moved away")
+    batch = BatchExplorer(config_data=record, output_dir=str(out))
+    assert "seeds/window-00" in batch._windows_share()["setup_from"]
+
+
+def test_a_seed_of_the_system_the_study_prepared_names_none(tmp_path) -> None:
+    """The study finds that one, and a forced run prepares it again."""
+    out = tmp_path / "out"
+    shared = _a_prepared_system(out / "shared_setup" / "setup")
+    record = copy.deepcopy(BatchExplorer(config_data=_config(), output_dir=str(out))._raw)
+    for index, entry in enumerate(record["systems"]):
+        entry["simulation"]["setup_from"] = str(
+            _a_seed(out / "seeds" / f"window-{index:02d}", shared))
+    batch = BatchExplorer(config_data=record, output_dir=str(out))
+    assert "setup_from" not in batch._windows_share()
+
+
+def test_a_seed_that_does_not_say_what_it_was_made_from_is_not_replaced(tmp_path) -> None:
+    """The record is read, and no other system is prepared in its place."""
+    record = copy.deepcopy(BatchExplorer(config_data=_config(),
+                                         output_dir=str(tmp_path / "out"))._raw)
+    for index, entry in enumerate(record["systems"]):
+        entry["simulation"]["setup_from"] = str(
+            _a_seed(tmp_path / "other" / "seeds" / f"window-{index:02d}", None))
+    batch = BatchExplorer(config_data=record, output_dir=str(tmp_path / "again"))
+    assert "seeds/window-00" in batch._windows_share()["setup_from"]
 
 
 def test_a_study_that_named_another_s_system_can_be_named(tmp_path, began) -> None:

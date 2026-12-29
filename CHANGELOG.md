@@ -128,6 +128,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   them again with `--rerun-window`; the pull is not run again. Windows that
   stayed at their centres are no evidence that it did no harm: they can have
   been held in the wrong state of something slower.
+  A record of such a study that names each window's own start, as its report
+  made again writes it, is read as naming the system they share.
 - `simulation.setup_from` in an umbrella study can name a study that named
   another's prepared system in its turn, as it could in a plain one.
 - An umbrella swept over several values (temperatures, seeds, anything) is

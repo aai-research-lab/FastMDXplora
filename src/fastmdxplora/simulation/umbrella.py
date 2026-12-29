@@ -883,6 +883,87 @@ def _the_one_system_s_umbrella(config: dict[str, Any]) -> dict[str, Any]:
             "systems": [{k: v for k, v in systems[0].items() if k != "simulation"}]}
 
 
+def _windows_named_from_their_study(config: dict[str, Any]) -> dict[str, Any]:
+    """The config with no window beginning from its own seed: what a study's
+    record says of windows that ran, once its report was made again.
+
+    A seed is made for one window from the system all of them share. Read as
+    that system, window 0's was seeded from again, and copied onto itself.
+    The study's own name of the system stands in its place, or the one its
+    other windows give, or the preparation the seed says it was taken from.
+    """
+    systems = config.get("systems")
+    if not isinstance(systems, list):
+        return config
+
+    def named(block: Any) -> Any:
+        return next((block[name] for name in _NAMES_A_SYSTEM if block.get(name)), None) \
+            if isinstance(block, dict) else None
+
+    held = [entry["simulation"] for entry in systems if isinstance(entry, dict)
+            and _window_of(entry.get("simulation")) is not None]
+    seeds = [named(block) for block in held if _is_a_window_s_seed(named(block))]
+    if not seeds:
+        return config
+    shared = None
+    if named(config.get("simulation")) is None:
+        shared = next((one for one in map(named, held)
+                       if one and not _is_a_window_s_seed(one)), None) \
+            or _what_a_seed_was_taken_from(seeds)
+    return {**config, "systems": [
+        {**entry, "simulation": {
+            **{key: value for key, value in entry["simulation"].items()
+               if key not in _NAMES_A_SYSTEM},
+            **({"setup_from": shared} if shared else {})}}
+        if isinstance(entry, dict) and _window_of(entry.get("simulation")) is not None
+        and _is_a_window_s_seed(named(entry["simulation"])) else entry
+        for entry in systems]}
+
+
+def _what_a_seed_was_taken_from(seeds: list[Any]) -> str | None:
+    """The prepared system the seeds of windows were made from, by what each
+    seed records of it. None where that is the one its study prepared itself,
+    which the study finds, and a forced run prepares again; and where no seed
+    is there to say.
+
+    A `shared_setup/` beside the seeds is not enough: 2.6.1 prepared one that
+    no window used where the system's own block named another.
+    """
+    from pathlib import Path
+
+    from fastmdxplora.simulation.pipeline import _the_records_of
+
+    for one in seeds:
+        seed = Path(str(one)).expanduser()
+        if not seed.is_dir():
+            continue
+        own = seed.parent.parent / "shared_setup"
+        try:
+            found = _the_records_of(seed)
+        except Exception:  # noqa: BLE001 - a record is still read
+            found = None
+        if found is None or (found == seed and not own.is_dir()):
+            # What it says is not there, or it does not say and the study has
+            # no system of its own. The seed's name stands, as it was written:
+            # another system would take its place without a word.
+            return str(seed)
+        if found == seed:
+            return None
+        return None if own.resolve() in found.resolve().parents else str(found)
+    return None
+
+
+#: The two names of the prepared system a run simulates.
+_NAMES_A_SYSTEM = ("setup_from", "prepared_from")
+
+
+def _is_a_window_s_seed(named: Any) -> bool:
+    """Whether a path is a start made for one window: ``seeds/window-03``."""
+    import re
+
+    return re.search(r"(^|/)seeds/window-\d+/?$", str(named or "").replace("\\", "/")) is not None
+
+
 def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
     """Turn a config with an umbrella block into one with a run per window.
 
@@ -896,7 +977,7 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
     it is one window's own, as that window's record holds it: read as a
     window set with no centres, a window begun could not be carried on.
     """
-    config = _the_one_system_s_umbrella(config)
+    config = _windows_named_from_their_study(_the_one_system_s_umbrella(config))
     simulation = config.get("simulation") or {}
     spec = simulation.get("umbrella")
     if not spec or (isinstance(spec, dict) and spec.get("centre") is not None
