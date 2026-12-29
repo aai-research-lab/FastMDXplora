@@ -190,9 +190,42 @@ def differences(first: dict[str, Any], second: dict[str, Any], *,
         left, right = a.get(setting, ABSENT), b.get(setting, ABSENT)
         if not _same(left, right):
             found.append(Difference(setting, left, right))
+    alike = _stages_as_long(a, b)
+    found = [d for d in found if d.setting not in alike]
     differing = {d.setting for d in found}
     return [d for d in found
             if not any(source in differing for source in FOLLOWS_FROM.get(d.setting, ()))]
+
+
+def _stages_as_long(a: dict[str, Any], b: dict[str, Any]) -> set[str]:
+    """The settings of each stage as long in both Configs, given in steps in
+    one and in ns in the other: a run carried on by `fastmdx resume` has its
+    length in ns whatever it was asked in, and was listed as differing."""
+    from fastmdxplora.simulation.lengths import STAGES, steps_in
+    from fastmdxplora.simulation.runner import VARIABLE_STEP_INTEGRATORS
+
+    def steps(flat: dict[str, Any], ns_key: str, steps_key: str) -> int | None:
+        if str(flat.get("simulation.integrator")).lower() in VARIABLE_STEP_INTEGRATORS:
+            return None  # Its steps times its timestep is no length.
+        given = flat.get(f"simulation.{steps_key}")
+        length, timestep = flat.get(f"simulation.{ns_key}"), flat.get("simulation.timestep_fs")
+        try:
+            counted = None if length is None else steps_in(float(length), float(timestep))
+            stated = None if given is None else int(given)
+        except (TypeError, ValueError, ArithmeticError):
+            return None
+        # Both given and not alike: which one ran is not said here.
+        return (stated if counted is None else counted if stated in (None, counted)
+                else None)
+
+    alike: set[str] = set()
+    if a.get("simulation.timestep_fs") != b.get("simulation.timestep_fs"):
+        return alike
+    for _stage, ns_key, steps_key in STAGES:
+        first = steps(a, ns_key, steps_key)
+        if first is not None and first == steps(b, ns_key, steps_key):
+            alike |= {f"simulation.{ns_key}", f"simulation.{steps_key}"}
+    return alike
 
 
 def _runs(flat: dict[str, Any], phase: str, ran: set[str] | None = None) -> bool:

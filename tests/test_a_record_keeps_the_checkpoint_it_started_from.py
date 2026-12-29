@@ -101,7 +101,8 @@ def test_a_report_written_again_makes_no_run_complete(
     folder = tmp_path / "runs" / "a"
     (folder / "simulation").mkdir(parents=True)
     if analyzed:
-        (folder / "analysis" / "rmsd").mkdir(parents=True)
+        (folder / "analysis").mkdir()
+        (folder / "analysis" / "analysis_manifest.json").write_text("{}", encoding="utf-8")
     if record is not None:
         (folder / "simulation" / "simulation_parameters.json").write_text(
             json.dumps({"parameters": {}, **record}), encoding="utf-8")
@@ -109,6 +110,75 @@ def test_a_report_written_again_makes_no_run_complete(
         {"name": name, "status": status} for name, status in phases.items()]}), encoding="utf-8")
     run = {**_run("a", "CPU"), "output_dir": "runs/a"}
     assert _completed(tmp_path, run) is completed
+
+
+@pytest.mark.parametrize("finished, analysis, completed", [
+    (False, "analysis_manifest.json", False),  # Killed in production, then analyzed.
+    (True, "analysis_manifest.json", True),
+    (True, "image_check/image_check.json", False)])  # Killed in its analysis.
+def test_a_killed_run_is_not_complete(tmp_path, finished, analysis, completed):
+    """It wrote no record of its simulation, and nothing says it failed."""
+    folder = tmp_path / "runs" / "a"
+    for name, text in ((f"analysis/{analysis}", "{}"), ("simulation/checkpoint.chk", ""),
+                       ("simulation/checkpoint.chk.json", json.dumps({"finished": finished})),
+                       ("manifest.json", '{"phases": [{"name": "analysis", "status": "ok"}]}')):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8")
+    assert _completed(tmp_path, {**_run("a", "CPU"), "output_dir": "runs/a"}) is completed
+
+
+@pytest.mark.parametrize("live, completed", [
+    ({"status": "running"}, False), ({"status": "completed"}, True), (None, True)])
+def test_a_run_with_no_checkpoint_is_read_by_its_live_record(tmp_path, live, completed):
+    """Killed before its first checkpoint, or its checkpoints deleted since."""
+    folder = tmp_path / "runs" / "a"
+    for name in ("analysis", "simulation"):
+        (folder / name).mkdir(parents=True)
+    (folder / "analysis" / "analysis_manifest.json").write_text("{}", encoding="utf-8")
+    if live is not None:
+        (folder / "simulation" / "live_status.json").write_text(json.dumps(live), encoding="utf-8")
+    assert _completed(tmp_path, {**_run("a", "CPU"), "output_dir": "runs/a"}) is completed
+
+
+@pytest.mark.parametrize("second, differ", [
+    ({"duration_ns": 0.003, "production_steps": None}, []),
+    ({"duration_ns": 0.004, "production_steps": None}, ["simulation.duration_ns"]),
+    ({"duration_ns": 0.003, "production_steps": None, "timestep_fs": 4.0},
+     ["simulation.duration_ns", "simulation.timestep_fs"])])
+def test_a_length_in_steps_and_in_ns_is_one_length(second, differ):
+    from fastmdxplora.config.diff import differences
+
+    first = {"timestep_fs": 2.0, "duration_ns": None, "production_steps": 1500}
+    found = differences({"simulation": first}, {"simulation": {**first, **second}})
+    assert sorted({one.setting for one in found} & {
+        "simulation.duration_ns", "simulation.timestep_fs"}) == differ
+    if not differ:
+        assert not found
+
+
+@pytest.mark.parametrize("second", [
+    {"duration_ns": 0.001, "production_steps": 500},
+    {"duration_ns": float("inf"), "production_steps": None}])
+def test_a_length_not_known_to_be_alike_is_listed(second):
+    """Steps that do not agree with the ns beside them, as an extended
+    study's older record has, say no length; nor does one without end."""
+    from fastmdxplora.config.diff import differences
+
+    first = {"timestep_fs": 2.0, "duration_ns": 0.002, "production_steps": 500}
+    found = differences({"simulation": first}, {"simulation": {**first, **second}})
+    assert "simulation.duration_ns" in {one.setting for one in found}
+
+
+def test_a_study_killed_twice_reads_its_pieces_and_not_their_configs(tmp_path):
+    from fastmdxplora.report.document import _simulated_with
+
+    (tmp_path / "segment-001.yml").write_text("simulation: {}", encoding="utf-8")
+    assert _simulated_with(tmp_path) == {}
+    piece = tmp_path / "segment-001" / "simulation"
+    piece.mkdir(parents=True)
+    (piece / "simulation_parameters.json").write_text(
+        json.dumps({"parameters": {"temperature_K": 310.0}}), encoding="utf-8")
+    assert _simulated_with(tmp_path)["parameters"] == {"temperature_K": 310.0}
 
 
 @pytest.mark.parametrize("slope, noise, passed", [
