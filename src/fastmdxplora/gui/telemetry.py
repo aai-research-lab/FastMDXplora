@@ -803,6 +803,10 @@ def _as_one_run(root: Path, first: dict[str, Any],
                    if isinstance(value, (int, float))]
         if elapsed:
             whole["elapsed_wall_time_s"] = sum(elapsed)
+    if last.get("total_planned_steps") is None:
+        # The steps counted are those of the pieces before it: at the end of
+        # them, a piece killed as it started read "Completed".
+        whole["piece_not_begun"] = True
     offsets = _offsets_of(root, first, pieces)
     if offsets is None:
         return whole
@@ -1212,7 +1216,7 @@ def status_as_it_stands(project_root: str | Path, *,
     step, total = status.get("current_step"), status.get("total_planned_steps")
     finished = (str(status.get("stage") or "").lower() in _STEPPED_STAGES
                 and isinstance(step, (int, float)) and isinstance(total, (int, float))
-                and 0 < total <= step)
+                and 0 < total <= step and not status.get("piece_not_begun"))
     return _not_yet_said_whole(project_root, _owing_its_analysis(project_root, {
         **status, "status": "completed" if finished else "interrupted",
         "ended_by": ended, "recorded_status": status.get("status")}))

@@ -194,6 +194,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   said completed, with why the extension did not start among its warnings. It said
   "Failed" beside results that are whole; an extension 2.6.1 refused of a study made
   with `setup_from` left it so. An extension that ran and failed is still a failure.
+- A finished study whose extension was killed as it started says "Interrupted", and
+  that it can be carried on. It said "Completed", with nothing of the extension.
 - `setup()`, `simulate()`, `analyze()` and `report()` called on their own from Python
   write the study's Manifest, its `resolved_config.yml` and its end, as `explore()` does.
   Such a study read "Running" for good, its bundle held no Config to run it again from,

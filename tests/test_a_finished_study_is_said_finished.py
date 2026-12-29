@@ -91,6 +91,23 @@ def test_and_so_the_timeline_says_it(tmp_path) -> None:
     assert said == ["Extension 1 did not start", "Carried on, piece 1"]
 
 
+def test_an_extension_killed_as_it_started_is_said_interrupted(tmp_path) -> None:
+    """Its steps not written yet, the study read "Completed", at the end of
+    the pieces before it, with no word that the extension was not there.
+    `fastmdx resume` carries it on."""
+    from tests.test_a_run_that_ended_unsaid_is_interrupted import _a_gone_process, _its_process
+
+    root = _finished(tmp_path / "study")
+    _write(root / "segment-001" / "simulation" / "live_status.json", {
+        "stage": "simulation", "status": "running", "current_step": None,
+        "total_planned_steps": None, "last_update_timestamp": _ago(60),
+        "stage_states": {"production": "current"}})
+    _its_process(root / "segment-001", _a_gone_process())
+    status, health = _said(root)
+    assert (status, health["state"], study_state(root)) == ("interrupted",) * 3
+    assert any(item["id"] == "health:interrupted" for item in problems_payload(root)["items"])
+
+
 @pytest.mark.parametrize("width", [390, 1440])
 def test_a_finished_run_with_a_warning_is_not_said_running(tmp_path, width) -> None:
     pytest.importorskip("playwright.sync_api")
