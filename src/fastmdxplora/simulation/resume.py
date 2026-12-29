@@ -4474,7 +4474,10 @@ def resume_batch(root: str | Path) -> dict[str, Any]:
                     RESUME_REFUSED)
                 for r in results)
     answer = {**base, "ok": not failed and ended is None, "did": did,
-              "runs": listed, **({"refused": refused} if refused else {}),
+              "runs": listed,
+              # Each run had finished, and no rule extended one of them.
+              **({"ran": False} if quiet and not getattr(batch, "_rule_extended", None) else {}),
+              **({"refused": refused} if refused else {}),
               **({"stopped": True} if stopped else {}),
               **({"erred": True} if erred else {})}
     if not failed and ended is None and did != RESUMED_NOTHING:

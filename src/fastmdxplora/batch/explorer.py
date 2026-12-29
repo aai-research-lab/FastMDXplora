@@ -2712,6 +2712,9 @@ class BatchExplorer:
         self._as_they_were = (self._results_as_they_were()
                               if self._past or getattr(self, "resume", False) else [])
 
+        self._read_what_the_study_said(phases_planned(
+            {"include_phase": include, "exclude_phase": exclude}))
+
         # The study's process, at its top: each run records its own (a
         # worker's, in parallel), which says nothing between two runs,
         # while the comparison is written, or while an umbrella study
@@ -5009,7 +5012,8 @@ class BatchExplorer:
             ],
             "sweep": self._raw.get("sweep") or {},
             "planned": [spec.to_dict() for spec in self.run_specs],
-            "runs": [self._with_relative_dir(r.to_dict()) for r in self.results],
+            "runs": [self._with_relative_dir(self._as_it_stands(r).to_dict())
+                     for r in self.results],
         }
         ended = self._round_ended() if round_said else None
         if ended is not None:
@@ -5025,6 +5029,78 @@ class BatchExplorer:
         # Whole or not at all: a stop now lands as it is written.
         _put_in_place(path, json.dumps(manifest, indent=2, default=str))
         logger.debug("Wrote batch manifest: %s", path)
+
+    def _read_what_the_study_said(self, phases: list[str]) -> None:
+        """What this study's records say of its runs before its analyses or
+        its report are made again (``phases``), for `_as_it_stands`: nothing
+        where another phase is run, which decides how each run stands."""
+        import yaml
+
+        from fastmdxplora.config.before_run import phases_planned
+
+        self._phases_now: list[str] | None = None
+        if not phases or not set(phases) <= {"analysis", "report"} or self.is_single:
+            return
+        self._phases_now = list(phases)
+        self._said_before: dict[str, dict[str, Any]] = {}
+        self._was_to_simulate = False
+        try:
+            record = yaml.safe_load((self.output_dir / "resolved_config.yml").read_text(
+                encoding="utf-8"))
+            self._was_to_simulate = "simulation" in phases_planned(record)
+            runs = json.loads((self.output_dir / "batch_manifest.json").read_text(
+                encoding="utf-8")).get("runs")
+            self._said_before = {str(run.get("run_id")): run for run in runs or []
+                                 if isinstance(run, dict)}
+        except (OSError, ValueError, AttributeError, TypeError, KeyError, yaml.YAMLError):
+            pass
+
+    def _as_it_stands(self, result: Any) -> Any:
+        """A run's result as the study's record gives it. A report or
+        analyses made again end well of a run whose simulation failed, was
+        killed or never began: recorded so, the study read "4 ok" with three
+        runs unfinished. Nor is such a run's fault that it has nothing to
+        analyse, which named no fix: by its own Manifest, as the study's
+        record may have been written by another rerun."""
+        import dataclasses
+
+        from fastmdxplora.orchestrator import _phases_recorded_in
+
+        now = getattr(self, "_phases_now", None)
+        if now is None or result.output_dir is None or _was_stopped(result):
+            return result
+        folder = Path(result.output_dir)
+        phases = _phases_recorded_in(folder)
+        before = self._said_before.get(result.run_id) or {}
+        kind = before.get("error_type")
+        # How a run ended that its own phases do not say.
+        ended_so = kind in (STOPPED_ERROR_TYPE, WORKER_ENDED, STOPPED_IN_THE_ROUNDS,
+                            CUT_IN_THE_ROUNDS)
+        failed = next((phase for phase in phases
+                       if phase.status == "error" and phase.name not in now), None)
+        if failed is not None:
+            return dataclasses.replace(
+                # With the phase that failed, whose refusal says what fixes it.
+                result, status="error", error_type=kind if ended_so else "PhaseError",
+                phases=phases, message=str(failed.message or f"Its {failed.name} did not end well."))
+        simulated = any(phase.name == "simulation" and phase.status == "ok" for phase in phases)
+        if ended_so and (not simulated or (
+                # An error of its own now is said over how its round left it.
+                kind in (STOPPED_IN_THE_ROUNDS, CUT_IN_THE_ROUNDS) and result.status == "ok")):
+            return dataclasses.replace(result, status="error", error_type=kind, phases=phases,
+                                       message=str(before.get("message") or ""))
+        if not self._was_to_simulate or simulated:
+            return result
+        if (folder / "simulation").is_dir():
+            # Killed, nothing recorded how it ended: as a run whose worker
+            # was, which `fastmdx resume` carries on.
+            return dataclasses.replace(
+                result, status="error", error_type=WORKER_ENDED, phases=phases,
+                message="Its process ended before its simulation did.")
+        said = str(before.get("message") or "") if before.get("status") == "skipped" else ""
+        return dataclasses.replace(
+            result, status="skipped", error_type=None, phases=phases,
+            message=said or "Not started: its study ended before it.")
 
     def _with_relative_dir(self, run: dict[str, Any]) -> dict[str, Any]:
         """A member's folder relative to the batch too, so a campaign moved
@@ -5160,6 +5236,15 @@ class BatchExplorer:
                 cut = (f", {halted} stopped" if halted else "") + (
                     f", {left - gone} stopped in the rounds" if left - gone > 0 else "") + (
                     f", {gone} cut in the rounds" if gone else "")
+        stands = [self._as_it_stands(r) for r in self.results]
+        if ended is None and any(one is not r for one, r in zip(stands, self.results)):
+            # Counted as the record is; where all that was asked for was
+            # done, the study is still not complete.
+            ok, err, skipped = (sum(one.status == state for one in stands)
+                                for state in ("ok", "error", "skipped"))
+            if headline == "Batch complete":
+                done = " and ".join(self._phases_now)
+                headline = f"Run again: {done}. The study as it stands"
         # Each run counted once: the refused are among the errors.
         among = (f" ({refused} of them refused by {'its' if refused == 1 else 'their'} resume)"
                  if refused else "")

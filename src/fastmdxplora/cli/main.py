@@ -2370,12 +2370,14 @@ def _cmd_explore(args: argparse.Namespace) -> int:
         joined = answer.get("joined") or {}
         print(f"Ran {Path(answer['segment']).name} and joined segments "
               f"{joined.get('segments') or '?'}.")
+        failed: list[str] = []
         if answer.get("analysed"):
             print(f"Analyses and report rerun over {answer['trajectory']}.")
-            _say_analyses_that_failed(resume_from)
+            failed = _say_analyses_that_failed(resume_from)
         if answer.get("free_energy_owed"):
             print(answer["free_energy_owed"])
-        return 0
+        # As a study run whole: one it asked for that failed is no success.
+        return 1 if _asked_for_that_failed(resume_from, failed) else 0
 
     named = _nothing_to_resume_from(config, dry_run=getattr(args, "dry_run", False))
     if named is not None:
@@ -2795,11 +2797,54 @@ def _analyses_that_failed(study: str | Path) -> list[str]:
         _runs_in(Path(study).expanduser()))
 
 
-def _say_analyses_that_failed(study: str | Path) -> None:
+def _asked_for_that_failed(study: str | Path, failed: list[str]) -> bool:
+    """Whether one of the analyses of ``study`` that failed is one it asked
+    for, as `_analyses_asked_for_that_failed` counts them of a study run
+    whole. A run's record lists every analysis of its plan: where that is
+    the plan of a run that names none (`default_plan`), only what is beside
+    it, or has options, was asked for."""
+    import json
+
+    import yaml
+
+    if not failed:
+        return False
+    for run in _runs_in(Path(study).expanduser()):
+        try:
+            block = yaml.safe_load((run.output_dir / "resolved_config.yml").read_text(
+                encoding="utf-8")).get("analysis") or {}
+            named = {str(name) for name in block.get("include") or []}
+            left_out = {str(name) for name in block.get("exclude") or []}
+            options = {name: given for name, given in (block.get("options") or {}).items() if given}
+            default = {str(name) for name in json.loads(
+                (run.output_dir / "analysis" / "analysis_manifest.json").read_text(
+                    encoding="utf-8")).get("default_plan") or named}
+        except (OSError, ValueError, AttributeError, TypeError, yaml.YAMLError):
+            continue
+        # The study's free energy is there only once every window has run.
+        if default - left_out - {"pmf"} <= named:
+            named -= default
+        # Made of every run with a box, whatever is named.
+        named.discard("image_check")
+        if _analyses_asked_for_that_failed(
+                {"analysis": {"include": sorted(named), "options": options}}, [run]):
+            return True
+    return False
+
+
+def _carried_nothing_on(answer: dict[str, Any]) -> bool:
+    """Whether a resume found nothing to run: a study that had finished, or
+    one of several whose runs each had, with no rule extending them."""
+    return answer.get("did") == "nothing" or answer.get("ran") is False
+
+
+def _say_analyses_that_failed(study: str | Path) -> list[str]:
+    """Say, and return, the analyses of ``study`` that failed."""
     failed = _analyses_that_failed(study)
     if failed:
         print(f"fastmdx: {len(failed)} of its analyses failed: "
               + "; ".join(failed) + ".", file=sys.stderr)
+    return failed
 
 
 def _stopped_by_ctrl_c(results: list[Any]) -> bool:
@@ -3913,7 +3958,12 @@ def _cmd_resume(args: argparse.Namespace) -> int:
                   "left to carry on.", file=sys.stderr)
             return 0
         return _said_stopped_when_asked(args.study, stop)
+    failed: list[str] = []
     if getattr(args, "json", False):
+        if answer.get("ok") and not _carried_nothing_on(answer):
+            failed = _analyses_that_failed(answer.get("study") or args.study)
+            if failed:
+                answer["analyses_failed"] = failed
         if not answer.get("ok"):
             from fastmdxplora.remedies import remedies_of
 
@@ -3943,8 +3993,8 @@ def _cmd_resume(args: argparse.Namespace) -> int:
             print(answer.get("detail") or said["reported"])
         else:
             print(said.get(answer.get("did"), "Done."))
-        if answer.get("did") != "nothing":
-            _say_analyses_that_failed(answer.get("study") or args.study)
+        if not _carried_nothing_on(answer):
+            failed = _say_analyses_that_failed(answer.get("study") or args.study)
         if answer.get("free_energy_owed"):
             print(answer["free_energy_owed"])
         if answer.get("rule_said"):
@@ -3986,7 +4036,9 @@ def _cmd_resume(args: argparse.Namespace) -> int:
         if fixes:
             print("\n".join(fixes), file=sys.stderr)
     if answer.get("ok"):
-        return 0
+        # Carried on to its end, and an analysis it asked for failed: as a
+        # study run whole exits.
+        return 1 if _asked_for_that_failed(answer.get("study") or args.study, failed) else 0
     # A stop asked (the round stopped when asked, or the resume itself), as
     # `fastmdx explore` says it: interrupted; a resume a run refused ran
     # nothing, and was not stopped; a round that failed is not a stop, nor

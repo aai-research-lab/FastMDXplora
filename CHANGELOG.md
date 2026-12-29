@@ -207,6 +207,16 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A study run a phase at a time shows its setup, analysis and report done in the GUI's
   stages and on its page; they were shown skipped. One only prepared, or whose setup
   failed, no longer reads "A trajectory analysed".
+- `fastmdx report --rerun` and `analyze --rerun` on a study of several runs no
+  longer record as "ok" a run whose simulation failed, was killed or never
+  began, or say "Batch complete". The study is said as it stands, with what
+  would fix it. The report asked for is written, and the command exits 0.
+- `fastmdx resume`, and `fastmdx explore` extending a study, exit 1 where an
+  analysis the study's config named failed, as `fastmdx explore` does of a
+  study run whole. They said so and exited 0, which a job script took for
+  success. A run too short for an analysis is no failure, and a config that
+  names every default analysis counts as one that names none.
+  `analyses_failed` in `resume --json` names them.
 - A study started from a checkpoint keeps it in its `resolved_config.yml` when
   its report or its analyses are run again. The checkpoint was taken out, so
   a rerun of that config started another run.
