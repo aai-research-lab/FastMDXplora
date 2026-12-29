@@ -66,6 +66,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A study whose box setup enlarged to fit the cutoff is prepared the same
+  again from its `resolved_config.yml`: the same box, with its water and ions
+  in the same places. The padding was recorded a little under the one used,
+  and the attempt at the smaller box had used up random numbers. The ions of
+  an enlarged box are therefore placed elsewhere than an earlier version put
+  them under the same `setup.random_seed`.
 - Each run's barostat has a seed of its own, worked out from
   `simulation.random_seed` (drawn where none is given), recorded as
   `resolved.barostat_seed` and said in the methods section. OpenMM keeps one

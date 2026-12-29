@@ -40,6 +40,7 @@ Outputs
 
 from __future__ import annotations
 
+import math
 import re
 import tempfile
 from pathlib import Path
@@ -278,8 +279,15 @@ def _solvate_with_room_for_the_cutoff(
     2.0 nm) in a dodecahedron with a 1.0 nm cutoff needs 1.56 nm for a peptide
     of a few residues; refusing that stopped every such study at setup.
     """
+    import random
+
     kwargs = dict(add_solvent_kwargs)
     padding = float(padding_nm)
+    # Each attempt draws the same random numbers. The waters ions take the
+    # place of are drawn from this stream, so a box reached on the second
+    # attempt had its ions elsewhere than the same box asked for outright,
+    # which is what a rerun from the record asks for.
+    drawn_from = random.getstate()
     # The solute as it was before any water. A retry starts from it: the box
     # with its water deleted still held the ions the attempt had added, and
     # they then counted as solute, sizing the next box by where they had
@@ -288,6 +296,7 @@ def _solvate_with_room_for_the_cutoff(
     # own, which put 3 ion pairs where 0.15 M needs 2.
     solute = (getattr(modeller, "topology", None), getattr(modeller, "positions", None))
     for attempt in range(attempts):
+        random.setstate(drawn_from)
         modeller.addSolvent(ff, **kwargs)
         # The raw setting, not the resolved key: that is derived further down,
         # after solvation, so reading it here was a use before assignment.
@@ -340,7 +349,8 @@ def _solvate_with_room_for_the_cutoff(
                 grown - float(padding_nm), most_it_may_grow_nm,
             )
             return padding
-        padding = grown
+        # Up to four decimals, so the box built is the one the record gives.
+        padding = math.ceil(grown * 1e4 - 1e-6) / 1e4
         logger.info(
             "Box came out %.3f nm across, under the %.3f nm that twice the %.2f nm "
             "cutoff needs with %.0f%% to spare for the barostat. Re-solvating with "
@@ -1260,7 +1270,7 @@ def prepare_system(
             "switch_distance_nm": resolved_switch_distance_nm,
             # The padding the box was built with, where the run grew it to
             # clear the cutoff. The config's figure stays what was asked.
-            **({"solvent_padding_nm": round(float(padding_used), 4)}
+            **({"solvent_padding_nm": float(padding_used)}
                if padding_used is not None
                and abs(float(padding_used) - float(solvent_padding_nm)) > 1e-9 else {}),
             # The cutoff and the switch this run used where nobody stated
