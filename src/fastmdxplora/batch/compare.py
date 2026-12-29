@@ -251,7 +251,7 @@ def build_comparison_report(batch_output_dir: str | Path) -> Path | None:
     with manifest_path.open(encoding="utf-8") as fh:
         manifest = json.load(fh)
 
-    runs = [r for r in manifest.get("runs", []) if r.get("status") == "ok"]
+    runs = [r for r in manifest.get("runs", []) if _completed(root, r)]
     if len(runs) < 2:
         logger.info(
             "Comparison report needs ≥2 successful runs (found %d) — skipping.",
@@ -475,6 +475,61 @@ def _umbrella_barrier(md_path: Path) -> str | None:
     return the_barrier_in_a_line(record)
 
 
+def _values_said(axis: str, values: Any, runs: list[dict[str, Any]]) -> str:
+    """How many values of a swept setting the runs compared hold, beside how
+    many the study asked for where some have no run."""
+    asked = len(values)
+    held = {json.dumps((run.get("sweep_values") or {}).get(axis), sort_keys=True, default=str)
+            for run in runs if axis in (run.get("sweep_values") or {})}
+    if held and len(held) < asked:
+        return f"{len(held)} of the {asked} values swept"
+    return f"{asked} value{'' if asked == 1 else 's'}"
+
+
+def _completed(root: Path, run: dict[str, Any]) -> bool:
+    """Whether a run ran to its end and was analyzed: by the study's record,
+    and by its own. A report written again of a study whose runs had failed,
+    been killed or never begun leaves each "ok", the report having been
+    written."""
+    from fastmdxplora.report.methods import stopped_after_ns
+
+    if run.get("status") != "ok":
+        return False
+    folder = member_directory(root, run)
+    try:
+        if not any((folder / "analysis").iterdir()):
+            return False
+    except OSError:
+        return False
+    try:
+        phases = json.loads((folder / "manifest.json").read_text(encoding="utf-8")).get("phases")
+    except (OSError, ValueError, AttributeError):
+        phases = None
+    if any(isinstance(phase, dict) and phase.get("status") == "error"
+           and phase.get("name") != "report"
+           for phase in (phases if isinstance(phases, list) else [])):
+        return False
+    try:
+        record = json.loads((folder / "simulation" / "simulation_parameters.json")
+                            .read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    return not isinstance(record, dict) or stopped_after_ns(record, folder) is None
+
+
+def _not_compared(manifest: dict[str, Any], compared: list[dict[str, Any]]) -> list[str]:
+    """The runs that did not complete, named: a comparison of those that did
+    read as the whole study's."""
+    held = {run.get("run_id") for run in compared}
+    left_out = [str(run.get("run_id")) for run in manifest.get("runs", [])
+                if run.get("run_id") not in held]
+    if not left_out:
+        return []
+    named = ", ".join(f"`{run}`" for run in left_out)
+    return ["", (f"**{len(left_out)} run{'' if len(left_out) == 1 else 's'} did not complete "
+                 f"and {'is' if len(left_out) == 1 else 'are'} not compared:** {named}.")]
+
+
 def _umbrella_preamble(
     free_energy: Path | None, refused: str | None = None, *,
     radial: bool = False, barrier: str | None = None,
@@ -566,13 +621,14 @@ def _write_markdown(
     sweep = manifest.get("sweep") or {}
     if sweep:
         axes_desc = ", ".join(
-            f"`{_short_axis(k)}` ({len(v)} values)" for k, v in sweep.items()
+            f"`{_short_axis(k)}` ({_values_said(k, v, runs)})" for k, v in sweep.items()
         )
         lines.append(
             f"This study compared **{n} successful runs** over {axes_desc}."
         )
     else:
         lines.append(f"This study compared **{n} successful runs**.")
+    lines.extend(_not_compared(manifest, runs))
     lines.append("")
 
     if root is not None and umbrella is None:
@@ -580,9 +636,9 @@ def _write_markdown(
 
     if axis is not None:
         lines.append(
-            f"Trend plots use **`{_short_axis(axis)}`** as the independent "
-            f"variable. Overlay plots show every run's per-frame trace on a "
-            f"common axes."
+            (f"Trend plots use **`{_short_axis(axis)}`** as the independent "
+             "variable. " if trend_figs else "")
+            + "Overlay plots show every run's per-frame trace on common axes."
         )
         lines.append("")
 

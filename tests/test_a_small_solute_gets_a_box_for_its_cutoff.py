@@ -74,9 +74,11 @@ def test_the_padding_recorded_prepares_the_same_system_again(
     assert used > padding and used == round(used, 4)
     again = build("again", used)
     assert "solvent_padding_nm" not in again["resolved"], "it was enlarged again"
-    pdbs = [next(Path(p["state_xml"]).parent.rglob("solvated.pdb")).read_text()
+    # Without the first line, which is dated.
+    pdbs = [next(Path(p["state_xml"]).parent.rglob("solvated.pdb")).read_text().split("\n", 1)[1]
             for p in (first, again)]
-    assert "NA" in pdbs[0] and pdbs[0] == pdbs[1]
+    same = pdbs[0] == pdbs[1]
+    assert "NA" in pdbs[0] and same, "the atoms are elsewhere"
 
 
 class TestTheMethodsSayIt:

@@ -66,6 +66,18 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A study started from a checkpoint keeps it in its `resolved_config.yml` when
+  its report or its analyses are run again. The checkpoint was taken out, so
+  a rerun of that config started another run.
+- The comparison report of a study of several runs names the runs that did not
+  complete, and says how many of a setting's values the runs compared hold.
+  It said "2 successful runs over `platform` (2 values)" where one platform
+  had failed.
+- The report's check of the potential energy's trend is not passed beside a
+  slope over its limit. Where a run is too short to tell that slope from the
+  energy's fluctuations the check says so, as neither passed nor failed.
+- The slides no longer give a timestep for a run whose integrator chose its
+  own.
 - The methods section and the slides give the pressure of a study that was
   stopped and carried on, and the methods the membrane barostat that held
   it. The run stopped before recording either, and neither was said (a run

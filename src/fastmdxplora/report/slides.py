@@ -472,8 +472,13 @@ def _simulation_bullets(project_root: Path) -> list[str]:
                           else f" ({ensemble.upper()})"))
     timestep = r.get("timestep_fs")
     if timestep:
-        bullets.append(f"{r.get('integrator', 'Langevin')} integrator, "
-                       f"{timestep:g} fs timestep")
+        from fastmdxplora.simulation.runner import VARIABLE_STEP_INTEGRATORS
+
+        named = r.get("integrator", "Langevin")
+        bullets.append(f"{named} integrator, "
+                       + ("which chose its own step"
+                          if str(named).lower() in VARIABLE_STEP_INTEGRATORS
+                          else f"{timestep:g} fs timestep"))
     if r.get("constraints"):
         bullets.append(f"Constraints: {r['constraints']}")
     if r.get("restrain"):
