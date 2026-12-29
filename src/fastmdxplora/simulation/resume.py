@@ -913,6 +913,17 @@ def continuation_of(parent: str | Path, *, total_ns: float | None = None,
                                     "production, so continuing from it is not safe")
 
     sim = dict(config.get("simulation") or {})
+    ran_at = side.get("temperature_K")
+    if (isinstance(ran_at, (int, float)) and not _records.is_file(
+            root / "simulation" / "simulation_parameters.json")) and (
+            not isinstance(sim.get("temperature_K"), (int, float))
+            or abs(float(ran_at) - float(sim["temperature_K"])) > 1e-6):
+        # A run killed has no record of its own that says so, as
+        # `_as_its_phases_ran` reads one that ended, and an earlier
+        # version's config could say another than ran: the next piece ran at
+        # that, and could not be joined.
+        sim["temperature_K"] = float(ran_at)
+        config = {**config, "simulation": sim}
     dt_fs = float(sim.get("timestep_fs") or 2.0)
     dt_ns = dt_fs * 1e-6
     # Checked by `_read_config`, as the numbers below are.
@@ -1473,9 +1484,13 @@ def _before_extending(root: Path, *,
     since a piece ran, a recorded value this release refuses, or the prepared
     system gone. The `setup_from` the next
     piece takes, and the answer refusing it."""
-    from fastmdxplora.analysis.joining import frames_missing
+    from fastmdxplora.analysis.joining import (
+        frames_missing,
+        refuse_pieces_of_two_studies,
+        survey_segments,
+    )
     from fastmdxplora.batch.explorer import campaign_of, refuse_while_part_cleared
-    from fastmdxplora.refusals import OutputExistsError, refusal_of
+    from fastmdxplora.refusals import OutputExistsError, StudyError, refusal_of
 
     try:
         refuse_while_part_cleared(root, [])
@@ -1489,6 +1504,19 @@ def _before_extending(root: Path, *,
     gap = _a_segment_gone(root)
     if gap is not None:
         return str(root), gap
+    try:
+        # Not one with no checkpoint, which cannot say what it ran: a piece
+        # killed before its first is set aside, and a share carries none.
+        aside = _a_segment_never_checkpointed(root)
+        refuse_pieces_of_two_studies(root, [
+            piece for piece in survey_segments(root)
+            if piece.directory != aside and (piece.directory / "simulation" / "checkpoint.chk").is_file()])
+    except StudyError as exc:
+        # Found by the join, once all that was asked for had been simulated.
+        return str(root), {"ok": False, "stage": "planning",
+                           "error": f"{exc} Nothing was run: more production could not be "
+                                    "joined to them either.",
+                           "refusal": refusal_of(exc).as_dict()}
     missing = frames_missing(root, _frames_to_keep(root)[0])
     if missing is not None:
         return str(root), {"ok": False, "stage": "planning",
@@ -1606,6 +1634,17 @@ def _extend_study(study: str | Path, *, total_ns: float | None = None,
     if not plan.possible:
         return {"ok": False, "error": plan.refusal, "stage": "planning", **said}
     plan.config.setdefault("simulation", {})["setup_from"] = prepared
+    said_at = ((_read_config(root / "resolved_config.yml")[0] or {}).get("simulation")
+               or {}).get("temperature_K")
+    if (said_at is not None and said_at != plan.config["simulation"].get("temperature_K")
+            # With its record there, what it ran at was said as it was read.
+            and not (root / "simulation" / "simulation_parameters.json").is_file()):
+        from fastmdxplora.utils.logging import get_logger
+
+        get_logger("simulation.resume").warning(
+            "The study's config says simulation.temperature_K %s where it ran at %s. "
+            "It is carried on as it ran.", said_at,
+            plan.config["simulation"].get("temperature_K"))
 
     # Before anything runs: can what is here be joined to what will be?
     # A segment that did not finish was killed, and its trajectory holds frames

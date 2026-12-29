@@ -447,7 +447,9 @@ def _opens_with(root: Path, trajectory: str, roots: list[str]) -> str:
                 if (root / inner).is_file():
                     return inner
     for name in ("trajectory_topology.pdb", "topology.pdb"):
-        for place in (folder, PurePosixPath("simulation")):
+        # A join's is the first piece's, beside it: its record names it by
+        # where the study was when it was joined.
+        for place in (folder, folder.parent / "simulation", PurePosixPath("simulation")):
             candidate = (place / name).as_posix()
             if (root / candidate).is_file():
                 return candidate

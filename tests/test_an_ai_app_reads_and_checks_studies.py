@@ -476,6 +476,8 @@ class TestWhatIsSaidBack:
         record["simulation"] = {**record.get("simulation", {}), "temperature_K": 320,
                                 "pressure_bar": 2}
         (study / "resolved_config.yml").write_text(yaml.safe_dump(record), encoding="utf-8")
+        side = study / "simulation" / "checkpoint.chk.json"
+        side.write_text(json.dumps({**json.loads(side.read_text()), "temperature_K": 320}))
         config = ("simulation:\n  resume_from: ubq_10ns\n  extra_ns: 5\n"
                   "report:\n  title: More of it\n")
         checked = text_of(call_raw(wire, "check_study", config=config))

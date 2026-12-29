@@ -164,6 +164,21 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   slides in as they were, with your home folder in the PDF's text and links.
 - An unpacked bundle can be analysed at once on another computer. It was
   refused for an hour, as a study still running on the first.
+- **A study extended before can be extended again once it is moved or renamed.**
+  Where one of its pieces had been killed and carried on, the next extension
+  was simulated whole and then not joined: "2 different sets of settings". The
+  pieces a study holds are now compared before anything is run.
+- A study of several runs, one of them extended or carried on, can be shared
+  once it is moved ("has no topology beside it to be read with").
+- Pieces of one prepared system that ran at different temperatures, pressures
+  or timesteps are refused as one trajectory, before more is run. They were
+  joined without a word where the odd one had ended, and reported at the first
+  one's temperature.
+- A study whose first run was killed is carried on at the temperature its
+  checkpoint was written at, where its record says another.
+- Running a study's `resolved_config.yml` from another folder, or from a shared
+  study, is refused where its structure is not found; the refusal now says
+  where the study holds it.
 - A study started from a checkpoint keeps it in its `resolved_config.yml` when
   its report or its analyses are run again. The checkpoint was taken out, so
   a rerun of that config started another run.
@@ -1044,8 +1059,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   ran with. A record found wrong is now said, and the study carried on, or run
   again without its Config, as it ran; `fastmdx report -c <config> --output
   <study> --force-overwrite` puts the record right. A piece already run at
-  another temperature than the one before it is not found by this: look in
-  `segment-*/`.
+  another temperature than the one before it is found when the study is next
+  extended or joined, which is then refused (above).
 - `fastmdx explore --dry-run` refuses a folder that holds results of the
   phases asked for, as the run does without `--rerun` or `--force-overwrite`,
   and the check an AI app and the Agent make says that the folder has run.

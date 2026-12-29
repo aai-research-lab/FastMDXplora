@@ -370,22 +370,56 @@ def refuse_another_s_trajectory(config: dict[str, Any], *,
                 options=["analysis.trajectory", "include_phase"])
 
 
-def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None) -> None:
+def _structure_beside_its_record(source: Path | None, entry: dict[str, Any],
+                                 position: int = 1) -> str:
+    """Where the Config is a study's own record (``source``) and its study
+    holds the structure ``entry``, its ``position``th system, names, a
+    sentence that says where: a record
+    names it as it was typed, from a folder that did not come along with a
+    study moved or shared."""
+    from fastmdxplora.batch.sweep import _slug
+    from fastmdxplora.config.recorded import _is_a_record
+
+    if source is None or not _is_a_record(source):
+        return ""
+    study = source.resolve().parent
+    # As its runs are named (`batch.sweep`).
+    named = _slug(entry.get("id") or f"s{position}")
+    runs = study / "runs"
+    of_it = [run for run in sorted(runs.iterdir()) if (
+        run.name == named or run.name.startswith(f"{named}__"))] if runs.is_dir() else []
+    for folder in (study, study / "shared_setup", *of_it):
+        held = folder / "setup" / "input.pdb"
+        if held.is_file():
+            return (f" This Config is the record of the study in {study}, which holds the "
+                    f"structure it ran: write `system: {held}` in a copy of it, and an `output:` of "
+                    "its own.")
+    return ""
+
+
+def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
+                            source: Path | None = None) -> None:
     """Raise, as a Config error, what can be found wrong before anything is
     built: a system setup will read and cannot, a ligand's file that is not
     there, an analysis named that would have nothing to read, and a
     selection MDTraj cannot parse.
 
     ``base`` is the folder a run starts in, which a relative structure path
-    is read from; with none, only what needs no folder is checked.
+    is read from; with none, only what needs no folder is checked. ``source``
+    is the file the Config was read from.
     """
-    for entry in config.get("systems") or []:
+    for position, entry in enumerate(config.get("systems") or [], 1):
         holder = entry if isinstance(entry, dict) else {"system": entry}
         system = holder.get("system")
         if system is None or not setup_reads_the_system(config, holder):
             continue
         refusal = _system_refused(str(system), base)
         if refusal is not None:
+            beside = (_structure_beside_its_record(source, holder, position)
+                      if refusal.code == "environment.path.not_found" else "")
+            if beside:
+                raise ConfigError(f"{refusal}{beside}", code=refusal.code,
+                                  **refusal.refusal.details)
             raise refusal
 
     refuse_a_ligand_file_not_there(config, base)

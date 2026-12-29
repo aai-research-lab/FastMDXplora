@@ -2397,7 +2397,8 @@ def _cmd_explore(args: argparse.Namespace) -> int:
     # where the run starts.
     from fastmdxplora.config.before_run import refuse_what_can_be_seen
 
-    refuse_what_can_be_seen(config, base=Path.cwd())
+    refuse_what_can_be_seen(config, base=Path.cwd(),
+                            source=Path(args.config) if getattr(args, "config", None) else None)
 
     # --no-report removes report from the plan via exclude (unless the user
     # already constrained phases with include).

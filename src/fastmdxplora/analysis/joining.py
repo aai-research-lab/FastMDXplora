@@ -32,6 +32,7 @@ The refusals are the point. Concatenation itself is four lines.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -108,6 +109,84 @@ def _system_simulated(directory: Path) -> str | None:
             else _system_in_the_checkpoint(directory))
 
 
+def _study_it_is_in(directory: Path) -> Path | None:
+    """The study a segment is a piece of, by its place: the folder it is in,
+    where both simulated the same system, by content. A path can say another
+    place, and a segment killed before its record names its study by the
+    folder it was in then: once the study was renamed, its pieces were said
+    to be of two studies."""
+    from fastmdxplora.simulation.pipeline import _may_look, system_digest
+
+    study = directory.parent
+    if re.fullmatch(r"segment-\d+", directory.name) is None or not _may_look(study):
+        return None
+    ran = _system_simulated(directory)
+    if ran is None or not (ran == _system_simulated(study)
+                           or ran == system_digest(study / "setup")):
+        return None
+    return study
+
+
+def _apart_from(directory: Path, study: Path) -> str:
+    """What a run ran at that ``study``, whose system it simulated, did not,
+    as each run's own checkpoint says it: a run of the same system at another
+    temperature is no piece of it, and `system.xml` holds none of this. Not
+    from their configs, which can say another value than ran; but for the
+    pressure of a run killed, which nothing else says. Empty where they
+    agree, or where one does not say."""
+    from fastmdxplora.simulation.runner import chose_its_own_step, read_checkpoint_sidecar
+
+    here, there = (read_checkpoint_sidecar(where / "simulation" / "checkpoint.chk") or {}
+                   for where in (directory, study))
+    said = []
+    for key in ("temperature_K", "timestep_fs"):
+        try:
+            one, other = float(here[key]), float(there[key])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if key == "timestep_fs" and any(chose_its_own_step(where / "simulation")
+                                        for where in (directory, study)):
+            continue
+        if abs(one - other) > 1e-6:
+            said.append(f"{key} {one:g}")
+    # The study's own only from its record: its config is written again by
+    # whatever is run over it, a killed piece's never is.
+    held, theirs = _pressure_held(directory), _pressure_held(study, recorded=True)
+    if held is not None and theirs is not None and abs(held - theirs) > 1e-3 * abs(theirs) + 1e-6:
+        said.append(f"pressure_bar {held:g}")
+    return ", ".join(said)
+
+
+def _pressure_held(run: Path, *, recorded: bool = False) -> float | None:
+    """The pressure a run's production held, in bar: as its record says, or,
+    of one killed before it (not where ``recorded``), as its config asks;
+    None with no barostat, or not known."""
+    import yaml
+
+    from fastmdxplora.simulation.extending import pressure_bar
+    from fastmdxplora.simulation.runner import read_checkpoint_sidecar
+
+    side = read_checkpoint_sidecar(run / "simulation" / "checkpoint.chk") or {}
+    if side.get("ensemble") != "npt":
+        # A constant-volume run's record gives one too, which nothing held.
+        return None
+    try:
+        record = json.loads(_records.read_text(
+            run / "simulation" / "simulation_parameters.json", encoding="utf-8"))
+        if isinstance(record, dict) and "pressure_bar_used" in record:
+            used = record["pressure_bar_used"]
+            return None if used is None else float(used)
+    except (OSError, ValueError, TypeError):
+        pass
+    if recorded:
+        return None
+    try:
+        config = yaml.safe_load(_records.read_text(run / "resolved_config.yml", encoding="utf-8"))
+        return float(pressure_bar(config["simulation"]))
+    except (OSError, ValueError, TypeError, KeyError, yaml.YAMLError):
+        return None
+
+
 def _config_digest(directory: Path, *, _depth: int = 0) -> str:
     """What study this segment was, from its own resolved config.
 
@@ -150,12 +229,16 @@ def _config_digest(directory: Path, *, _depth: int = 0) -> str:
     # ligand name can appear for a study that has no ligand.
     reuses = simulation.get("prepared_from") or simulation.get("setup_from")
     if reuses and _depth < 4:
-        for parent in (_study_it_reused(directory), Path(str(reuses))):
+        # By its place first, and only then by what its record names, which
+        # says so where that is not there now.
+        for find in (_study_it_is_in, _study_it_reused, lambda _piece: Path(str(reuses))):
+            parent = find(directory)
             if (parent is not None and _may_look(parent) and _records.is_dir(parent)
                     and parent.resolve() != directory.resolve()):
                 inherited = _config_digest(parent, _depth=_depth + 1)
                 if inherited:
-                    return inherited
+                    apart = _apart_from(directory, parent)
+                    return f"{inherited} at {apart}" if apart else inherited
     for varies_by_design in ("production_steps", "duration_ns", "minimize",
                              "nvt_steps", "npt_steps", "resume_from",
                              "nvt_duration_ns", "npt_duration_ns",
@@ -335,6 +418,29 @@ def survey_segments(root: Path | str, *,
     return pieces
 
 
+def refuse_pieces_of_two_studies(base: Path, pieces: list[SegmentPiece]) -> None:
+    """Refuse pieces that ran under different settings: at the join, and
+    before another is simulated, which could not be joined either."""
+    told = [p for p in pieces if p.config_digest]
+    digests = {p.config_digest for p in told}
+    if len(digests) > 1:
+        odd = []
+        for piece in told:
+            if piece.config_digest != told[0].config_digest:
+                ran_at = piece.config_digest.partition(" at ")[2].replace("_K ", " (K) ").replace(
+                    "_fs ", " (fs) ").replace("_bar ", " (bar) ")
+                odd.append(piece.directory.name + (f", which ran at {ran_at}" if ran_at else ""))
+        raise StudyError(
+            f"The segments under {base} are not all from the same study: "
+            f"{len(digests)} different sets of settings. Not as the first: {'; '.join(odd)}. "
+            "Two runs of the "
+            "same length under different settings leave directories that "
+            "look alike and concatenate without complaint. Take a segment of another "
+            "study out, its folder and its `.yml`, with any that was run after it.",
+            code="analysis.data.absent",
+            needs="segments from one study")
+
+
 def segments_not_there(pieces: list[SegmentPiece]) -> list[int]:
     """The segments missing before the last one there."""
     there = {piece.index for piece in pieces}
@@ -434,15 +540,7 @@ def join_segments(
             "not to, and joining would silently skip its time.",
             code="analysis.data.absent", path=str(base))
 
-    digests = {p.config_digest for p in pieces if p.config_digest}
-    if len(digests) > 1:
-        raise StudyError(
-            f"The segments under {base} are not all from the same study: "
-            f"{len(digests)} different sets of settings. Two runs of the "
-            "same length under different settings leave directories that "
-            "look alike and concatenate without complaint.",
-            code="analysis.data.absent",
-            needs="segments from one study")
+    refuse_pieces_of_two_studies(base, pieces)
 
     # One spacing throughout. A continuation left to choose its own chose
     # from its own length, so the remainder of a run wrote frames at half
