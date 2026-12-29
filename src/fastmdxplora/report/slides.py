@@ -10,6 +10,8 @@ extra is installed.
 
 from __future__ import annotations
 
+import math
+
 from fastmdxplora.utils.logging import get_logger
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -371,6 +373,10 @@ def _recorded(project_root: Path, phase: str) -> dict:
     nested = record.get("parameters")
     if isinstance(nested, dict):
         flat.update(nested)
+    grown = record.get("resolved")
+    if phase == "setup" and isinstance(grown, dict) and grown.get("solvent_padding_nm"):
+        # The box built, where setup enlarged the one asked for.
+        flat["solvent_padding_nm"] = grown["solvent_padding_nm"]
     resolved = record.get("resolved_forcefield")
     if isinstance(resolved, dict):
         flat.update(resolved)
@@ -417,11 +423,27 @@ def _simulation_bullets(project_root: Path) -> list[str]:
         return []
 
     bullets: list[str] = []
+    from fastmdxplora.refusals import OutsideWorkspace
+    from fastmdxplora.report.methods import length_of_ns, production_began, stopped_after_ns
+    from fastmdxplora.simulation.resume import extended_production
+
     duration = r.get("duration_ns_actual") or r.get("duration_ns")
-    if isinstance(duration, (int, float)) and duration > 0:
-        length = (f"{duration * 1000:.0f} ps" if duration < 1
-                  else f"{duration:.3g} ns")
-        bullets.append(f"Production: {length}")
+    stopped_after = stopped_after_ns(r, project_root)
+    try:
+        extended = extended_production(project_root)
+    except (OSError, ValueError, OutsideWorkspace):
+        extended = None
+    if extended:
+        bullets.append(f"Production: {length_of_ns(extended[0])}, in {extended[1]} pieces")
+    elif stopped_after == 0:
+        # Its settings would read as what was done.
+        return ["The simulation stopped before its end and kept no production"]
+    elif stopped_after is not None:
+        bullets.append("Production: its length is not known" if math.isnan(stopped_after)
+                       else "Production: stopped before its end, after "
+                            f"{length_of_ns(stopped_after)}")
+    elif isinstance(duration, (int, float)) and duration > 0:
+        bullets.append(f"Production: {length_of_ns(duration)}")
 
     # `pressure_bar` is what was asked for and is None when the default was
     # taken; `pressure_bar_used` is what the barostat ran at. Reading the
@@ -431,11 +453,14 @@ def _simulation_bullets(project_root: Path) -> list[str]:
     from fastmdxplora.simulation.ensembles import (
         NPT,
         holds_no_temperature,
+        pressure_held,
         recorded_ensemble,
+        started_from_its_checkpoint_s_velocities,
     )
 
     temperature = r.get("temperature_K")
-    pressure = r.get("pressure_bar_used") or r.get("pressure_bar")
+    pressure = pressure_held(r, production_began=production_began(
+        r, extended, stopped_after))
     ensemble = recorded_ensemble(r)
     if holds_no_temperature(r.get("integrator"), r.get("friction_per_ps")):
         # Asked for a temperature and held at none, so no ensemble either.
@@ -463,6 +488,8 @@ def _simulation_bullets(project_root: Path) -> list[str]:
         bullets.append(f"OpenMM on {platform}")
     seed = r.get("random_seed")
     bullets.append(f"Random seed: {seed}" if seed is not None
+                   else "No fixed seed; velocities from the checkpoint it started from"
+                   if started_from_its_checkpoint_s_velocities(r)
                    else "No fixed seed; velocities differ between runs")
     return bullets
 

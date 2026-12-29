@@ -99,6 +99,40 @@ def recorded_ensemble(record: dict[str, Any] | None) -> str:
     return resolve_ensemble(block)
 
 
+def pressure_held(record: dict[str, Any] | None, *,
+                  production_began: bool = False) -> float | None:
+    """The pressure a run's barostat held, in bar, from its simulation record.
+
+    What the runner recorded; else what was asked for, in bar or in
+    atmospheres; else, for a run stopped before the runner could record it
+    (`pressure_bar_used` there and empty) that is known to have begun
+    production, the pressure the runner gives a study that names none. None
+    where the record is from before pressures were recorded, or the run may
+    never have held one.
+    """
+    from fastmdxplora.simulation.runner import ATM_TO_BAR, DEFAULT_PRESSURE_BAR
+
+    record = record if isinstance(record, dict) else {}
+    asked = record.get("parameters")
+    asked = asked if isinstance(asked, dict) else {}
+    for value, bar in ((record.get("pressure_bar_used"), 1.0),
+                       (asked.get("pressure_bar"), 1.0),
+                       (asked.get("pressure_atm"), ATM_TO_BAR)):
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return float(value) * bar
+    return (DEFAULT_PRESSURE_BAR
+            if production_began and "pressure_bar_used" in record else None)
+
+
+def started_from_its_checkpoint_s_velocities(record: dict[str, Any] | None) -> bool:
+    """Whether a run went on with the velocities of the checkpoint it was
+    given: none are drawn unless it minimized first."""
+    record = record if isinstance(record, dict) else {}
+    asked = record.get("parameters")
+    asked = asked if isinstance(asked, dict) else record
+    return bool(asked.get("resume_from")) and asked.get("minimize") is False
+
+
 def _npt_stage_steps(simulation: dict[str, Any]) -> int:
     """How long the NPT equilibration stage runs, defaults included."""
     steps = simulation.get("npt_steps")
