@@ -176,6 +176,73 @@ def _unwritten_simulation(root: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         return {}, {}
 
 
+def _barostat_of_a_later_piece(record: dict[str, Any], root: Any) -> str | None:
+    """Which barostat a study's run used, where the run was stopped before it
+    could record it: a later piece's, which couples the same system."""
+    import json
+
+    from fastmdxplora import record_access
+    from fastmdxplora.refusals import OutsideWorkspace
+    from fastmdxplora.simulation.lengths import OWN_RECORD, _segments
+
+    if root is None or "pressure_bar_used" not in record \
+            or record["pressure_bar_used"] is not None:
+        return None
+    for folder in _segments(Path(root)):
+        try:
+            piece = json.loads(record_access.read_text(folder / OWN_RECORD, encoding="utf-8"))
+        except (OSError, ValueError, OutsideWorkspace):
+            continue
+        if isinstance(piece, dict) and piece.get("barostat"):
+            return str(piece["barostat"])
+    return None
+
+
+def stopped_after_ns(record: dict[str, Any], root: Any) -> float | None:
+    """The production a run stopped or failed before its end has kept, to its
+    last checkpoint, in ns: 0 where it kept none, NaN where a record of the
+    study does not read and so it is not known. None for a run that ended,
+    and for a study carried on since, whose pieces say it."""
+    from fastmdxplora.refusals import OutsideWorkspace
+    from fastmdxplora.simulation.lengths import production_clock
+    from fastmdxplora.simulation.resume import (
+        extended_production,
+        production_done_ns,
+        production_unreadable,
+    )
+    from fastmdxplora.simulation.runner import VARIABLE_STEP_INTEGRATORS
+
+    notes = record.get("notes")
+    if (root is None or record.get("duration_ns_actual") is not None
+            or not any(str(note).startswith(("Simulation failed", "OpenMM unavailable"))
+                       for note in (notes if isinstance(notes, list) else []))):
+        return None
+    root = Path(root)
+    try:
+        if extended_production(root):
+            return None
+        if production_unreadable(root):
+            return math.nan
+        done = production_done_ns(root)
+        asked = record.get("parameters")
+        asked = asked if isinstance(asked, dict) else record
+        if done and str(asked.get("integrator")).lower() in VARIABLE_STEP_INTEGRATORS:
+            # Its own clock: steps times the timestep is not its length.
+            ps = production_clock(root)["ps"]
+            return math.nan if ps is None else ps / 1000
+        return done
+    except (OSError, ValueError, OutsideWorkspace):
+        return math.nan
+
+
+def production_began(record: dict[str, Any], extended: Any, stopped_after: float | None) -> bool:
+    """Whether a run is known to have reached production: it was carried on,
+    or it kept some, a run stopped at its very last step included."""
+    ran = record.get("duration_ns_actual")
+    kept = stopped_after is not None and stopped_after > 0  # Not where not known.
+    return bool(extended or kept or (isinstance(ran, (int, float)) and ran > 0))
+
+
 def _study_named(path: str) -> str | None:
     """The study folder a recorded path names, by its name alone: a
     ``segment-NNN`` stands for the study above it, a checkpoint in a
@@ -296,6 +363,10 @@ def _steps_to_ns(steps: Any, timestep_fs: Any) -> str:
     if ns >= 1:
         return f"{ns:.3g} ns"
     return f"{ns * 1000:.3g} ps"
+
+
+def length_of_ns(ns: float) -> str:
+    return f"{ns:.3g} ns" if ns >= 0.9995 else f"{ns * 1000:.3g} ps"
 
 
 def missing_from_methods(setup: dict[str, Any], sim: dict[str, Any]) -> list[str]:
@@ -939,7 +1010,12 @@ def methods_paragraphs(
     ``conversations`` how many of the Agent's conversations are kept with
     it; from them a paragraph discloses the use of an AI model.
     """
-    from fastmdxplora.simulation.ensembles import NPT, recorded_ensemble
+    from fastmdxplora.simulation.ensembles import (
+        NPT,
+        pressure_held,
+        recorded_ensemble,
+        started_from_its_checkpoint_s_velocities,
+    )
 
     parts: list[str] = []
     versions = versions or {}
@@ -955,9 +1031,17 @@ def methods_paragraphs(
     # where it gave one, and its resolver over what it recorded where not.
     production_ensemble = recorded_ensemble(sim)
     bilayer = setup.get("bilayer") if isinstance(setup.get("bilayer"), dict) else None
-    barostat_kind = sim.get("barostat") if isinstance(sim, dict) else None
+    barostat_kind = record.get("barostat") or _barostat_of_a_later_piece(
+        record, project_root)
     setup = _flatten(setup)
     sim = _flatten(sim)
+
+    # A study carried on, or one that kept some production, held its pressure.
+    stopped_after = stopped_after_ns(record, project_root)
+    held_at = pressure_held(record, production_began=production_began(
+        record, extended, stopped_after))
+    if held_at is not None:
+        sim["pressure_bar_used"] = held_at
 
     # ---- system preparation -------------------------------------------
     if setup:
@@ -1340,7 +1424,12 @@ def methods_paragraphs(
         parts.append("**System preparation.** " + block)
 
     # ---- simulation protocol ------------------------------------------
-    if sim:
+    if stopped_after == 0:
+        # Its settings read as what was done, and it did none of it to an end.
+        parts.append("**Simulation protocol.** The simulation stopped before its end and "
+                     "kept no production, so no protocol is given as run. What it was "
+                     "asked for is in `resolved_config.yml`.")
+    elif sim:
         timestep = _get(sim, "timestep_fs")
         integrator = _get(sim, "integrator")
         # A Verlet run has no thermostat, so it had neither a temperature it
@@ -1586,7 +1675,7 @@ def methods_paragraphs(
             # Summed over the pieces, whatever the first piece's record
             # holds: a study read from its pieces may have no plan at all.
             total, pieces = extended
-            length = f"{total:.3g} ns" if total >= 1 else f"{total * 1000:.3g} ps"
+            length = length_of_ns(total)
             protocol.append(
                 f"Production dynamics were run for {length} in the "
                 f"{production_ensemble.upper()} ensemble, in {pieces} pieces, "
@@ -1594,6 +1683,17 @@ def methods_paragraphs(
                 + (", the last to its last checkpoint" if last_piece_stopped(project_root)
                    else "") + "."
             )
+        elif stopped_after is not None:
+            planned = (production_said[1] if production_said
+                       else _steps_to_ns(production, timestep))
+            in_ensemble = f"in the {production_ensemble.upper()} ensemble"
+            protocol.append(
+                f"How long production ran {in_ensemble} is not known, a record of the "
+                "study not being read."
+                if math.isnan(stopped_after) else
+                f"Production dynamics were stopped before their end: "
+                f"{length_of_ns(stopped_after)} of the {planned} planned {in_ensemble} "
+                "was run, to the last checkpoint.")
         elif production or (production is None and production_said and production_said[0]):
             protocol.append(
                 f"Production dynamics were run for "
@@ -1683,6 +1783,8 @@ def methods_paragraphs(
                 if _get(sim, "_random_seed_drawn_for_zero") else "")
              + "."
              if seed is not None
+             else "No random seed was fixed; the starting velocities are the "
+                  "checkpoint's." if started_from_its_checkpoint_s_velocities(record)
              else "No random seed was fixed, so velocities differ between "
                   "runs.")
         )
@@ -1736,6 +1838,10 @@ def methods_paragraphs(
             parts.append(sentence)
 
     gaps = missing_from_methods(setup, sim)
+    if stopped_after == 0:
+        # No protocol is given as run, so no part of one is missing.
+        gaps = [gap for gap in gaps
+                if gap != "integrator" and not gap.startswith("pressure")]
     if not sim and _stopped_before_its_record(project_root):
         # It ran, and stopped before writing what it ran: not "did not run".
         gaps = [("simulation protocol (the simulation stopped before writing its "

@@ -267,6 +267,18 @@ def _study_in_one_paragraph(project_root: Path) -> str | None:
         said.append(("and was simulated" if said else "The system was simulated")
                     + f"{at} in pieces, one of them outside the study's folder, so how "
                     "long is not said here")
+    from fastmdxplora.report.methods import stopped_after_ns
+
+    # One stopped and left: what it kept, not the length it was asked for.
+    stopped_after = stopped_after_ns(sim or {}, project_root)
+    if stopped_after is not None:
+        duration = stopped_after  # Said below only where it is above 0.
+        if not stopped_after > 0 and not outside:
+            said.append(("and its simulation stopped" if said else "The simulation stopped")
+                        + " before its end with no production kept"
+                        if stopped_after == 0 else
+                        ("and how" if said else "How")
+                        + " long it was simulated is not known, a record not being read")
     if extended is not None and extended[0] > 0:
         duration, pieces = extended[0], f" in {extended[1]} pieces"
     if isinstance(duration, (int, float)) and duration > 0:
@@ -276,9 +288,10 @@ def _study_in_one_paragraph(project_root: Path) -> str | None:
         # of a 1.2 ps run beside "its 1.2 ps".
         length = (length_said(duration) if duration < 1
                   else f"{duration:.3g} ns") + pieces
-        cut = _frames_missing_from(project_root, joined=bool(pieces))
+        cut = _frames_missing_from(project_root, joined=bool(extended))
         said.append(("and was simulated" if said else "The system was simulated")
                     + f" for {length}{at}"
+                    + (" before it was stopped" if stopped_after is not None else "")
                     + (("" if not cut else ". The last frame of it is missing"
                         if cut == 1 else f". The last {cut:,} frames of it are missing")
                        + (" from its trajectory, so the analyses cover less" if cut else "")))
@@ -624,7 +637,12 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
         # Said of a run that ran none it was false: `duration_ns: 0`
         # equilibrates and stops.
         production = (sim.get("resolved") or {}).get("production_steps")
+        from fastmdxplora.report.methods import stopped_after_ns
+
         lines.append(
+            "The simulation did not run to its end. It was asked for with the "
+            "following parameters:"
+            if stopped_after_ns(sim, project_root) is not None else
             "No production was run; the simulation phase equilibrated with "
             "the following parameters:" if production == 0 else
             "Production MD was performed with the following simulation parameters:"
@@ -1989,6 +2007,8 @@ def _what_a_rerun_repeats(root: Path) -> str:
         config = {}
     seeded = (record.get("random_seed") or {}) if isinstance(record, dict) else {}
     setup = config.get("setup") if isinstance(config.get("setup"), dict) else {}
+    from fastmdxplora.simulation.ensembles import started_from_its_checkpoint_s_velocities
+
     simulation = (config.get("simulation")
                   if isinstance(config.get("simulation"), dict) else {})
     try:
@@ -2042,6 +2062,10 @@ def _what_a_rerun_repeats(root: Path) -> str:
             "rerun is expected to reproduce.")
     else:
         text += (
+            " No `simulation.random_seed` was given. A rerun starts its "
+            "dynamics from the positions and velocities of the checkpoint this "
+            "one started from, and its random numbers may differ."
+            if started_from_its_checkpoint_s_velocities(simulation) else
             " No `simulation.random_seed` was given, so a rerun starts its "
             "dynamics from velocities drawn afresh: a new trajectory of the same "
             "system.")
