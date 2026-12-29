@@ -697,14 +697,41 @@ def _its_round_was_stopped(run: Path, piece: Path) -> bool:
     return round_stopped_when_asked(_study_of(run))
 
 
-def _as_one_run(root: Path, first: dict[str, Any]) -> dict[str, Any]:
-    pieces = _pieces_of(root)
+def never_began(piece: Path, status: dict[str, Any]) -> bool:
+    """Whether an extension's piece was refused, or failed, before its run
+    began: nothing of it was simulated, and the study is as it was. The run
+    writes the steps it plans as it begins (`runner`, "loading"); one that
+    blew up in its first steps has them, and is a failure."""
+    simulation = piece / "simulation"
+
+    def holds(name: str) -> bool:
+        return _records.is_file(simulation / name) and _records.stat(simulation / name).st_size > 0
+
+    return (str(status.get("status") or "").lower() == "failed"
+            and status.get("total_planned_steps") is None and not status.get("join_owed")
+            and not holds("production.dcd") and not holds("checkpoint.chk"))
+
+
+def _as_one_run(root: Path, first: dict[str, Any],
+                pieces: list[Path] | None = None) -> dict[str, Any]:
+    pieces = _pieces_of(root) if pieces is None else pieces
     if not pieces:
         return first
     newest = pieces[-1]
     last = _as_it_ended(newest, read_status(newest))
     if not last:
         return first
+    from fastmdxplora.simulation.stopping import round_failed
+
+    # Not of a round of the study's rule: its failure is the study's.
+    if never_began(newest, last) and not round_failed(_study_of(root)):
+        # A finished study whose extension was refused is a finished study:
+        # it read "Failed", its health the refusal, beside results that are
+        # whole. One that had not finished is where its piece failed.
+        before = _as_one_run(root, first, pieces[:-1])
+        if str(before.get("status") or "").lower() in _FINISHED_STATUSES:
+            return {**before, "not_extended": {
+                "piece": newest.name, "said": str(last.get("latest_error") or "")}}
     whole = dict(first)
     whole["piece"] = newest.name
     whole["pieces"] = len(pieces) + 1
@@ -2055,6 +2082,15 @@ def _analyze_health(
         # applies -- they read the last sample it wrote -- but the verdict is
         # about a run that ended, and the present tense made a page opened
         # hours later read as though the simulation were still going.
+        refused = status.get("not_extended")
+        if isinstance(refused, dict):
+            return {
+                "state": "ok",
+                "message": "Completed",
+                "explanation": (f"An extension of it ({refused['piece']}) did not "
+                                "start, and nothing of what is here changed"
+                                + (f": {refused['said']}" if refused.get("said") else ".")),
+            }
         return {
             "state": "ok",
             "message": "Completed",

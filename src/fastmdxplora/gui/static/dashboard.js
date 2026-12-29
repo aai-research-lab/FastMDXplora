@@ -1688,12 +1688,13 @@
   }
 
   /* The run's state in a word a person reads: the health verdict for a
-   * finished run ("ok" read as a code), the status otherwise. */
+   * finished run ("ok" read as a code), the status otherwise. A warning is
+   * a finished run's: one going on is said by its own status. */
   function statusWord(name) {
     const words = {
       ok: "Completed", completed: "Completed", complete: "Completed",
       running: "Running", starting: "Starting", paused: "Paused",
-      waiting: "Waiting", stale: "No recent updates", warning: "Running, with a warning",
+      waiting: "Waiting", stale: "No recent updates", warning: "Completed, with a warning",
       failed: "Failed", error: "Failed", stopped: "Stopped", ready: "Ready",
       interrupted: "Interrupted",
     };

@@ -188,6 +188,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - Running a study's `resolved_config.yml` from another folder, or from a shared
   study, is refused where its structure is not found; the refusal now says
   where the study holds it.
+- A finished study with a health warning says "Completed, with a warning". It said
+  "Running, with a warning", hours after it had ended.
+- A finished study whose extension was refused, or failed, before its run began is
+  said completed, with why the extension did not start among its warnings. It said
+  "Failed" beside results that are whole; an extension 2.6.1 refused of a study made
+  with `setup_from` left it so. An extension that ran and failed is still a failure.
 - `setup()`, `simulate()`, `analyze()` and `report()` called on their own from Python
   write the study's Manifest, its `resolved_config.yml` and its end, as `explore()` does.
   Such a study read "Running" for good, its bundle held no Config to run it again from,

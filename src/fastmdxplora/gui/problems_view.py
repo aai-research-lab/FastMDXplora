@@ -529,6 +529,12 @@ def _read_problems(root: Path, *, artifacts: list[dict[str, Any]] | None,
                     reason, fix, files=(f"{health_in}/{STATUS_FILE}", f"{health_in}/{METRICS_FILE}"))
         elif state == "unknown" and raw_status is not None:
             notes.append(str(health.get("message") or "Run health is unavailable."))
+        refused = status.get("not_extended")
+        if isinstance(refused, dict):
+            warn("health:not-extended", "An extension did not start",
+                 f"{refused['piece']} ended before its run began, and nothing of the study "
+                 f"changed: {refused.get('said') or 'no reason was recorded.'}",
+                 f"{refused['piece']}/simulation/{STATUS_FILE}")
     except Exception:  # noqa: BLE001 - partial records must not hide the other problems
         _LOG.debug("Could not read recorded run health", exc_info=True)
         unknown(f"simulation/{STATUS_FILE}",

@@ -267,6 +267,8 @@ def _pieces(base: Path) -> list[dict[str, Any]]:
 
     events = []
     study = _config(base)
+    from fastmdxplora.gui.telemetry import never_began, read_status
+
     for folder in sorted(record_access.glob(base, "segment-*")):
         number = re.fullmatch(r"segment-(\d+)", folder.name)
         if not number or not record_access.is_dir(folder):
@@ -299,7 +301,9 @@ def _pieces(base: Path) -> list[dict[str, Any]]:
                 settings = []
         events.append({
             "kind": "piece", "phase": "simulation",
-            "said": f"Carried on, piece {int(number.group(1))}",
+            "said": (f"Extension {int(number.group(1))} did not start"
+                     if never_began(folder, read_status(folder))
+                     else f"Carried on, piece {int(number.group(1))}"),
             "status": str(simulated.get("status") or ""),
             "at": finished or started, "started": started,
             "seconds": _seconds(started, finished),

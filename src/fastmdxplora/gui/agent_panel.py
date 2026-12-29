@@ -1254,6 +1254,9 @@ def _run_status(runtime: Any, *, first: str | None = None,
         if health.get("state"):
             lines.append(f"health: {health['state']}"
                          + (f" -- {health['message']}" if health.get("message") else ""))
+        refused = status.get("not_extended")
+        if isinstance(refused, dict):
+            lines.append(f"an extension of it did not start: {refused.get('said')}")
     except Exception:  # noqa: BLE001
         pass
     used = _config_the_run_used(getattr(runtime, "active_root", None))
