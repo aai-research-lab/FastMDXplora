@@ -437,9 +437,12 @@ def runs_of_a_study(root: Path) -> list[dict[str, Any]] | None:
             to_ns, done = waiting.get("to_ns"), waiting.get("done_ns")
             if isinstance(to_ns, (int, float)) and to_ns > 0 and isinstance(done, (int, float)):
                 fraction = min(1.0, done / to_ns)
-        elif run_id in ended and (live.get("piece") or not result):
-            # Interrupted, as its card says: in a later piece, or before any
-            # result was written.
+        elif run_id in ended and (live.get("piece") or not result or (
+                result.get("status") in ("ok", "success", "completed")
+                and _short_of_its_plan(live))):
+            # Interrupted, as its card says: in a later piece, before any
+            # result was written, or part way, its result that of an analysis
+            # run since.
             state = "interrupted"
         elif live and live.get("join_owed") and str(live.get("status")).lower() == "interrupted":
             # Its last piece ran to its end and its process ended before the
@@ -503,6 +506,13 @@ def runs_of_a_study(root: Path) -> list[dict[str, Any]] | None:
     for run in out:
         run["label"] = run_label(run["values"], axes) or run["run_id"]
     return out
+
+
+def _short_of_its_plan(live: dict[str, Any]) -> bool:
+    """Whether a run's live record counts fewer steps than it planned."""
+    step, total = live.get("current_step"), live.get("total_planned_steps")
+    return (isinstance(step, (int, float)) and isinstance(total, (int, float))
+            and step < total)
 
 
 def _runs_by_their_folders(root: Path) -> list[dict[str, Any]]:

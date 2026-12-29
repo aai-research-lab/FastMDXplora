@@ -362,6 +362,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - Running a study's `resolved_config.yml` from another folder, or from a shared
   study, is refused where its structure is not found; the refusal now says
   where the study holds it.
+- A run killed and then analysed is said interrupted, in the list of runs and on its
+  page. It was said running, for a day.
+- `fastmdx analyze` or `report` on a study whose run is still going leaves that run's
+  process record. It took it away, and `fastmdx resume` then started a second run
+  beside the first.
+- The report's page says "None" for the production of a run that never started, with
+  the length planned beside it; the length planned was the figure.
 - A finished study with a health warning says "Completed, with a warning". It said
   "Running, with a warning", hours after it had ended.
 - A finished study whose extension was refused, or failed, before its run began is
