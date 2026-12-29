@@ -118,9 +118,11 @@ class TestPressureUnits:
 
         omm = _build_fake_omm()
 
-        def capture_barostat(pressure, temperature, freq):
-            # pressure is (value * unit.bar); our fake unit.bar == 1
-            captured["pressure_bar"] = pressure
+        def capture_barostat(pressure, temperature, freq=None):
+            # pressure is (value * unit.bar); our fake unit.bar == 1. The
+            # one that seeds the random numbers is given no frequency.
+            if freq is not None:
+                captured["pressure_bar"] = pressure
             return MagicMock()
 
         omm["openmm"].MonteCarloBarostat = MagicMock(side_effect=capture_barostat)
