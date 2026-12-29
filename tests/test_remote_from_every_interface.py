@@ -3796,9 +3796,9 @@ class TestTwelfthReviewWhereRunsGo:
             "    system: ./3PTB.pdb\n",
             "    system: ./3PTB.pdb\n    simulation:\n      device_index: '1'\n",
         ).replace("execution:\n  workers: 2\n  devices: [1]\n", ""))
-        # The windows on GPU 1, one at a time; the pull, from the study's
-        # own block, on CUDA's first.
-        assert _runs_of(config, 8).named == {1: 1, 0: 1}
+        # The windows on GPU 1, one at a time; the pull before them, at the
+        # windows' own settings, on it too.
+        assert _runs_of(config, 8).named == {1: 1}
 
     def test_a_pull_over_two_gpus_is_counted_on_both(self):
         import yaml
@@ -4387,7 +4387,9 @@ class TestFifteenthReviewGpusWhereRunsGo:
         study = yaml.safe_load(UMBRELLA.replace(
             "execution:\n  workers: 2\n  devices: [1]\n",
             "include_phase: [setup, analysis]\nsweep:\n  setup.ph: [7.0, 7.4]\n"))
-        assert not _runs_of(study, 8).simulates
+        # Refused where it would start, so its runs are not worked out.
+        runs = _runs_of(study, 8)
+        assert runs.unread and runs.named is None and not runs.each
 
 
 class TestFifteenthReviewGpusWhatIsSaid:
@@ -4510,7 +4512,7 @@ def _cluster_sending(machine, *, force: bool, queued_in: str | None = None):
 
 
 class TestSixteenthReviewThePullCounted:
-    def test_setup_from_with_a_swept_setup_still_pulls_and_is_counted(
+    def test_setup_from_with_a_setup_given_by_a_sweep_still_pulls_and_is_counted(
             self, tmp_path, monkeypatch):
         from fastmdxplora.remote.send import _runs_of
 
@@ -4519,7 +4521,7 @@ class TestSixteenthReviewThePullCounted:
         _three_files(prepared)
         config = yaml.safe_load(UMBRELLA)
         config["simulation"]["setup_from"] = str(prepared)
-        config["sweep"] = {"setup.ph": [7.0, 7.4]}
+        config["sweep"] = {"setup.ph": [7.4]}
         started = _explorer_pulls(config, tmp_path / "out", monkeypatch)
         # The explorer pulls, on CUDA's first device (no device_index named).
         assert any(run.endswith("seed_pull") for run in started)

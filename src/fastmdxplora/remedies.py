@@ -967,7 +967,10 @@ def _of_a_batch(root: Path, batch: dict[str, Any]) -> list[Remedy]:
                          unstarted=len(unstarted))
         remedies.insert(0, _covering(_or_from_files(remedy, not_fetched), names))
     if any(refusal is not None for _, _, refusal in windows.values()):
-        remedies.append(_failed_windows(root, batch, windows))
+        from fastmdxplora.simulation.umbrella import windows_given_twice
+
+        remedies.append(_failed_windows(root, batch, windows, several=windows_given_twice(
+            (spec.get("options") or {}).get("simulation") for spec in planned.values())))
     try:
         remedies.extend(_umbrella(root, batch, planned, skip=set(windows)))
     except OutsideWorkspace as refusal:
@@ -1295,7 +1298,8 @@ def _longer(code: str, why: str, where: str, root: Path, *, price: bool = True) 
 # Umbrella windows
 # ---------------------------------------------------------------------------
 def _failed_windows(root: Path, batch: dict[str, Any],
-                    windows: dict[int, tuple[str, Path, dict[str, Any] | None]]) -> Remedy:
+                    windows: dict[int, tuple[str, Path, dict[str, Any] | None]], *,
+                    several: bool = False) -> Remedy:
     """Windows that failed: what fixes the first, then run them again, with
     any never started because of it."""
     indices = sorted(windows)
@@ -1303,6 +1307,14 @@ def _failed_windows(root: Path, batch: dict[str, Any],
     run_id, folder, refusal = windows[failed[0]]
     first = remedy_for(refusal, study=folder, where=run_id)
     then = ("Once that is decided, run" if first.decision else "Then run")
+    if several:
+        # A window's number names one run for each value swept.
+        return Remedy(code=first.code, where=run_id, why=first.why,
+                      fix=f"{first.fix} {then} `fastmdx resume {root}`, which runs what "
+                          "failed or never started and keeps the rest.",
+                      settings=first.settings, permitted=first.permitted,
+                      decision=first.decision, **_command(["resume", str(root)]),
+                      covers=(run_id,))
     fix = f"{first.fix} {then} {_windows_named(indices)} again, keeping the rest."
     if len(indices) > len(failed):
         fix += (f" {_counted(len(indices) - len(failed), 'window')} of those never "
@@ -1321,10 +1333,34 @@ def _failed_windows(root: Path, batch: dict[str, Any],
 def _umbrella(root: Path, batch: dict[str, Any], planned: dict[str, Any], *,
               skip: set[int]) -> list[Remedy]:
     """The free energy's own refusal, where it made one."""
-    payload = _read(root / "pmf.json")
+    from fastmdxplora.simulation.umbrella import (
+        free_energy_as_read,
+        several_window_sets,
+        windows_given_twice,
+    )
+
+    payload = free_energy_as_read(root, _read(root / "pmf.json"))
     if not isinstance(payload, dict) or not payload.get("refused"):
         return []
     why = _first_sentence(str(payload["refused"]))
+    if payload.get("several_window_sets") or windows_given_twice(
+            (spec.get("options") or {}).get("simulation") for spec in planned.values()):
+        # No window to run again by its number and no other design: the
+        # runs are several free energies.
+        return [Remedy(
+            code="config.option.conflicting", where="the free energy", why=why,
+            # Its own words where it was refused for this, with whatever else
+            # they say of its runs; another refusal is an earlier version's.
+            fix=(str(payload["refused"]) if payload.get("several_window_sets")
+                 or str(payload["refused"]).startswith("This study ran every umbrella window")
+                 else several_window_sets(planned.values())).split(". ", 1)[1],
+            settings=("simulation.umbrella",))]
+    if payload.get("withheld"):
+        return [Remedy(
+            code="config.option.conflicting", where="the free energy", why=why,
+            fix=str(payload["refused"]).split(". ", 1)[1],
+            settings=("simulation.temperature_K",),
+            **_command(["resume", str(root)]))]
     folders = {index: _folder_of(root, {"output_dir": None, "run_id": run_id})
                for run_id, spec in planned.items()
                if (index := _window_index(spec)) is not None}

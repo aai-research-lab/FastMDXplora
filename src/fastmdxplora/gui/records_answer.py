@@ -798,6 +798,9 @@ def _free_energy(base: Path) -> str:
         return ""
     if not isinstance(record, dict):
         return ""
+    from fastmdxplora.simulation.umbrella import free_energy_as_read
+
+    record = free_energy_as_read(base, record)
     if record.get("refused"):
         return ("Its windows gave no free energy: "
                 + _first_clause(record["refused"]) + ".")

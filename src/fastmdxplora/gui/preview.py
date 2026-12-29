@@ -484,13 +484,13 @@ def _run_plan(config: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     windows, a run of its own (as `agent.staged._runs_of` counts it)."""
     from fastmdxplora.batch.sweep import runs_as_given
 
-    study = config.get("simulation") or {}
     plan = [(system, options.get("simulation") or {}) for system, options in runs_as_given(config)]
     window = plan[0][1].get("umbrella")
     if (isinstance(window, dict) and window.get("centre") is not None
-            and study.get("steered") and not window.get("seed_from")):
-        plan.append((plan[0][0], {k: v for k, v in study.items()
-                                  if k not in ("umbrella", "steered")}))
+            and plan[0][1].get("steered") and not window.get("seed_from")):
+        from fastmdxplora.simulation.umbrella import the_pull_s_settings
+
+        plan.append((plan[0][0], the_pull_s_settings(plan[0][1])))
     return plan
 
 

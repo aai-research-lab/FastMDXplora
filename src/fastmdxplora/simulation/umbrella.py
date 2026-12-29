@@ -31,7 +31,7 @@ import logging
 import math
 import warnings
 from dataclasses import dataclass
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import numpy as np
@@ -51,6 +51,7 @@ __all__ = [
     "Window",
     "expand_umbrella",
     "plan_from_expanded",
+    "plan_from_runs",
     "UmbrellaPlan",
     "plan_windows",
     "windows_as_sweep",
@@ -839,6 +840,46 @@ def windows_held_at(config: dict[str, Any], indices: "list[int]",
     return {**config, "systems": systems}
 
 
+def _the_one_system_s_umbrella(config: dict[str, Any]) -> dict[str, Any]:
+    """An umbrella study's config with its one system's own simulation
+    settings read as the study's, which with one system they are.
+
+    What is asked once for all the windows was read from the study's block
+    alone. An umbrella in the system's was not expanded: the study passed
+    every check as one run and stopped once setup had run, for want of a
+    `centre`. A `setup_from` there was not used, and another system was
+    prepared. With several systems the config is left, and refused by
+    :func:`check_one_set_of_windows`.
+    """
+    import json
+
+    from fastmdxplora.config.loader import over
+
+    systems = config.get("systems")
+    if not isinstance(systems, list) or len(systems) != 1 or not isinstance(systems[0], dict):
+        return config
+    own = systems[0].get("simulation")
+    study = config.get("simulation") or {}
+    if not isinstance(own, dict) or not own or not isinstance(study, dict) \
+            or _window_of(own) is not None or _window_of(study) is not None:
+        return config
+    blocks = [block["umbrella"] for block in (study, own) if block.get("umbrella")]
+    if not blocks:
+        return config
+    if len(blocks) == 2 and len({
+            json.dumps({"centres" if key == "centers" else key: value
+                        for key, value in block.items()}, sort_keys=True, default=str)
+            if isinstance(block, dict) else str(block) for block in blocks}) == 2:
+        raise StudyError(
+            "The study's `simulation` block and its system's own both hold an "
+            "`umbrella`, and they differ. Write it once, whole, in one of them.",
+            code="config.option.conflicting",
+            options=["simulation.umbrella", "systems[0].simulation.umbrella"])
+    return {**config,
+            "simulation": {**over("simulation", study, own), "umbrella": blocks[0]},
+            "systems": [{k: v for k, v in systems[0].items() if k != "simulation"}]}
+
+
 def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
     """Turn a config with an umbrella block into one with a run per window.
 
@@ -852,6 +893,7 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
     it is one window's own, as that window's record holds it: read as a
     window set with no centres, a window begun could not be carried on.
     """
+    config = _the_one_system_s_umbrella(config)
     simulation = config.get("simulation") or {}
     spec = simulation.get("umbrella")
     if not spec or (isinstance(spec, dict) and spec.get("centre") is not None
@@ -914,25 +956,84 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
 def plan_from_expanded(config: dict[str, Any]) -> UmbrellaPlan | None:
     """Rebuild the window set from a config that has already been expanded.
 
+    Each window at the settings its run is given: the study's, its system's
+    over them, and a sweep's over both. A sweep of one temperature was not
+    read, so the windows ran at it and were recombined at the study's. Where
+    an axis has several values its first is read here; such a study has a
+    window set for each value (:func:`windows_given_twice`).
+
     Returns ``None`` where this is not an umbrella study.
+    """
+    return plan_from_runs(_settings_of_each_system(config))
+
+
+def what_the_windows_share(config: dict[str, Any]) -> dict[str, Any]:
+    """The simulation settings an umbrella's windows have in common, from the
+    expanded config: what is asked once for all of them (the prepared system
+    named, the pull that seeds them, its temperature) reads them here.
+
+    From the config and not the runs: each run is pointed at its own start,
+    and a second reading then took the first window's for every one's.
+    """
+    return next(iter(_settings_of_each_system(config)),
+                dict(config.get("simulation") or {}))
+
+
+def _settings_of_each_system(config: dict[str, Any]) -> list[dict[str, Any]]:
+    from fastmdxplora.config.loader import over
+
+    # Not the study's own umbrella block: one still there is a window's own
+    # record or a block not expanded, neither of them a set of windows.
+    study = {k: v for k, v in (config.get("simulation") or {}).items() if k != "umbrella"}
+    swept: dict[str, Any] = {}
+    for axis, values in (config.get("sweep") or {}).items():
+        phase, _, option = str(axis).partition(".")
+        if phase == "simulation" and option != "umbrella":
+            first = values[0] if isinstance(values, (list, tuple)) and values else values
+            swept[option] = first
+    return [over("simulation", over("simulation", study, entry.get("simulation")), swept)
+            for entry in config.get("systems") or [] if isinstance(entry, dict)]
+
+
+def _window_of(simulation: Any) -> dict[str, Any] | None:
+    """The one window a run's simulation settings hold it at, or None."""
+    block = simulation.get("umbrella") if isinstance(simulation, dict) else None
+    if not isinstance(block, dict) or block.get("centre") is None:
+        return None
+    return block
+
+
+def windows_given_twice(simulations: "Iterable[Any]") -> bool:
+    """Whether two of a study's runs hold the same window: a sweep's values
+    each ran the whole set, so the runs are several free energies."""
+    held = [block["index"] for block in map(_window_of, simulations)
+            if block is not None and block.get("index") is not None]
+    return len(set(held)) < len(held)
+
+
+def plan_from_runs(simulations: "Iterable[Any]") -> UmbrellaPlan | None:
+    """The window set of runs, from the simulation settings each was given.
+
+    From the runs rather than the config, so that a window's temperature is
+    the one it runs at wherever it was written. Where several runs hold one
+    window the first is read. ``None`` where the runs are not a set of
+    windows.
     """
     from fastmdxplora.config.schema import SIMULATION
 
-    systems = config.get("systems") or []
-    # The study's own, which each window's block is laid over: one that comes
-    # from the person's defaults is there alone.
-    study_s = (config.get("simulation") or {}).get("temperature_K")
-    windows = []
+    windows: dict[int, Window] = {}
     variable = ""
     fraction = 0.2
     minimum = 0.03
     fewest = 200
     resamples = DEFAULT_RESAMPLES
     cone: "Cone | None" = None
-    for entry in systems:
-        block = ((entry.get("simulation") or {}).get("umbrella")
-                 if isinstance(entry, dict) else None)
-        if not block or block.get("centre") is None:
+    for simulation in simulations:
+        block = _window_of(simulation)
+        if block is None:
+            continue
+        index = int(block.get("index", len(windows)))
+        if index in windows:
             continue
         variable = str(block.get("collective_variable", variable))
         fraction = _checked_fraction(
@@ -942,17 +1043,17 @@ def plan_from_expanded(config: dict[str, Any]) -> UmbrellaPlan | None:
         resamples = _checked_resamples(block.get("bootstrap_resamples", resamples))
         if block.get("cone"):
             cone = cone_from_config(block["cone"])
-        windows.append(Window(
-            index=int(block.get("index", len(windows))),
+        windows[index] = Window(
+            index=index,
             centre=float(block["centre"]),
             force_constant=float(block["force_constant"]),
-            temperature_K=float(entry["simulation"].get("temperature_K") or study_s
+            temperature_K=float(simulation.get("temperature_K")
                                 or SIMULATION.get("temperature_K").default),
-        ))
+        )
     if len(windows) < 2:
         return None
     return UmbrellaPlan(
-        windows=tuple(sorted(windows, key=lambda w: w.index)),
+        windows=tuple(sorted(windows.values(), key=lambda w: w.index)),
         collective_variable=variable,
         equilibration_fraction=fraction,
         minimum_overlap=minimum,
@@ -960,6 +1061,206 @@ def plan_from_expanded(config: dict[str, Any]) -> UmbrellaPlan | None:
         cone=cone,
         bootstrap_resamples=resamples,
     )
+
+
+def the_pull_s_settings(window: dict[str, Any]) -> dict[str, Any]:
+    """The simulation settings of the pull that seeds the windows, from the
+    first window's: a pull at the study's temperature began windows at
+    another, which its system's block or a sweep of one value had given."""
+    return {k: v for k, v in window.items() if k not in ("umbrella", "steered")}
+
+
+def check_one_set_of_windows(runs: "Iterable[Any]") -> None:
+    """Refuse a study whose umbrella is not one set of windows, before it runs.
+
+    ``runs`` are its runs as the batch layer expands them
+    (:class:`~fastmdxplora.batch.sweep.RunSpec`). Every value of a sweep ran
+    the whole set, and the free energy was made of the last value's runs
+    alone, given as the study's, at the study's temperature.
+    """
+    runs = list(runs)
+    held = [run.options.get("simulation") or {} for run in runs]
+    whole = [run for run, simulation in zip(runs, held)
+             if simulation.get("umbrella") and _window_of(simulation) is None]
+    if whole:
+        swept = "simulation.umbrella" in whole[0].sweep_values
+        raise StudyError(
+            ("An umbrella block is swept (`simulation.umbrella`), and each value of a "
+             "sweep is one run, where an umbrella block is a run for each window. "
+             "Write one block under `simulation`; another is a study of its own."
+             if swept else
+             "An umbrella block belongs to one system: it is held at every window, and "
+             "its windows are one free energy. This study has "
+             f"{len({run.system_id for run in runs})} systems. Give the system with "
+             "the umbrella a study of its own."),
+            code="config.option.conflicting",
+            options=(["sweep.simulation.umbrella"] if swept
+                     else ["systems", "simulation.umbrella"]))
+    if not windows_given_twice(held):
+        return
+    windows = len({block.get("index") for block in map(_window_of, held)
+                   if block is not None})
+    axes = {axis for run in runs for axis in run.sweep_values}
+    each = "value" if values_swept(runs).count(" (") < 2 else "combination of values"
+    if all(axis.startswith(("analysis.", "report.")) for axis in axes):
+        raise StudyError(
+            f"This study sweeps {values_swept(runs)} over an umbrella of {windows} "
+            f"windows, which would run every window {len(runs) // windows} times to "
+            "analyze it differently. Leave the sweep out, and analyze the study again "
+            "with each value.", code="config.option.conflicting",
+            options=["simulation.umbrella", *sorted(f"sweep.{axis}" for axis in axes)])
+    raise StudyError(
+        f"This study sweeps {values_swept(runs)} over an umbrella of {windows} windows, "
+        f"which is {len(runs) // windows} free energies, one for each {each}, and a "
+        f"study gives one. Leave the sweep out and give each {each} a study of its own: "
+        + ("the same Config with that value in its block, "
+           if each == "value" else "the same Config with those values in their blocks, ")
+        + "in its own output folder"
+        + ("" if any(axis.startswith("setup.") for axis in axes) else
+           ", the later ones with `simulation.setup_from` naming the first, so that all "
+           "simulate one prepared system")
+        + (". Different seeds are then replicas" if axes == {"simulation.random_seed"}
+           else "") + ".",
+        code="config.option.conflicting",
+        options=["simulation.umbrella", *sorted(f"sweep.{axis}" for axis in axes)])
+
+
+def several_window_sets(runs: "Iterable[Any]") -> str:
+    """Why a study that ran its windows once for each value of a sweep gives
+    no free energy, for one begun before such a study was refused."""
+    return (
+        "This study ran every umbrella window once for each value it sweeps: "
+        f"{values_swept(runs)}. Those are several free energies and a study gives "
+        "one, which an earlier version made of the last value's windows alone. Its "
+        "runs are left as they are; docs/studies.md, \"One free energy for each "
+        "value\", recombines each value's from those that finished.")
+
+
+def free_energy_as_read(study: Any, record: Any) -> Any:
+    """A study's `pmf.json`, its free energy withheld where an earlier
+    version made it of other runs than it says.
+
+    Swept, it was made of the last value's windows and given as the study's;
+    at a temperature its system's block or a sweep of one value gave, it was
+    recombined at the study's. Judged from the study's own record of its runs
+    (`batch_manifest.json`); a study without one is read as it is.
+    """
+    import json
+    from pathlib import Path
+
+    from fastmdxplora import record_access
+
+    if not isinstance(record, dict) or record.get("refused"):
+        return record
+    try:
+        manifest = json.loads(record_access.read_text(
+            Path(study) / "batch_manifest.json", encoding="utf-8"))
+        runs = [run for run in manifest.get("planned") or manifest.get("runs") or []
+                if isinstance(run, dict)]
+        given = [(run.get("options") or {}).get("simulation") or {} for run in runs]
+        # Before 2.5.7 a run was saved without its settings, under the name
+        # its window and its swept values give it: `window-00__temperature-K-340`.
+        named = [str(run.get("run_id")).partition("__")[0] for run in runs
+                 if "options" not in run and str(run.get("run_id")).startswith("window")]
+        if several := windows_given_twice(given) or len(set(named)) < len(named):
+            why = several_window_sets(runs)
+            if named:
+                # The method there reads settings this record does not hold.
+                why = why.partition(" Its runs are left")[0] + (
+                    " Its runs are left as they are, and their settings were not "
+                    "saved with them before 2.5.7, so each value is run again as a "
+                    "study of its own.")
+        else:
+            plan = plan_from_runs(given)
+            made_at = record.get("temperature_K")
+            ran_at = plan.windows[0].temperature_K if plan is not None else None
+            if made_at is None or ran_at is None or math.isclose(
+                    float(made_at), ran_at, rel_tol=1e-9):
+                return record
+            why = (f"The windows ran at {ran_at:g} K and were recombined at "
+                   f"{float(made_at):g} K by an earlier version, so the free energy "
+                   "saved is not theirs. `fastmdx resume` recombines them at the "
+                   "temperature they ran at, and simulates nothing again.")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return record
+    return {**{key: value for key, value in record.items() if key != "next_study"},
+            "pmf": None, "binding": None, "derived": None, "summary": None,
+            "refused": why, "withheld": True, "several_window_sets": bool(several)}
+
+
+def windows_not_from_their_seeds(directories: "dict[int, Any]", seeds: Any) -> list[int]:
+    """Windows a pull made a start for that began from another structure.
+
+    Up to 2.6.1 a study that named its prepared system began every window
+    from it, whatever its pull had made. Read from what each run recorded as
+    it ended, or, for one cut short before that, from the config written as
+    it began: carried on, it ends without a record of its own start.
+    """
+    import json
+    from pathlib import Path
+
+    import yaml
+
+    def began_from(run: Path) -> str:
+        try:
+            ran = json.loads((run / "simulation" / "simulation_parameters.json")
+                             .read_text(encoding="utf-8"))["parameters"]
+        except (OSError, ValueError, KeyError, TypeError):
+            try:
+                ran = yaml.safe_load((run / "resolved_config.yml").read_text(
+                    encoding="utf-8"))["simulation"]
+            except (OSError, yaml.YAMLError, KeyError, TypeError):
+                return ""
+        named = (ran.get("setup_from") or ran.get("prepared_from")) if isinstance(
+            ran, dict) else ""
+        # Whichever machine it ran on: its folder's name alone is compared.
+        return str(named or "").replace("\\", "/").rstrip("/").rpartition("/")[2]
+
+    found = []
+    for index, directory in sorted(directories.items()):
+        start = f"window-{int(index):02d}"
+        if (Path(seeds) / start).is_dir() and began_from(Path(directory)) not in ("", start):
+            found.append(int(index))
+    return found
+
+
+def said_of_starts_not_used(record: Any, study: Any) -> str:
+    """What a free energy's record says of windows that did not begin from
+    the starts their pull made, with what mends it; "" where all did."""
+    astray = record.get("not_from_their_seeds") if isinstance(record, dict) else None
+    if not astray:
+        return ""
+    import shlex
+
+    numbers = " ".join(str(index) for index in astray)
+    again = shlex.join(["fastmdx", "explore", "-c", f"{study}/resolved_config.yml",
+                        "--output", str(study), "--rerun-window", *numbers.split()])
+    return (f"{'Window' if len(astray) == 1 else 'Windows'} {numbers} did not begin from "
+            "the start the pull made there, but from the prepared structure itself (a "
+            "fault of earlier versions). A window that then stayed near its centre can "
+            "still have been held in the wrong state beside it. "
+            f"`{again}` runs {'it' if len(astray) == 1 else 'them'} again from the pull's starts, "
+            "and the pull is not run again.")
+
+
+def values_swept(runs: "Iterable[Any]") -> str:
+    """The axes that differ between runs and their values, as a sentence
+    gives them: ``simulation.temperature_K (300 and 340)``."""
+    values: dict[str, list[str]] = {}
+    for run in runs:
+        given = run.sweep_values if hasattr(run, "sweep_values") else run.get("sweep_values")
+        for axis, value in (given or {}).items():
+            said = _a_value_said(value)
+            if said not in values.setdefault(axis, []):
+                values[axis].append(said)
+    varied = {axis: one for axis, one in values.items() if len(one) > 1}
+    return " and ".join(f"{axis} ({', '.join(one[:-1])} and {one[-1]})"
+                        for axis, one in varied.items()) or "nothing that differs"
+
+
+def _a_value_said(value: Any) -> str:
+    said = f"{value:g}" if isinstance(value, float) else str(value)
+    return said if len(said) <= 40 else said[:37] + "..."
 
 
 def windows_as_sweep(plan: UmbrellaPlan) -> list[dict[str, Any]]:

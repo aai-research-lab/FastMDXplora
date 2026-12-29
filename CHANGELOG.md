@@ -97,6 +97,33 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- An umbrella's windows begin where the pull put them in a study that names
+  its prepared system (`simulation.setup_from`, or `prepared_from`), as the
+  guide advises for `umbrella.seed_from`. The starts were made and none was
+  used: every window began from the one prepared structure. 2.6.1 has the
+  fault. Recombined again, by `fastmdx resume` too, such a study says which
+  windows began so, on the console, in `pmf.json` and in its comparison. Run
+  them again with `--rerun-window`; the pull is not run again. Windows that
+  stayed at their centres are no evidence that it did no harm: they can have
+  been held in the wrong state of something slower.
+- `simulation.setup_from` in an umbrella study can name a study that named
+  another's prepared system in its turn, as it could in a plain one.
+- An umbrella swept over several values (temperatures, seeds, anything) is
+  refused before it runs. Every value ran the whole set of windows, and the
+  study gave one free energy, made of the last value's windows alone, with no
+  word of it. Each value is now a study of its own. A study begun before
+  finishes its runs and gives no free energy; one saved by an earlier version
+  is withheld by the comparison, the GUI, the Agent and `analyze`, with the
+  reason, and `docs/studies.md` recombines each value's from its runs (made
+  by 2.5.7 or later). 2.6.1 has the fault.
+- An umbrella's windows are recombined at the temperature they ran at where a
+  sweep of one value gave it: 2.6.1 used the study's.
+- With one system, an umbrella study reads that system's own `simulation`
+  block as the study's. An umbrella there passed every check as one run and
+  stopped once setup had run; beside a `setup_from` there another system was
+  prepared; and the pull that seeds the windows ran at the study's
+  temperature, not theirs. The pull's price and its GPU are read from the
+  windows' settings too.
 - A study started from a checkpoint keeps it in its `resolved_config.yml` when
   its report or its analyses are run again. The checkpoint was taken out, so
   a rerun of that config started another run.

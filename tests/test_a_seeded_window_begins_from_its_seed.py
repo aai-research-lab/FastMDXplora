@@ -1,0 +1,190 @@
+"""Each umbrella window begins from the start the pull made for it.
+
+The explorer wrote a window's start under `prepared_from` and a run reads
+`setup_from` first, so a study naming its prepared system with `setup_from`,
+as the guide says to, began every window from the same structure.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from fastmdxplora.agent.staged import _runs_of
+from fastmdxplora.batch import explorer as explorer_module
+from fastmdxplora.batch.explorer import BatchExplorer
+from fastmdxplora.orchestrator import RunResult
+from fastmdxplora.simulation.pipeline import _where_the_system_was_prepared
+
+
+def _a_prepared_system(folder: Path) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in ("system.xml", "state.xml", "topology.pdb"):
+        (folder / name).write_text("x", encoding="utf-8")
+    return folder
+
+
+@pytest.fixture
+def began(monkeypatch, tmp_path) -> dict[str, Path]:
+    """Where each window's simulation phase finds the system it begins from."""
+    found: dict[str, Path] = {}
+    out = tmp_path / "out"
+
+    def run(spec, run_out, include, exclude, *args, **kwargs):
+        run_out = Path(run_out)
+        if include == ["setup"]:
+            _a_prepared_system(run_out / "setup")
+        elif spec["run_id"] != "seed-pull":
+            params = spec["options"]["simulation"]
+            found[spec["run_id"].replace("_", "-")] = _where_the_system_was_prepared(
+                SimpleNamespace(output_dir=run_out),
+                params.get("setup_from") or params.get("prepared_from"))[0]
+            block = params["umbrella"]
+            (run_out / "simulation").mkdir(parents=True, exist_ok=True)
+            values = np.random.default_rng(block["index"]).normal(block["centre"], 0.035, 1500)
+            (run_out / "simulation" / "COLVAR").write_text(
+                "#! FIELDS time cv restraint.bias\n" + "\n".join(
+                    f"{i} {v:.6f} 0.0" for i, v in enumerate(values)), encoding="utf-8")
+            (run_out / "simulation" / "simulation_parameters.json").write_text(json.dumps(
+                {"parameters": {"temperature_K": 300.0, "setup_from": params["setup_from"]}}),
+                encoding="utf-8")
+        return RunResult(run_id=spec["run_id"], system="181L", status="ok", output_dir=run_out)
+
+    def seed(pull, prepared, centres, where, **kwargs):
+        assert Path(prepared).name in ("prepared", "setup"), prepared
+        return [SimpleNamespace(index=i, as_record=dict, directory=str(
+            _a_prepared_system(Path(where) / f"window-{i:02d}"))) for i in range(len(centres))]
+
+    monkeypatch.setattr(explorer_module, "_execute_run", run)
+    monkeypatch.setattr(BatchExplorer, "_draw_pmf", lambda self, path: None)
+    monkeypatch.setattr(BatchExplorer, "_maybe_build_comparison", lambda self: None)
+    monkeypatch.setattr("fastmdxplora.simulation.seeding.seed_windows", seed)
+    (out / "seeds").mkdir(parents=True)
+    return found
+
+
+PULL = {"collective_variable": "torsion", "selection": "index 4 6 8 14", "from": 0.3, "to": 0.5}
+
+
+def _config(**simulation) -> dict:
+    return {"systems": [{"id": "s", "system": "181L"}], "simulation": {
+        "umbrella": {"collective_variable": "torsion", "selection": "index 4 6 8 14",
+                     "centres": [0.3, 0.35, 0.4], "force_constant": 2000,
+                     "bootstrap_resamples": 0}, **simulation}}
+
+
+def _the_seeds(out: Path) -> dict[str, Path]:
+    return {f"window-{i:02d}": out / "seeds" / f"window-{i:02d}" for i in range(3)}
+
+
+@pytest.mark.parametrize("named", ["setup_from", "prepared_from", None])
+@pytest.mark.parametrize("asked", ["steered", "seed_from"])
+def test_whatever_names_the_prepared_system(tmp_path, began, named, asked) -> None:
+    config = _config(**({named: str(_a_prepared_system(tmp_path / "prepared"))} if named else {}))
+    if asked == "seed_from":
+        config["simulation"]["umbrella"]["seed_from"] = str(tmp_path / "pull")
+    else:
+        config["simulation"]["steered"] = PULL
+    BatchExplorer(config_data=config, output_dir=str(tmp_path / "out")).run()
+    assert began == _the_seeds(tmp_path / "out")
+
+
+def test_one_explorer_run_twice_seeds_them_twice(tmp_path, began) -> None:
+    """The first run points its windows at their seeds; read back, window 0's
+    was taken for the system all of them share."""
+    batch = BatchExplorer(config_data=_config(
+        setup_from=str(_a_prepared_system(tmp_path / "prepared")), steered=PULL),
+        output_dir=str(tmp_path / "out"), force=True)
+    batch.run()
+    began.clear()
+    batch.run()
+    assert began == _the_seeds(tmp_path / "out")
+
+
+def test_a_study_that_named_another_s_system_can_be_named(tmp_path, began) -> None:
+    prepared, first = _a_prepared_system(tmp_path / "prepared"), tmp_path / "first"
+    first.mkdir()
+    (first / "resolved_config.yml").write_text(
+        f"simulation:\n  setup_from: {prepared}\n", encoding="utf-8")
+    config = _config(setup_from=str(first))
+    plan = BatchExplorer(config_data=copy.deepcopy(config), output_dir=str(tmp_path / "plan"))
+    assert str(prepared) in plan._what_setup_would_do(plan.run_specs[0], ["setup"])[1]
+    runs, _ = _runs_of(copy.deepcopy(config), tmp_path / "plan")
+    assert {where for _, where, _ in runs} == {prepared}
+    BatchExplorer(config_data=config, output_dir=str(tmp_path / "out")).run()
+    assert set(began.values()) == {prepared} and len(began) == 3
+
+
+def test_windows_an_earlier_version_began_elsewhere_are_said(tmp_path, began, capsys) -> None:
+    from fastmdxplora.simulation.umbrella import said_of_starts_not_used
+
+    out = tmp_path / "out"
+    config = _config(setup_from=str(_a_prepared_system(tmp_path / "prepared")), steered=PULL)
+    BatchExplorer(config_data=copy.deepcopy(config), output_dir=str(out)).run()
+    assert "not_from_their_seeds" not in json.loads((out / "pmf.json").read_text())
+    for index in (0, 2):
+        record = next((out / "runs").glob(f"window?{index:02d}")) / "simulation" \
+            / "simulation_parameters.json"
+        record.write_text(json.dumps({"parameters": {
+            "temperature_K": 300.0, "setup_from": str(tmp_path / "prepared"),
+            "prepared_from": str(out / "seeds" / f"window-{index:02d}")}}), encoding="utf-8")
+    batch = BatchExplorer(config_data=config, output_dir=str(out))
+    capsys.readouterr()
+    batch._maybe_build_pmf()
+    record = json.loads((out / "pmf.json").read_text(encoding="utf-8"))
+    assert record["not_from_their_seeds"] == [0, 2] and record["pmf"] is not None
+    assert "--rerun-window 0 2`" in said_of_starts_not_used(record, out)
+    assert "--output '/my studies/a' " in said_of_starts_not_used(record, "/my studies/a")
+    assert "Windows 0 2 did not begin" in capsys.readouterr().out
+
+
+def _astray(out: Path, config: dict) -> list[int]:
+    BatchExplorer(config_data=copy.deepcopy(config), output_dir=str(out))._maybe_build_pmf()
+    return json.loads((out / "pmf.json").read_text(encoding="utf-8")).get(
+        "not_from_their_seeds", [])
+
+
+def test_a_window_cut_short_is_judged_by_the_config_it_began_with(tmp_path, began) -> None:
+    out, prepared = tmp_path / "out", _a_prepared_system(tmp_path / "prepared")
+    config = _config(setup_from=str(prepared), steered=PULL)
+    BatchExplorer(config_data=copy.deepcopy(config), output_dir=str(out)).run()
+    run = next((out / "runs").glob("window?01"))
+    (run / "simulation" / "simulation_parameters.json").unlink()
+    (run / "resolved_config.yml").write_text(
+        f"simulation:\n  setup_from: {prepared}\n", encoding="utf-8")
+    assert _astray(out, config) == [1]
+    (run / "resolved_config.yml").write_text(
+        "simulation:\n  setup_from: 'C:\\old\\seeds\\window-01'\n", encoding="utf-8")
+    assert _astray(out, config) == []
+
+
+def test_seeds_left_by_an_earlier_run_are_not_asked_for(tmp_path, began) -> None:
+    out = tmp_path / "out"
+    named = {"setup_from": str(_a_prepared_system(tmp_path / "prepared"))}
+    BatchExplorer(config_data=_config(**named, steered=PULL), output_dir=str(out)).run()
+    BatchExplorer(config_data=_config(**named), output_dir=str(out), force=True).run()
+    assert set(began.values()) == {tmp_path / "prepared"}
+    assert _astray(out, _config(**named)) == []
+
+
+def test_a_swept_study_s_fix_says_its_windows_ignored_the_pull(tmp_path, began,
+                                                                monkeypatch) -> None:
+    from fastmdxplora.remedies import remedies_of
+    from fastmdxplora.simulation import umbrella
+
+    out, prepared = tmp_path / "out", _a_prepared_system(tmp_path / "prepared")
+    config = _config(setup_from=str(prepared), steered=PULL)
+    config["sweep"] = {"simulation.random_seed": [1, 2]}
+    monkeypatch.setattr(umbrella, "check_one_set_of_windows", lambda runs: None)
+    BatchExplorer(config_data=copy.deepcopy(config), output_dir=str(out)).run()
+    for record in out.glob("runs/*/simulation/simulation_parameters.json"):
+        record.write_text(json.dumps({"parameters": {"setup_from": str(prepared)}}),
+                          encoding="utf-8")
+    assert _astray(out, config) == [0, 1, 2]
+    fix = next(r.fix for r in remedies_of(out) if r.where == "the free energy")
+    assert "did not begin from the starts its pull made" in fix

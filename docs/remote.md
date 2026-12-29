@@ -421,10 +421,10 @@ a run on the CPU takes no GPU memory and is not counted, and the runs on each
 GPU are counted as the explorer places them, and for a study run until it is
 determined (`simulation.stop_when`), as each later round places them too. A
 steered pull that seeds an umbrella's windows runs before them on the devices
-the study's own `simulation.device_index` names (CUDA's first where none),
-whatever a system or `execution.devices` gives the windows, and is counted on
-each. A config that names its own GPUs (`simulation.device_index` in the
-study, a system or a sweep, or `execution.devices`) keeps them, nothing
+the first window's `simulation.device_index` names (CUDA's first where none),
+whatever `execution.devices` gives the windows, and is counted on each. A
+config that names its own GPUs (`simulation.device_index` in the study, a
+system or a sweep, or `execution.devices`) keeps them, nothing
 pinned, and each is checked for room for the runs on it, by its number as
 `nvidia-smi` gives it; where the machine's GPUs are not all alike, CUDA
 numbers them fastest first unless the account sets

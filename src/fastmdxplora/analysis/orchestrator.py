@@ -541,9 +541,21 @@ class AnalysisOrchestrator:
             # analysis, which refuses with a message naming what it wanted.
             # A false negative drops it from the plan in silence, which is
             # the failure above.
-            return any((parent / "pmf.json").is_file()
-                       for parent in (here, here.parent, here.parent.parent,
-                                      here.parent.parent.parent))
+            study = next((parent for parent in (
+                here, here.parent, here.parent.parent, here.parent.parent.parent)
+                if (parent / "pmf.json").is_file()), None)
+            if study is None:
+                return False
+            # One an earlier version made of other runs than it says is
+            # withheld by whatever reads it, and is not every window's error.
+            from fastmdxplora.simulation.umbrella import free_energy_as_read
+
+            try:
+                record = json.loads((study / "pmf.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return True
+            return not (isinstance(record, dict)
+                        and free_energy_as_read(study, record).get("withheld"))
 
         def _metadynamics_ok(name: str) -> bool:
             """A surface exists only where a metadynamics run produced one.

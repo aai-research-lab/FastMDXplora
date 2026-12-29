@@ -695,7 +695,8 @@ def _runs_of(config: dict, cpus: int | None) -> _Runs:
     # prepared system it names, or from the one system it prepares for all
     # its windows (windows prepared apart, their setup swept, are seeded by
     # no pull), unless asked only to prepare.
-    simulation = data.get("simulation") if isinstance(data.get("simulation"), dict) else {}
+    # At the first window's settings, wherever they were given.
+    simulation = runs.each[0][2] if runs.each else {}
     one_setup = len({json.dumps(setup, sort_keys=True, default=str)
                      for _, setup, _ in runs.each}) <= 1
     pulls = bool(simulation.get("steered") and _an_umbrella(data) and phases != {"setup"}
@@ -703,8 +704,8 @@ def _runs_of(config: dict, cpus: int | None) -> _Runs:
                       or ("setup" in phases and one_setup)))
     if not runs.simulates and pulls:
         # The windows do not run, and the steered pull that seeds them does,
-        # as the windows are prepared: one run, on the devices the study's
-        # own simulation block names, else on the GPU chosen.
+        # as the windows are prepared: one run, on the devices the first
+        # window's settings name, else on the GPU chosen.
         runs.simulates, runs.each = True, runs.each[:1]
         if simulation.get("device_index") in (None, ""):
             return runs
@@ -804,8 +805,8 @@ def _on_a_gpu(simulation: dict) -> bool:
 def _with_the_pull(runs: _Runs, simulation: object, pulls: bool) -> _Runs:
     """``runs`` with the steered pull that seeds an umbrella's windows
     counted where it runs (``pulls``: where the explorer runs one): in the
-    explorer, before the windows, on the devices the study's own simulation
-    block names (CUDA's first where none), whatever a system or
+    explorer, before the windows, on the devices the first window's
+    ``simulation`` settings name (CUDA's first where none), whatever
     ``execution.devices`` gives the windows."""
     if not pulls or not isinstance(simulation, dict) or runs.named is None:
         return runs

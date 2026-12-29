@@ -271,6 +271,20 @@ def render_markdown(text: str) -> tuple[str, str]:
         return '<pre class="report-plain">' + _escape(text) + "</pre>", "plain"
 
 
+def _the_free_energy_withheld(base: Path, *, refused_too: bool = False) -> str:
+    """Why an umbrella study's saved free energy is not its own, or "";
+    ``refused_too``, why it has none, whoever refused it."""
+    from fastmdxplora.simulation.umbrella import free_energy_as_read
+
+    try:
+        record = free_energy_as_read(base, json.loads(
+            _records.read_text(base / "pmf.json", encoding="utf-8")))
+    except (OSError, ValueError):
+        return ""
+    return (str(record["refused"]) if isinstance(record, dict) and record.get("refused")
+            and (refused_too or record.get("withheld")) else "")
+
+
 def _study_of_runs_payload(base: Path, *, trace: bool = True) -> dict[str, Any]:
     """The report of a study of several runs: the comparison the batch
     writes once every run has completed, with its figures served from
@@ -300,6 +314,13 @@ def _study_of_runs_payload(base: Path, *, trace: bool = True) -> dict[str, Any]:
             # (a resume that carried it on and died): said first, as every
             # page says it.
             text = f"{_round_lead(base)}\n\n{text}"
+        withheld = _the_free_energy_withheld(base, refused_too=True)
+        if withheld and withheld not in text:
+            # Written before the free energy was refused or withheld, with the
+            # number it gave then.
+            text = (f"**The free energy in this report is withheld.** {withheld} "
+                    f"`fastmdx report --output {base} --rerun` writes the report "
+                    f"again without it.\n\n{text}")
         html, rendered = render_markdown(text)
         downloads = {}
         for key, name in (("markdown", "comparison_report.md"),

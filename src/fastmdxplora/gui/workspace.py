@@ -602,6 +602,9 @@ def _card_read_once(base: Path) -> dict[str, Any]:
     card["_drawn_from"] = _drawn_from(base)
     pmf = _read_json(base / "pmf.json")
     if isinstance(pmf, dict):
+        from fastmdxplora.simulation.umbrella import free_energy_as_read
+
+        pmf = free_energy_as_read(base, pmf)
         # Whether the windows gave a free energy, and if not the first
         # sentence of why: the profile itself is on the study's pages.
         refused = str(pmf.get("refused") or "")

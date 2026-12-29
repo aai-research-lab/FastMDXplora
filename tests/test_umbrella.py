@@ -1362,9 +1362,9 @@ class TestOneSystemForEveryWindow:
             self._study(tmp_path, systems=("181L", "1UBQ"))
 
     def test_but_windows_prepared_differently_do_not_share(self, tmp_path) -> None:
-        """A sweep can still ask for the windows to be prepared differently.
-        Sharing would quietly ignore what it asked for, which is worse than
-        preparing seven times."""
+        """A study begun before such a sweep was refused, and carried on, asks
+        for its windows to be prepared differently. Sharing would quietly
+        ignore what it asked for, which is worse than preparing seven times."""
         from fastmdxplora.batch.explorer import BatchExplorer
 
         config = tmp_path / "swept.yml"
@@ -1377,7 +1377,7 @@ class TestOneSystemForEveryWindow:
             "    collective_variable: distance\n"
             "    centres: [0.0, 0.2]\n    force_constant: 1000\n",
             encoding="utf-8")
-        study = BatchExplorer(config=config, output_dir=str(tmp_path / "out"))
+        study = BatchExplorer(config=config, output_dir=str(tmp_path / "out"), resume=True)
 
         assert len({spec.options["setup"]["ph"] for spec in study.run_specs}) == 2
         assert study._maybe_prepare_once(["setup", "simulation"], None) is None

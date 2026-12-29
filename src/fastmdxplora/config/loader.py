@@ -972,6 +972,17 @@ def normalise_config(data: dict[str, Any]) -> dict[str, Any]:
             if field in analysis:
                 analysis[field] = _split_on_commas(analysis[field])
 
+    # One written in its one system's own block is the study's, before its
+    # words are settled: they are settled in the study's blocks.
+    from fastmdxplora.simulation.umbrella import _the_one_system_s_umbrella, expand_umbrella
+
+    try:
+        lifted = _the_one_system_s_umbrella(data)
+    except ValueError as exc:
+        raise ConfigError(str(exc), **_rewrapped(exc)) from exc
+    if lifted is not data:
+        data.clear()
+        data.update(lifted)
     _settle_the_words_that_mean_one_thing(data)
 
     # An umbrella block describes a set of windows; everything downstream runs
@@ -987,8 +998,6 @@ def normalise_config(data: dict[str, Any]) -> dict[str, Any]:
     # Here instead, because `validate_config` calls this and both routes call
     # that -- and in place, because a caller holding the dict keeps the dict
     # it passed in.
-    from fastmdxplora.simulation.umbrella import expand_umbrella
-
     try:
         expanded = expand_umbrella(data)
     except ValueError as exc:
@@ -1269,7 +1278,10 @@ def validate_config(data: dict[str, Any], *, require_systems: bool = False,
 
     # Last: what holds between settings, for each run as it will be made,
     # its system's block and its sweep values over the top-level blocks.
-    _check_each_run(data, as_record=as_record)
+    begins = {"setup", "simulation"} & set(phases_of(data) if phases is None else phases)
+    _check_each_run(data, as_record=as_record, begins=bool(begins) and not (
+        # Opened to be edited: refused where it would run.
+        carried_on or being_built))
 
 
 #: The keys a `systems` entry may hold: its structure, its name, and a
@@ -1878,11 +1890,15 @@ def _refuse_non_finite(value: Any, *, where: str, key: str) -> None:
             _refuse_non_finite(item, where=where, key=f"{key}.{name}")
 
 
-def _check_each_run(data: dict[str, Any], *, as_record: bool = False) -> None:
+def _check_each_run(data: dict[str, Any], *, as_record: bool = False,
+                    begins: bool = True) -> None:
     """What holds between settings, for each run the study makes.
 
     A setting can come from the top-level block, a system's block or a sweep
-    value, so a pair is judged where the run has them both.
+    value, so a pair is judged where the run has them both. ``begins``: the
+    study starts here, neither carried on nor only analysed or reported; one
+    begun before with several sets of umbrella windows keeps its runs, and
+    its free energy is refused where it is recombined.
     """
     from fastmdxplora.batch.sweep import (
         SweepError,
@@ -1900,6 +1916,14 @@ def _check_each_run(data: dict[str, Any], *, as_record: bool = False) -> None:
                            base_system="")
     except SweepError:  # pragma: no cover - refused above
         return
+    if begins and not as_record:
+        from fastmdxplora.refusals import StudyError
+        from fastmdxplora.simulation.umbrella import check_one_set_of_windows
+
+        try:
+            check_one_set_of_windows(runs)
+        except StudyError as exc:
+            raise ConfigError(str(exc), **_rewrapped(exc)) from exc
     several = len(runs) > 1
     for run in runs:
         where = f" for run '{run.run_id}'" if several else ""

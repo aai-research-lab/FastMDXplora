@@ -80,7 +80,12 @@ class PMF(Analysis):
                 "computed; it does not recompute it, because stitching the "
                 "windows twice would invite two answers to one question."
             , code="analysis.data.absent")
-        record = json.loads(path.read_text(encoding="utf-8"))
+        from fastmdxplora.simulation.umbrella import free_energy_as_read
+
+        record = free_energy_as_read(
+            path.parent, json.loads(path.read_text(encoding="utf-8")))
+        if record.get("withheld"):
+            raise MissingResultError(str(record["refused"]), code="analysis.data.absent")
         curve = record.get("pmf") or {}
         coordinate = np.asarray(curve.get("coordinate", []), dtype=float)
         # `null` where a bin held no samples: kept as NaN so the drawing shows

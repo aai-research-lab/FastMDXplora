@@ -1155,9 +1155,59 @@ seven-window study came out with 37,212, 37,254, 37,436 and 37,445 atoms. Four
 different systems for one calculation, and the difference between windows is
 then partly where the solvent happened to land rather than the restraint.
 
-A sweep over `setup` settings turns the sharing off, because the windows are
-being asked to be prepared differently and quietly ignoring that would be worse
-than preparing seven times.
+### One free energy for each value
+
+An umbrella block gives one free energy, so a sweep of several values over it
+(temperatures, seeds, a `setup` setting) is refused before anything runs. Give
+each value a study of its own: the same Config with that value in its block, in
+its own output folder. A sweep of one value is a value, and is read as one.
+
+Point the later studies at the first with `simulation.setup_from`, so that all of
+them simulate one prepared system. Prepared apart, they also differ in where
+hydrogens, ions and water were placed, and so does the difference between their
+free energies.
+
+Studies that differ in `simulation.random_seed` alone are replicas. How far their
+free energies differ is an estimate of the error that no single study gives, and
+a low one where they share something that could be wrong for all of them: the
+prepared system, or the pull that gave the windows their starts.
+
+Up to 2.6.1 such a study ran, and its free energy was made of the last value's
+windows alone. That free energy is no longer given. Its runs are still good, and
+each value's free energy comes from its own windows (in a study run with 2.5.7
+or later, which saved each run's settings):
+
+```python
+import json
+from pathlib import Path
+
+from fastmdxplora.simulation.umbrella import (
+    collect_samples, compute_pmf, plan_from_runs, windows_run_otherwise)
+
+study = Path("my_swept_study")
+wanted = {"simulation.temperature_K": 340}      # a value for every axis swept
+
+planned = json.loads((study / "batch_manifest.json").read_text())["planned"]
+runs = [run for run in planned if run["sweep_values"] == wanted]
+assert runs, "no run has these values"
+windows = [run["options"]["simulation"] for run in runs]
+plan = plan_from_runs(windows)
+folders = {window["umbrella"]["index"]: study / "runs" / run["run_id"]
+           for window, run in zip(windows, runs)}
+assert not windows_run_otherwise(folders, plan)
+
+samples = collect_samples(folders, equilibration_fraction=plan.equilibration_fraction)
+result = compute_pmf(samples, plan, temperature_K=plan.windows[0].temperature_K,
+                     bootstrap_resamples=plan.bootstrap_resamples)
+print(result["refused"] or result["summary"])
+```
+
+`result["pmf"]` holds the curve and `result["summary"]` its barrier, with the
+checks a study makes of its windows. There is no binding free energy there,
+whose standard state, cone and reference checks a study makes itself. Where the
+old study seeded its windows from a pull and also named its prepared system,
+the windows ignored the pull's starts: run each value again as a study of its
+own.
 
 A study run again reuses its shared system only when it is the one asked for.
 `shared_setup/prepared_for.json` records the structure (by the SHA-256 of its

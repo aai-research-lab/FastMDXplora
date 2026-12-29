@@ -424,6 +424,18 @@ def build_comparison_report(batch_output_dir: str | Path) -> Path | None:
     return cmp_dir
 
 
+def _free_energy_record(md_path: Path) -> dict[str, Any] | None:
+    """The study's `pmf.json` as it can be read today, None without one."""
+    from fastmdxplora.simulation.umbrella import free_energy_as_read
+
+    study = md_path.parent.parent
+    try:
+        record = json.loads((study / "pmf.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return free_energy_as_read(study, record) if isinstance(record, dict) else None
+
+
 def _umbrella_result(md_path: Path) -> tuple[Path | None, str | None] | None:
     """The study's free energy, and why there is none where there is none.
 
@@ -436,12 +448,8 @@ def _umbrella_result(md_path: Path) -> tuple[Path | None, str | None] | None:
     Returns `None` where these runs are not an umbrella study at all.
     """
     study = md_path.parent.parent
-    record_path = study / "pmf.json"
-    if not record_path.is_file():
-        return None
-    try:
-        record = json.loads(record_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    record = _free_energy_record(md_path)
+    if record is None:
         return None
 
     refused = record.get("refused")
@@ -455,12 +463,8 @@ def _umbrella_is_radial(md_path: Path) -> bool:
     """Whether the study's curve is along a distance between centres, so
     that its figure is W(r) and its binding free energy reads A(r): the
     record carries W(r) exactly there."""
-    try:
-        record = json.loads((md_path.parent.parent / "pmf.json")
-                            .read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return False
-    pmf = record.get("pmf") if isinstance(record, dict) else None
+    record = _free_energy_record(md_path)
+    pmf = (record or {}).get("pmf")
     return isinstance(pmf, dict) and pmf.get("potential_of_mean_force_kjmol") is not None
 
 
@@ -468,10 +472,8 @@ def _umbrella_barrier(md_path: Path) -> str | None:
     """The study's barrier in one line, or that it was refused and why."""
     from fastmdxplora.simulation.umbrella import the_barrier_in_a_line
 
-    try:
-        record = json.loads((md_path.parent.parent / "pmf.json")
-                            .read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    record = _free_energy_record(md_path)
+    if record is None:
         return None
     return the_barrier_in_a_line(record)
 
@@ -635,6 +637,11 @@ def _write_markdown(
         lines.extend(_umbrella_preamble(*umbrella,
                                         radial=_umbrella_is_radial(md_path),
                                         barrier=_umbrella_barrier(md_path)))
+        from fastmdxplora.simulation.umbrella import said_of_starts_not_used
+
+        starts = said_of_starts_not_used(_free_energy_record(md_path), md_path.parent.parent)
+        if starts and "did not begin from the starts" not in str(umbrella[1]):
+            lines += [f"**Where the windows began.** {starts}", ""]
 
     n = len(runs)
     sweep = manifest.get("sweep") or {}

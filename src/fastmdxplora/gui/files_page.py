@@ -213,6 +213,7 @@ def files_model(root: Path, records: list[dict[str, Any]], *,
     """What the page shows, from the file listing (`server._artifact_records`)
     and the study's own records: every file placed, the analyses gathered,
     the key files found, the runs of a study of several."""
+    from fastmdxplora.gui.report_page import _the_free_energy_withheld
     from fastmdxplora.gui.exploration import runs_of_a_study
 
     root = Path(root)
@@ -273,6 +274,10 @@ def files_model(root: Path, records: list[dict[str, Any]], *,
         entry["order"] = index
 
     titles, theme_order = _themes()
+    if any(entry["analysis"] == "free_energy" for entry in files) \
+            and _the_free_energy_withheld(root):
+        # Plotted by an earlier version, of other runs than it said.
+        titles["free_energy"] = ("Free energy (withheld)", titles["free_energy"][1])
     analyses: dict[tuple[str, str], dict[str, Any]] = {}
     for entry in files:
         if not entry["analysis"]:

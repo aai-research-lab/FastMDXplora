@@ -1072,6 +1072,26 @@ def _finite_or_null(value: Any) -> Any:
     return value
 
 
+def _the_system_named(named: Any) -> Path | None:
+    """Where `simulation.setup_from` names a prepared system: the folder as
+    given where it, its `setup/` or its `shared_setup/setup/` holds one, or,
+    for a study that named another's in its turn, the system it simulated."""
+    from fastmdxplora.simulation.pipeline import (
+        the_system_a_study_simulated,
+        where_a_prepared_system_sits,
+    )
+
+    where = Path(str(named)).expanduser()
+    if _a_prepared_system_is_there(where_a_prepared_system_sits(where)):
+        # As it was named: the simulation phase looks inside it itself.
+        return where
+    try:
+        found = the_system_a_study_simulated(where)
+    except (StudyError, OSError, ValueError):
+        return None
+    return found if found is not None and _a_prepared_system_is_there(found) else None
+
+
 def _a_prepared_system_is_there(setup_dir: Path) -> bool:
     """Whether the three files a simulation starts from are on disk.
 
@@ -2379,21 +2399,23 @@ class BatchExplorer:
 
         from fastmdxplora.simulation.resume import _still_running
         from fastmdxplora.simulation.umbrella import (
-            plan_from_expanded,
+            values_swept,
             windows_run_otherwise,
         )
 
-        plan = plan_from_expanded(self._raw or {})
+        plan = self._window_set()
         if plan is None:
             raise StudyError(
                 "--rerun-window names umbrella windows, and this study has "
                 "none. Run the study, or `fastmdx resume` a stopped one.",
                 code="config.option.inapplicable")
-        directories: dict[int, Path] = {}
-        for spec in self.run_specs:
-            block = (spec.options.get("simulation") or {}).get("umbrella") or {}
-            if block.get("index") is not None:
-                directories[int(block["index"])] = self._run_output_dir(spec)
+        if self._has_several_window_sets():
+            raise StudyError(
+                "--rerun-window names a window by its number, and this study ran "
+                "each window once for every value it sweeps: "
+                f"{values_swept(self.run_specs)}. Run the windows again in a study "
+                "of the one value.", code="config.option.inapplicable")
+        directories = self._window_folders()
         unknown = [i for i in self.rerun_windows if i not in directories]
         if unknown:
             raise StudyError(
@@ -3348,14 +3370,10 @@ class BatchExplorer:
         # "the prepared system has 36075 particles and the pull's trajectory
         # has 36087". The refusal was right and the silence before it was
         # not: the setting had been ignored rather than obeyed.
-        named = ((self._raw or {}).get("simulation") or {})
+        named = self._windows_share()
         named = named.get("setup_from") or named.get("prepared_from")
         if named and "setup" in wanted and "setup" not in set(exclude or []):
-            where = Path(named)
-            if not (_a_prepared_system_is_there(where)
-                    or _a_prepared_system_is_there(where / "setup")
-                    or _a_prepared_system_is_there(
-                        where / "shared_setup" / "setup")):
+            if _the_system_named(named) is None:
                 raise MissingResultError(
                     f"`simulation.setup_from` names {named!r}, and there is "
                     "no prepared system there: a directory holding "
@@ -3386,10 +3404,11 @@ class BatchExplorer:
             # and started every window in the same place -- the bug this
             # branch exists to prevent, reintroduced by renaming the key
             # that reaches it.
-            reused = (self._raw or {}).get("simulation") or {}
+            reused = self._windows_share()
             supplied = reused.get("setup_from") or reused.get("prepared_from")
             if supplied and not only_preparing:
-                self._give_each_window_its_start(Path(supplied))
+                self._give_each_window_its_start(
+                    _the_system_named(supplied) or Path(supplied))
             return None
 
         # An umbrella study is one system by the time it gets here -- expansion
@@ -3473,7 +3492,10 @@ class BatchExplorer:
             simulation = dict(spec.options.get("simulation") or {})
             index = (simulation.get("umbrella") or {}).get("index")
             mine = seeds.get(int(index)) if index is not None else None
-            simulation["prepared_from"] = str(mine or prepared)
+            # Under both its names: a run reads `setup_from` first, so a study
+            # that named its prepared system there had every window begin from
+            # that one structure, its seeds made and used by nothing.
+            simulation["prepared_from"] = simulation["setup_from"] = str(mine or prepared)
             # A window does not pull. The block travels with the study so
             # `_maybe_seed_the_windows` can find it; leaving it on the window
             # would have every one of them drag the ligand out again while
@@ -3496,12 +3518,9 @@ class BatchExplorer:
         correction the cone costs is several kJ/mol on the answer, so a
         recombination that read `auto` would have nothing to correct by.
         """
-        from fastmdxplora.simulation.umbrella import (
-            ConeToMeasure,
-            plan_from_expanded,
-        )
+        from fastmdxplora.simulation.umbrella import ConeToMeasure
 
-        plan = plan_from_expanded(self._raw or {})
+        plan = self._window_set()
         if plan is None or not isinstance(plan.cone, ConeToMeasure):
             return
 
@@ -3554,18 +3573,19 @@ class BatchExplorer:
         from fastmdxplora.simulation.seeding import seed_windows
         from fastmdxplora.simulation.umbrella import (
             ConeToMeasure,
-            plan_from_expanded,
+            the_pull_s_settings,
         )
 
-        raw = self._raw or {}
-        simulation = raw.get("simulation") or {}
-        pull_spec = simulation.get("steered")
-        plan = plan_from_expanded(raw)
+        plan = self._window_set()
         if plan is None:
             return {}
 
-        first_window = (self.run_specs[0].options.get("simulation") or {}
-                        ).get("umbrella") or {}
+        # The first window's own settings, not the study's block: a system's
+        # block or a sweep of one value can give the windows a temperature
+        # the study's does not hold, and the pull ran at the study's.
+        simulation = self._windows_share()
+        pull_spec = simulation.get("steered")
+        first_window = simulation.get("umbrella") or {}
         reuse = first_window.get("seed_from")
         if not pull_spec and not reuse:
             return {}
@@ -3582,8 +3602,7 @@ class BatchExplorer:
             # window 0, restrained at 0.4 nm, dragging nothing anywhere.
             options = dict(self.run_specs[0].to_dict())
             options["run_id"] = "seed-pull"
-            carried = {k: v for k, v in simulation.items()
-                       if k not in ("umbrella", "steered")}
+            carried = the_pull_s_settings(simulation)
             carried["prepared_from"] = str(prepared)
             carried["steered"] = pull_spec
             # Every atom, overriding whatever the study saves elsewhere. A
@@ -3656,6 +3675,37 @@ class BatchExplorer:
         return {s.index: s.directory for s in seeds}
 
     # ------------------------------------------------------------------
+    def _window_set(self) -> Any:
+        """The umbrella's windows, each at the settings its run is given, or
+        None where this is no umbrella study."""
+        from fastmdxplora.simulation.umbrella import plan_from_expanded
+
+        return plan_from_expanded(self._raw or {})
+
+    def _windows_share(self) -> dict[str, Any]:
+        from fastmdxplora.simulation.umbrella import what_the_windows_share
+
+        return what_the_windows_share(self._raw or {})
+
+    def _has_several_window_sets(self) -> bool:
+        """Whether a sweep ran every window once for each of its values: a
+        new study is refused for it, one begun before is not."""
+        from fastmdxplora.simulation.umbrella import windows_given_twice
+
+        return windows_given_twice(spec.options.get("simulation") for spec in self.run_specs)
+
+    def _window_folders(self) -> dict[int, Path]:
+        """Where each window's run went, by its index, from the same method
+        that put it there: reconstructing the path from the output directory
+        got both the "runs" level and the slugged identifier wrong."""
+        folders: dict[int, Path] = {}
+        for spec in self.run_specs:
+            block = (spec.options.get("simulation") or {}).get("umbrella") or {}
+            if block.get("index") is not None:
+                folders[int(block["index"])] = self._run_output_dir(spec)
+        return folders
+
+    # ------------------------------------------------------------------
     def _maybe_build_pmf(self, *, bootstrap_resamples: int | None = None) -> None:
         """Recombine umbrella windows once they have all run.
 
@@ -3685,30 +3735,25 @@ class BatchExplorer:
             collect_samples,
             compute_pmf,
             design_from_a_pilot,
-            plan_from_expanded,
+            several_window_sets,
+            windows_not_from_their_seeds,
+            windows_run_otherwise,
         )
 
         # Rebuilt from the runs rather than carried in the config: a config is
         # what a user wrote, not a place to hide state, and validation
         # rightly refused an extra key when this was smuggled through one.
-        plan = plan_from_expanded(self._raw or {})
+        plan = self._window_set()
         if plan is None:
             return
 
-        # Where the runs actually went, from the same method that put them
-        # there. Reconstructing the path from the output directory got both
-        # the "runs" level and the slugged identifier wrong.
-        directories = {}
-        for spec in self.run_specs:
-            block = (spec.options.get("simulation") or {}).get("umbrella") or {}
-            if block.get("index") is not None:
-                directories[int(block["index"])] = self._run_output_dir(spec)
-
-        from fastmdxplora.simulation.umbrella import windows_run_otherwise
-
-        differ = windows_run_otherwise(directories, plan)
-        temperatures = sorted({w.temperature_K for w in plan.windows})
+        directories = self._window_folders()
+        several = self._has_several_window_sets()
+        differ = [] if several else windows_run_otherwise(directories, plan)
+        temperatures = [] if several else sorted({w.temperature_K for w in plan.windows})
         try:
+            if several:
+                raise _WindowsRanOtherwise(several_window_sets(self.run_specs))
             if len(temperatures) > 1:
                 raise _WindowsRanOtherwise(
                     "The windows are not all at one temperature ("
@@ -3880,6 +3925,18 @@ class BatchExplorer:
                                  "`binding.refused`), so its resamples' "
                                  "interval is not given.")}
 
+        # Only where the study asks for a pull: `seeds/` stays in the folder of
+        # one run again without it.
+        shared = self._windows_share()
+        window = shared.get("umbrella") or {}
+        astray = (windows_not_from_their_seeds(directories, self.output_dir / "seeds")
+                  if shared.get("steered") or window.get("seed_from") else [])
+        if astray:
+            payload["not_from_their_seeds"] = astray
+        if astray and several:
+            payload["refused"] += (
+                " Its windows did not begin from the starts its pull made (a fault of "
+                "earlier versions), so each value is better run again as a study of its own.")
         destination = Path(self.output_dir) / "pmf.json"
         # Strict JSON: a NaN or an infinity is saved as null, which jq and a
         # browser's JSON.parse read, where the bare tokens refuse the file.
@@ -3904,7 +3961,7 @@ class BatchExplorer:
         # trajectories announced itself on the line below.
         if payload.get("refused"):
             print("Free energy:    not computed -- "
-                  + payload["refused"].split(".")[0])
+                  + payload["refused"].split(". ")[0].rstrip("."))
         else:
             drawn_note = f", plotted in {drawn.parent.name}/" if drawn else ""
             print(f"Free energy:    {destination}{drawn_note}")
@@ -3913,6 +3970,11 @@ class BatchExplorer:
             barrier_line = the_barrier_in_a_line(payload)
             if barrier_line:
                 print(f"Barrier:        {barrier_line}")
+        from fastmdxplora.simulation.umbrella import said_of_starts_not_used
+
+        starts = "" if several else said_of_starts_not_used(payload, self.output_dir)
+        if starts:
+            print("Starts:         " + starts)
         for line in _what_the_binding_says(payload.get("binding")):
             print(line)
 
@@ -4209,7 +4271,9 @@ class BatchExplorer:
                 where_a_prepared_system_sits,
             )
 
-            where = where_a_prepared_system_sits(_as_named(named))
+            # As the windows' run looks for it (`_maybe_prepare_once`).
+            found = _the_system_named(named) if self._is_umbrella else None
+            where = where_a_prepared_system_sits(found or _as_named(named))
             if _a_prepared_system_sits_in(where):
                 return True, f"not run; simulates the system prepared in {where}"
             if self._is_umbrella:

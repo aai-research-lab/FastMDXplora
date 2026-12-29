@@ -809,9 +809,9 @@ def _runs_of(config: dict[str, Any], out: Path
     from fastmdxplora.cost import total_steps
 
     try:
-        data, specs, umbrella = _expanded(config)
+        _, specs, umbrella = _expanded(config)
     except Exception:  # noqa: BLE001 - refused before setup, where there is a budget
-        data, specs, umbrella = config, [], False
+        specs, umbrella = [], False
     if len(specs) <= 1:
         # The run's own settings, not the study's block: a length given in
         # its system's block, or by a sweep of one value, was not priced, and
@@ -828,12 +828,16 @@ def _runs_of(config: dict[str, Any], out: Path
                  _where_it_starts(spec.options.get("simulation"), out / "runs" / spec.run_id),
                  steps_of(spec)) for spec in specs], None
 
-    study = data.get("simulation") or {}
+    # As the explorer reads them: from the first window's own settings.
+    study = specs[0].options.get("simulation") or {}
     named = study.get("setup_from") or study.get("prepared_from")
     if named:
         from fastmdxplora.simulation.pipeline import where_a_prepared_system_sits
 
-        shared = where_a_prepared_system_sits(Path(named).expanduser())
+        from fastmdxplora.batch.explorer import _the_system_named
+
+        shared = where_a_prepared_system_sits(
+            _the_system_named(named) or Path(named).expanduser())
         simulate_from = None
     else:
         shared = out / "shared_setup" / "setup"
@@ -842,8 +846,10 @@ def _runs_of(config: dict[str, Any], out: Path
     first = (specs[0].options.get("simulation") or {}).get("umbrella") or {}
     if study.get("steered") and not first.get("seed_from"):
         # The pull that seeds the windows is a run of its own, in the same
-        # system, as long as the study's production.
-        pull = {k: v for k, v in study.items() if k not in ("umbrella", "steered")}
+        # system, as long as the first window's production.
+        from fastmdxplora.simulation.umbrella import the_pull_s_settings
+
+        pull = the_pull_s_settings(study)
         runs.append(("the pull that seeds the windows", shared, total_steps(pull)))
     return runs, simulate_from
 
@@ -852,12 +858,13 @@ def _what_each_runs_on(config: dict[str, Any], count: int, platform_name: str,
                        precision: str) -> list[tuple[str, str]]:
     """The platform and precision of each of the ``count`` runs
     :func:`_runs_of` counts, from wherever each was given them; of the pull
-    that seeds the windows, which is no window, the study's."""
+    that seeds the windows, which is no window, the first window's."""
     try:
-        blocks = [spec.options.get("simulation") for spec in _expanded(config)[1]]
+        _, specs, umbrella = _expanded(config)
+        blocks = [spec.options.get("simulation") for spec in specs]
     except Exception:  # noqa: BLE001 - priced as one run
-        blocks = []
-    blocks += [config.get("simulation")] * (count - len(blocks))
+        blocks, umbrella = [], False
+    blocks += [blocks[0] if umbrella else config.get("simulation")] * (count - len(blocks))
     found: dict[tuple[str, str], tuple[str, str]] = {}
     each = []
     for block in blocks[:count]:
