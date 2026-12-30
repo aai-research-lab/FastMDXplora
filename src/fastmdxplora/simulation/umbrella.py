@@ -2479,6 +2479,26 @@ def turn_is_tiled(lowest: float, highest: float, count: int,
     return gap <= 1.5 * covered / (count - 1)
 
 
+def among_the_windows(coordinate: Any, centres: "list[float]", *, periodic: bool) -> np.ndarray:
+    """Which bins lie between the outermost windows' centres; all of a turn
+    the windows tile, and of an arc the way round that holds the windows.
+
+    Beyond them a bin is read from one window's tail, and the bin at the end
+    of the grid holds the extreme sample by construction, so it reads low."""
+    x = np.asarray(coordinate, dtype=float)
+    if not periodic:
+        return (x >= min(centres)) & (x <= max(centres))
+    if turn_is_tiled(min(centres), max(centres), len(centres), centres):
+        return np.ones(x.shape, dtype=bool)
+    turn = 2.0 * np.pi
+    ordered = np.sort(np.remainder(np.asarray(centres, dtype=float), turn))
+    gaps = np.diff(np.concatenate([ordered, [ordered[0] + turn]]))
+    # The arc begins where the widest gap ends.
+    widest = int(np.argmax(gaps))
+    begins = ordered[(widest + 1) % len(ordered)]
+    return np.remainder(x - begins, turn) <= turn - gaps[widest]
+
+
 def closure_gap(coordinate: Any, energy: Any) -> float | None:
     """How far a periodic profile misses meeting itself, in kJ/mol.
 
@@ -3047,13 +3067,14 @@ def _the_curves_named(radial: bool, temperature_K: float) -> dict[str, str]:
     if not radial:
         return {"free_energy_kjmol": (
             "The free energy along the coordinate, -kT ln P(x), in kJ/mol, "
-            "zero at its lowest bin; plotted, and the barrier and minima are "
-            "read off it.")}
+            "zero at its lowest bin between the outermost windows' centres; "
+            "plotted, and the barrier and minima are read off it.")}
     kt = KB_KJ * temperature_K
     return {
         "free_energy_kjmol": (
             "A(r) = -kT ln P(r), the free energy of the distance's "
-            "distribution, in kJ/mol against r in nm, zero at its lowest bin; "
+            "distribution, in kJ/mol against r in nm, zero at its lowest bin "
+            "between the outermost windows' centres; "
             "the room in a shell, 4 pi r^2, is in it. The binding free energy "
             "and the next study's design read this one."),
         "potential_of_mean_force_kjmol": (
@@ -3337,9 +3358,13 @@ def compute_pmf(
             "coordinate they biased is the one being histogrammed."
         , code="simulation.windows.no_sampling")
     # The bin the curve reads 0 at, which each bootstrap resample is set to
-    # zero at too (below).
-    anchor = int(np.nanargmin(pmf))
-    pmf -= np.nanmin(pmf)
+    # zero at too (below): the lowest among the windows. Taken over the whole
+    # grid it was sometimes the end bin, which the one extreme sample put low,
+    # and the whole curve stood up to 15 kJ/mol too high.
+    among = among_the_windows(centres, [w.centre for w in ordered], periodic=periodic)
+    zeroed = pmf if not np.isfinite(pmf[among]).any() else np.where(among, pmf, np.nan)
+    anchor = int(np.nanargmin(zeroed))
+    pmf -= pmf[anchor]
 
     # Along a distance between two centres the curve above is the free
     # energy of the distance's distribution, in which the room in a shell,
@@ -3357,10 +3382,8 @@ def compute_pmf(
     mean_force = None
     if shell and bool(np.all(centres > 0.0)):
         mean_force = pmf + 2.0 * kT * np.log(centres)
-        between = ((centres >= min(w.centre for w in ordered))
-                   & (centres <= max(w.centre for w in ordered)))
-        if np.any(np.isfinite(mean_force[between])):
-            mean_force -= np.nanmin(mean_force[between])
+        if np.any(np.isfinite(mean_force[among])):
+            mean_force -= np.nanmin(mean_force[among])
         elif np.any(np.isfinite(mean_force)):
             mean_force -= np.nanmin(mean_force)
 

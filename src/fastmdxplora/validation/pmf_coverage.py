@@ -247,8 +247,9 @@ def _one_set(profile: Profile, design: Design, seed: int,
     coordinate = np.asarray(base["pmf"]["coordinate"], dtype=float)
     between = (coordinate >= base["covered"][0]) & (coordinate <= base["covered"][1])
     n = coordinate.size
-    # The curve's lowest bin, where `compute_pmf` sets each resample to zero.
-    anchor = int(np.nanargmin(_floats(base["pmf"]["free_energy_kjmol"])))
+    # The bin the curve reads 0 at, where `compute_pmf` sets each resample to
+    # zero: its lowest among the windows, and not always its lowest.
+    anchor = int(np.flatnonzero(_floats(base["pmf"]["free_energy_kjmol"]) == 0.0)[0])
 
     def curve(sampled: dict[int, np.ndarray]) -> np.ndarray:
         inner = compute_pmf(sampled, plan, temperature_K=design.temperature_K,

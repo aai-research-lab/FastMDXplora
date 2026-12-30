@@ -409,8 +409,8 @@ two correlation times and no widening, as up to 2.6.0, it held
 as well, as before that, 75.5%. What is left of the shortfall is the
 curve's zero.
 
-The curve is set to zero at its lowest bin, which noise puts low: between
-the window centres it sits about 0.7 of its error above the truth (a median
+The curve is set to zero at its lowest bin between the outermost windows'
+centres, which noise puts low: there it sits about 0.7 of its error above the truth (a median
 0.68). A barrier read off it also carries the bins' width, which puts a narrow
 one low (a 20 kJ/mol escape barrier came out 19.43 to 19.87, each +/- 0.15 to
 0.23), so no direction is claimed for a barrier; this check reads the curve,

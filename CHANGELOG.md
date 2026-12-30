@@ -129,6 +129,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The free energy of an umbrella study along a coordinate other than a distance is
+  zero at its lowest bin among the windows. Taken over the whole grid it was
+  sometimes the end bin, which one extreme sample puts low, and the whole curve
+  stood up to 15 kJ/mol too high (2.6.1 too). Differences along the curve, its
+  barrier and a binding free energy were right. What lies beyond the outermost
+  windows is plotted faint, as it was along a distance. An older study's figure
+  and data file are put right when it is analysed again; its `pmf.json` when it is
+  recombined.
 - A temperature in Celsius (25), a cutoff or a padding in angstrom (10) and a
   timestep in ps (0.002) are said before the run, with the value to set. They
   passed with no word, in the GUI's form and with `--dry-run`.
