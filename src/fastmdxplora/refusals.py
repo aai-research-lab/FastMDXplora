@@ -522,6 +522,11 @@ CODES: tuple[Code, ...] = (
          "change the charge or the chemistry the study is about.",
          Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
          detail_keys=("residues",)),
+    Code("setup.structure.residue_incomplete",
+         "A residue the force field describes is not in the structure as it "
+         "describes it: atoms, hydrogens or bonds are missing.",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("residues", "step")),
     Code("setup.structure.chain_unknown",
          "A chain was named that the structure does not hold.",
          Kind.STRUCTURAL, Disclosure.PERMITTED_VALUES,

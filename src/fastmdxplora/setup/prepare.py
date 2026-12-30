@@ -43,6 +43,7 @@ from __future__ import annotations
 import math
 import re
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -483,8 +484,6 @@ def _warn_metals_are_not_held(topology: Any, positions: Any) -> str | None:
 
     if not in_a_site:
         return None
-
-    from collections import Counter
 
     counted = ", ".join(f"{n}x{c}" if c > 1 else n
                         for n, c in sorted(Counter(in_a_site).items()))
@@ -1672,6 +1671,209 @@ def _dispersion_correction_of(openmm: Any, system: Any) -> bool | None:
     return any(found) if found else None
 
 
+#: Names a structure gives a residue that force fields hold under others.
+_HELD_AS = {"HIS": ("HID", "HIE", "HIP", "HSD", "HSE", "HSP"), "CYS": ("CYX", "CYM")}
+#: Residues whose phosphate has its charge from the hydrogens it holds.
+_PHOSPHATES = {"SEP", "TPO", "PTR"}
+
+
+def _described(ff: Any, residue: Any) -> bool:
+    """Whether the force field has a residue of this name that this could be.
+    A ligand can bear the name of a nucleotide or an ion."""
+    known = getattr(ff, "_templates", None) or {}
+    name = str(residue.name).strip().upper()
+    heavy = Counter(a.element.symbol for a in residue.atoms()
+                    if a.element is not None and a.element.symbol != "H")
+    for one in (name, *_HELD_AS.get(name, ()), f"{name}5", f"{name}3"):
+        if one in known:
+            wants = Counter(a.element.symbol for a in known[one].atoms
+                            if a.element is not None and a.element.symbol != "H")
+            # An end holds an oxygen more; a broken residue fewer atoms.
+            over = heavy - wants
+            if sum(over.values()) <= over["O"] <= 1 and 2 * sum(heavy.values()) >= sum(wants.values()):
+                return True
+    return False
+
+
+def _standard_bonds() -> dict:
+    """OpenMM's table of the standard residues' bonds, by atom name; empty
+    where it cannot be read, as it is not a public name."""
+    from openmm.app import Topology
+
+    try:
+        Topology().createStandardBonds()  # reads the table the first time
+        return Topology._standardBonds
+    except Exception:  # noqa: BLE001 - diagnostics must not mask the error
+        return {}
+
+
+def _in_a_protein(residue: Any) -> dict[str, Any] | None:
+    """Its backbone nitrogen and carbon, or None."""
+    atoms = {a.name: a for a in residue.atoms()}
+    return {"N": atoms["N"], "C": atoms["C"]} if {"N", "CA", "C"} <= set(atoms) else None
+
+
+def _has_hydrogens(ff: Any, residue: Any) -> bool:
+    """Whether the force field's own residue of this name has any."""
+    known = getattr(ff, "_templates", None) or {}
+    name = str(residue.name).strip().upper()
+    return any(getattr(a.element, "symbol", "") == "H" for one in (name, *_HELD_AS.get(name, ()))
+               if one in known for a in known[one].atoms)
+
+
+def _what_it_lacks(residue: Any, before: Any = None, after: Any = None, *,
+                   hydrogens: bool = True) -> list[str]:
+    """What can be seen to be wrong with a residue in the structure alone,
+    given those before and after it in its chain."""
+    def element(atom: Any) -> str:
+        return getattr(atom.element, "symbol", "")
+
+    atoms = list(residue.atoms())
+    names = {a.name for a in atoms}
+    inside, out = list(residue.internal_bonds()), list(residue.external_bonds())
+    said = []
+    backbone = _in_a_protein(residue)
+    standard = _standard_bonds().get(str(residue.name).strip().upper(), ())
+    if backbone and ("-C", "N") in standard:
+        wanted = {n for bond in standard for n in bond if n[0] not in "H-"} - {"OXT"}
+        if missing := sorted(wanted - names):
+            said.append(f"lacks its atom{'' if len(missing) == 1 else 's'} {', '.join(missing)}")
+    if hydrogens and len(atoms) > 1 and not any(element(a) == "H" for a in atoms):
+        said.append("holds no hydrogens")
+    if len(atoms) > 1 and not inside:
+        said.append("has no bonds between its own atoms")
+    # As the Chemical Component Dictionary has a phosphoserine, and so as a
+    # repair makes it: with two, uncharged, a form no force field here holds.
+    acid = {a for bond in inside if any(element(b) == "P" for b in bond) for a in bond}
+    if (str(residue.name).strip().upper() in _PHOSPHATES
+            and sum(any(element(a) == "H" for a in bond) and any(a in acid for a in bond)
+                    for bond in inside) > 1):
+        said.append("holds two hydrogens on its phosphate, uncharged so, and CHARMM36 has it "
+                    "with one or none")
+    if backbone:
+        def amine(one: Any) -> bool:
+            """Whether the residue's nitrogen is a chain's first, by its hydrogens."""
+            return sum(_in_a_protein(one)["N"] in bond and any(element(a) == "H" for a in bond)
+                       for bond in one.internal_bonds()) > 1
+
+        carbon, nitrogen = backbone["C"], backbone["N"]
+        oxygens = {a for bond in inside if carbon in bond for a in bond if element(a) == "O"}
+        if any(carbon in bond for bond in out) or len(oxygens) > 1 or "OXT" in names:
+            pass
+        elif after is not None and str(after.name).strip().upper() in ("NME", "NH2", "NMA"):
+            said.append("is not bonded to the cap that follows it")
+        elif after is None or _in_a_protein(after) is None:
+            said.append("is the last of its chain and lacks the second oxygen of its end, OXT")
+        elif not amine(after):
+            said.append("is not bonded to the next residue of its chain")
+        if (before is not None and _in_a_protein(before) and not amine(residue)
+                and not any(nitrogen in bond for bond in out)
+                and "OXT" not in {a.name for a in before.atoms()}):
+            said.append("is not bonded to the previous residue of its chain")
+    return said
+
+
+def _not_as_the_force_field_has_it(ff: Any, topology: Any, message: str) -> tuple[list, list]:
+    """The residues at fault: those of which the force field has none, and
+    those it has, with what each lacks.
+
+    OpenMM's list is made without patches and without a ligand's generator.
+    Under CHARMM it holds every sound chain end, disulfide and phosphate of -2,
+    and beside a ligand the ligand; and the one it stopped at can be the sound
+    partner of the one at fault. So there only what can be seen to be wrong is
+    named, and where nothing can, the one it stopped at.
+    """
+    try:
+        unmatched = list(ff.getUnmatchedResidues(topology))
+    except Exception:  # pragma: no cover - diagnostics must not mask the error
+        return [], []
+    at = re.search(r"No template found for residue (\d+) \((.*?)\)", message)
+    stopped = [one for one in unmatched if at and getattr(one, "index", None) == int(at[1])
+               and str(one.name) == at[2]]
+    try:
+        beside = _beside(topology)
+        held = [(one, _what_it_lacks(one, *beside.get(one.index, (None, None)),
+                                     hydrogens=_has_hydrogens(ff, one)))
+                for one in unmatched if _described(ff, one)]
+    except Exception:  # noqa: BLE001 - diagnostics must not mask the error
+        held = []
+    has = {id(one) for one, _lacks in held}
+    unknown = [one for one in unmatched if id(one) not in has]
+    patches = getattr(ff, "_patches", None)
+    generators = getattr(ff, "_templateGenerators", None)
+    if stopped and generators:
+        unknown = [one for one in unknown if one in stopped]
+    elif stopped and patches:
+        # A patch can add a cap or a phosphate to a residue of the same name.
+        unknown = [one for one in unknown if one in stopped
+                   or str(one.name).strip().upper() not in ff._templates]
+    if stopped and (patches or generators):
+        seen = [(one, lacks) for one, lacks in held if lacks]
+        # The two of a disulfide are at fault together, as far as is known.
+        partners = {id(a.residue) for one in stopped for bond in one.external_bonds()
+                    if all(a.name == "SG" for a in bond) for a in bond}
+        held = seen or ([] if unknown else [
+            (one, lacks) for one, lacks in held if one in stopped or id(one) in partners])
+    return unknown, held
+
+
+def _beside(topology: Any) -> dict[int, tuple[Any, Any]]:
+    """The residues before and after each in its chain, by index."""
+    found = {}
+    for chain in topology.chains():
+        row = [None, *chain.residues(), None]
+        for before, one, after in zip(row, row[1:], row[2:]):
+            if one is not None:
+                found[one.index] = (before, after)
+    return found
+
+
+#: Residues named in a refusal; past it, how many more.
+_NAMED_AT_MOST = 6
+
+
+def _held_otherwise(held: list, topology: Any, message: str) -> Exception:
+    """The refusal for residues the force field has, in another form."""
+    def called(residue: Any) -> str:
+        return f"{residue.name} (chain {residue.chain.id}, residue {residue.id})"
+
+    def counted(residue: Any) -> str:
+        n = sum(getattr(a.element, "symbol", "") == "H" for a in residue.atoms())
+        said = (f"holds {n} hydrogen{'' if n == 1 else 's'}, and its atoms and bonds are not "
+                "those of any form the force field has of it")
+        name = str(residue.name).strip().upper()
+        # What OpenMM says of it, where it compared it with one of its name.
+        # Of a phosphate it names one charge's form alone.
+        found = re.search(rf"No template found for residue {residue.index} \(.*?\)\.\s+(The .*? "
+                          r"match(?:es)? (\S+?),.*?)\.(?:\s|$)", message)
+        if found and name not in _PHOSPHATES and name in found[2]:
+            said += f" (OpenMM: {found[1][:1].lower()}{found[1][1:]})"
+        return said
+
+    said = [f"{called(one)} {' and '.join(lacks) or counted(one)}"
+            for one, lacks in held[:_NAMED_AT_MOST]]
+    if len(held) > _NAMED_AT_MOST:
+        said.append(f"and {len(held) - _NAMED_AT_MOST} more")
+    standard, beside = _standard_bonds(), _beside(topology)
+    around = {str(r.name).strip().upper() for one, _lacks in held
+              for r in (one, *beside.get(one.index, ())) if r is not None and _in_a_protein(r)}
+    modified = sorted(name for name in around if name not in standard
+                      and name not in {n for names in _HELD_AS.values() for n in names})
+    step = ("Give the structure with every atom and hydrogen of its residues as "
+            "`setup.fixed_pdb`, which is used as it stands"
+            + (f", with CONECT records for the bonds of {' and '.join(modified)} and for those "
+               "to its neighbours" if modified else "") + ".")
+    if phosphates := sorted(_PHOSPHATES & {str(one.name).strip().upper() for one, _ in held}):
+        step += (f" The hydrogens on the phosphate of {' and '.join(phosphates)} decide its "
+                 "charge: with none it is -2, as it mostly is at pH 7.4, and with one -1.")
+    return StudyError(
+        "The force field has these residues, but the prepared structure does not hold them "
+        "as it describes them: "
+        + "; ".join(said) + f".\n\n{step}",
+        code="setup.structure.residue_incomplete",
+        residues=[called(one) for one, _lacks in held], step=step)
+
+
 def _explain_unparameterized(exc: ValueError, ff, topology) -> Exception:
     """Turn OpenMM's template failure into a message that names the component.
 
@@ -1691,16 +1893,14 @@ def _explain_unparameterized(exc: ValueError, ff, topology) -> Exception:
     if "No template found for residue" not in message:
         return exc
 
-    unmatched = []
-    try:
-        unmatched = ff.getUnmatchedResidues(topology)
-    except Exception:  # pragma: no cover - diagnostics must not mask the error
-        pass
+    unknown, held = _not_as_the_force_field_has_it(ff, topology, message)
+    if held and not unknown:
+        return _held_otherwise(held, topology, message)
 
     # Solvent and ions added during solvation are not what the user supplied;
     # naming a water would send them looking in the wrong place.
     named = []
-    for residue in unmatched:
+    for residue in unknown:
         elements = sorted(
             {a.element.symbol for a in residue.atoms() if a.element is not None}
         )
@@ -1712,6 +1912,8 @@ def _explain_unparameterized(exc: ValueError, ff, topology) -> Exception:
 
     if not named:
         return exc
+    if held:
+        message += "\n" + str(_held_otherwise(held, topology, message)).split("\n\n")[0]
 
     return ValueError(
         "The force field has no parameters for "

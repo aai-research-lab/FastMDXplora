@@ -129,6 +129,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A preparation stopped because a residue lacks atoms, hydrogens or bonds says
+  so, by name, and what to give instead: "SEP (chain A, residue 3) holds no
+  hydrogens". It said that the force field had no parameters, though it did;
+  under CHARMM it named the ends of the chain, which are not at fault there.
 - The offset c(t) of a reweighted metadynamics run is taken after each hill,
   and a frame has the value for the hills laid before it. It was taken at 200
   times and read on the line between them, though it steps at each hill: in
