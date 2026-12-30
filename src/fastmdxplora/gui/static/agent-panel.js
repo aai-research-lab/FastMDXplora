@@ -3270,6 +3270,28 @@
   var runGoing = false;
   /* Runs being started from this page, until each launch has answered. */
   var launching = 0;
+  /* What waits for every run being started to be answered. */
+  var onceAnswered = [];
+  /* A New still waiting as the page goes is asked for all the same (the run
+   * was asked for before it): the next page finds the thread begun. Its key
+   * makes a second asking, where the leaving was cancelled, the same one. */
+  var newWaiting = [];
+  window.addEventListener("pagehide", function () {
+    newWaiting.forEach(function (body) {
+      try {
+        fetch("/api/agent/conversation/new", {
+          method: "POST", keepalive: true,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body)
+        }).catch(function () {});
+      } catch (e) { /* the thread begun is not kept */ }
+    });
+  });
+  function launchesAnswered() {
+    return new Promise(function (go) {
+      if (launching) onceAnswered.push(go); else go();
+    });
+  }
   /* The run entries of launches not yet answered. */
   var startingRuns = [];
 
@@ -4559,6 +4581,9 @@
       startingRuns.push(entry);
       function answered(started) {
         launching -= 1;
+        /* First, so that a New waiting is asked for before anything the
+         * answer sets going reads the conversation. */
+        if (!launching) onceAnswered.splice(0).forEach(function (go) { go(); });
         var runKey = started && started.ok && validStudyKey(started.study_key) ? started.study_key : "";
         /* The study the run went to is this window's own change; no other
          * is. An answer not read says nothing of where it went. */
@@ -5160,6 +5185,10 @@
     /* A fresh thread: where the GUI is, or, given `study` (null for a
      * chat of no study), there. */
     function freshConversation(study) {
+      /* Asked as a run starts, about the folder the run is leaving (the
+       * sidebar names it): begun where the run takes the GUI, as New is. */
+      var app = ((window.FastMDXDashboard || {}).state || {}).appState || {};
+      if (launching && study && study === app.active_run) study = undefined;
       var body = study === undefined ? {} : { study: study };
       /* The new thread is on screen at once, so what is typed next is
        * said in it; it takes its id when the server has made it, after
@@ -5172,8 +5201,19 @@
       body.key = c.key;
       hideList();
       sendWaitLater();
-      return inTurn(function () {
-        return post("/api/agent/conversation/new", body);
+      /* Pressed while a run starts: asked for once the run is answered, as
+       * a thread opened from the list is. Asked at once, it could reach the
+       * server before the run, be made in the folder the run was leaving,
+       * and have the run's thread read back over it. */
+      var waited = launching > 0;
+      var clear = waited ? launchesAnswered() : Promise.resolve();
+      if (waited) newWaiting.push(body);
+      return clear.then(function () {
+        return inTurn(function () {
+          var held = newWaiting.indexOf(body);
+          if (held >= 0) newWaiting.splice(held, 1);
+          return post("/api/agent/conversation/new", body);
+        });
       }).then(function (d) {
         if (d && d.ok && !c.id) {
           c.id = d.id || null;
@@ -5201,14 +5241,21 @@
           c.gone = true;
         }
         told();
+        /* The page may have gone to the run's study meanwhile: read what is
+         * current there, this thread, so that Send knows its study. */
+        var moved = Boolean(c.page && shownStudy() && c.page !== shownStudy());
+        if ((waited || moved) && study === undefined && c === conv && !transcript.length) {
+          restore(true).then(function () { told(); });
+        }
         return d;
       });
     }
     var fresh = el("agent-new");
     if (fresh) {
       fresh.addEventListener("click", function () {
-        freshConversation().then(function () { el("agent-request").focus(); })
-          .catch(function () {});
+        freshConversation().catch(function () {});
+        /* At once: the answer can be a whole launch away. */
+        el("agent-request").focus();
       });
     }
 
@@ -5602,7 +5649,11 @@
          * every message was asked in that chat, refused on save and kept
          * for a folder the GUI does not open). */
         var standingIn = Boolean(conv.standsIn && !conv.study && conv.unread !== key);
-        if (readAgain || nowOne || standingIn || (conv.study && convFor && convFor !== key)) {
+        /* A thread begun on the page of the study left: Send waits until
+         * this study's is read. */
+        var begunElsewhere = Boolean(conv.study && conv.page && conv.page !== key);
+        if (readAgain || nowOne || standingIn || begunElsewhere
+            || (conv.study && convFor && convFor !== key)) {
           readAgain = false;
           hideList();
           restore(true).then(function () { readAway(); told(); });

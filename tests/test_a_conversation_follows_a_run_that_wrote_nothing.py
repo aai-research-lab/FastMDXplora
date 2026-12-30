@@ -486,14 +486,187 @@ def test_a_new_thread_started_while_a_run_starts_loses_neither(tmp_path, monkeyp
         page.click("#agent-thread .agent-study:not([hidden]) [data-role=run]")
         page.click("#agent-new")
         page.wait_for_timeout(4000)
-        shown = page.locator("#agent-thread .agent-msg").count()
+        shown = page.locator("#agent-thread .agent-msg").all_inner_texts()
+        loads = page.evaluate("() => performance.getEntriesByType('navigation').map((n) => n.type)")
         close()
     finally:
         session.server.shutdown()
     kept = _kept_everywhere(workspace)
     assert any(entries[:1] == ["chignolin"] and "action" in entries
                for entries in kept.values()), kept
-    assert shown == 0
+    assert shown == [], (shown, loads, kept)
+    assert errors == []
+
+
+@pytest.mark.parametrize("from_a_study", [False, True])
+def test_new_pressed_before_the_run_is_asked_for_stays_new(tmp_path, monkeypatch, from_a_study):
+    """New could reach the server before the run did: the empty thread was
+    made where the GUI was, and once the page was on the run's folder the
+    thread that had moved there was read back over it."""
+    import tempfile
+
+    pytest.importorskip("playwright.sync_api")
+    from fastmdxplora.gui.server import start_dashboard_session
+
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", tempfile.mkdtemp())
+    workspace = tmp_path / "workspace"
+    (workspace / "here").mkdir(parents=True)
+    if from_a_study:
+        (workspace / "here" / "exploration.yml").write_text("systems: []\n", encoding="utf-8")
+    _launches(monkeypatch, workspace)
+    session = start_dashboard_session(output=str(workspace / "here"), host="127.0.0.1",
+                                      port=0)
+    try:
+        page, errors, close = _page_on(session, [dict(_CONFIG), dict(_CONFIG)])
+        _say(page, "chignolin")
+        page.wait_for_selector("#agent-thread .agent-study:not([hidden]) [data-role=run]")
+        held: list = []
+        asked: list = []
+        page.route("**/api/agent/run", lambda route: held.append(route))
+        page.on("request", lambda request: asked.append(request.url)
+                if "/api/agent/conversation/new" in request.url else None)
+        page.click("#agent-thread .agent-study:not([hidden]) [data-role=run]")
+        page.click("#agent-new")
+        # Sent after the saves before it: waited for, never assumed sent.
+        for _ in range(600):
+            if held:
+                break
+            page.wait_for_timeout(50)
+        assert len(held) == 1
+        # Not asked for while the run is not answered.
+        page.wait_for_timeout(1000)
+        assert asked == []
+        with page.expect_response("**/api/agent/conversation/new"):
+            held.pop().continue_()
+        page.wait_for_function("() => /run1$/.test(window.FastMDXAgentPanel.current.study || '')"
+                               " && !window.FastMDXAgentPanel.waits")
+        page.wait_for_timeout(1500)
+        shown = page.locator("#agent-thread .agent-msg").all_inner_texts()
+        assert shown == []
+        _say(page, "villin")
+        page.wait_for_selector("#agent-thread .agent-study:not([hidden]) [data-role=run]")
+        page.wait_for_timeout(1500)
+        close()
+    finally:
+        session.server.shutdown()
+    threads = {path: [entry.get("text") or entry.get("kind") for entry in entries]
+               for path, entries in _entries_everywhere(workspace).items()}
+    ran = [entries for path, entries in threads.items() if "/run1/" in path]
+    assert any(entries[:1] == ["villin"] for entries in ran), threads
+    assert any(entries[:1] == ["chignolin"] and "action" in entries for entries in ran), threads
+    # One thread was begun, not a second over the first.
+    assert len(asked) == 1 and all(threads.values()), (asked, threads)
+    assert errors == []
+
+
+def _a_study_run_from_its_thread(tmp_path, monkeypatch, from_a_study, taking):
+    """A thread with a study to run, in a folder that is or is not one."""
+    import tempfile
+
+    pytest.importorskip("playwright.sync_api")
+    from fastmdxplora.gui.server import start_dashboard_session
+
+    monkeypatch.setenv("FASTMDXPLORA_CONFIG_DIR", tempfile.mkdtemp())
+    workspace = tmp_path / "workspace"
+    (workspace / "here").mkdir(parents=True)
+    if from_a_study:
+        (workspace / "here" / "exploration.yml").write_text("systems: []\n", encoding="utf-8")
+    made = _launches(monkeypatch, workspace, taking=taking)
+    session = start_dashboard_session(output=str(workspace / "here"), host="127.0.0.1",
+                                      port=0)
+    page, errors, close = _page_on(session, [dict(_CONFIG), dict(_CONFIG)])
+    _say(page, "chignolin")
+    page.wait_for_selector("#agent-thread .agent-study:not([hidden]) [data-role=run]")
+    return workspace, made, session, page, errors, close
+
+
+def _the_next_words_go_to_run1(page, workspace):
+    _ready(page)
+    _say(page, "villin")
+    page.wait_for_selector("#agent-thread .agent-study:not([hidden]) [data-role=run]")
+    page.wait_for_function("() => fetch('/api/agent/conversation').then((r) => r.json())"
+                           ".then((d) => JSON.stringify(d.entries).includes('villin'))")
+    for path, entries in _entries_everywhere(workspace).items():
+        said = [entry.get("text") for entry in entries]
+        if "villin" in said:
+            assert "/run1/" in path and "chignolin" not in said, (path, said)
+            break
+    else:
+        raise AssertionError(_entries_everywhere(workspace))
+
+
+def test_the_sidebar_s_new_as_a_run_starts_stays_new(tmp_path, monkeypatch):
+    """The sidebar names the folder open, which the run is leaving: a thread
+    begun for it was replaced by the run's, and the next words joined it."""
+    workspace, made, session, page, errors, close = _a_study_run_from_its_thread(
+        tmp_path, monkeypatch, True, 2.0)
+    try:
+        page.wait_for_selector("#sidebar-chat-new")
+        page.click("#agent-thread .agent-study:not([hidden]) [data-role=run]")
+        page.click("#sidebar-chat-new")
+        page.wait_for_function("() => /run1$/.test(window.FastMDXAgentPanel.current.study || '')"
+                               " && !window.FastMDXAgentPanel.waits")
+        page.wait_for_timeout(1500)
+        assert page.locator("#agent-thread .agent-msg").all_inner_texts() == []
+        _the_next_words_go_to_run1(page, workspace)
+        close()
+    finally:
+        session.server.shutdown()
+    assert errors == []
+
+
+def test_a_new_thread_waiting_for_a_run_is_there_after_a_reload(tmp_path, monkeypatch):
+    workspace, made, session, page, errors, close = _a_study_run_from_its_thread(
+        tmp_path, monkeypatch, True, 4.0)
+    try:
+        page.click("#agent-thread .agent-study:not([hidden]) [data-role=run]")
+        for _ in range(600):
+            if made:
+                break
+            page.wait_for_timeout(50)
+        assert made
+        page.click("#agent-new")
+        page.reload(wait_until="domcontentloaded")
+        _ready(page)
+        page.wait_for_timeout(1500)
+        assert page.locator("#agent-thread .agent-msg").all_inner_texts() == []
+        _the_next_words_go_to_run1(page, workspace)
+        close()
+    finally:
+        session.server.shutdown()
+    assert errors == []
+
+
+def test_new_pressed_before_the_page_reaches_the_run_s_study_lets_send_go(tmp_path,
+                                                                          monkeypatch):
+    """The run answered, the page not yet on its study: the thread begun was
+    stamped with the page's and nothing read it again, so Send waited."""
+    workspace, made, session, page, errors, close = _a_study_run_from_its_thread(
+        tmp_path, monkeypatch, True, 0.0)
+    try:
+        page.evaluate("""() => {
+            const real = window.fetch;
+            window.__holdStatus = true;
+            window.fetch = function (url, opts) {
+                const asked = real.call(this, url, opts);
+                if (String(url).indexOf('/api/status') < 0 || !window.__holdStatus) return asked;
+                return asked.then((answer) => new Promise((go) => {
+                    const t = setInterval(() => {
+                        if (!window.__holdStatus) { clearInterval(t); go(answer); } }, 50);
+                }));
+            };
+        }""")
+        page.click("#agent-thread .agent-study:not([hidden]) [data-role=run]")
+        page.wait_for_selector("#agent-thread [data-role=run]:has-text('Running')")
+        with page.expect_response("**/api/agent/conversation/new"):
+            page.click("#agent-new")
+        page.wait_for_timeout(500)
+        page.evaluate("() => { window.__holdStatus = false; }")
+        page.wait_for_function("() => /run1$/.test(window.FastMDXAgentPanel.current.study || '')")
+        _the_next_words_go_to_run1(page, workspace)
+        close()
+    finally:
+        session.server.shutdown()
     assert errors == []
 
 
