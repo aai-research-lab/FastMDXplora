@@ -2679,6 +2679,18 @@ class BatchExplorer:
         refuse_while_part_cleared(
             self.output_dir, phases_planned({"include_phase": include, "exclude_phase": exclude}),
             windows=bool(self.rerun_windows))
+        # Before a window named is moved, and before the hold below: refused
+        # after them, a window had left a study still running, and the record of
+        # the process running the pull was replaced by this one's and removed.
+        if self._is_umbrella:
+            from fastmdxplora.simulation.resume import _still_running
+
+            self._refuse_a_pull_still_running(self.output_dir / "seed_pull")
+            if _still_running(self.output_dir):
+                raise StudyError(
+                    f"A run of this study is still going, in {self.output_dir}. "
+                    "Run it again once it has ended.", code="environment.path.exists")
+
         if self.rerun_windows:
             self._make_way_for_the_windows_named()
             self.resume = True
@@ -2713,18 +2725,6 @@ class BatchExplorer:
         # `explore()` ends before the study does (its rounds until it is
         # determined, its report again, its campaign's comparison).
         from fastmdxplora.orchestrator import _hold_run_process
-
-        # Before the hold too: refused after it, the record of the process
-        # running the pull was replaced by this one's and then removed, and a
-        # later command took the pull from under it.
-        if self._is_umbrella:
-            from fastmdxplora.simulation.resume import _still_running
-
-            self._refuse_a_pull_still_running(self.output_dir / "seed_pull")
-            if _still_running(self.output_dir):
-                raise StudyError(
-                    f"A run of this study is still going, in {self.output_dir}. "
-                    "Run it again once it has ended.", code="environment.path.exists")
 
         # Its rule's round as it stood before this process took the study:
         # a study's phases run again (`fastmdx report --rerun`) carry no
@@ -3428,6 +3428,8 @@ class BatchExplorer:
             if supplied and "simulation" in wanted - set(exclude or []):
                 self._give_each_window_its_start(
                     _the_system_named(supplied) or Path(supplied))
+            elif "simulation" not in wanted - set(exclude or []):
+                self._leave_each_window_its_start()
             return None
 
         # An umbrella study is one system by the time it gets here -- expansion
@@ -3520,6 +3522,39 @@ class BatchExplorer:
             # would have every one of them drag the ligand out again while
             # restrained at a fixed point.
             simulation.pop("steered", None)
+            spec.options["simulation"] = simulation
+
+    # ------------------------------------------------------------------
+    def _leave_each_window_its_start(self) -> None:
+        """Name the start each window has, where none is to be simulated.
+
+        A report writes each window's record. One that had not begun was
+        written with the study's pull in it and the system all of them share,
+        and could not be resumed: steered and held in a window at once. A
+        window that began keeps the start its own record names, whatever
+        seeds are there: an earlier version could begin it elsewhere.
+        """
+        import yaml
+
+        for spec in self.run_specs:
+            simulation = dict(spec.options.get("simulation") or {})
+            index = (simulation.get("umbrella") or {}).get("index")
+            if index is None:
+                continue
+            simulation.pop("steered", None)
+            run = self._run_output_dir(spec)
+            try:
+                its = (yaml.safe_load((run / "resolved_config.yml").read_text(
+                    encoding="utf-8")) or {}).get("simulation") or {}
+                start = its.get("setup_from") or its.get("prepared_from")
+            except (OSError, yaml.YAMLError, AttributeError):
+                start = None
+            seed = self.output_dir / "seeds" / f"window-{int(index):02d}"
+            if start is None and not (run / "simulation").is_dir() \
+                    and _a_prepared_system_is_there(seed):
+                start = str(seed)
+            if start:
+                simulation["prepared_from"] = simulation["setup_from"] = str(start)
             spec.options["simulation"] = simulation
 
     # ------------------------------------------------------------------
@@ -3630,7 +3665,7 @@ class BatchExplorer:
                 return seeded
             logger.warning(
                 "The pull that started the windows %s, so those past where it got started from "
-                "its last frames. They have all run, so nothing is pulled again; "
+                "its last frames. They have all begun, so nothing is pulled again; "
                 "`fastmdx explore` with --force-overwrite pulls and runs them again.", cut)
             return seeded
         if cut is not None and reuse:
@@ -3763,7 +3798,7 @@ class BatchExplorer:
 
     # ------------------------------------------------------------------
     def _windows_seeded_already(self) -> dict[int, str] | None:
-        """Where each window started, once every one has run from its seed:
+        """Where each window started, once every one has begun from its seed:
         nothing is left to pull for, whatever became of the pull since. None
         while a window has yet to run."""
         if not all((self._run_output_dir(spec) / "simulation" / "COLVAR").is_file()

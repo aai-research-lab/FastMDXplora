@@ -280,3 +280,40 @@ def test_a_swept_study_s_fix_says_its_windows_ignored_the_pull(tmp_path, began,
     assert _astray(out, config) == [0, 1, 2]
     fix = next(r.fix for r in remedies_of(out) if r.where == "the free energy")
     assert "did not begin from the starts its pull made" in fix
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_a_window_not_begun_is_carried_on_after_a_report(tmp_path, began, named) -> None:
+    """Killed before its last window, its report written and carried on, that
+    window's record held the study's pull and the shared system: refused as
+    steered and held in a window at once, for good."""
+    out = tmp_path / "out"
+    config = _config(steered=PULL, **(
+        {"setup_from": str(_a_prepared_system(tmp_path / "prepared"))} if named else {}))
+    BatchExplorer(config_data=copy.deepcopy(config), output_dir=str(out)).run()
+    runs = sorted((out / "runs").iterdir())
+    # One began elsewhere, as an earlier version began it, and keeps saying so.
+    (runs[1] / "resolved_config.yml").write_text(
+        "simulation:\n  setup_from: /elsewhere\n", encoding="utf-8")
+    runs[2].rename(tmp_path / "never begun")
+    batch = BatchExplorer(config_data=copy.deepcopy(config), output_dir=str(out))
+    assert batch._maybe_prepare_once(["report"], None) is None
+    held = [spec.options["simulation"] for spec in batch.run_specs]
+    assert not any("steered" in one for one in held)
+    assert held[1]["setup_from"] == held[1]["prepared_from"] == "/elsewhere"
+    assert held[2]["setup_from"] == str(out / "seeds" / "window-02")
+
+
+def test_a_window_named_stays_where_the_study_is_still_running(tmp_path, began, monkeypatch) -> None:
+    from fastmdxplora.refusals import StudyError
+    from fastmdxplora.simulation import resume
+
+    out = tmp_path / "out"
+    config = _config(setup_from=str(_a_prepared_system(tmp_path / "prepared")))
+    BatchExplorer(config_data=copy.deepcopy(config), output_dir=str(out)).run()
+    before = sorted(path.name for path in (out / "runs").iterdir())
+    monkeypatch.setattr(resume, "_still_running", lambda root: Path(root) == out)
+    with pytest.raises(StudyError, match="still going"):
+        BatchExplorer(config_data=config, output_dir=str(out), rerun_windows=[1]).run()
+    assert sorted(path.name for path in (out / "runs").iterdir()) == before
+    assert not (out / "superseded").exists()
