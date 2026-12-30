@@ -106,6 +106,17 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Biasing `ligand_rmsd` runs. PLUMED was given the whole system as the
+  variable's reference, and refuses a file of more than one chain, so
+  metadynamics stopped when its bias went on, after equilibration, and a pull
+  or a window with it. The run now writes `ligand_rmsd_reference.pdb`: the
+  protein's alpha carbons to fit on and the ligand's heavy atoms to measure, as
+  the ligand RMSD analysis has it. The ligand is followed where the periodic
+  box parts it from the protein. A system with fewer than three alpha carbons
+  is refused. No earlier result is affected, since none of these runs finished.
+- A steered pull along `q` runs. It was refused for want of a reference
+  structure, which the run had.
+
 - A study whose setup removed a modified residue from a chain is told so on
   `report`, `analyze` and an extension (there before it simulates), in the
   report's Methods and in the comparison of several runs. 2.6.1 did this to a

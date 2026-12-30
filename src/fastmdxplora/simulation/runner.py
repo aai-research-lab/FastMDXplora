@@ -844,6 +844,7 @@ def _anchor_the_pull_where_it_starts(simulation: Any, topology: Any,
     is already a working pull, so a problem reading the current state costs
     the refinement and says so rather than costing the run.
     """
+    from fastmdxplora.simulation.metadynamics import references_for
     from fastmdxplora.simulation.steered import (
         build_steered_script, plan_steered)
 
@@ -866,8 +867,8 @@ def _anchor_the_pull_where_it_starts(simulation: Any, topology: Any,
                             structure=frame)
         script_path.write_text(
             build_steered_script(
-                plan, reference_pdb=str(topology_path)
-                if plan.cv.collective_variable == "ligand_rmsd" else None,
+                plan, reference_pdb=references_for(
+                    [plan.cv], topology_path, Path(script_path).parent),
                 # Where PLUMED's counter actually is. Equilibration has
                 # already run, and a restraint told to start at step zero
                 # starts production part-way along its path.
@@ -3409,7 +3410,11 @@ def run_simulation(
     if umbrella:
         # One window. The set of them is expanded above, so what arrives here
         # is a coordinate and the position this run holds it at.
-        from fastmdxplora.simulation.metadynamics import cv_lines, plan_from_config
+        from fastmdxplora.simulation.metadynamics import (
+            cv_lines,
+            plan_from_config,
+            references_for,
+        )
         from fastmdxplora.simulation.umbrella import (
             ConeToMeasure,
             Window,
@@ -3448,7 +3453,7 @@ def run_simulation(
 
         window = Window(index=int(umbrella.get("index", 0)),
                         centre=float(centre), force_constant=float(force))
-        lines = cv_lines(cv_plan, str(topology_path))
+        lines = cv_lines(cv_plan, references_for([cv_plan], topology_path, output_dir))
 
         # A wall on the angle, where the study asked for one. The axis is the
         # direction from the named group's centre to the site, so "straight
@@ -3559,6 +3564,7 @@ def run_simulation(
         , code="config.option.conflicting")
 
     if steered:
+        from fastmdxplora.simulation.metadynamics import references_for
         from fastmdxplora.simulation.steered import (
             build_steered_script,
             plan_steered,
@@ -3583,8 +3589,8 @@ def run_simulation(
             steered, topology, temperature_K=temperature_K,
             structure=str(topology_path) if topology_path else None)
         script = build_steered_script(
-            steered_plan, reference_pdb=str(topology_path)
-            if steered_plan.cv.collective_variable == "ligand_rmsd" else None)
+            steered_plan, reference_pdb=references_for(
+                [steered_plan.cv], topology_path, output_dir))
         script_path = Path(output_dir) / "steered.plumed"
         script_path.parent.mkdir(parents=True, exist_ok=True)
         script_path.write_text(script, encoding="utf-8")
@@ -3627,14 +3633,8 @@ def run_simulation(
             build_plumed_script_pair,
             plan_from_config,
             plan_pair_from_config,
+            references_for,
         )
-
-        # Variables that are defined against a reference structure. Passing
-        # the reference only for ligand_rmsd left `q` raising "no reference
-        # structure was given" the first time anyone ran it from a config,
-        # because the set of native contacts is fixed by that structure the
-        # same way a reference RMSD is.
-        needs_reference = {"ligand_rmsd", "q"}
 
         # `bias_plan`, not `plan`: `plan` is the stage plan -- a dict of step
         # counts that the rest of this function subscripts. Rebinding it to a
@@ -3647,8 +3647,7 @@ def run_simulation(
             bias_plan = plan_pair_from_config(
                 metadynamics, topology, temperature_K=temperature_K)
             biased = bias_plan.collective_variables
-            reference = (str(topology_path)
-                         if needs_reference & set(biased) else None)
+            reference = references_for(bias_plan.plans, topology_path, output_dir)
             script = build_plumed_script_pair(
                 bias_plan, reference_pdb=reference)
             metad_script_in = functools.partial(
@@ -3658,9 +3657,7 @@ def run_simulation(
         else:
             bias_plan = plan_from_config(
                 metadynamics, topology, temperature_K=temperature_K)
-            reference = (str(topology_path)
-                         if bias_plan.collective_variable in needs_reference
-                         else None)
+            reference = references_for([bias_plan], topology_path, output_dir)
             script = build_plumed_script(bias_plan, reference_pdb=reference)
             metad_script_in = functools.partial(
                 build_plumed_script, bias_plan, reference_pdb=reference)

@@ -31,7 +31,8 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Any, Iterable
 from fastmdxplora.refusals import StudyError
 
 __all__ = [
@@ -1017,6 +1018,22 @@ def plan_from_config(
                 "`ligand_resname`."
             , code="simulation.cv.missing_companion")
         atoms["ligand"] = select(f"resname {resname}", "ligand")
+        if variable == "ligand_rmsd":
+            # As the ligand RMSD analysis has it: fitted on the protein's
+            # alpha carbons, measured on the ligand's heavy atoms.
+            ligand = atoms["ligand"]
+            atoms["ligand"] = [i for i in ligand if mdtop.atom(i).element is None
+                               or mdtop.atom(i).element.symbol != "H"] or ligand
+            atoms["fit"] = [int(i) for i in mdtop.select("protein and name CA")
+                            if int(i) not in set(ligand)]
+            if len(atoms["fit"]) < 3:
+                raise StudyError(
+                    "ligand_rmsd is how far the ligand has moved once the protein "
+                    "is fitted onto its starting structure, by its alpha carbons. "
+                    f"That needs three, and this system has {len(atoms['fit'])}. "
+                    "Bias `ligand_distance`, which needs no fit, or give PLUMED "
+                    "input of your own as `plumed`."
+                , code="simulation.cv.selection_arity")
         if variable == "ligand_distance":
             site = spec.get("site_selection")
             if not site:
@@ -1243,8 +1260,131 @@ def _q_contact_lines(plan: "MetadynamicsPlan",
     return lines
 
 
+#: The structure PLUMED reads `ligand_rmsd` against, beside the run.
+LIGAND_RMSD_REFERENCE = "ligand_rmsd_reference.pdb"
+
+
+def references_for(plans: "Iterable[MetadynamicsPlan]", structure: Any,
+                   folder: Any) -> dict[str, str]:
+    """The reference file of each variable defined against the structure the
+    run starts from, by the variable's name; ``folder`` is the run's own."""
+    found: dict[str, str] = {}
+    for plan in plans:
+        if plan.collective_variable == "q":
+            found["q"] = str(structure)
+        elif plan.collective_variable == "ligand_rmsd":
+            found["ligand_rmsd"] = str(write_ligand_rmsd_reference(
+                plan, structure, folder))
+    return found
+
+
+def write_ligand_rmsd_reference(plan: "MetadynamicsPlan", structure: Any,
+                                folder: Any) -> Path:
+    """The atoms `ligand_rmsd` is measured on, as PLUMED reads them.
+
+    PLUMED takes from a reference file which atoms to fit on (occupancy) and
+    which to measure (B factor), and wants them in one block. It was handed
+    the whole system: it refuses that for its several chains, and would
+    otherwise have fitted and measured every atom alike, the water with them.
+    """
+    fit, ligand = set(plan.atoms["fit"]), set(plan.atoms["ligand"])
+    wanted = fit | ligand
+    lines: list[str] = []
+    index = -1
+    with open(structure, encoding="utf-8") as held:
+        for line in held:
+            if not line.startswith(("ATOM  ", "HETATM")):
+                continue
+            index += 1
+            if index in wanted:
+                lines.append(
+                    f"ATOM  {_pdb_serial(index + 1)}{line[11:54]}"
+                    f"{1.0 if index in fit else 0.0:6.2f}"
+                    f"{1.0 if index in ligand else 0.0:6.2f}\n")
+    if len(lines) != len(wanted):
+        raise StudyError(
+            f"{structure} does not hold every atom `ligand_rmsd` is defined on, "
+            "so there is no reference to measure it against."
+        , code="simulation.reference.unusable")
+    path = Path(folder) / LIGAND_RMSD_REFERENCE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(lines) + "END\n", encoding="utf-8")
+    return path
+
+
+def _pdb_serial(number: int) -> str:
+    """An atom's number in a PDB file's five columns, past 99,999 in the
+    hybrid-36 form PLUMED reads."""
+    if number < 100_000:
+        return f"{number:5d}"
+    digits = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    value, text = number - 100_000 + 10 * 36 ** 4, ""
+    while value:
+        value, left = divmod(value, 36)
+        text = digits[left] + text
+    return text
+
+
+def _in_one_image(plan: "MetadynamicsPlan", reference_pdb: str) -> list[str]:
+    """The PLUMED line that puts the ligand in the protein's periodic copy.
+
+    A barostat moves whole molecules, so the box can part a ligand, or a
+    protein's second chain, from the first. PLUMED puts a list of atoms in
+    one image each beside the one before; the end of a protein's chain can be
+    more than half a box from its ligand, so each piece is placed from the
+    placed atom nearest to it in the reference instead.
+    """
+    import numpy as np
+
+    where: dict[int, Any] = {}
+    chain_of: dict[int, str] = {}
+    number_of: dict[int, str] = {}
+    order = iter(sorted(set(plan.atoms["fit"]) | set(plan.atoms["ligand"])))
+    with open(reference_pdb, encoding="utf-8") as held:
+        for line in held:
+            if line.startswith(("ATOM  ", "HETATM")):
+                atom = next(order)
+                where[atom] = np.array([float(line[a:a + 8]) for a in (30, 38, 46)])
+                chain_of[atom], number_of[atom] = line[21], line[22:27]
+
+    # A new piece wherever the letter changes: past 26 chains they repeat.
+    chains: list[list[int]] = []
+    for before, atom in zip([None, *plan.atoms["fit"]], plan.atoms["fit"]):
+        if before is None or chain_of[before] != chain_of[atom]:
+            chains.append([])
+        chains[-1].append(atom)
+    # Each copy of a ligand by itself: two can be more than half a box apart.
+    copies: dict[tuple[str, str], list[int]] = {}
+    for atom in plan.atoms["ligand"]:
+        copies.setdefault((chain_of[atom], number_of[atom]), []).append(atom)
+    placed = list(chains[0])
+    entities = [placed[:]]
+
+    def nearest(piece: list[int]) -> tuple[float, int, int]:
+        """How far a piece is from what is placed, and the two atoms."""
+        here = np.array([where[a] for a in placed])
+        apart = np.linalg.norm(
+            here[:, None] - np.array([where[a] for a in piece])[None], axis=-1)
+        i, k = np.unravel_index(int(np.argmin(apart)), apart.shape)
+        return float(apart[i, k]), placed[i], int(k)
+
+    def place(piece: list[int]) -> None:
+        _, anchor, k = nearest(piece)
+        entities.append([anchor, *piece[k::-1]])
+        if piece[k + 1:]:
+            entities.append(piece[k:])
+        placed.extend(piece)
+
+    for waiting in (chains[1:], list(copies.values())):
+        while waiting:
+            waiting.sort(key=lambda piece: nearest(piece)[0])
+            place(waiting.pop(0))
+    return ["WHOLEMOLECULES " + " ".join(
+        f"ENTITY{n}={_plumed_list(atoms)}" for n, atoms in enumerate(entities))]
+
+
 def cv_lines(plan: "MetadynamicsPlan",
-             reference_pdb: str | None = None,
+             reference_pdb: "str | dict[str, str] | None" = None,
              *, suffix: str = "") -> list[str]:
     """The PLUMED that defines ``cv`` for a plan's collective variable.
 
@@ -1256,6 +1396,9 @@ def cv_lines(plan: "MetadynamicsPlan",
     """
     variable = plan.collective_variable
     lines: list[str] = []
+    # One file, or each variable's own (:func:`references_for`).
+    if isinstance(reference_pdb, dict):
+        reference_pdb = reference_pdb.get(variable)
 
     # Two variables biased in one run each need their own labels, or the
     # second definition of `lig` silently replaces the first and PLUMED
@@ -1273,7 +1416,8 @@ def cv_lines(plan: "MetadynamicsPlan",
             , code="simulation.reference.unusable")
         # In braces where a space would end the word, for PLUMED.
         named = f"{{{reference_pdb}}}" if " " in str(reference_pdb) else reference_pdb
-        lines.append(f"{cv}: RMSD REFERENCE={named} TYPE=OPTIMAL")
+        lines.extend(_in_one_image(plan, reference_pdb))
+        lines.append(f"{cv}: RMSD REFERENCE={named} TYPE=OPTIMAL NOPBC")
     elif variable == "ligand_distance":
         lines.append(f"{label('lig')}: COM "
                      f"ATOMS={_plumed_list(plan.atoms['ligand'])}")
@@ -1467,7 +1611,8 @@ def _grid_keywords(biased: "list[MetadynamicsPlan]", box_nm=None) -> str:
             f"GRID_BIN={','.join(str(bin_) for bin_ in bins)}")
 
 
-def build_plumed_script(plan: MetadynamicsPlan, reference_pdb: str | None = None,
+def build_plumed_script(plan: MetadynamicsPlan,
+                        reference_pdb: "str | dict[str, str] | None" = None,
                         *, box_nm=None) -> str:
     """The PLUMED input for a plan.
 
@@ -1646,7 +1791,7 @@ def plan_pair_from_config(
 
 
 def build_plumed_script_pair(
-    pair: MetadynamicsPair, reference_pdb: str | None = None, *, box_nm=None
+    pair: MetadynamicsPair, reference_pdb: "str | dict[str, str] | None" = None, *, box_nm=None
 ) -> str:
     """The PLUMED input for two variables under one deposition."""
     first, second = pair.plans
