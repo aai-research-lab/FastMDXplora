@@ -94,7 +94,7 @@ def preview_of_config(config: dict[str, Any], *,
         # The box is said by the estimate, from the solute's bounding sphere
         # as OpenMM sizes it; the advisory's reckoning from the longest
         # extent could say otherwise beside it.
-        if a.setting != "solvent_padding_nm"
+        if a.setting != "solvent_padding_nm" or a.about == "unit"
     ]
     return {
         "ok": True,

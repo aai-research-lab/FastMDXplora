@@ -48,6 +48,8 @@ class Advisory:
     summary: str
     detail: str
     remedy: str
+    #: `unit` for a value that reads as one in another unit.
+    about: str = ""
 
     def as_text(self) -> str:
         return f"{self.summary} {self.detail} {self.remedy}"
@@ -66,7 +68,8 @@ def advise(structure: dict[str, Any] | None,
     settings = settings or {}
     found: list[Advisory] = []
 
-    for check in (_an_ensemble, _a_metal_in_a_site, _a_box_too_small_for_the_cutoff,
+    for check in (_a_temperature_in_celsius, _a_cutoff_in_angstrom, _a_padding_in_angstrom,
+                  _a_timestep_in_picoseconds, _an_ensemble, _a_metal_in_a_site, _a_box_too_small_for_the_cutoff,
                   _a_switch_the_force_field_does_not_want,
                   _a_ligand_with_no_chemistry, _a_density_never_equilibrated,
                   _a_bilayer_near_or_below_its_transition,
@@ -108,6 +111,84 @@ def advise_study(config: dict[str, Any],
             who = f"{len(systems)} of the {len(runs)} runs: "
         out.append(replace(one, summary=who + one.summary) if who else one)
     return out
+
+
+#: Below this (K) a temperature is worth a word: nothing in water is simulated
+#: so cold, and 0 to 100 reads as degrees Celsius.
+COLD_K = 260.0
+#: Past these (nm) a length is worth one: 0.8 to 1.2 is a usual cutoff and 1 to
+#: 1.5 a usual padding, so 8 or 10 is one in angstrom.
+LONG_CUTOFF_NM = 2.0
+LONG_PADDING_NM = 4.0
+
+
+def _number_given(settings: dict[str, Any], name: str) -> float | None:
+    value = settings.get(name)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _a_temperature_in_celsius(structure: dict[str, Any],
+                              settings: dict[str, Any]) -> Advisory | None:
+    """25 passed for a temperature with nothing said, and ran at 25 K."""
+    given = _number_given(settings, "temperature_K")
+    if given is None or not 0 < given < COLD_K:
+        return None
+    # 0 to 100 °C is what water is liquid at, and what a person writes.
+    remedy = (f"For {given:g} °C, set {given + 273.15:g}." if given <= 100 else
+              "For a protein in water, 300 to 310 is usual.")
+    return Advisory(
+        setting="temperature_K",
+        summary=f"{given:g} K is {given - 273.15:.0f} °C.",
+        detail=("The temperature is in kelvin. Real water is frozen there, and force fields and "
+                "water models were made for room temperature and above."),
+        remedy=remedy, about="unit")
+
+
+def _in_angstrom(settings: dict[str, Any], name: str, longest: float, what: str,
+                 usual: str) -> Advisory | None:
+    given = _number_given(settings, name)
+    if given is None or given <= longest:
+        return None
+    return Advisory(
+        setting=name,
+        summary=f"{what} of {given:g} nm is {10 * given:g} Å.",
+        detail=(f"Lengths here are in nm, and {usual} is usual. One so long makes the box, and "
+                "the time each step takes, many times larger."),
+        remedy=(f"For {given:g} Å, set {given / 10:g}. " if given >= 5 else "")
+        + "Keep it if it is meant.", about="unit")
+
+
+def _a_cutoff_in_angstrom(structure: dict[str, Any],
+                          settings: dict[str, Any]) -> Advisory | None:
+    """10 passed for a cutoff, and made 2.1 million particles of a peptide."""
+    if str(settings.get("nonbonded_method") or "").lower() == "nocutoff":
+        return None
+    return _in_angstrom(settings, "nonbonded_cutoff_nm", LONG_CUTOFF_NM, "A cutoff", "0.9 to 1.2")
+
+
+def _a_padding_in_angstrom(structure: dict[str, Any],
+                           settings: dict[str, Any]) -> Advisory | None:
+    return _in_angstrom(settings, "solvent_padding_nm", LONG_PADDING_NM,
+                        "A padding of water", "1 to 1.5")
+
+
+def _a_timestep_in_picoseconds(structure: dict[str, Any],
+                               settings: dict[str, Any]) -> Advisory | None:
+    """0.002, a timestep as other engines take it, in ps."""
+    given = _number_given(settings, "timestep_fs")
+    if given is None or not 0 < given < 0.1:
+        return None
+    return Advisory(
+        setting="timestep_fs",
+        summary=(f"A timestep of {given:g} fs is {2 / given:,.0f} times shorter than the usual "
+                 "2 fs."),
+        detail=("Timesteps here are in fs, and one so short takes as many times the steps for "
+                "the same length."),
+        # 0.05 ps is 50 fs, which nothing survives.
+        remedy=(f"For {given:g} ps, set {1000 * given:g}." if 1000 * given <= 5 else
+                "Keep it if it is meant."), about="unit")
 
 
 def _an_ensemble(structure: dict[str, Any], settings: dict[str, Any]) -> Advisory | None:
@@ -198,6 +279,9 @@ def _a_box_too_small_for_the_cutoff(structure: dict[str, Any],
                 choice = _REGISTRY.get(AUTO_FORCEFIELD)
             cutoff = choice.nonbonded[0] if choice is not None else FALLBACK_CUTOFF_NM
     extents = structure.get("extents_angstrom")
+    if (_a_cutoff_in_angstrom(structure, settings) or _a_padding_in_angstrom(
+            structure, settings)):
+        return None  # Its words would have the box made for it.
     if padding is None or not extents or settings.get("membrane"):
         # A bilayer's box is rectangular and made of whole patches about
         # 6 nm across, so the dodecahedron's arithmetic does not apply.

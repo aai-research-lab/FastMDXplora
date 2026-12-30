@@ -129,6 +129,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A temperature in Celsius (25), a cutoff or a padding in angstrom (10) and a
+  timestep in ps (0.002) are said before the run, with the value to set. They
+  passed with no word, in the GUI's form and with `--dry-run`.
 - Runs of a swept two-variable bias are named by the setting that differs
   (`variables[1].sigma=0.2`), not by the whole pair.
 - `coordination_number` with `cutoff: rdf` and no first minimum to read has a
