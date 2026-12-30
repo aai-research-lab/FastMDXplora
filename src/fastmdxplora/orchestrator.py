@@ -1004,6 +1004,7 @@ class FastMDXplora:
         from fastmdxplora.config.before_run import (
             phases_planned,
             refuse_a_ligand_file_not_there,
+            refuse_a_pull_for_nothing,
             refuse_another_s_trajectory,
         )
         from fastmdxplora.config.recorded import (
@@ -1021,6 +1022,8 @@ class FastMDXplora:
         if dropped or config.get("analysis") is not before:
             self._config_data = config
         refuse_another_s_trajectory(config, phases=planned)
+        refuse_a_pull_for_nothing(config, output=self._deferred_output_dir, phases=planned,
+                                  again=force and not rerun_windows)
         refuse_a_ligand_file_not_there(
             {**config, "include_phase": planned, "exclude_phase": None}, Path.cwd())
 

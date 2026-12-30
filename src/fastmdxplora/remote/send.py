@@ -442,6 +442,7 @@ def prepare(config_path: str | Path, machine_name: str, *,
             require_ready: bool = True) -> Sending:
     """Check everything a send needs, and say what it would do."""
     from fastmdxplora.config import load_config_file
+    from fastmdxplora.config.before_run import refuse_a_pull_for_nothing
     from fastmdxplora.config.loader import refuse_what_has_no_shape
     from fastmdxplora.naming import default_output_name, system_of
 
@@ -451,6 +452,7 @@ def prepare(config_path: str | Path, machine_name: str, *,
     # refused there, after the copy and the wait.
     loaded = load_config_file(str(config_path))
     refuse_what_has_no_shape(loaded)
+    refuse_a_pull_for_nothing(loaded)
     raw = yaml.safe_load(config_path.read_text(encoding="utf-8")) or {}
     from fastmdxplora.config.recorded import leave_what_it_will_simulate
 

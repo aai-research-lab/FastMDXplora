@@ -688,6 +688,10 @@ def test_a_missing_preparation_says_where_it_looked(tmp_path):
         _prepared_files(tmp_path / "runs" / "nothing-here")
 
 
+PULL = {"collective_variable": "ligand_distance", "ligand_resname": "LIG",
+        "site_selection": "resid 0", "from": 0.3, "to": 0.9, "force_constant": 1000}
+
+
 def _seeded_umbrella(variable, seeded, **keys):
     umbrella = {"collective_variable": variable, "from": 0.3, "to": 0.8,
                 "n_windows": 4, "force_constant": 1000, **keys}
@@ -695,8 +699,17 @@ def _seeded_umbrella(variable, seeded, **keys):
     if seeded == "seed_from":
         umbrella["seed_from"] = "seed_pull"
     else:
-        simulation["steered"] = {"collective_variable": variable}
+        simulation["steered"] = dict(PULL)
     return {"systems": [{"system": "x.pdb"}], "simulation": simulation}
+
+
+def _before_a_run(config, **where):
+    """What `explore` asks of a Config once it is read."""
+    from fastmdxplora.config.before_run import refuse_a_pull_for_nothing
+    from fastmdxplora.config.loader import validate_config
+
+    validate_config(config)
+    refuse_a_pull_for_nothing(config, **where)
 
 
 LIGAND = {"ligand_resname": "LIG", "site_selection": "resid 0"}
@@ -713,10 +726,10 @@ LIGAND = {"ligand_resname": "LIG", "site_selection": "resid 0"}
 def test_a_pull_that_cannot_seed_the_windows_is_refused_before_it_runs(
         seeded, variable, keys, named):
     """The whole pull ran, and only then was it refused."""
-    from fastmdxplora.config.loader import ConfigError, validate_config
+    from fastmdxplora.config.loader import ConfigError
 
     with pytest.raises(ConfigError, match=named):
-        validate_config(_seeded_umbrella(variable, seeded, **keys))
+        _before_a_run(_seeded_umbrella(variable, seeded, **keys))
 
 
 @pytest.mark.parametrize("variable, keys", [
@@ -725,9 +738,10 @@ def test_a_pull_that_cannot_seed_the_windows_is_refused_before_it_runs(
     ("distance", {"selection_a": "resname LIG", "selection_b": "resid 0", **LIGAND}),
 ])
 def test_a_pull_that_can_seed_the_windows_is_not_refused(variable, keys):
-    expanded = expand_umbrella(_seeded_umbrella(variable, "steered", **keys))
+    config = _seeded_umbrella(variable, "steered", **keys)
+    _before_a_run(config)
 
-    assert len(expanded["systems"]) == 4
+    assert len(config["systems"]) == 4
 
 
 @pytest.mark.parametrize("variable, keys, says", [
@@ -736,18 +750,59 @@ def test_a_pull_that_can_seed_the_windows_is_not_refused(variable, keys):
     ("distance", {**LIGAND, "cone": "auto", "ligand_resname": ""}, "half_angle_deg"),
 ])
 def test_the_advice_is_one_that_can_be_followed(variable, keys, says):
-    from fastmdxplora.config.loader import ConfigError, validate_config
+    from fastmdxplora.config.loader import ConfigError
 
     with pytest.raises(ConfigError, match=says):
-        validate_config(_seeded_umbrella(variable, "steered", **keys))
+        _before_a_run(_seeded_umbrella(variable, "steered", **keys))
 
 
 def test_a_pull_given_by_a_sweep_of_one_value_is_refused_too():
-    from fastmdxplora.config.loader import ConfigError, validate_config
+    from fastmdxplora.config.loader import ConfigError
 
     config = _seeded_umbrella("radius_of_gyration", "seed_from", selection="protein")
     del config["simulation"]["umbrella"]["seed_from"]
-    config["sweep"] = {"simulation.steered": [{"collective_variable": "radius_of_gyration"}]}
+    config["sweep"] = {"simulation.steered": [PULL]}
 
     with pytest.raises(ConfigError, match="radius_of_gyration"):
-        validate_config(config)
+        _before_a_run(config)
+
+
+def test_a_study_that_ran_with_such_a_pull_is_still_reported_and_analyzed(tmp_path):
+    """Refused as its Config was read, `report -c` and `analyze -c` over a
+    finished study exited 2, with the advice to take its pull out."""
+    from fastmdxplora.config.loader import ConfigError
+
+    config = _seeded_umbrella("radius_of_gyration", "steered", selection="protein")
+    _before_a_run(config, phases=["analysis", "report"])
+    with pytest.raises(ConfigError, match="radius_of_gyration"):
+        _before_a_run(config, output=tmp_path)
+    # Its windows have their starts: one is run again from its own.
+    (tmp_path / "seeds").mkdir()
+    (tmp_path / "seeds" / "seeds.json").write_text("{}")
+    _before_a_run(config, output=tmp_path)
+    with pytest.raises(ConfigError, match="radius_of_gyration"):
+        _before_a_run(config, output=tmp_path, again=True)
+
+
+def test_every_way_to_start_such_a_study_refuses_it_before_anything_is_written(
+        tmp_path, monkeypatch, capsys):
+    import yaml
+
+    from fastmdxplora import FastMDXplora
+    from fastmdxplora.cli.main import main
+    from fastmdxplora.config.loader import ConfigError
+    from fastmdxplora.remote.send import prepare
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "x.pdb").write_text(
+        "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\nEND\n")
+    config = _seeded_umbrella("radius_of_gyration", "steered", selection="protein")
+    (tmp_path / "study.yml").write_text(yaml.safe_dump(config))
+    for more in ([], ["--dry-run"]):
+        assert main(["explore", "-c", "study.yml", "--output", "study", *more]) == 2
+        assert "radius_of_gyration" in capsys.readouterr().err
+    with pytest.raises(ConfigError, match="radius_of_gyration"):
+        FastMDXplora(config="study.yml", output_dir="study").explore()
+    with pytest.raises(ConfigError, match="radius_of_gyration"):
+        prepare("study.yml", "nowhere")
+    assert not (tmp_path / "study").exists()

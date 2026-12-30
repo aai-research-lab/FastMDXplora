@@ -964,12 +964,20 @@ def _is_a_window_s_seed(named: Any) -> bool:
     return re.search(r"(^|/)seeds/window-\d+/?$", str(named or "").replace("\\", "/")) is not None
 
 
-def _refuse_a_pull_that_cannot_seed(spec: dict[str, Any], simulation: dict[str, Any],
-                                    variable: str) -> None:
+def refuse_a_pull_that_cannot_seed(config: dict[str, Any]) -> None:
     """Refused before the pull is run, not after it: a window's start is taken
-    from the pull by how far the ligand is from the site."""
+    from the pull by how far the ligand is from the site. Asked of a study
+    about to simulate, not as its Config is read: one that has run is still
+    reported and analyzed from the Config it was run with."""
     from .metadynamics import with_general_selection_names
 
+    config = expand_umbrella(config)
+    plan = plan_from_expanded(config)
+    if plan is None:
+        return
+    simulation = what_the_windows_share(config)
+    spec = simulation.get("umbrella") or {}
+    variable = plan.collective_variable.lower()
     asked = [name for name, given in (("umbrella.seed_from", spec.get("seed_from")),
                                       ("simulation.steered", simulation.get("steered")))
              if given]
@@ -1072,8 +1080,6 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
     # expand it again.
     expanded["simulation"] = {k: v for k, v in simulation.items()
                               if k != "umbrella"}
-    _refuse_a_pull_that_cannot_seed(spec, what_the_windows_share(expanded),
-                                    plan.collective_variable)
     # The plan is deliberately not stashed in the config. It was, and
     # validation rejected the extra key -- correctly, since a config is what
     # a user wrote and not a place to hide state. Each window carries its own

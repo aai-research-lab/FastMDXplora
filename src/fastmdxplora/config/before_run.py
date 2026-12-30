@@ -399,6 +399,29 @@ def refuse_another_s_trajectory(config: dict[str, Any], *,
                 options=["analysis.trajectory", "include_phase"])
 
 
+def refuse_a_pull_for_nothing(config: dict[str, Any], *, output: Any = None,
+                              phases: list[str] | None = None,
+                              again: bool = False) -> None:
+    """Refuse an umbrella whose pull could not give its windows their starts,
+    where it would be pulled: not of a study that simulates nothing now, nor
+    of one whose windows have their starts (in ``output``, else the folder
+    the Config names), unless they are all made ``again``."""
+    from fastmdxplora.config.loader import _rewrapped
+    from fastmdxplora.simulation.umbrella import refuse_a_pull_that_cannot_seed
+
+    if "simulation" not in (phases_planned(config) if phases is None else phases):
+        return
+    where = output or config.get("output")
+    if where and not again and (Path(str(where)).expanduser() / "seeds" / "seeds.json").is_file():
+        return
+    try:
+        refuse_a_pull_that_cannot_seed(config)
+    except ConfigError:
+        raise
+    except ValueError as exc:
+        raise ConfigError(str(exc), **_rewrapped(exc)) from exc
+
+
 def _structure_beside_its_record(source: Path | None, entry: dict[str, Any],
                                  position: int = 1) -> str:
     """Where the Config is a study's own record (``source``) and its study
@@ -430,8 +453,9 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
                             source: Path | None = None) -> None:
     """Raise, as a Config error, what can be found wrong before anything is
     built: a system setup will read and cannot, a ligand's file that is not
-    there, an analysis named that would have nothing to read, and a
-    selection MDTraj cannot parse.
+    there, a pull that could not start an umbrella's windows, an analysis
+    named that would have nothing to read, and a selection MDTraj cannot
+    parse.
 
     ``base`` is the folder a run starts in, which a relative structure path
     is read from; with none, only what needs no folder is checked. ``source``
@@ -453,6 +477,7 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
 
     refuse_a_ligand_file_not_there(config, base)
     refuse_another_s_trajectory(config)
+    refuse_a_pull_for_nothing(config)
     _refuse_analyses_with_nothing_to_read(config)
 
     found = selections_in(config)

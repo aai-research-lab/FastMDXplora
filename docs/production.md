@@ -915,7 +915,7 @@ it.
 
 A checkpoint written during production is carried on only in the prepared
 system it was written for (`setup_from` naming the study that wrote it) and
-with no minimisation or equilibration (`minimize: false`, `nvt_steps: 0`,
+with no minimization or equilibration (`minimize: false`, `nvt_steps: 0`,
 `npt_steps: 0`). With no NPT stage the ensemble is then constant volume unless
 stated, so one written at constant pressure also needs `ensemble: npt`; without
 it the run is refused (`simulation.resume.ensemble_differs`). State the run's

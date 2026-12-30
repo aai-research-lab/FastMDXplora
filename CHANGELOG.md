@@ -323,7 +323,7 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   deposited. A file that cannot be given without them is left out, and the
   page and the deposit's README say so. A deposit written before may name
   them: write it again before you publish it.
-- A study named by a relative folder (`-o study`), analysed and then moved, is
+- A study named by a relative folder (`--output study`), analyzed and then moved, is
   shared without the folder it ran in, which its analyses' record named.
 - **The report's `project_bundle.zip` no longer carries what is yours alone.**
   It held your conversations with the Agent, your tags and private note, the
@@ -411,6 +411,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   run. It was recorded as done, and the next segment started from the
   unfinished one. A study stopped before those finish also stops the
   worker, which went on to the next.
+- Two workers on one queue no longer take the same job. Where both looked at
+  once, each ran it, into one folder.
 - In a queued study split into segments, a segment the budget refused left
   the ones after it blocked, and a worker polling the queue waited for them
   without end. They are now abandoned, as after any other refusal. A queue
