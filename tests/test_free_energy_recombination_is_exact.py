@@ -333,6 +333,34 @@ class TestAnOlderRecordIsReadAgain:
         assert abs(abs(result["summary"]["barrier_at"]) - np.pi) < 0.1
 
 
+class TestAnArcAcrossTheSeamHasItsBarrier:
+    """Windows from 120 to 240 degrees over a barrier at 180: none was found."""
+
+    @pytest.fixture(scope="class")
+    def payload(self):
+        centres = np.radians(np.arange(120, 241, 15))
+        return _torsion_windows((centres + np.pi) % (2 * np.pi) - np.pi, 200.0, 3000,
+                                lambda x: 10.0 * np.exp(-((np.abs(x) - np.pi) / 0.4) ** 2),
+                                seed=5)
+
+    def test_from_its_windows(self, payload) -> None:
+        said = payload["summary"]
+        assert said["barrier_kjmol"] == pytest.approx(10.0, abs=1.5)
+        assert abs(abs(said["barrier_at"]) - np.pi) < 0.2
+        low, high = np.degrees(said["covered"])
+        assert 115 < low < 130 and 230 < high < 245
+
+    def test_and_from_a_file_that_says_there_is_none(self, payload, tmp_path) -> None:
+        from fastmdxplora.analysis.pmf import PMF
+
+        older = {**payload, "plan": {"collective_variable": "torsion", "n_windows": 9},
+                 "summary": {**payload["summary"], "barrier_kjmol": None,
+                             "barrier_at": None, "covered": [-3.09, 3.09]}}
+        (tmp_path / "pmf.json").write_text(json.dumps(older), encoding="utf-8")
+        said = PMF(output_dir=tmp_path / "analysis").compute(None)["summary"]
+        assert said["barrier_kjmol"] == pytest.approx(payload["summary"]["barrier_kjmol"])
+
+
 class TestATurnKeepsItsEndsAsWells:
     def test_the_trans_well_at_the_ends_is_a_minimum(self) -> None:
         x = np.linspace(-np.pi, np.pi, 72, endpoint=False) + np.pi / 72

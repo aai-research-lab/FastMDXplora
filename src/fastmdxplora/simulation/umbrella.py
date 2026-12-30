@@ -2556,7 +2556,8 @@ def describe_pmf(coordinate: Any, energy: Any,
                  errors: Any = None,
                  closed: bool | None = None,
                  resamples: Any = None,
-                 unit: str | None = None) -> dict[str, Any]:
+                 unit: str | None = None,
+                 among: Any = None) -> dict[str, Any]:
     """The numbers a reader wants from a curve, computed once, here.
 
     Reading these by hand is how the curve gets misread. The grid spans
@@ -2620,7 +2621,8 @@ def describe_pmf(coordinate: Any, energy: Any,
     and ``highest_withheld`` says why, so its height is not quoted as a
     barrier either. Where a higher peak was refused and a lower one stands,
     ``barrier_note`` says so. ``unit`` is the coordinate's, for the
-    positions in those sentences.
+    positions in those sentences. ``among`` marks the bins of an arc of a
+    turn that lie among the windows.
     """
     coordinate = np.asarray(coordinate, dtype=float)
     energy = np.asarray([np.nan if v is None else float(v) for v in energy],
@@ -2661,7 +2663,19 @@ def describe_pmf(coordinate: Any, energy: Any,
     else:
         closed = bool(closed) and bool(finite.all()) and finite.sum() > 2
     inside = finite.copy()
-    if covered is not None and not closed:
+    if among is not None and periodic and not closed and np.shape(among) == energy.shape:
+        # Of an arc, the way round that holds the windows (`among_the_windows`),
+        # read along itself: across the seam at 180 degrees, the lowest and the
+        # highest centre named the rest of the turn, and a barrier no window
+        # held was quoted.
+        held = np.asarray(among, dtype=bool)
+        if held[0] and held[-1] and not held.all():
+            begins = int(np.flatnonzero(~held)[-1]) + 1
+            coordinate, energy, error, finite, held = (
+                np.roll(one, -begins) for one in (coordinate, energy, error, finite, held))
+            rows = np.roll(rows, -begins, axis=1)
+        inside = finite & held
+    elif covered is not None and not closed:
         inside &= (coordinate >= covered[0]) & (coordinate <= covered[1])
     if not np.any(inside):
         return empty
@@ -2835,7 +2849,10 @@ def describe_pmf(coordinate: Any, energy: Any,
         "highest_kjmol": None if withheld else float(values[top]),
         "highest_at": None if withheld else float(where[top]),
         "highest_is_an_end": bool(not closed and top in (0, n - 1)),
-        "covered": [float(where.min()), float(where.max())],
+        # An arc across the seam ends past 180 degrees.
+        "covered": ([float(where[0]), float(where[-1]) + 2.0 * np.pi]
+                    if periodic and not closed and where[-1] < where[0]
+                    else [float(where.min()), float(where.max())]),
         "minima": sorted(minima, key=lambda m: m["free_energy_kjmol"]),
         # Only where the coordinate is a circle. `closure_gap` decides "is
         # this a closed turn?" from the span alone -- span >= 2*pi - 2*delta
@@ -3545,7 +3562,8 @@ def compute_pmf(
             uncertainty.get("resample_curves_kjmol"), free_energy, mean_force)),
         closed=periodic and turn_is_tiled(covered[0], covered[1], len(ordered),
                                           [w.centre for w in ordered]),
-        unit="nm" if shell else variable_unit(getattr(plan, "collective_variable", None)))
+        unit="nm" if shell else variable_unit(getattr(plan, "collective_variable", None)),
+        among=among)
     summary["read_off"] = ("potential_of_mean_force_kjmol" if mean_force is not None
                            else "free_energy_kjmol")
     # Which curve the resamples judging the rises were moved onto.

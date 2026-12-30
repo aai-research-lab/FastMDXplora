@@ -129,6 +129,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The barrier of an umbrella study over an arc of a torsion that crosses 180 degrees
+  is read among its windows. It was read over the rest of the turn. An older `pmf.json`
+  is read so as well.
 - A part of a metadynamics run, cut to a file of its own, is no longer reweighted with
   the hills of another part: its frames are timed from the file's first, so a second
   half was weighted by the bias of the first. The frames are compared with the run's own,

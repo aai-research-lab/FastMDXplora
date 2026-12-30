@@ -125,7 +125,11 @@ class PMF(Analysis):
         summary = record.get("summary")
         if (not summary or recomputed or "highest_kjmol" not in summary
                 or "barrier_multiplier" not in summary
-                or "resamples_on" not in summary):
+                or "resamples_on" not in summary
+                # An arc across the seam, read before 2.6.2 over the rest of
+                # the turn.
+                or (self._among.size and self._among[0] and self._among[-1]
+                    and not self._among.all())):
             from fastmdxplora.simulation.umbrella import (
                 PERIODIC_VARIABLES, SHELL_COORDINATES, describe_pmf,
                 resamples_on_the_curve, turn_is_tiled, variable_unit)
@@ -144,9 +148,11 @@ class PMF(Analysis):
                 resamples=resamples_on_the_curve(
                     spread.get("resample_curves_kjmol"), list(energy), mean_force),
                 closed=bool(periodic and covered and isinstance(count, int)
-                            and turn_is_tiled(covered[0], covered[1], count)),
+                            and turn_is_tiled(covered[0], covered[1], count,
+                                              _centres_of(record) or None)),
                 unit=("nm" if plan.get("collective_variable") in SHELL_COORDINATES
-                      else variable_unit(plan.get("collective_variable"))))
+                      else variable_unit(plan.get("collective_variable"))),
+                among=self._among)
             summary["read_off"] = ("potential_of_mean_force_kjmol"
                                    if mean_force is not None
                                    else "free_energy_kjmol")
@@ -313,6 +319,12 @@ def _potential_of_mean_force(record: dict[str, Any], coordinate: np.ndarray,
     return _zeroed_between(mean_force, coordinate, record.get("covered")), True
 
 
+def _centres_of(record: dict[str, Any]) -> list[float]:
+    """The windows' centres, from the overlaps the record holds of them."""
+    return sorted({float(c) for pair in record.get("overlaps") or []
+                   if isinstance(pair, dict) for c in pair.get("centres") or []})
+
+
 def _among_the_windows_of(record: dict[str, Any], coordinate: np.ndarray) -> np.ndarray:
     """Which bins lie among the study's windows, from what its record says of
     them; every bin where it says nothing."""
@@ -322,8 +334,7 @@ def _among_the_windows_of(record: dict[str, Any], coordinate: np.ndarray) -> np.
         turn_is_tiled,
     )
 
-    centres = sorted({float(c) for pair in record.get("overlaps") or []
-                      if isinstance(pair, dict) for c in pair.get("centres") or []})
+    centres = _centres_of(record)
     covered = record.get("covered")
     plan = record.get("plan") or {}
     periodic = plan.get("collective_variable") in PERIODIC_VARIABLES
