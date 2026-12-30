@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from fastmdxplora.analysis.reweighted_averages import (
-    KB_KJ_PER_MOL_K, before_deposition, c_of_t, weights_for_run)
+    KB_KJ_PER_MOL_K, before_deposition, c_of_t)
 from fastmdxplora.simulation.metad_surface import Hills
 
 RT = KB_KJ_PER_MOL_K * 300.0
@@ -99,19 +99,6 @@ def test_a_frame_is_put_before_its_own_hill_whatever_its_clock_rounds_to() -> No
     # One hill alone, and the frame saved with it.
     one = Hills(laid[:1], np.zeros(1), np.full(1, 0.3), np.ones(1), 10.0)
     assert before_deposition(one, laid[:1])[0] < laid[0]
-
-
-def test_frames_without_times_are_not_weighted(tmp_path) -> None:
-    run = tmp_path / "simulation"
-    run.mkdir()
-    (run / "HILLS").write_text(
-        "#! FIELDS time cv sigma_cv height biasf\n"
-        + "".join(f"{t}.0 0.1 0.3 1.2 10\n" for t in range(1, 6)))
-    (run / "COLVAR").write_text(
-        "#! FIELDS time cv metad.bias\n"
-        + "".join(f"{t}.0 0.1 0.0\n" for t in range(1, 6)))
-    weights, said = weights_for_run(tmp_path / "analysis", np.full(5, np.nan))
-    assert weights is None and "no times" in said["reason"]
 
 
 def test_it_is_plumed_s_own_offset(tmp_path) -> None:

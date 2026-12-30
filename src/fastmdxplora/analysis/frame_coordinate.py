@@ -44,6 +44,9 @@ SEARCHED = 20
 #: minutes. Past it the line between the rows is read.
 MOST_WORK = 1_000_000_000
 
+#: Of a definition written in a way that is not read here.
+NOT_KNOWN = "its definition is not one that can be computed here"
+
 
 class NotComputed(Exception):
     """Why a coordinate could not be computed from the frames."""
@@ -184,7 +187,7 @@ class _Frames:
         group whole; and their masses."""
         index = [self.index(serial) for serial in serials]
         if not index:
-            raise KeyError("no atoms")
+            raise NotComputed(NOT_KNOWN)
         self.work(len(index))
         points = self.of(index)
         steps = self.shortest(np.diff(points, axis=1))
@@ -199,7 +202,7 @@ class _Frames:
             return self.of(self.index(int(word)))
         action = self.bias.by_label(word)
         if action is None or action.name != "COM":
-            raise KeyError(word)
+            raise NotComputed(NOT_KNOWN)
         points, masses = self.group(_serials(action.words["ATOMS"]))
         return np.einsum("fij,i->fj", points, masses / masses.sum())
 
@@ -208,7 +211,7 @@ class _Frames:
 
         action = self.bias.by_label(label)
         if action is None:
-            raise KeyError(label)
+            raise NotComputed(NOT_KNOWN)
         if action.name == "RMSD":
             return self.fitted(action)
         if action.name == "CONTACTMAP":
@@ -218,14 +221,14 @@ class _Frames:
         if action.name == "CUSTOM":
             return self.height(action)
         if "NOPBC" in action.words:
-            raise KeyError(label)
+            raise NotComputed(NOT_KNOWN)
         words = action.words.get("ATOMS", "").split(",")
         if action.name == "GYRATION" and not set(action.words) - {"ATOMS"}:
             points, _masses = self.group(_serials(action.words["ATOMS"]))
             return np.sqrt(((points - points.mean(1, keepdims=True)) ** 2).sum(-1).mean(-1))
         arms = {"DISTANCE": 2, "ANGLE": 3, "TORSION": 4}.get(action.name)
         if arms != len(words) or set(action.words) - {"ATOMS"}:
-            raise KeyError(label)
+            raise NotComputed(NOT_KNOWN)
         points = [self.point(word) for word in words]
         steps = [self.shortest(b - a) for a, b in zip(points, points[1:])]
         if action.name == "DISTANCE":
@@ -284,13 +287,13 @@ class _Frames:
             i, k = (self.index(int(w)) for w in action.words[f"ATOMS{n}"].split(","))
             shape = dict(re.findall(r"(\w+)=(\S+)", action.words[f"SWITCH{n}"]))
             if not action.words[f"SWITCH{n}"].startswith("Q "):
-                raise KeyError(action.label)
+                raise NotComputed(NOT_KNOWN)
             apart = np.linalg.norm(self.shortest(self.of(i) - self.of(k)), axis=-1)
             total += float(action.words[f"WEIGHT{n}"]) / (1 + np.exp(
                 float(shape["BETA"]) * (apart - float(shape["LAMBDA"]) * float(shape["REF"]))))
             n += 1
         if n == 1 or "SUM" not in action.words:
-            raise KeyError(action.label)
+            raise NotComputed(NOT_KNOWN)
         return total
 
 
@@ -302,7 +305,7 @@ class _Frames:
         words = action.words
         if set(words) - {"GROUPA", "GROUPB", "R_0", "NN", "MM"} \
                 or (words.get("NN"), words.get("MM")) != ("6", "12"):
-            raise KeyError(action.label)
+            raise NotComputed(NOT_KNOWN)
         groups = []
         for key in ("GROUPA", "GROUPB"):
             held = self.bias.by_label(words[key])
@@ -310,7 +313,7 @@ class _Frames:
                 words[key] if held is None else held.words["ATOMS"])])
         first, second = groups
         if not first or not second:
-            raise KeyError(action.label)
+            raise NotComputed(NOT_KNOWN)
         near = self.cell is None or 1e-5 ** (1 / (6 - 12)) * float(words["R_0"]) \
             < float(self.half.min())
         self.work(len(first) * len(second) * (1 if near else SEARCHED))
@@ -333,7 +336,7 @@ class _Frames:
         between = self.bias.by_label(label)
         if part != "z" or action.words.get("FUNC") != "z" or between is None \
                 or between.name != "DISTANCE" or "COMPONENTS" not in between.words:
-            raise KeyError(action.label)
+            raise NotComputed(NOT_KNOWN)
         below, above = (self.point(word) for word in between.words["ATOMS"].split(","))
         return self.shortest(above - below)[:, 2]
 
@@ -483,4 +486,4 @@ def coordinate_of_frames(traj: Any, simulation: Path | str, labels: list[str],
         return None, str(why)
     except Exception as exc:  # noqa: BLE001 - a refinement: the averages stand without it
         logger.debug("The biased coordinate was not computed from the frames: %r", exc)
-        return None, "its definition is not one that can be computed here"
+        return None, NOT_KNOWN

@@ -76,6 +76,10 @@ NOT_REFUSALS = frozenset({
     # A queued study asked to stop: a KeyboardInterrupt carrying its
     # refusal, coded `simulation.run.stopped` (`agent/run.py`).
     "_Stopped",
+    # Why a frame's coordinate could not be worked out from its atoms: caught
+    # where it is asked for (`analysis/frame_coordinate.py`), and said in the
+    # record of the averages, which take the line between PLUMED's rows.
+    "NotComputed",
 })
 
 #: Helpers that carry an inner refusal's code out to an outer raise. A site
