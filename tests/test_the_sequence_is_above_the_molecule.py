@@ -173,6 +173,8 @@ def test_shift_extends_and_ctrl_adds_or_removes(page):
     page.wait_for_function(f"() => {STATE}.selection.residues.length === 1")
     page.click("#seq-34", modifiers=["Shift"])
     page.wait_for_function(f"() => {STATE}.selection.residues.length === 5")
+    # Five residues are not the one named before them.
+    assert page.locator("#selection-strings .selection-string").count() == 0
     page.click("#seq-40", modifiers=["Control"])
     page.wait_for_function(f"() => {STATE}.selection.residues.length === 6")
     assert _selected(page) == [30, 31, 32, 33, 34, 40]
@@ -186,10 +188,22 @@ def test_shift_extends_and_ctrl_adds_or_removes(page):
 
 def test_one_residue_is_named_with_its_selection(page):
     strip = _strip(page)
+    row = '#selection-strings .selection-string[data-of="residue"]'
+    page.click("#seq-30")
+    page.wait_for_selector(f"{row} code:has-text('resSeq {strip[30]['resi']}')", state="attached")
+    # A server slow to answer: the residue before's selection is not left
+    # to be read, or copied, as this one's.
+    page.evaluate("""() => {
+        window.__fetch = window.fetch;
+        window.fetch = (url, opts) => String(url).includes('/api/selection')
+            ? new Promise((go) => setTimeout(go, 1500)).then(() => window.__fetch(url, opts))
+            : window.__fetch(url, opts);
+    }""")
     page.click("#seq-50")
-    page.wait_for_selector('#selection-strings .selection-string[data-of="residue"]',
-                           state="attached")
-    residue = page.text_content('#selection-strings [data-of="residue"] code')
+    assert page.locator(row).count() == 0
+    page.wait_for_selector(row, state="attached")
+    page.evaluate("() => { window.fetch = window.__fetch; }")
+    residue = page.text_content(f"{row} code")
     assert f"resSeq {strip[50]['resi']}" in residue
     assert page.text_content("#seq-said").startswith(
         f"Selected {strip[50]['resn']} {strip[50]['resi']}{strip[50]['icode']}, chain A, ")
@@ -213,6 +227,103 @@ def test_an_atom_clicked_in_the_structure_selects_its_residue(page):
     page.wait_for_function(f"() => {SEQ}.state.selected.size === 2")
     assert _rendered_selection(page) == sum(strip[i]["last"] - strip[i]["first"] + 1
                                             for i in _selected(page))
+
+
+def _click(page, where, which=0, key=None) -> list[str]:
+    """A click in the structure on an atom of ``where``, or on the atom the
+    file writes at ``where``; the selection strings it brings, waited for
+    where one is asked of the server."""
+    asked: list = []
+    heard = lambda request: asked.append(1) if "/api/selection" in request.url else None
+    page.on("request", heard)
+    page.evaluate(f"""([where, which, key]) => {{
+        const index = typeof where === 'number' ? where
+            : window.FastMDXMoleculeViewer.atoms(where).filter(
+                (a) => !('icode' in where) || (a.icode || '') === where.icode)[which].index;
+        {STATE}.engine.click(index, key ? {{[key]: true}} : {{}});
+    }}""", [where, which, key])
+    # A request is sent in the click itself; heard here after a round trip.
+    page.evaluate("() => new Promise((go) => setTimeout(go, 50))")
+    page.remove_listener("request", heard)
+    named = "#selection-strings .selection-string"
+    if asked:
+        page.wait_for_selector(named, state="attached")
+    return page.locator(named).all_inner_texts()
+
+
+def test_a_click_in_the_structure_names_only_a_residue_alone_selected(page):
+    if page.locator("#seq-clear").is_visible():
+        page.click("#seq-clear")
+    at = lambda resi: {"resi": resi, "atom": "CA"}
+    assert all("resSeq 57" in line for line in _click(page, at(57)))
+    for resi, key, selected in ((195, "shift", 2), (102, "control", 3), (102, "control", 2),
+                                (195, "control", 1), (57, "control", 0)):
+        said = _click(page, at(resi), 0, key)
+        assert page.evaluate(f"() => {SEQ}.state.selected.size") == selected
+        if selected == 1:
+            # The one left, not the one clicked off.
+            assert said and all("resSeq 57" in line for line in said), (resi, key, said)
+        else:
+            assert said == [], (resi, key, said)
+
+
+def test_a_click_names_its_residue_where_only_that_is_selected(page):
+    # Two residues numbered 184, told apart by their insertion code.
+    first = {"resi": 184, "icode": "", "atom": "CA"}
+    twin = {"resi": 184, "icode": "A", "atom": "CA"}
+    said = _click(page, first)
+    assert said and all("TYR" in line for line in said), said
+    assert _click(page, twin, 0, "control") == []
+    said = _click(page, twin, 0, "control")
+    assert said and all("TYR" in line for line in said), said
+    # A ligand clicked again with Ctrl is still all that is selected.
+    ligand = {"resn": "BEN"}
+    alone = _click(page, ligand)
+    assert alone
+    said = _click(page, ligand, 1, "control")
+    assert said and said[0] == alone[0], (alone, said)
+
+
+@pytest.fixture(scope="module")
+def split_chains_page(browser, trypsin, tmp_path_factory):
+    """Two chains, each one's two ligands written after both proteins, as a
+    deposited file writes them: the engine numbers the atoms otherwise."""
+    lines = (trypsin / "setup" / "topology.pdb").read_text(encoding="utf-8").splitlines()
+    protein = [line for line in lines if line.startswith("ATOM")][:200]
+    ligands = [line for line in lines if line[17:20] == "BEN"]
+    # A second kind of ligand, made of the first, beside it.
+    ligands += [f"{line[:17]}LIG{line[20:38]}{float(line[38:46]) + 12:8.3f}{line[46:]}"
+                for line in ligands]
+
+    def chain(line, name):
+        x = float(line[30:38]) + (0 if name == "A" else 60)
+        return f"{line[:21]}{name}{line[22:30]}{x:8.3f}{line[38:]}"
+
+    written = [chain(line, name) for name in "AB" for line in protein]
+    written += [chain(line, name) for name in "AB" for line in ligands]
+    root = tmp_path_factory.mktemp("split") / "study"
+    (root / "setup").mkdir(parents=True)
+    (root / "setup" / "topology.pdb").write_text("\n".join(
+        [f"{line[:6]}{n:5d}{line[11:]}" for n, line in enumerate(written, 1)] + ["END", ""]),
+        encoding="utf-8")
+    ligands_at: dict = {}
+    for n, line in enumerate(written):
+        if line[17:20] in ("BEN", "LIG"):
+            ligands_at.setdefault((line[17:20], line[21]), n)
+    opened, close = _open(browser, root)
+    yield opened, ligands_at
+    close()
+
+
+def test_a_ligand_of_a_split_chain_is_named_when_clicked(split_chains_page):
+    page, ligands_at = split_chains_page
+    assert len(ligands_at) == 4
+    for (resn, chain), at in ligands_at.items():
+        said = _click(page, at)
+        # MDTraj counts the two proteins first, then each chain's ligands.
+        chainid = {"A": 2, "B": 3}[chain]
+        assert said and all(f"chainid {chainid} " in line and f"resname {resn}" in line
+                            for line in said), (resn, chain, said)
 
 
 def test_the_keyboard_moves_selects_and_clears(page):

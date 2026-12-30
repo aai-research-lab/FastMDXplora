@@ -133,6 +133,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The Viewer no longer shows the selection string of the residue selected
+  before, while the new one is read, once several are selected or after a
+  Shift or Ctrl click in the structure: it could be copied as the string of
+  what is selected.
 - A new conversation begun just as a run starts, with New or from the
   sidebar, stays new, in the run's study. The conversation that had started
   the run could come back over it a moment later, and Send could stay waiting

@@ -3530,7 +3530,15 @@
       window.FastMDXSequence?.markAtoms(atoms);
     }
     updateSelectionPanel(atom);
-    void showSelectionFor(atom);
+    /* Named only where all that is selected is of its residue: after a
+     * Shift or a Ctrl click the selection may be more, another, or none. */
+    const selected = STATE.selection?.atoms || [];
+    if (!selected.length || !STATE.engine) return;
+    /* In the engine's own numbering, as the selection is: `engine.atoms`
+     * reads a number as the file's, another atom where a chain is split. */
+    const own = new Set(STATE.engine.atomsOfResidues([[String(atom.chain || "").trim(),
+      atom.resi, atom.icode || "", atom.resn || ""]]));
+    if (selected.every((index) => own.has(index))) void showSelectionFor(atom);
   }
 
   /* ------------------------------------------------------------------ */
@@ -3542,6 +3550,7 @@
   /** Atoms selected otherwise: by a selection typed or named, or a residue
    * the sequence does not list. */
   function selectAtoms(atoms, options) {
+    forgetSelectionShown();
     STATE.selection = atoms.length ? {residues: options?.residues || [], atoms,
       expression: options?.expression || null} : null;
     STATE.engine?.showSelected(atoms).catch((error) => console.debug("selection not marked", error));
@@ -3560,6 +3569,7 @@
   }
 
   function selectResidues(residues, atoms, options) {
+    forgetSelectionShown();
     STATE.selection = residues.length ? {residues, atoms} : null;
     window.dispatchEvent(new CustomEvent("dashboard:selection-changed"));
     const engine = STATE.engine;
@@ -3832,10 +3842,17 @@
    * server against the topology the analyses read: resSeq, not resid, and
    * the chain by MDTraj's index. Only on a click; a hover asks nothing. */
   let selectionAsked = 0;
+  /** What is shown is of the selection before: taken away, and an answer
+   * still on its way for it is not shown. */
+  function forgetSelectionShown() {
+    selectionAsked += 1;
+    document.getElementById("selection-strings")?.replaceChildren();
+  }
   async function showSelectionFor(atom) {
     const host = document.getElementById("selection-strings");
     if (!host) return;
-    const asked = ++selectionAsked;
+    forgetSelectionShown();
+    const asked = selectionAsked;
     const query = new URLSearchParams({
       chain: atom.chain || "", resseq: String(atom.resi ?? ""),
       resname: atom.resn || "", atom: atom.atom || atom.name || "",
