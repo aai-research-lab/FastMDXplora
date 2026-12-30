@@ -945,8 +945,7 @@ not changed for this: another would be another registration.
 
 ### The counted studies
 
-Every study of the four counts is in four files handed over beside this one,
-not in the repository, because they are 1.4 MB together:
+Every study of the four counts is in four files beside this one:
 
 | File | SHA-256 |
 |---|---|
