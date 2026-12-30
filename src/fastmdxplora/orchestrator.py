@@ -1085,13 +1085,13 @@ class FastMDXplora:
             pass
         system = str(manifest.get("system") or root.name)
         if dry_run:
-            possible, said = extension_as_configured_said(root, config)
+            possible, said = extension_as_configured_said(study, config)
             result = RunResult(
                 run_id="s1", system=system, output_dir=root,
                 status="planned" if possible else "error", message=said)
             self.results = [result]
             return self.results
-        answer = extend_as_configured(root, config)
+        answer = extend_as_configured(study, config)
         if not answer.get("ok"):
             result = RunResult(run_id="s1", system=system, status="error",
                                output_dir=root, message=str(answer.get("error")),

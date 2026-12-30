@@ -24,8 +24,10 @@ def study_of(root: Any) -> Path | None:
     if not root:
         return None
     from fastmdxplora.batch.explorer import campaign_of
+    from fastmdxplora.simulation.runner import study_of_a_piece
 
-    here = Path(root)
+    # A piece's fix runs on its study, so its study is what is checked.
+    here = study_of_a_piece(Path(root)) or Path(root)
     return campaign_of(here) or here
 
 

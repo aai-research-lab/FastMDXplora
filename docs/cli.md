@@ -701,7 +701,9 @@ Reads how far a study got and does what is left: nothing, the analyses and
 report, the rest of production from its last sealed checkpoint, or the whole
 study again if production had not begun. A study of several runs (a sweep,
 several systems, an umbrella study's windows) is carried on run by run, and
-what it says across them is rebuilt. It exits 0 when the study is finished,
+what it says across them is rebuilt. Give the study's folder: a piece of one
+(`STUDY/segment-001`) is refused, naming its study, since carried on alone its
+analyses would leave out what ran before it. It exits 0 when the study is finished,
 whether or not it ran anything, and 1 when it could not carry the study on,
 with the reason and what would fix it, its command and its price here
 (`remedies` in the JSON). It also exits 1 when it carried the study on and an
