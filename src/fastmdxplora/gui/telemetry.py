@@ -687,6 +687,14 @@ def _study_of(run: Path) -> Path:
     return campaign_of(run) or run
 
 
+def _resumed_by(root: Path) -> Path:
+    """The study whose resume carries ``root`` on: `_study_of`, and of a piece
+    of a study opened alone, the study it is a piece of."""
+    from fastmdxplora.simulation.runner import study_of_a_piece
+
+    return _study_of(study_of_a_piece(root) or root)
+
+
 def _its_round_was_stopped(run: Path, piece: Path) -> bool:
     """Whether the study's rule's round ended stopped when asked, with no
     resume since that died carrying it on (`stopping.round_stopped_when_asked`,
@@ -953,7 +961,7 @@ def _resume_said(root: str | Path | None) -> str:
     if root is None:
         return "fastmdx resume"
     # A run of a study of several is carried on by its study's resume.
-    return f"fastmdx resume, given this study ({_study_of(Path(root)).name}),"
+    return f"fastmdx resume, given this study ({_resumed_by(Path(root)).name}),"
 
 
 def _as_far_as_it_wrote(root: Path, status: dict[str, Any]) -> dict[str, Any]:
@@ -1949,7 +1957,7 @@ def _analyze_health(
             "message": str(latest_error or ""),
             "explanation": ("Its piece's production is whole; joining it, then its analyses "
                             "and report, is what remains."),
-            "carry_on": f"fastmdx resume {_study_of(Path(root))}" if root is not None
+            "carry_on": f"fastmdx resume {_resumed_by(Path(root))}" if root is not None
             else "fastmdx resume",
         }
     if owing and status.get("stopped_in") in _PHASES_AFTER:

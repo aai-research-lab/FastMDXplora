@@ -499,6 +499,11 @@ def asked_of(study: str | Path, config: dict[str, Any]) -> Asked:
     from fastmdxplora.refusals import refusal_of
 
     root = Path(study).expanduser().resolve()
+    from fastmdxplora.simulation.resume import a_piece_of
+
+    piece = a_piece_of(study)
+    if piece:
+        return Asked(refused={"ok": False, "stage": "planning", "error": piece})
     several = _of_several_runs(root)
     if several is not None:
         return Asked(refused=several)

@@ -1274,6 +1274,22 @@ def _say_stop(text: str) -> None:
                 pass
 
 
+def study_of_a_piece(folder: Any) -> Any:
+    """The study ``folder`` is a piece of (``<study>/segment-NNN``, as an
+    extension or a resume writes it), or None. By the study's own Config
+    above it: a study of the person's own may be named so."""
+    import re as _re
+    from pathlib import Path as _Path
+
+    here, study = _Path(folder), None
+    # A piece within a piece, which carrying one on alone made, is the
+    # outermost study's.
+    while (_re.fullmatch(r"segment-\d+", here.name)
+           and (here.parent / "resolved_config.yml").is_file()):
+        here = study = here.parent
+    return study
+
+
 def _the_study_of(folder: Any) -> str:
     """The study a listener's folder is of, as `fastmdx resume` takes it: a
     run of a study of several (``runs/<run>``), or a piece of one
@@ -1286,8 +1302,7 @@ def _the_study_of(folder: Any) -> str:
     if not folder:
         return ""
     here = _Path(folder)
-    if here.name.startswith("segment-"):
-        here = here.parent
+    here = study_of_a_piece(here) or here
     if here.parent.name == "runs" and _names_the_run(here.parent.parent, here.name):
         here = here.parent.parent
     return str(here)
@@ -2040,7 +2055,10 @@ def _end_the_stopped_run(simulation: Any, stop: _StopRequests, *,
     done_ns = step * float(timestep_fs) / 1e6
     planned_ns = int(planned_steps) * float(timestep_fs) / 1e6
     frame = step // int(trajectory_interval_steps) if trajectory_interval_steps else None
-    where = checkpoint.parent.parent
+    folder = checkpoint.parent.parent
+    # The study's, never a piece's, which resumed alone leaves its beginning out.
+    where = _the_study_of(folder)
+    of = f" of {folder.name}" if study_of_a_piece(folder) else ""
     if step == 0 and getattr(stop, "before_it_began", False):
         said = ("It was asked before its first step, so nothing of it is saved; `fastmdx "
                 f"resume {getattr(stop, 'study', None) or where}` carries the study's round "
@@ -2064,7 +2082,7 @@ def _end_the_stopped_run(simulation: Any, stop: _StopRequests, *,
     from fastmdxplora.simulation.sampling_ask import length_said
 
     error = StudyError(
-        f"Production was stopped by {_who_asked(stop.name)} at step {step:,} "
+        f"Production was stopped by {_who_asked(stop.name)} at step {step:,}{of} "
         f"({length_said(done_ns)} of {length_said(planned_ns)}). {said}",
         code=STOPPED_CODE,
         details={"signal": stop.name, "step": step,

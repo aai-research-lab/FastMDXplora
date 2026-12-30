@@ -282,6 +282,12 @@ platform, the study's `fastmdxplora.log` does ("Selected OpenMM platform"),
 `read_from` then naming it; where the live status or log is linked out of
 the study, the methods say the first piece's platform is not read.
 
+`simulation/live_status.json` says how one piece stood when it last wrote. In
+a study stopped and carried on, the one at its root is its first piece's, and
+still says `stopped` (`running`, where the run was killed) once the study has
+finished; each `segment-NNN/` has its own. Read how the study ended from its
+`manifest.json`.
+
 A study carried on in pieces whose first piece was stopped before writing
 its simulation record is read from:
 

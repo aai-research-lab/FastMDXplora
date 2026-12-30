@@ -1181,9 +1181,12 @@ def _resume(code: str, why: str, where: str, folders: list[Path],
             if folders and price and not unpriced else None)
     if study is not None:
         from fastmdxplora.batch.explorer import campaign_of
+        from fastmdxplora.simulation.runner import study_of_a_piece
 
         # A run of a study of several is carried on by its study's resume:
-        # its own ran it alone and left its study's round unjudged.
+        # its own ran it alone and left its study's round unjudged. So is a
+        # piece of a study, whose own leaves out what ran before it.
+        study = study_of_a_piece(study) or study
         study = campaign_of(study) or study
     said = _command(["resume", str(study)]) if study else {"command": RESUME, "argv": ()}
     # Its rule's rounds still to come may extend its runs past their plan:

@@ -225,6 +225,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   success. A run too short for an analysis is no failure, and a config that
   names every default analysis counts as one that names none.
   `analyses_failed` in `resume --json` names them.
+- **A study stopped a second time names the study to resume.** The message
+  named the folder of the piece it was stopped in
+  (`fastmdx resume STUDY/segment-001`), and that command made a study inside
+  the piece, whose analyses and report left out what ran before it, and exited
+  0. A piece of a study is no longer resumed or extended alone: the refusal
+  names its study. A study resumed so before still holds every piece:
+  `fastmdx resume STUDY` carries it on whole, simulating again what ran inside
+  the piece.
 - A study started from a checkpoint keeps it in its `resolved_config.yml` when
   its report or its analyses are run again. The checkpoint was taken out, so
   a rerun of that config started another run.

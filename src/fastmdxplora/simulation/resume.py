@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import os
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
@@ -1440,6 +1441,32 @@ def _carrying_on_to_its_end(root: Path) -> Iterator[None]:
             say_how_it_ended(root, was, carried_on=True)
 
 
+def _piece(root: str | Path) -> tuple[Path, Path] | None:
+    """``root`` and the study it is a piece of, or None. By the path as given
+    first: a piece moved elsewhere and linked back is still one."""
+    from fastmdxplora.simulation.runner import study_of_a_piece
+
+    given = Path(root).expanduser()
+    for path in (Path(os.path.abspath(given)), given.resolve()):
+        study = study_of_a_piece(path)
+        if study is not None:
+            return path, study
+    return None
+
+
+def a_piece_of(root: str | Path, study: str | None = None) -> str | None:
+    """Why the folder ``root`` is neither resumed nor extended, where it is a
+    piece of a study: done alone, it made a study inside the piece whose
+    analyses and report left out what ran before it, and said it was done.
+    ``study``: the one to name, where not the one the piece is in."""
+    found = _piece(root)
+    if found is None:
+        return None
+    path, its = found
+    return (f"{path} is a piece of the study in {its}, not a study: carried on alone, its "
+            f"analyses would leave out what ran before it. Name the study, {study or its}.")
+
+
 def extend_study(study: str | Path, *, total_ns: float | None = None,
                  more_ns: float | None = None,
                  analyse: bool = True,
@@ -1461,6 +1488,9 @@ def extend_study(study: str | Path, *, total_ns: float | None = None,
     a discontinuity is worse than one that never ran.
     """
     root = Path(study).expanduser().resolve()
+    piece = a_piece_of(study)
+    if piece:
+        return {"ok": False, "stage": "planning", "error": piece}
     # A study, or a run of one, going elsewhere or run or held by another
     # process here (its lock, its study's or another run's), is refused
     # before anything is written: an extension run into a live run joined
@@ -1571,6 +1601,9 @@ def extension_planned(study: str | Path, *, total_ns: float | None = None,
     from fastmdxplora.analysis.joining import survey_segments
 
     root = Path(study).expanduser().resolve()
+    piece = a_piece_of(study)
+    if piece:
+        return None, None, piece
     held = _held_elsewhere(root)
     if held:
         return None, None, held.replace(_STILL_GOING, _STILL_GOING_TO_EXTEND)
@@ -3562,6 +3595,14 @@ def resume_study(study: str | Path, *,
     what is held on this machine still refuses it.
     """
     root = Path(study).expanduser().resolve()
+    found = _piece(study)
+    if found:
+        # A run's piece is resumed by the whole study, as `_the_study_of` says.
+        from fastmdxplora.simulation.runner import _the_study_of
+
+        whole = _the_study_of(found[0])
+        return {"study": whole, "ok": False, "did": RESUMED_NOTHING,
+                "error": a_piece_of(study, whole)}
     # Refused before anything is written while another process carries the
     # study or one of its runs on (a resume rewrote a run's report, then
     # was refused at the run a round was extending).
