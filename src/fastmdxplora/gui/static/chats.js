@@ -141,10 +141,9 @@
     var agent = panel();
     if (!agent) return;
     besideThePage();
-    agent.fresh(study).then(function () {
-      var box = el("agent-request");
-      if (box) box.focus();
-    });
+    agent.fresh(study).catch(function () {});
+    var box = el("agent-request");
+    if (box) box.focus();
   }
 
   function wire() {

@@ -133,6 +133,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A new conversation begun just as a run starts, with New or from the
+  sidebar, stays new, in the run's study. The conversation that had started
+  the run could come back over it a moment later, and Send could stay waiting
+  until the page was reloaded.
 - A side panel opened by its keyboard shortcut stays open when the study's first
   status arrives after it (on a slow machine it shut), and one opened by the
   shortcut or from the status bar stays open when its run finishes.
