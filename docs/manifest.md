@@ -190,6 +190,7 @@ length actually reached.
 | `setup/setup_parameters.json` | Every resolved setup parameter, the input structure's provenance, the force field that was chosen, and the solvated atom count |
 | `simulation/simulation_parameters.json` | Every resolved simulation parameter, the platform actually used, the pressure used, frames written, and the length actually reached |
 | `analysis/analysis_manifest.json` | The plan, the load settings, frame/atom/residue counts, and a result record per analysis |
+| `analysis/analysis_manifest.json`: `trajectory_input` | The trajectory whose frames were analysed, as it was given; `trajectory_read_at` is where that file was (empty where several were given), and `analysed_in` the folder the analyses were written to. If `trajectory_read_at` is not in the folder that holds `analysed_in`, the numbers are of frames from elsewhere. Both are the paths when it was analysed, so they still agree in a study moved since. A study's own is `simulation/production.dcd`, or `joined/production.dcd` where pieces were joined |
 | `analysis/<name>/options.json` | One analysis's selection, every option, its findings, and **the format of the `.dat` file beside it** |
 
 ### `resolved`: the settings a phase worked out

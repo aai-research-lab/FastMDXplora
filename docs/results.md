@@ -142,7 +142,14 @@ it: whether the system had stopped changing by the time averaging started, and
 how many independent observations the average rests on. Where either is
 unresolved, the mean is withheld and the withholding says which condition it
 was: `analysis.sampling.correlation_unresolved`,
-`analysis.sampling.too_few_frames`, `analysis.sampling.drifting`.
+`analysis.sampling.too_few_frames`, `analysis.sampling.still_drifting` (for
+pieces joined, `analysis.sampling.drifting`).
+
+A quantity with the same value in every frame averaged keeps its value and has
+no error (`analysis.sampling.no_variance`): there is no spread to put one on. A
+contact held throughout is one. A longer run helps only if the quantity goes on
+to change, so none is advised; if it should have varied, check what was
+selected.
 
 The companion question is how much further the run would have to go, and it has
 an answer. An analysis that withholds its mean for want of sampling records it

@@ -180,7 +180,7 @@ is a time, so the number of steps follows the timestep: at 4 fs, 1.5 ns is
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `duration_ns` | int or float | 2 ns | Production length; 0 equilibrates and stops |
+| `duration_ns` | int or float | 2 ns | Production length; 0 equilibrates and stops, and is refused beside analyses named in `analysis.include`, which would have no frames to read (unless a trajectory is given for them) |
 | `nvt_duration_ns` | int or float | 500 ps | NVT equilibration |
 | `npt_duration_ns` | int or float | 1 ns | NPT equilibration |
 | `production_steps` | int | what 2 ns is at the timestep | In place of `duration_ns`; both are refused unless they say the same length |

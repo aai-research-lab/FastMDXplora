@@ -49,8 +49,22 @@ analysis:
 | `coordination_number` | How many of one selection sit within a shell of the other |
 | `dihedrals` | Backbone phi, psi and omega, with the Ramachandran plot |
 
-`coordination_number`'s cutoff is asked for, or read from this run's own first
-minimum in g(r): never assumed, because the radius decides the number.
+`coordination_number` counts within `cutoff`. By default (`cutoff: rdf`) that
+is this run's own first minimum in g(r); a distance in nm sets your own. The
+radius decides the number, so none is assumed.
+
+The first shell is the first hill of g(r) that falls away again, not the
+tallest, and it has to stand clear of the curve's noise. Around a water oxygen
+that gives 3.8 hydrogens within 0.24 nm: its own two and about 1.8 from hydrogen
+bonds. Up to 2.6.1 the tallest hill was taken, so counts can differ: for these
+hydrogens it gave about 30, or refused.
+
+Where no first shell can be read, `rdf` names no peak and `coordination_number`
+is refused. The reason says what the curve does (still climbing where it ends,
+under the density far out, no hill clear of its noise) and, where something
+would help, what. To count all the same, give a distance, `cutoff: 0.35`; it has
+to be at most half the shortest lattice vector of the cell, and 3 nm. Short runs are read
+over more pairs of atoms than up to 2.6.1, so g(r) takes longer for water.
 
 ### Geometry
 
