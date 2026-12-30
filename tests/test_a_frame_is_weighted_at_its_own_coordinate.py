@@ -576,3 +576,67 @@ def test_atoms_numbered_otherwise_are_not_called_another_s(tmp_path) -> None:
     _weights, said = weights_for_run(tmp_path / "analysis", rounded.time, rounded,
                                      the_run_s_file=False)
     assert "not those the run saved" not in said.get("reason", "")
+
+
+def test_a_share_unpacked_by_hand_is_the_study_it_was(tmp_path) -> None:
+    """Its record names its folder by a word that the software puts back when
+    it opens the zip. Unpacked by hand, its own frames were called another's."""
+    import zipfile
+
+    from fastmdxplora.cli.main import main
+    from fastmdxplora.report.document import _made_from_elsewhere
+    from fastmdxplora.report.reweighted import biased_by, load_reweighted
+    from fastmdxplora.sharing import STUDY
+
+    root = tmp_path / "study"
+    whole, _torsion = _with_ions(root)
+    ask = ["analyze", "--output", str(root), "--rerun", "--analyses", "rg"]
+    copy = root / "copy.dcd"
+    whole.save_dcd(str(copy))
+    for more, own in (([], True), (["--trajectory", str(copy), "--saving-interval-ps", "1",
+                                    "--topology", str(root / "simulation/topology.pdb")], False)):
+        assert main([*ask, *more]) == 0
+        manifest = root / "analysis" / "analysis_manifest.json"
+        shared = tmp_path / f"shared{own}.zip"
+        with zipfile.ZipFile(shared, "w") as archive:
+            for path in sorted(root.rglob("*")):
+                if path.is_file():
+                    data = path.read_bytes()
+                    if path == manifest:
+                        data = data.replace(str(root).encode(), STUDY.encode())
+                    archive.writestr(str(path.relative_to(root)), data)
+        there = tmp_path / f"unpacked{own}"
+        zipfile.ZipFile(shared).extractall(there)
+        assert STUDY in (there / "analysis" / "analysis_manifest.json").read_text()
+        assert load_reweighted(there)["quantities"] and biased_by(there) == "metadynamics"
+        assert (_made_from_elsewhere(there) == "") is own
+        assert "not to be used" not in _made_from_elsewhere(there)
+        # As 2.6.1 left it, with no word of a check: its own is shown still.
+        record = there / "analysis/reweighted/reweighted_averages.json"
+        was = json.loads(record.read_text())
+        was["provenance"].pop("frames_checked", None)
+        record.write_text(json.dumps(was))
+        assert bool(load_reweighted(there)["quantities"]) is own
+
+
+def test_a_run_of_a_share_unpacked_by_hand_is_its_own(tmp_path) -> None:
+    """The word is the study's folder, two above a run's own."""
+    from fastmdxplora.cli.main import main
+    from fastmdxplora.report.reweighted import load_reweighted
+    from fastmdxplora.sharing import STUDY
+
+    study = tmp_path / "study"
+    run = study / "runs" / "s1__a"
+    _with_ions(run)
+    assert main(["analyze", "--output", str(run), "--rerun", "--analyses", "rg"]) == 0
+    manifest = run / "analysis" / "analysis_manifest.json"
+    said = json.loads(manifest.read_text().replace(str(study), STUDY))
+    # As 2.6.1 wrote it.
+    said["trajectory_input"] = said.pop("trajectory_read_at")
+    said.pop("analysed_in")
+    manifest.write_text(json.dumps(said))
+    record = run / "analysis/reweighted/reweighted_averages.json"
+    was = json.loads(record.read_text())
+    was["provenance"].pop("frames_checked", None)
+    record.write_text(json.dumps(was))
+    assert load_reweighted(run)["quantities"]

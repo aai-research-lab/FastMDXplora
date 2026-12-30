@@ -131,7 +131,7 @@ def test_the_methods_say_an_older_one_is_old_where_it_is_not_analysed(tmp_path) 
     assert "Averages reweighted by that version take whole Gaussians" in said
     ms.sum_surface_again(study)
     said = surface_said(study / "simulation")
-    assert "the 120 hills" in said and "It was summed again" in said
+    assert "the 120 hills" in said and "surface was summed again" in said and "kJ/mol" in said
 
 
 def test_the_analysis_and_the_report_hold_the_same_surface(tmp_path) -> None:
