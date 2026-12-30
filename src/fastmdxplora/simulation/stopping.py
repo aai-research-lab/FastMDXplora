@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-from fastmdxplora.refusals import StudyError
+from fastmdxplora.refusals import CodedError, StudyError
 from fastmdxplora.statistics import with_its_error
 
 __all__ = ["RoundEnded", "StopTarget", "brought_up", "check_stopping", "judge", "round_ended",
@@ -131,6 +131,99 @@ def targets_of(stop_when: dict[str, Any]) -> list[StopTarget]:
                                   None if absolute is None else float(absolute),
                                   None if relative is None else float(relative)))
     return targets
+
+
+#: What gives its values in nm: an error of 0.01 nm is an example for these.
+_IN_NM = {"rmsd", "rg", "ligand_rmsd", "pair_distance", "end_to_end"}
+
+
+def _an_example(names: list[str]) -> str:
+    return "[" + ", ".join(
+        f"{{analysis: {name}, " + ("standard_error: 0.01}" if name in _IN_NM
+                                   else "relative_error: 0.05}") for name in names) + "]"
+
+
+def _one_it_runs(analysis: Any) -> str:
+    """An analysis the study runs and a rule can judge, for the example."""
+    from fastmdxplora.analysis.orchestrator import _REGISTRY
+
+    block = analysis if isinstance(analysis, dict) else {}
+    judged = judgeable_analyses()
+    listed = [one for one in _names_in(block, "include") if one in judged]
+    if listed:
+        return listed[0]
+    usual = [one for one in ("rmsd", "rg", "sasa", "hbonds")
+             if one in _REGISTRY and one not in _names_in(block, "exclude")]
+    return usual[0] if usual else "rmsd"
+
+
+def _names_in(analysis: dict[str, Any], key: str) -> list[str]:
+    value = analysis.get(key) or []
+    return ([part.strip() for part in value.split(",") if part.strip()]
+            if isinstance(value, str) else list(value))
+
+
+def _refuse_what_is_left_out(config: dict[str, Any], stop_when: dict[str, Any], *,
+                             replicas: bool, runs: int, phases: list[str]) -> None:
+    """Refuse a rule with two or more of its three parts left out, all at once,
+    with one that is accepted: each was refused alone, so a rule took four
+    runs to write. One left out alone has its own refusal, with more to say.
+    Analyses named with no error (`measures: rmsd`) are a part left out."""
+    measures, ceiling = stop_when.get("measures"), stop_when.get("max_duration_ns")
+    if isinstance(measures, str):
+        bare = _names_in({"measures": measures}, "measures")
+    else:
+        bare = [one for one in measures if isinstance(one, str)] if isinstance(
+            measures, list) else []
+    needs = []
+    if bare:
+        needs.append("`measures` to say how well each analysis must be known, not its name alone")
+    elif not measures:
+        needs.append("`measures`, what must be determined and how well")
+    if ceiling is None:
+        needs.append("`max_duration_ns`, the most production any run may reach")
+    alone = str(stop_when.get("independent_starts") or "required") == "required" and (
+        not replicas or runs < 2)
+    if alone:
+        needs.append("runs that start independently (`simulation.random_seed` swept over three "
+                     "or more values), or `independent_starts: not_required` to judge one run "
+                     "by itself")
+    if len(needs) < 2 and not bare:
+        return
+    import yaml
+
+    simulation = config.get("simulation") or {}
+    # What is given already stands in the example.
+    if bare or not measures:
+        given = _an_example(bare or [_one_it_runs(config.get("analysis"))])
+        if bare and isinstance(measures, list) and len(bare) < len(measures):
+            given = yaml.safe_dump(
+                [yaml.safe_load(_an_example([one]))[0] if isinstance(one, str) else one
+                 for one in measures], default_flow_style=True, width=10_000).strip()
+    else:
+        given = yaml.safe_dump(measures, default_flow_style=True, width=10_000).strip()
+    said = ["simulation:", "  stop_when:", f"    measures: {given}", "    max_duration_ns: "
+            f"{max(200, math.ceil(10 * first_piece_ns(simulation))) if ceiling is None else ceiling}"]
+    if alone:
+        said += ["sweep:", "  simulation.random_seed: [1, 2, 3]"]
+    example = "\n".join(said)
+    # What else the study has that no rule can be used with, or that this one
+    # cannot: said now, not once the rule is written.
+    more = ""
+    try:
+        written = yaml.safe_load(example)
+        check_study({**config, "simulation": {**simulation, "stop_when": {
+            **stop_when, **written["simulation"]["stop_when"]}},
+            "sweep": {**(config.get("sweep") or {}), **written.get("sweep", {})}}, phases=phases)
+    except (StudyError, yaml.YAMLError) as refused:
+        more = f"\nThis study has more to put right for it. {refused}"
+    raise StudyError(
+        f"simulation.stop_when needs {'; '.join(needs[:-1])}{'; and ' if needs[1:] else ''}"
+        f"{needs[-1]}. For example:\n\n{example}\n{more}",
+        code="config.option.missing_companion", option="simulation.stop_when",
+        requires=[name for name, absent in (
+            ("measures", bool(bare) or not measures), ("max_duration_ns", ceiling is None),
+            ("independent_starts", alone)) if absent])
 
 
 def judgeable_analyses() -> list[str]:
@@ -282,7 +375,7 @@ def check_stopping(config: dict[str, Any], *, replicas: bool, runs: int,
     stop_when = simulation.get("stop_when") if isinstance(simulation, dict) else None
     if "simulation" not in phases or (carried_on and "analysis" not in phases):
         return None
-    if not stop_when:
+    if not stop_when and (carried_on or not isinstance(stop_when, dict)):
         whose = "" if carried_on else rule_in_part(config)
         if whose:
             raise StudyError(
@@ -307,6 +400,8 @@ def check_stopping(config: dict[str, Any], *, replicas: bool, runs: int,
         raise StudyError("simulation.stop_when is a block of settings, not a value.",
                          code="config.option.wrong_type", option="simulation.stop_when",
                          expected_type="mapping", found_type=type(stop_when).__name__)
+    if not carried_on:
+        _refuse_what_is_left_out(config, stop_when, replicas=replicas, runs=runs, phases=phases)
     targets = targets_of(stop_when)
     judgeable = judgeable_analyses()
     for target in targets:
@@ -429,10 +524,40 @@ def _check_their_analyses(each: list[tuple[str, dict[str, dict[str, Any]]]],
     its first piece ran, and then there was nothing to judge. Everything at
     fault is named, the study's own block and each system or run, so all is
     put right at once."""
-    def named(analysis: dict[str, Any], key: str) -> list[str]:
-        value = analysis.get(key) or []
-        return ([part.strip() for part in value.split(",") if part.strip()]
-                if isinstance(value, str) else list(value))
+    named = _names_in
+    from fastmdxplora.analysis.orchestrator import _REGISTRY
+
+    # Measured only where they are listed: of which two groups is not in the
+    # trajectory. With no list, the study ran and had nothing to judge.
+    for target in targets:
+        if not getattr(_REGISTRY.get(target.analysis), "requires_naming", False):
+            continue
+        whose = [who for who, options in each
+                 if not named(options.get("analysis") or {}, "include")]
+        if whose:
+            where = "" if not any(whose) and len(whose) == len(each) else " for " + ", ".join(
+                who or "the study's other runs" for who in dict.fromkeys(whose[:5]))
+            raise StudyError(
+                f"simulation.stop_when judges {target.analysis}, which is run only where "
+                f"`analysis.include` lists it, and there is none{where}. List it there "
+                "with the others wanted, since a list is run as it is given, and give its "
+                f"settings under `analysis.options.{target.analysis}`.",
+                code="config.option.missing_companion", option="analysis.include",
+                requires=[target.analysis])
+        for who, options in each:
+            given = ((options.get("analysis") or {}).get("options") or {}).get(target.analysis)
+            try:
+                _REGISTRY[target.analysis](**{
+                    key: value for key, value in (given if isinstance(given, dict) else {}).items()
+                    if not str(key).startswith("_")})
+            except CodedError as refused:
+                raise StudyError(
+                    f"simulation.stop_when judges {target.analysis}{' for ' + who if who else ''}, "
+                    f"which would not run: {refused} Give it under "
+                    f"`analysis.options.{target.analysis}`.",
+                    code="config.option.missing_companion",
+                    option=f"analysis.options.{target.analysis}",
+                    requires=[target.analysis]) from refused
 
     parts, every = [], []
     for key in ("include", "exclude"):
