@@ -164,6 +164,25 @@ class TestTheLineHoldsTheWork(unittest.TestCase):
         self.assertIsNotNone(second)
         self.assertEqual(second.segment, 1)
 
+    def test_a_segment_left_unreleased_is_taken_up(self):
+        # A worker cut off between finish()'s two writes leaves this.
+        self.queue.submit("campaign", "simulate", {"system": "a"},
+                          estimate_s=3600, segments=2)
+        first = self.queue.claim("campaign")
+        write = self.queue._db
+
+        class CutOff:
+            def execute(self, sql, args=()):
+                if args[-1:] == ("blocked",):
+                    raise KeyboardInterrupt
+                return write.execute(sql, args)
+
+        self.queue._db = CutOff()
+        with self.assertRaises(KeyboardInterrupt):
+            self.queue.finish(first.id, seconds=1)
+        self.queue._db = write
+        self.assertEqual(self.queue.claim("campaign").segment, 1)
+
     def test_abandoning_drops_the_rest_of_the_chain(self):
         # The point of segmenting. A trajectory whose interface has already
         # come apart does not need the other eighty nanoseconds, and on one
@@ -242,6 +261,43 @@ class TestTheBudgetIsArithmetic(unittest.TestCase):
         self.assertEqual(failed[0].refusal.code,
                          "environment.budget.exhausted")
         self.assertIn("remaining_hours", failed[0].refusal.details)
+
+    def test_what_waits_on_a_job_that_did_not_fit_is_abandoned(self):
+        # Left blocked, a polling worker waited for them without end.
+        self.queue.set_budget("campaign", hours=1)
+        self.queue.submit("campaign", "simulate", {"a": 1},
+                          estimate_s=9 * 3600, segments=3)
+        self.assertIsNone(self.queue.claim("campaign"))
+        self.assertEqual([j.status for j in self.queue.jobs("campaign")],
+                         ["failed", "abandoned", "abandoned"])
+
+    def test_a_later_segment_that_does_not_fit_abandons_the_rest(self):
+        self.queue.set_budget("campaign", hours=10)
+        self.queue.submit("campaign", "simulate", {"a": 1},
+                          estimate_s=9 * 3600, segments=3)
+        first = self.queue.claim("campaign")
+        self.queue.finish(first.id, seconds=9 * 3600)
+        self.assertIsNone(self.queue.claim("campaign"))
+        self.assertEqual([j.status for j in self.queue.jobs("campaign")],
+                         ["done", "failed", "abandoned"])
+
+    def test_a_queue_already_left_blocked_is_cleared(self):
+        # As a worker cut off between the two writes leaves it, and as
+        # queues written before held it.
+        self.queue.set_budget("campaign", hours=1)
+        self.queue.submit("campaign", "simulate", {"a": 1},
+                          estimate_s=9 * 3600, segments=3)
+
+        def cut_off(*args, **kwargs):
+            raise KeyboardInterrupt
+
+        self.queue._abandon_after = cut_off
+        with self.assertRaises(KeyboardInterrupt):
+            self.queue.claim("campaign")
+        del self.queue._abandon_after
+        self.assertIsNone(self.queue.claim("campaign"))
+        self.assertEqual([j.status for j in self.queue.jobs("campaign")],
+                         ["failed", "abandoned", "abandoned"])
 
     def test_spending_accumulates_against_it(self):
         self.queue.set_budget("campaign", hours=10)
