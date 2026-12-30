@@ -177,6 +177,19 @@ class TestTheDraft:
         // Once a document, however often the script is run in it.
         if (window.__writes) return;
         window.__writes = []; window.__saves = []; window.__failWrites = false;
+        // The saves waited for and not yet made.
+        window.__due = new Set();
+        const later = window.setTimeout, drop = window.clearTimeout;
+        window.setTimeout = function (job, ms, ...rest) {
+            if (!job || job.name !== 'writeDraft') return later.call(this, job, ms, ...rest);
+            const id = later.call(this, () => { window.__due.delete(id); job(); }, ms);
+            window.__due.add(id);
+            return id;
+        };
+        window.clearTimeout = function (id) {
+            window.__due.delete(id);
+            return drop.call(this, id);
+        };
         const set = Storage.prototype.setItem;
         Storage.prototype.setItem = function (key, value) {
             if (String(key).startsWith('fmx.builderDraft')) {
@@ -207,6 +220,7 @@ class TestTheDraft:
         after the last change)."""
         seen = -1
         while True:
+            page.wait_for_function("() => !window.__due.size")
             count = page.evaluate("() => window.__writes.length")
             if count == seen:
                 return
@@ -460,12 +474,20 @@ class TestTheDraft:
         first.dispatch_event(ph, "change")
         self._quiet(first)
         second = context.new_page()
+        # A busy machine makes the save long after its 300 ms: waited for.
+        second.add_init_script("const soon = window.setTimeout; window.setTimeout = "
+                               "(job, ms, ...rest) => soon(job, job && job.name === "
+                               "'writeDraft' ? 2500 : ms, ...rest);")
         second.set_default_timeout(60000)
         second.goto(site["url"], wait_until="domcontentloaded")
         second.wait_for_selector(ph)
         second.fill(ph, "8.0")
         second.dispatch_event(ph, "change")
         self._quiet(second)
+        # The newer draft is saved before the older tab is left.
+        assert '"ph":"8.0"' in second.evaluate(
+            "() => Object.entries(localStorage).filter(([key]) =>"
+            " key.startsWith('fmx.builderDraft')).map(([, value]) => value).join()")
         first.reload(wait_until="domcontentloaded")
         first.wait_for_selector(ph)
         kept = first.input_value(ph)
