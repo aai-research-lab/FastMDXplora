@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from fastmdxplora.batch.explorer import ALREADY_HOLD_RESULTS
+from fastmdxplora.batch.explorer import ALREADY_HOLD_RESULTS, WORKER_ENDED
 from fastmdxplora.dependencies import dependency_error_message, missing_dependencies
 from fastmdxplora.refusals import StudyError
 
@@ -438,7 +438,8 @@ def runs_of_a_study(root: Path) -> list[dict[str, Any]] | None:
             if isinstance(to_ns, (int, float)) and to_ns > 0 and isinstance(done, (int, float)):
                 fraction = min(1.0, done / to_ns)
         elif run_id in ended and (live.get("piece") or not result or (
-                result.get("status") in ("ok", "success", "completed")
+                (result.get("status") in ("ok", "success", "completed")
+                 or result.get("error_type") == WORKER_ENDED)
                 and _short_of_its_plan(live))):
             # Interrupted, as its card says: in a later piece, before any
             # result was written, or part way, its result that of an analysis

@@ -93,3 +93,24 @@ def test_a_run_of_a_live_study_that_cannot_be_analysed_says_why(elsewhere, capsy
                                "include_phase": ["analysis"]}, output_dir=study, force=True).run()
     said = capsys.readouterr().out
     assert said.count("has no trajectory to analyse") >= 2 and "random-seed-2: " in said
+
+
+@pytest.mark.parametrize("command", ["report", "analyze"])
+def test_a_sweep_going_is_not_reported_into_runs_not_started(elsewhere, command, capsys) -> None:
+    """The report written into each run not started failed it as it began:
+    its folder "already holds output from report"."""
+    import yaml
+
+    from fastmdxplora.cli.main import main
+
+    study, _ = elsewhere
+    (study / "resolved_config.yml").write_text(yaml.safe_dump({
+        "systems": [{"id": "s1", "system": "1UBQ"}], "output": str(study),
+        "sweep": {"simulation.random_seed": [1, 2]}}))
+    (study / "batch_manifest.json").write_text(json.dumps({"runs": [], "planned": [
+        {"run_id": f"s1__random-seed-{seed}"} for seed in (1, 2)]}))
+    before = {path: path.read_bytes() for path in study.rglob("*") if path.is_file()}
+    assert main([command, "--output", str(study)]) == 1
+    assert "node42" in capsys.readouterr().err
+    assert {path: path.read_bytes() for path in study.rglob("*") if path.is_file()} == before
+    assert not (study / "runs").exists()

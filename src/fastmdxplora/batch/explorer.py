@@ -2256,6 +2256,26 @@ class BatchExplorer:
         return specs
 
     # ------------------------------------------------------------------
+    def _refuse_to_read_a_study_going(self, planned: list[str]) -> None:
+        """Refuse the analyses or the report of a study of several runs that
+        is still going. A report was written into the runs not started, each
+        of which then failed as its folder already held one; and the study's
+        record was written over with what this one knew."""
+        if (self.is_single or self.force or self.resume
+                or not planned or {"setup", "simulation"} & set(planned)):
+            return
+        from fastmdxplora.again import refused_again
+        from fastmdxplora.simulation.resume import _held_elsewhere, _still_running
+
+        if _still_running(self.output_dir):
+            raise StudyError(
+                f"{self.output_dir} is still running. Its runs are analyzed and reported as "
+                "each of them ends; run its phases again once it has stopped.",
+                code="environment.workspace.run_going")
+        held = _held_elsewhere(self.output_dir)
+        if held:
+            raise StudyError(refused_again(held), code="environment.workspace.run_going")
+
     def _refuse_to_overwrite_runs(
         self, include: list[str] | None, exclude: list[str] | None
     ) -> None:
@@ -2691,6 +2711,8 @@ class BatchExplorer:
                     f"A run of this study is still going, in {self.output_dir}. "
                     "Run it again once it has ended.", code="environment.path.exists")
 
+        self._refuse_to_read_a_study_going(phases_planned(
+            {"include_phase": include, "exclude_phase": exclude}))
         if self.rerun_windows:
             self._make_way_for_the_windows_named()
             self.resume = True
