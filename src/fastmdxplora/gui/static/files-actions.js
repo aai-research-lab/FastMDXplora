@@ -132,7 +132,7 @@
     });
     var left = plan.left_out || {};
     rows.push('<div class="files-dep-row files-off"><input type="checkbox" disabled aria-label="Never deposited">' +
-      "<span><b>Scratch, what --rerun set aside, the bundle</b> · never deposited</span>" +
+      "<span><b>Scratch, what --rerun set aside, the bundle, your tags and notes</b> · never deposited</span>" +
       '<span class="files-dep-size">' + escapeHTML(files().human(left.bytes || 0)) + "</span></div>");
     host.innerHTML = '<legend class="files-sr">What goes in the deposit</legend>' + rows.join("");
   }
@@ -203,8 +203,15 @@
       }
       done.innerHTML = "Written: " + '<a href="' + escapeHTML(said.href) + '" download class="files-mono">' +
         escapeHTML(said.path) + "</a>, " + escapeHTML(files().human(said.bytes)) + ", " + said.files +
-        " files. Its SHA-256: " + '<span class="files-mono files-sha">' + escapeHTML(said.sha256) + "</span>";
-      files().toast("The deposit is written.", "ok");
+        " files. Its SHA-256: " + '<span class="files-mono files-sha">' + escapeHTML(said.sha256) + "</span>" +
+        (said.left_out || []).map(function (one) {
+          return '<br>Left out: <span class="files-mono">' + escapeHTML(one.path) + "</span>. " +
+            escapeHTML(one.why.charAt(0).toUpperCase() + one.why.slice(1)) + ".";
+        }).join("");
+      done.scrollIntoView({ block: "nearest" });
+      var left = (said.left_out || []).length;
+      files().toast("The deposit is written" + (left ? ", with " + left + " file" + (left === 1 ? "" : "s") +
+        " left out." : "."), "ok");
       files().refresh();
     });
   }

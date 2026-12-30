@@ -110,7 +110,8 @@ def test_a_pdf_is_made_again_of_the_report_without_the_names(study, monkeypatch)
     (study / "report" / "report.pdf").write_bytes(b"%PDF of the folder")
     asked: dict = {}
 
-    def render(source, target, *, title, text):
+    def render(source, target, *, title, text, within):
+        assert within == study
         asked.update(source=source, title=title, text=text)
         Path(target).write_bytes(b"%PDF again")
         return Path(target)
@@ -274,7 +275,7 @@ def test_a_pdf_older_than_the_report_is_made_again(study, monkeypatch):
     made.write_bytes(b"%PDF of /home/drsmith")
     os.utime(made, (10**9, 10**9))
     asked: list = []
-    monkeypatch.setattr(pdf, "render_pdf", lambda _s, target, *, title, text: (
+    monkeypatch.setattr(pdf, "render_pdf", lambda _s, target, *, title, text, within: (
         asked.append(title), Path(target).write_bytes(b"%PDF again"), Path(target))[-1])
     assert _bundled(study)["report/report.pdf"] == b"%PDF again"
     assert asked == ["My_study (310 K)"]

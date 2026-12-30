@@ -37,7 +37,7 @@ import stat
 import tempfile
 import zipfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date, datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -170,8 +170,11 @@ def _record_read(path: Path, what: str, root: Path) -> bool:
 
 
 def _load(path: Path) -> Any:
+    # Through `record_access`: held to the study where the read is.
+    from fastmdxplora import record_access
+
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(record_access.read_text(path, encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -692,9 +695,58 @@ class _Scrubber:
         return ""
 
 
+def _where_it_ran(folder: Path, runs: Iterable[str] = ()) -> list[str]:
+    """The folder a study, or its ``runs``, ran in, where its Manifest gives it
+    only as it was typed (`-o study`): by its analyses' record, which names it
+    whole. Moved since, that folder is said nowhere else."""
+    def ran_in(at: Path) -> str:
+        found = _load(at / "analysis" / "analysis_manifest.json")
+        found = found if isinstance(found, dict) else {}
+        name = found.get("analysed_in")
+        if (isinstance(name, str) and _absolute(name)
+                and name.replace("\\", "/").endswith("/analysis")):
+            return name[:-len("/analysis")]
+        return ""
+
+    out = [ran_in(folder)]
+    for run in runs:
+        at = ran_in(folder / "runs" / run)
+        if at.replace("\\", "/").endswith(f"/runs/{run}"):
+            out.append(at[:-len(f"/runs/{run}")])
+    return [place for place in dict.fromkeys(out) if not _holds(place, folder)]
+
+
+def _said_of(study: Path) -> list[str]:
+    """Where the study of several runs above a run says it ran. Read in a hold
+    of its own, as the reader may be held to the run (`campaign_of`)."""
+    from fastmdxplora import record_access
+
+    names = ("manifest.json", "batch_manifest.json")
+    try:
+        held = study.resolve()
+        with record_access.confined_records(
+                held, lambda path: path.parent == held and path.name in names):
+            found = [_load(held / name) for name in names]
+    except OSError:
+        return []
+    said = [str(one.get("output_dir") or "") for one in found if isinstance(one, dict)]
+    return [place for place in said if _absolute(place)]
+
+
+def _holds(place: str, folder: Path) -> bool:
+    """Whether ``place``, recorded as where a study or a run was, is a home
+    folder, the top of a disk or a folder above ``folder``: said as the
+    study's, it would take every path in it along."""
+    at = os.path.normpath(place).rstrip("/")
+    return (len(at.strip("/\\")) < 2 or at in ("/home", "/Users", "/scratch")
+            or any(str(one) == at or str(one).startswith(at + "/")
+                   for one in (Path(os.path.expanduser("~")), folder.absolute().parent)))
+
+
 def scrubber_of(root: Path) -> _Scrubber:
     """What says the study's folder, home folders and its computers' names as
-    placeholders, for the report's own bundle of the study at ``root``."""
+    placeholders, for the report's own bundle and a data deposit of the study
+    at ``root``."""
     from fastmdxplora.batch.explorer import campaign_of
 
     def record(folder: Path) -> dict[str, Any]:
@@ -707,6 +759,18 @@ def scrubber_of(root: Path) -> _Scrubber:
 
     manifest = record(root)
     roots = places(root)
+    # A study of several runs has its record, and its runs, in another file.
+    several = _load(root / "batch_manifest.json")
+    several = several if isinstance(several, dict) else {}
+    if several.get("output_dir"):
+        roots.append(str(several["output_dir"]))
+    named = {str(run["run_id"]) for key in ("planned", "runs")
+             for run in (several.get(key) if isinstance(several.get(key), list) else [])
+             if isinstance(run, dict) and run.get("run_id")}
+    runs = manifest.get("runs")
+    named |= {run for run in (runs if isinstance(runs, list) else []) if isinstance(run, str)}
+    phases = list(manifest.get("phases") or [])
+    roots += _where_it_ran(root, sorted(named))
     demo = _load(root / "demo.json")
     if isinstance(demo, dict) and demo.get("made_in"):
         roots.append(str(demo["made_in"]))
@@ -714,15 +778,23 @@ def scrubber_of(root: Path) -> _Scrubber:
     study = campaign_of(root)
     if study is not None:
         # A run names what its study prepared once for every run.
-        rules.update({place: ("../..", False) for place in places(study)})
-    for system in _prepared_elsewhere(root):
+        rules.update({place: ("../..", False) for place in (
+            str(study.absolute()), str(study.resolve()), *_said_of(study))})
+    for run in sorted(named):
+        its = record(root / "runs" / run)
+        phases += its.get("phases") or []
+        at = str(its.get("output_dir") or "")
+        # Not one that holds the study, whose other paths are no run's.
+        if at and not _holds(at, root) and not any(
+                place.startswith(at.rstrip("/") + "/") for place in roots):
+            rules.setdefault(at, (f"runs/{run}", False))
+    for system in dict.fromkeys(name for folder in (root, *(root / "runs" / run for run in sorted(named)))
+                                for name in _prepared_elsewhere(folder)):
         # Not in the bundle: said as a folder that was somebody's.
         if not any(system == at or system.startswith(at.rstrip("/") + "/")
                    for at in (*roots, *rules)):
             rules[system] = (f"{HOME}/{_base_name(system)}", False)
-    runs = manifest.get("runs")
-    return _Scrubber(roots, _hosts(root, {**manifest, "runs": [
-        run for run in (runs if isinstance(runs, list) else []) if isinstance(run, str)]}), rules)
+    return _Scrubber(roots, _hosts(root, {"phases": phases, "runs": sorted(named)}), rules)
 
 
 def _prepared_elsewhere(root: Path) -> list[str]:
@@ -805,6 +877,8 @@ def document_scrubbed(rel: str, source: Path, scrub: _Scrubber) -> bytes | None:
     they do and cannot be made without."""
     import io
 
+    from fastmdxplora import record_access
+
     name = PurePosixPath(rel).name
     if name == "slides.pptx":
         try:
@@ -830,7 +904,8 @@ def document_scrubbed(rel: str, source: Path, scrub: _Scrubber) -> bytes | None:
     if name != "report.pdf":
         return None
     try:
-        report = source.with_name("report.md").read_text(encoding="utf-8")
+        # Held to the study where the read is: a link out of it is not followed.
+        report = record_access.read_text(source.with_name("report.md"), encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         raise ShareRefused(str(exc), code="environment.share.unscrubbed", path=rel) from exc
     text, used = scrub(report)
@@ -846,10 +921,34 @@ def document_scrubbed(rel: str, source: Path, scrub: _Scrubber) -> bytes | None:
     with tempfile.TemporaryDirectory(prefix="fastmdx-share-") as folder:
         try:
             made = render_pdf(source.with_name("report.md"), Path(folder) / "report.pdf",
-                              title=title, text=_markdown_plain(text))
+                              title=title, text=_markdown_plain(text),
+                              within=source.parents[len(PurePosixPath(rel).parts) - 1])
             return made.read_bytes()
         except Exception as exc:  # noqa: BLE001 - left out, and said
             raise ShareRefused(str(exc), code="environment.share.unscrubbed", path=rel) from exc
+
+
+#: Why a prepared system's file is left out.
+NAMES_A_FOLDER = "it names a folder of this computer, and is of use only as it is"
+
+
+def as_given(rel: str, source: Path, scrub: _Scrubber) -> tuple[bytes | None, str, str | None]:
+    """The study's file ``rel`` as the report's bundle and a data deposit hold
+    it: its bytes with its paths and names said as placeholders, or None where
+    it goes as it is; what is still there that should not be, or ''; and why
+    it is left out, where it cannot be given without them."""
+    held = text_of(rel, source, scrub)
+    if PurePosixPath(rel).name in _AS_THEY_ARE:
+        # A run finds its system by its content: whole, or not at all.
+        named = held is not None and scrub.left(held[0], hosts=False)
+        return None, "", NAMES_A_FOLDER if named else None
+    if held is not None:
+        text, used, left = text_scrubbed(rel, held[0], scrub)
+        return text.encode(held[1]) if used else None, left, None
+    try:
+        return document_scrubbed(rel, source, scrub), "", None
+    except ShareRefused:
+        return None, "", UNSCRUBBED_DOCUMENT
 
 
 def _title_and_summary(root: Path, manifest: dict[str, Any], scrub: _Scrubber
@@ -1642,6 +1741,7 @@ def _packed(root: str | Path, to: str | Path, *, everything: bool, license_id: s
     roots = [str(root.absolute()), str(real), str(manifest.get("output_dir") or "")]
     if isinstance(demo, dict) and demo.get("made_in"):
         roots.append(str(demo["made_in"]))
+    roots += _where_it_ran(root, manifest.get("runs") or [])
     roots = [r for r in roots if r and _absolute(r)]
     from fastmdxplora.simulation.pipeline import FETCHED_RECORD
 

@@ -14,6 +14,11 @@ trajectory is made of. The figures are of one kind, SVG or PNG, each kept
 in the other where it has no twin of the kind chosen, and the report keeps
 the pictures it shows.
 
+It is published, so it names nobody: what a shared study never holds it does
+not either (`sharing.pack.never_shared`), and its files say the study's
+folder, home folders and the computer's name as a shared study's do
+(`sharing.pack.as_given`). `SHA256SUMS` is of the files as they are in it.
+
 It is written into the study's `deposit/` folder, under a name of its own
 and renamed into place, so a reader never sees half of one; one at a time,
 and not while the study runs.
@@ -22,6 +27,7 @@ and not while the study runs.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import threading
@@ -82,15 +88,22 @@ _TWINNED = frozenset({".svg", ".png", ".jpg", ".jpeg"})
 
 _NEVER = frozenset({"scratch", "previous", "deposit"})
 
+#: The archive's comment, by which the Files page tells one from an earlier
+#: version's, which named the person's folders and computer.
+NAMES_NOBODY = b"FastMDXplora data deposit, 2"
+
 
 def set_of(entry: dict[str, Any], trajectory_parts: dict[str, str]) -> str | None:
     """The set a file of the study goes in, or None for what never goes:
-    the scratch, what was set aside, the bundle and earlier deposits.
+    the scratch, what was set aside, the bundle, earlier deposits, and what
+    a shared study never holds (the person's tags and notes, say).
     ``trajectory_parts`` are the trajectories and their topologies, each
     with its set (:func:`_trajectory_parts`)."""
+    from fastmdxplora.sharing.pack import never_shared
+
     phase = entry["phase"]
     path = PurePosixPath(entry["path"])
-    if phase in _NEVER or path.name == "project_bundle.zip":
+    if phase in _NEVER or never_shared(entry["path"]):
         return None
     if entry["path"] in trajectory_parts:
         return trajectory_parts[entry["path"]]
@@ -254,25 +267,33 @@ def _human(size: int) -> str:
 
 
 def readme(root: Path, files: list[dict[str, Any]], *, name: str,
-           when: datetime | None = None) -> str:
+           when: datetime | None = None, left: list[tuple[str, str]] | None = None) -> str:
     """The deposit's README, written from the study's records: what was
     simulated and how, with what software, how to read the trajectory,
-    every file and what it is, how to check them, and how to cite."""
+    every file and what it is, what its files say in place of this computer's
+    folders, how to check them, and how to cite. ``left``: each file ticked
+    that is not in it, and why."""
     import fastmdxplora
+    from fastmdxplora.sharing.pack import HOME, HOST, STUDY, scrubber_of, text_scrubbed
 
     root = Path(root)
     manifest = _load(root / "manifest.json")
     manifest = manifest if isinstance(manifest, dict) else {}
     when = when or datetime.now(timezone.utc)
+    scrub = scrubber_of(root)
+
+    def given(text: Any) -> str:
+        return text_scrubbed("README.md", str(text), scrub)[0]
+
     lines = [f"# {name.replace('_', ' ')}", ""]
-    system = manifest.get("system")
+    system = given(manifest.get("system") or "")
     lines.append(f"A molecular dynamics study{f' of {system}' if system else ''}, as FastMDXplora "
                  f"wrote it in the folder `{root.name}`. This deposit was written from the study's "
                  f"records on {when.strftime('%d %B %Y')}.")
     lines.append("")
     methods = _methods(root)
     if methods:
-        lines += ["## What was done", "", methods.strip(), ""]
+        lines += ["## What was done", "", given(methods.strip()), ""]
     software = []
     version = manifest.get("version")
     if version:
@@ -303,14 +324,21 @@ def readme(root: Path, files: list[dict[str, Any]], *, name: str,
     lines += ["", f"{len(files)} files, {_human(sum(f['size'] for f in files))}. Left out: the "
               "Viewer's scratch and the live view's snapshots, anything set aside when a phase "
               "was run again, and the project bundle, a copy of the rest.", ""]
+    if left:
+        lines += ["Left out too:", ""] + [f"- `{path}`: {why}." for path, why in left] + [""]
+    lines += ["## Folders and computers", "",
+              "Where a file named a folder or a computer of the person who ran the study, it "
+              f"says `{STUDY}` for the study's folder, `{HOME}` for a home folder and `{HOST}` "
+              "for a computer; a Markdown file writes these with backslashes. The report's PDF "
+              "may have been made again without them. Nothing else is changed.", ""]
     lines += ["## Checking the files", "",
-              "`SHA256SUMS` gives every file's SHA-256. In this folder:", "", "```",
+              "`SHA256SUMS` gives every file's SHA-256, as it is here. In this folder:", "", "```",
               "sha256sum -c SHA256SUMS          # Linux",
               "shasum -a 256 -c SHA256SUMS      # macOS", "```", ""]
     citation = manifest.get("citation") or getattr(fastmdxplora, "__citation__", "")
     doi = manifest.get("doi") or getattr(fastmdxplora, "__doi__", "")
     if citation:
-        lines += ["## Citing", "", "The software that ran the study:", "", str(citation)
+        lines += ["## Citing", "", "The software that ran the study:", "", given(citation)
                   + (f" https://doi.org/{doi}" if doi and doi not in str(citation) else ""), ""]
     return "\n".join(lines)
 
@@ -414,25 +442,43 @@ def write_deposit(root: Path, records: list[dict[str, Any]], *, sets: list[str],
         handle, named = tempfile.mkstemp(dir=folder, prefix=f".{target.stem}.", suffix=".tmp")
         os.close(handle)
         temporary = Path(named)
-        text = readme(root, files, name=target.stem)
         sums = []
+        given: list[dict[str, Any]] = []
+        left: list[tuple[str, str]] = []
+        from fastmdxplora.sharing.pack import as_given, scrubber_of
         from fastmdxplora.study_files import STORED
 
+        scrub = scrubber_of(root)
+
         with zipfile.ZipFile(temporary, mode="w", allowZip64=True) as archive:
+            archive.comment = NAMES_NOBODY
             for entry in files:
                 source = root / entry["path"]
                 if progress is not None:
                     progress(entry["path"])
+                body, still, why = as_given(entry["path"], source, scrub)
+                if why or still:
+                    left.append((entry["path"], why or "it names a folder or a computer in a way "
+                                 "that could not be replaced"))
+                    continue
                 info = zipfile.ZipInfo.from_file(source, arcname=f"{target.stem}/{entry['path']}")
                 info.compress_type = (zipfile.ZIP_STORED if source.suffix.lower() in STORED
                                       else zipfile.ZIP_DEFLATED)
                 digest = hashlib.sha256()
-                with source.open("rb") as read, archive.open(info, "w", force_zip64=True) as sink:
+                size = 0
+                with (source.open("rb") if body is None else io.BytesIO(body)) as read, \
+                        archive.open(info, "w", force_zip64=True) as sink:
                     for piece in iter(lambda: read.read(1 << 20), b""):
                         digest.update(piece)
                         sink.write(piece)
+                        size += len(piece)
                 sums.append(f"{digest.hexdigest()}  {entry['path']}")
-            data = text.encode("utf-8")
+                given.append({**entry, "size": size})
+            if not given:
+                return {"ok": False, "error": "Nothing was written: "
+                        + "; ".join(f"{path} is left out, as {why}" for path, why in left) + "."}
+            # Last, of the files as they went in.
+            data = readme(root, given, name=target.stem, left=left).encode("utf-8")
             sums.insert(0, f"{hashlib.sha256(data).hexdigest()}  README.md")
             archive.writestr(f"{target.stem}/README.md", data, compress_type=zipfile.ZIP_DEFLATED)
             archive.writestr(f"{target.stem}/SHA256SUMS", "\n".join(sums) + "\n",
@@ -446,5 +492,6 @@ def write_deposit(root: Path, records: list[dict[str, Any]], *, sets: list[str],
             temporary.unlink(missing_ok=True)
         _WRITING.release()
     rel = target.relative_to(root).as_posix()
-    return {"ok": True, "path": rel, "files": len(files),
+    return {"ok": True, "path": rel, "files": len(given),
+            "left_out": [{"path": path, "why": why} for path, why in left],
             "bytes": target.stat().st_size, "sha256": sha256_of(target)}
