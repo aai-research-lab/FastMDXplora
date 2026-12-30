@@ -2442,6 +2442,10 @@ def test_stopping_now_names_a_study_of_one_in_a_folder_named_runs(tmp_path, monk
     (study / "runs" / "r1").mkdir(parents=True)
     (study / "batch_manifest.json").write_text(json.dumps({
         "planned": [{"run_id": "r1", "system": "tri", "sweep_values": {}}], "runs": []}))
+    # A study that an extension or a resume added a piece to holds its own
+    # Config, which is how that piece is told from a study of that name.
+    for folder in (one, study / "runs" / "r1"):
+        (folder / "resolved_config.yml").write_text("{}\n")
     said: list[str] = []
     monkeypatch.setattr(runner, "_say_stop", said.append)
     for folder, resumed in ((one, one), (one / "segment-001", one),
