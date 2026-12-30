@@ -416,6 +416,12 @@ fastmdx gui --output runs/study
 That gives telemetry, the molecule in 3D and the results as they appear: the
 same as for a run started from the command line.
 
+A script that asks the GUI's own JSON API sends the launch's key in the
+`X-FastMDX-Key` header: it is the `key` in the address the GUI printed or,
+where its output is not a terminal (a job's, or one a script reads), in the
+address saved in the file that output names (`gui-keys/<machine>-<port>.url`)
+([the GUI](gui.md#the-api-behind-it)).
+
 ---
 
 ## Running on another machine

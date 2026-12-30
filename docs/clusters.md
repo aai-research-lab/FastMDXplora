@@ -332,6 +332,10 @@ the output hold the address with its key.
 Check your site's policy first; some clusters forbid listening sockets on
 compute nodes and expect this from a login node instead.
 
+A GUI started with a study (`--dashboard`) ends with the job: where the job is
+asked to end (a time limit's SIGTERM) and the study stops, the output says
+"GUI stopped (SIGTERM), as its study was." and the job is free to end.
+
 **Do not run the GUI on a shared login node**: on a machine where other people
 hold shell accounts, `127.0.0.1` means every logged-in user. The key keeps
 their requests out, but a browser of yours on that machine can be sent, by

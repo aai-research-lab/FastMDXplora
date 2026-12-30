@@ -381,6 +381,12 @@ workspace's list of runs going, adoption and Stop ask the one test, and Stop
 asks it again before it signals: where the number has been given to another
 process since, nothing is signalled and Stop says why.
 
+A GUI ended by SIGTERM or SIGHUP names it: "GUI stopped (SIGTERM)." or "GUI
+stopped (SIGHUP)."
+One started with a study (`--dashboard`) stays up after a Ctrl-C at a terminal
+or its own Stop; where the job was asked to end (SIGTERM, or SIGINT with no
+terminal), it ends with its study.
+
 **The settings**, from the gear at the sidebar's foot: the scheme
 (System, which follows the computer, Light or Dark), the accent (Cyan, Blue,
 Violet, Magenta or Graphite, saved on this computer; Graphite has no hue and
@@ -1107,7 +1113,8 @@ where `who` lists other people does.
 
 The GUI is a thin layer over a JSON API on the same port, which is worth
 knowing if you want to drive it from a script. A script sends the launch's
-key in the `X-FastMDX-Key` header (it is the `key` in the printed address).
+key in the `X-FastMDX-Key` header (it is the `key` in the printed address, or
+in the address file that the output names where it is not a terminal).
 Requests are capped at 1 MB, a movie's frames at 64 MB.
 
 The routes below that read a study read only inside it: a record linked out

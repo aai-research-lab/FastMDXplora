@@ -615,6 +615,12 @@ per-analysis findings: `setup/setup_parameters.json`,
 `analysis/<name>/options.json`. See
 [The FastMDXplora Manifest](manifest.md).
 
+A record can also say another value than the study ran with (`analyze -c` or
+`report -c` in FastMDXplora 2.6.1 could write it so). Reading it, the terminal
+warns: "The record STUDY/resolved_config.yml says ... where it ran with ...
+It is carried on as it ran." The values that ran are the ones used, and
+`fastmdx report --output STUDY --rerun` puts the record right.
+
 ### What "reproduces" means
 
 Re-running `resolved_config.yml` prepares the **same** system. Setup places
