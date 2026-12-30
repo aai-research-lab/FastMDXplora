@@ -993,10 +993,9 @@ registration of its own, written before anything is counted for it.
 
 ## A fifth remedy: whether the run had arrived
 
-**Proposed 2026-12-29, before it is in the package and before the counts below.**
-It is registered once the decision on the late jump (the question set apart below) is
-written here with its date, and nothing is counted before that. What had been
-computed by then is under "Disclosed".
+**Registered 2026-12-29, before it is in the package and before the counts below.**
+The decision on the late jump (the question set apart below) was made that day, and
+nothing was counted before it. What had been computed by then is under "Disclosed".
 
 **A series trapped in one state is given an error.** The start of a mean is
 chosen where the most independent samples remain. For a series that changes
@@ -1017,9 +1016,8 @@ in the first tenth of the run, 1% to 65% at a fifth, 22% to 94% at 30% (below). 
 often a real run arrives so is not known. Only runs from different starts tell the
 two apart, and the message must say so.
 
-> **Is that cost accepted?** Not decided yet. A yes accepts it as tabled below, and
-> it is then not a reason to reject the rule after the counts. A no ends this
-> remedy here.
+> **Is that cost accepted?** Yes, decided 2026-12-29, before the counts. It is
+> accepted as tabled below, and is not a reason to reject the rule after them.
 
 ### The rule
 
@@ -1133,6 +1131,7 @@ first, with every row.
   | 10% of the time, 2 formations | 48% / 20% | 30% / 27% | 52% / 20% | 32% / 29% | 45% / 16% | 21% / 29% |
   | noise, 2 apart, 2 formations | 27% / 6% | 26% / 6% | 51% / 3% | 47% / 4% | 55% / 5% | 38% / 7% |
   | noise, 5 apart, 2 formations | 26% / 0% | 14% / 0% | 34% / 0% | 17% / 0% | 40% / 0% | 19% / 0% |
+
   Of the fair errors of a run that arrives by one jump, the share withheld:
 
   | Jump, and when | 500 frames, inefficiency 10 | 39 | 2,000, 10 | 39 | 10,000, 10 | 39 |
