@@ -180,8 +180,10 @@ jobs:
       fail-fast: false
       matrix:
         # Linux and macOS are what FastMDXplora supports. AmberTools, which
-        # gives every ligand its charges, has no Windows build.
-        os: [ubuntu-latest, macos-latest]
+        # gives every ligand its charges, has no Windows build. macOS has a
+        # workflow of its own (macos.yml): GitHub is often short of its
+        # machines, and a job it never ran made this one red.
+        os: [ubuntu-latest]
         # The floor, the middle, and the ceiling: 3.10 keeps the `>=3.10`
         # claim honest, 3.11 is a plain leg like the others, and the
         # ceiling is where what is coming breaks first. Ubuntu at the

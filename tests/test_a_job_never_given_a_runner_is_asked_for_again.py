@@ -1,4 +1,4 @@
-"""A CI job GitHub never gave a runner is asked for again, once, and a job
+"""A CI job GitHub never gave a runner is asked for again, and a job
 that ran and failed never is.
 
 `scripts/ask_for_a_runner_again.py` is driven here against a stand-in for
@@ -51,6 +51,7 @@ class GitHub:
                     "head_repository": {"id": 1}, "event": "pull_request"}
         self.faults = list(faults)
         self.asked = []
+        self.attempt = attempt
 
     def __call__(self, method, path):
         if method == "POST":
@@ -61,7 +62,7 @@ class GitHub:
         bare, _, query = path.partition("?")
         if bare == RUN:
             return 200, self.run
-        if bare == f"{RUN}/attempts/1/jobs":
+        if bare == f"{RUN}/attempts/{self.attempt}/jobs":
             page = int(query.rsplit("page=", 1)[1])
             return 200, {"total_count": self.total,
                          "jobs": list(self.jobs[100 * (page - 1):100 * page])}
@@ -116,7 +117,7 @@ def test_what_did_not_pass_for_its_own_reason_is_left_red(other, beside):
 
 
 @pytest.mark.parametrize(("github", "why"), [
-    (GitHub(job(1), lost(3), attempt=2), "once"),
+    (GitHub(job(1), lost(3), attempt=8), "the last"),
     (GitHub(job(1), lost(3), runs=((41, 1), (40, 1))), "a later run"),
     (GitHub(job(1), lost(3), runs=()), "does not hold this one"),
     (GitHub(job(1), lost(3), runs=((39, 1),)), "does not hold this one"),
@@ -124,10 +125,23 @@ def test_what_did_not_pass_for_its_own_reason_is_left_red(other, beside):
     (GitHub(), "(cancelled) with no job in it"),
     (GitHub(job(1), lost(3), status="in_progress"), "still going"),
     (GitHub(job(1)), "every job passed"),
-], ids=["second attempt", "superseded", "not listed", "only older listed", "no branch", "no jobs", "going", "passed"])
+], ids=["last attempt", "superseded", "not listed", "only older listed", "no branch", "no jobs", "going", "passed"])
 def test_and_nothing_is_asked_for_where_it_should_not_be(github, why):
     assert why in again.ask_again(github, REPO, 7)
     assert github.asked == []
+
+
+def test_a_later_attempt_waits_and_then_looks_for_a_later_run(monkeypatch):
+    waited = []
+    github = GitHub(job(1), lost(3), attempt=3)
+    monkeypatch.setattr(again.time, "sleep", waited.append)
+    assert "attempt 4" in again.ask_again(github, REPO, 7)
+    assert waited == [again.WAIT_S] and len(github.asked) == 1
+    # One pushed while it waited: the old run is not started again.
+    monkeypatch.setattr(again.time, "sleep", lambda seconds: github.runs.append(
+        {"run_number": 41, "head_repository": {"id": 1}}))
+    assert "a later run" in again.ask_again(github, REPO, 7)
+    assert len(github.asked) == 1
 
 
 def test_another_fork_s_branch_of_the_same_name_is_not_a_later_run():
@@ -197,16 +211,18 @@ def test_the_calls_go_out_with_the_token_and_a_fault_is_a_status():
     assert "made" not in str(refused.value)
 
 
-def test_the_workflow_runs_the_default_branch_s_script_on_the_first_attempt():
+def test_the_workflow_runs_the_default_branch_s_script_until_the_last_attempt():
     text = (ROOT / ".github" / "workflows" / "runner-again.yml").read_text(encoding="utf-8")
     flow = yaml.safe_load(text)
-    tests = yaml.safe_load((ROOT / ".github" / "workflows" / "tests.yml").read_text(encoding="utf-8"))
+    asked_for = [yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(
+        encoding="utf-8"))["name"] for name in ("tests.yml", "macos.yml")]
     # YAML reads the key `on` as true.
-    assert flow[True] == {"workflow_run": {"workflows": [tests["name"]], "types": ["completed"]}}
+    assert flow[True] == {"workflow_run": {"workflows": asked_for, "types": ["completed"]}}
     assert flow["permissions"] == {"actions": "write", "checks": "read", "contents": "read"}
     ask = flow["jobs"]["ask"]
     assert ask["if"] == ("github.event.workflow_run.conclusion != 'success' "
-                         "&& github.event.workflow_run.run_attempt == 1")
+                         f"&& github.event.workflow_run.run_attempt < {again.MOST_ATTEMPTS}")
+    assert 60 * ask["timeout-minutes"] > again.WAIT_S + 600
     checkout, run = ask["steps"]
     assert re.fullmatch(r"actions/checkout@[0-9a-f]{40}", checkout["uses"])
     assert checkout["with"] == {

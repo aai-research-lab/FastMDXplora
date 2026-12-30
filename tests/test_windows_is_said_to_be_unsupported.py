@@ -27,11 +27,12 @@ ROOT = Path(__file__).resolve().parents[1]
 class TestWhatIsClaimed:
 
     def test_the_test_matrix_is_linux_and_macos(self) -> None:
-        workflow = yaml.safe_load(
-            (ROOT / ".github" / "workflows" / "tests.yml").read_text(
-                encoding="utf-8"))
-        systems = workflow["jobs"]["test"]["strategy"]["matrix"]["os"]
-        assert sorted(systems) == ["macos-latest", "ubuntu-latest"]
+        systems = {}
+        for name in ("tests.yml", "macos.yml"):
+            workflow = yaml.safe_load(
+                (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
+            systems[name] = workflow["jobs"]["test"]["strategy"]["matrix"]["os"]
+        assert systems == {"tests.yml": ["ubuntu-latest"], "macos.yml": ["macos-latest"]}
 
     def test_both_packages_name_the_two_platforms(self) -> None:
         for path in (ROOT / "pyproject.toml",

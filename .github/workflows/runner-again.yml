@@ -1,4 +1,4 @@
-# A job of `Tests` that GitHub never gave a runner is asked for again, once.
+# A job of `Tests` or `macOS` that GitHub never gave a runner is asked for again.
 #
 # The macOS jobs of #115 and #118 ended with "The job was not
 # acquired by Runner of type hosted even after multiple attempts": red, with
@@ -13,7 +13,7 @@ name: A runner asked for again
 
 on:
   workflow_run:
-    workflows: [Tests]
+    workflows: [Tests, macOS]
     types: [completed]
 
 permissions:
@@ -23,9 +23,10 @@ permissions:
 
 jobs:
   ask:
-    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt == 1
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 8
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The script waits up to 20 minutes before it asks another time.
+    timeout-minutes: 35
     steps:
       # The default branch's script, never the pull request's files.
       # actions/checkout v5.1.0

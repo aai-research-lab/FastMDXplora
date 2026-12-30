@@ -234,6 +234,14 @@ class TestEveryDeclarationOfTheFloorAgrees:
         versions = workflow["jobs"]["test"]["strategy"]["matrix"]["python-version"]
         lowest = min(tuple(int(x) for x in str(v).split(".")) for v in versions)
         assert lowest == _declared_python_floor(), versions
+        # macOS's own workflow: every one of them a night, the newest a push.
+        import json
+        import re
+
+        asked = yaml.safe_load((ROOT / ".github" / "workflows" / "macos.yml").read_text(
+            encoding="utf-8"))["jobs"]["test"]["strategy"]["matrix"]["python-version"]
+        assert [json.loads(one) for one in re.findall(r"'(\[.*?\])'", asked)] == [
+            versions, versions[-1:]]
 
     def test_the_environment_file_and_the_docs_say_the_floor(self) -> None:
         major, minor = _declared_python_floor()

@@ -1,13 +1,15 @@
-"""Ask once more for the jobs of a CI run that GitHub never gave a runner.
+"""Ask again for the jobs of a CI run that GitHub never gave a runner.
 
 GitHub's macOS runners are sometimes all taken. A job then waits, and ends
 with "The job was not acquired by Runner of type hosted even after multiple
 attempts": no step of it ran, and the run is red with nothing tested.
 
-`.github/workflows/runner-again.yml` runs this when a run of `Tests` ends.
-It asks for those jobs again only where that hides nothing:
+`.github/workflows/runner-again.yml` runs this when a run of `Tests` or
+`macOS` ends. It asks for those jobs again only where that hides nothing:
 
-- the run is at its first attempt, so a run is asked for again once;
+- the run is before its last attempt (`MOST_ATTEMPTS`): the first is asked
+  for again at once, each later one after a wait, some hours in all, since
+  a shortage of machines lasts longer than the 15 minutes a job waits;
 - every job that did not pass was never given a runner. A job is one of
   those when it has no runner and no step and GitHub's own message says so.
   A job that ran and failed is never run again here, and while a run has one,
@@ -17,8 +19,8 @@ It asks for those jobs again only where that hides nothing:
   new one. (One pushed in the moment between this look and the asking is not
   seen; its run is then asked for again by hand.)
 
-The first attempt stays in the run's history on GitHub, and what was asked
-for is said in this job's log.
+Every attempt stays in the run's history on GitHub, and what was asked for is
+said in this job's log.
 """
 
 from __future__ import annotations
@@ -36,6 +38,8 @@ from typing import Any, Callable
 
 NEVER_ACQUIRED = re.compile(r"not acquired by runner", re.IGNORECASE)
 PASSED = frozenset({"success", "skipped", "neutral"})
+MOST_ATTEMPTS = 8               # runner-again.yml's `if` holds it too
+WAIT_S = 20 * 60                # before every asking but the first
 
 Call = Callable[[str, str], tuple[int, Any]]
 
@@ -99,12 +103,12 @@ def _named(jobs: list[dict]) -> str:
     return ", ".join(_plain(job.get("name")) for job in jobs)
 
 
-def _jobs(call: Call, run: str) -> list[dict]:
-    """Every job of the run's first attempt, 100 at a time."""
+def _jobs(call: Call, run: str, attempt: int) -> list[dict]:
+    """Every job of the run's attempt, 100 at a time."""
     jobs: list[dict] = []
     page = 1
     while True:
-        said = _get(call, f"{run}/attempts/1/jobs?per_page=100&page={page}")
+        said = _get(call, f"{run}/attempts/{attempt}/jobs?per_page=100&page={page}")
         jobs += said["jobs"]
         if len(jobs) >= said["total_count"]:
             return jobs
@@ -131,9 +135,11 @@ def ask_again(call: Call, repo: str, run_id: int) -> str:
     run = _get(call, where)
     if run["status"] != "completed":
         return "Nothing asked for: the run is still going."
-    if run["run_attempt"] != 1:
-        return f"Nothing asked for: this is attempt {run['run_attempt']}, and a run is asked for again once."
-    jobs = _jobs(call, where)
+    attempt = run["run_attempt"]
+    if attempt >= MOST_ATTEMPTS:
+        return (f"Nothing asked for: this is attempt {attempt}, the last. GitHub had no machine "
+                "for hours: use Re-run failed jobs on the run's page another day.")
+    jobs = _jobs(call, where, attempt)
     if not jobs:
         return f"Nothing asked for: the run ended ({run['conclusion']}) with no job in it."
     not_passed = [job for job in jobs if job.get("conclusion") not in PASSED]
@@ -151,6 +157,9 @@ def ask_again(call: Call, repo: str, run_id: int) -> str:
                 + (f" Never given a runner: {_named(lost)}." if lost else ""))
     if not run.get("head_branch"):
         return "Nothing asked for: the run names no branch, so a later run cannot be looked for."
+    if attempt > 1:
+        # Looked for a later run after the wait, not before it.
+        time.sleep(WAIT_S)
     query = urllib.parse.urlencode({"branch": run["head_branch"], "event": run["event"],
                                     "per_page": 100})
     said = _get(call, f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs?{query}")
@@ -171,7 +180,7 @@ def ask_again(call: Call, repo: str, run_id: int) -> str:
     if status != 201:
         raise SystemExit(f"GitHub answered {status or 'nothing'} when asked again for {names}. "
                          "If they are not running, use Re-run failed jobs on the run's page.")
-    return f"Asked again, once, for what was never given a runner: {names}."
+    return f"Asked again, attempt {attempt + 1}, for what was never given a runner: {names}."
 
 
 def main() -> int:

@@ -1,0 +1,80 @@
+# The tests on macOS, apart from Linux's.
+#
+# GitHub is often short of macOS machines: a job waits 15 minutes and is
+# cancelled with "The job was not acquired by Runner of type hosted even
+# after multiple attempts", no step of it run. With these jobs in tests.yml
+# every run of main was red from 12-26 to 12-29 whatever the code did, and
+# a red that says nothing of the code hides the one that does.
+#
+# A push or a pull request asks for one machine, at the newest Python; the
+# night, and a run asked for by hand, for all three. `runner-again.yml` asks
+# again for a job never given one. Before a release, a run by hand passes.
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # 09:00 UTC daily: evening on the American west coast, before Europe's
+    # working day has filled the machines.
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        # The floor, the middle and the ceiling, as in tests.yml.
+        python-version: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.10", "3.11", "3.13"]' || '["3.13"]') }}
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # full history for setuptools-scm
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package and test dependencies
+        # As tests.yml installs them: no physics on the floor, on purpose.
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test]" pytest-xdist "pytest>=9"
+          if [ "${{ matrix.python-version }}" = "3.10" ]; then echo "::notice::the floor job runs the base install, without the [md] extra, on purpose"; else
+          python -m pip install -e ".[md]" || echo "::notice::the [md] extra has no wheels here; physics-dependent tests will skip"
+          fi
+
+      - name: Run tests
+        # As the plain Linux jobs of tests.yml run them: no browser is
+        # installed, so the browser tests skip.
+        shell: bash
+        run: |
+          parallel="-n auto --dist loadfile --timeout-method=signal --max-worker-restart=0"
+          parallel="$parallel -o faulthandler_timeout=660 -o faulthandler_exit_on_timeout=true"
+          browser=$(grep -lE 'playwright|\.goto\(|new_page\(|^def test_[a-z0-9_]+\([^)]*\bbrowser\b' tests/*.py || true)
+          status=0
+          pytest -rfEs $parallel $(printf -- '--ignore=%s ' $browser) || status=1
+          pytest -rfEs $browser || status=1
+          exit $status
+
+      - name: CLI smoke test
+        shell: bash
+        run: |
+          fastmdx --version
+          fastmdx info
+          fastmdx --cite
