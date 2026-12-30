@@ -452,6 +452,52 @@ def pytest_runtest_setup(item):
                           else _OUTSIDE.closed)
 
 
+def _leaving(page, url: str) -> bool:
+    """Mark the page a test is leaving, and note its arrival within itself.
+
+    A page of the GUI writes its study into its own address a moment after
+    it opened. Where that fell as a test asked for the next page, `goto`
+    took it for the arrival, and the test went on in the page about to go:
+    "Execution context was destroyed", or a wait that nothing ended.
+    """
+    from playwright.sync_api import Error
+
+    if not page.url.startswith("http"):
+        return False
+    try:
+        page.evaluate("""(asked) => {
+            const to = new URL(asked, location.href).href;
+            window.__left = true;
+            window.__within = location.href === to;
+            window.addEventListener('hashchange', (e) => {
+                if (e.newURL === to) window.__within = true; });
+        }""", url)
+    except Error:           # closed, or on its way elsewhere already
+        return False
+    return True
+
+
+def _arrived(page, until: str) -> None:
+    """Wait for the page asked for, as far as `goto` was asked to: another
+    document, or the place asked for within the one there was."""
+    from playwright.sync_api import Error
+
+    # When the event has ended, not `document.readyState`: that says
+    # "interactive" before the page's own scripts have run.
+    ended = {"commit": "responseStart", "domcontentloaded": "domContentLoadedEventEnd"}.get(
+        until, "loadEventEnd")
+
+    for _ in range(5):
+        try:
+            page.wait_for_function("(ended) => (!window.__left || window.__within)"
+                                   " && performance.getEntriesByType('navigation')[0][ended] > 0",
+                                   arg=ended)
+            return
+        except Error as error:
+            if "context was destroyed" not in str(error) and "navigat" not in str(error):
+                raise
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _a_test_holds_the_key_of_the_gui_it_started():
     """A request a test makes to a GUI it started carries that launch's key,
@@ -510,7 +556,11 @@ def _a_test_holds_the_key_of_the_gui_it_started():
                     "name": key.cookie_name, "value": key.key,
                     "url": f"{parts.scheme}://{parts.netloc}/",
                     "httpOnly": True, "sameSite": "Lax"}])
-        return went(self, url, *args, **kwargs)
+        if _loopback_key(url) is None or not _leaving(self, str(url)):
+            return went(self, url, *args, **kwargs)
+        answer = went(self, url, *args, **kwargs)
+        _arrived(self, kwargs.get("wait_until") or "load")
+        return answer
 
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(urllib.request.OpenerDirector, "open", open_with_the_key)
