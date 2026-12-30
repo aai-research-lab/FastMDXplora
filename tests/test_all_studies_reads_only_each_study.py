@@ -575,6 +575,7 @@ def test_a_held_read_finds_where_an_address_leads_once(tmp_path, monkeypatch):
     at a time without following a link."""
     import os
     import posixpath
+    import sys
 
     from fastmdxplora import record_access
     from fastmdxplora.gui import workspace
@@ -584,7 +585,10 @@ def test_a_held_read_finds_where_an_address_leads_once(tmp_path, monkeypatch):
     asked: list[str] = []
 
     def counted(path, *args, **kwargs):
-        asked.append(os.fspath(path))
+        # Not another test file's audit hook: once installed it stays, and
+        # resolves every file opened in the process.
+        if os.path.dirname(sys._getframe(1).f_code.co_filename) != os.path.dirname(__file__):
+            asked.append(os.fspath(path))
         return real(path, *args, **kwargs)
 
     monkeypatch.setattr(posixpath, "realpath", counted)
