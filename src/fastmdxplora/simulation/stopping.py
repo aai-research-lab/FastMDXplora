@@ -713,7 +713,7 @@ _RECOMPUTED = frozenset({
     "discard", "statistical_inefficiency", "effective_samples", "mean", "standard_error",
     "standard_deviation", "degrees_of_freedom", "not_a_measurement", "shortfall", "n_frames",
     "start_shared_with_replicas", "segment_joins", "drift_test", "withheld_code",
-    "drift_unseen"})
+    "drift_unseen", "away_in_errors"})
 
 
 def _series_in(path: Path) -> "Any | None":
@@ -823,6 +823,11 @@ def judge(runs: list[Path], targets: list[StopTarget], production_ns: float) -> 
                 short = found.get("shortfall") if isinstance(found.get("shortfall"), dict) else {}
                 asks.append(_finite(short.get("more_ns")) or production_ns)
             where = "" if len(runs) == 1 else f" in {len(withheld)} of {len(runs)} runs"
+            arrived = [Path(run).name for run, found in withheld
+                       if found.get("away_in_errors") is not None]
+            if arrived:
+                where += (" (it was somewhere else until just before the frames averaged"
+                          + ("" if len(runs) == 1 else f", in {', '.join(arrived)}") + ")")
             verdicts.append(Verdict(target.analysis, False,
                                     f"{target.analysis} is not yet determined{where}",
                                     unit=unit, more_ns=max(asks)))

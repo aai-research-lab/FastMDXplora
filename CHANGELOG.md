@@ -7,6 +7,18 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- A mean is given no error where the run was somewhere else just before the frames
+  averaged. For a series that changes state once or twice those frames begin just
+  after a change, and their error was many times too small: of two-state runs that
+  form one state twice, about a third were given one, always wrong; now about 6%. A
+  run that reaches its state late, by a jump or by a climb over a third or more of the
+  run, loses its error as well, since one run cannot tell the two apart; runs from
+  different starting structures can. Registered before it was counted, and counted on two
+  sets (`preregistration/stopping-calibration.md`, "A fifth remedy"). A study
+  analysed before keeps what its record says until it is analysed again.
+
 ### Fixed
 
 - A hosted GUI's Run refuses a study that names a file outside the workspace

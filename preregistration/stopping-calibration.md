@@ -1164,3 +1164,209 @@ first, with every row.
   wrong errors, and there the rule takes up to a fifth of the fair ones.
 - A state never visited shows in no check on one run. The sentence said beside
   every error of one run stays.
+
+### Result on the registered set
+
+**Counted 2026-12-30,** after the section above was on GitHub and before the
+held-out set was read. **Every claim holds.**
+
+What does not hold, first:
+
+- **Slow relaxations are untouched, as registered:** all 982 false errors of
+  `slow_transient_one_run` and all 930 of `slow_transient_three_replicas` stay.
+- **Every error still given to a two-state study is wrong** (24 and 21 studies).
+  The rule makes them fewer, from 31 and 31.
+- The precision of `transient_three_replicas` misses its floor with the rule and
+  without it (92.65% against 92.79%). No claim is made of it.
+- **Fair errors are lost where a run arrives by one late jump,** as accepted, and
+  slightly past the ranges tabled there: up to 67% at a fifth of the run (69% held
+  out; 65% was tabled) and up to 95% at 30% (97%; 94%).
+- `fast_and_slow_one_run` holds the truth within two errors in 73.0%, as without the
+  rule. No claim is made of it.
+
+| Case | Determined, without | With | Within 1 / 2 errors, without | With | Floors, with | Holds | Outside 2 errors, without | With |
+|---|---|---|---|---|---|---|---|---|
+| `fast_one_run` | 1000 of 1000 (100.0%) | 1000 of 1000 (100.0%) | 65.0% / 93.0% | 65.0% / 93.0% | 62.4%, 92.8% | yes | 70 | 70 |
+| `fast_three_replicas` | 988 of 1000 (98.8%) | 988 of 1000 (98.8%) | 72.0% / 95.4% | 72.0% / 95.4% | 62.3%, 92.8% | yes | 45 | 45 |
+| `slow_one_run` | 459 of 500 (91.8%) | 459 of 500 (91.8%) | 68.0% / 92.6% | 68.0% / 92.6% | 59.6%, 91.6% | yes | 34 | 34 |
+| `slow_three_replicas` | 273 of 500 (54.6%) | 273 of 500 (54.6%) | 67.8% / 93.0% | 67.8% / 93.0% | 57.0%, 90.4% | yes | 19 | 19 |
+| `transient_three_replicas` | 980 of 1000 (98.0%) | 980 of 1000 (98.0%) | 66.9% / 92.7% | 66.9% / 92.7% | 62.3%, 92.8% | no | 72 | 72 |
+| `two_states_one_start` | 31 of 500 (6.2%) | 24 of 500 (4.8%) | 0.0% / 0.0% | 0.0% / 0.0% | 30.3%, 78.4% | no | 31 | 24 |
+| `two_states_drawn_starts` | 31 of 500 (6.2%) | 21 of 500 (4.2%) | 0.0% / 0.0% | 0.0% / 0.0% | 27.6%, 77.3% | no | 31 | 21 |
+| `slow_transient_one_run` | 997 of 1000 (99.7%) | 997 of 1000 (99.7%) | 0.3% / 1.5% | 0.3% / 1.5% | 62.4%, 92.8% | no | 982 | 982 |
+| `slow_transient_three_replicas` | 945 of 1000 (94.5%) | 945 of 1000 (94.5%) | 0.3% / 1.6% | 0.3% / 1.6% | 62.2%, 92.7% | no | 930 | 930 |
+| `fast_and_slow_one_run` | 488 of 500 (97.6%) | 488 of 500 (97.6%) | 42.2% / 73.0% | 42.4% / 73.0% | 59.8%, 91.7% | no | 132 | 132 |
+
+- Claims 1 and 2: 122 of the 138 rows, lengths and noises had 100 of the errors in
+  question, and all 122 pass. The least of the fair errors still given is 99.2%
+  (ringing, 30 spreads away, 10,000 frames; at least 95% claimed) and, for a run
+  arriving by a jump by a tenth of it, 93.8% (at least 80%). The most of the wrong
+  errors still given is 21.9% (states held half the time, 2 formations; at most 30%).
+- Claim 3: the four floors hold.
+- Claim 4: 98.8%, 91.8% and 98.0% end determined; `slow_three_replicas` 273, as
+  without the rule; at 50, 100 and 250 times the inefficiency the withholding check
+  counts the same in all six rows.
+- Claim 5: 24 and 21 two-state studies determined with the truth outside two errors,
+  from 31 and 31.
+- Claim 6: the 51 corpus cases give the verdicts they gave.
+
+### Result on the held-out set
+
+**Counted 2026-12-30,** after every claim held above. **Every claim holds again, so by
+the registration the rule passes** (`MEAN_RULES` 6). Whether it is adopted was asked once
+more, with "Found after the counts" below: those costs were not known when that of the
+late jump was accepted.
+
+**Adopted 2026-12-31,** those costs known.
+
+What does not hold, first: 975 and 927 slow transients are still given a wrong
+error, the same as without the rule; all 30 and 11 two-state studies still given
+an error are wrong, from 39 and 21; and `fast_and_slow_one_run` holds the truth
+within two errors in 70.0%, as without the rule.
+
+| Case | Determined, without | With | Within 1 / 2 errors, without | With | Floors, with | Holds | Outside 2 errors, without | With |
+|---|---|---|---|---|---|---|---|---|
+| `fast_one_run` | 1000 of 1000 (100.0%) | 1000 of 1000 (100.0%) | 66.4% / 93.1% | 66.4% / 93.1% | 62.4%, 92.8% | yes | 69 | 69 |
+| `fast_three_replicas` | 987 of 1000 (98.7%) | 987 of 1000 (98.7%) | 68.7% / 95.4% | 68.7% / 95.4% | 62.3%, 92.8% | yes | 45 | 45 |
+| `slow_one_run` | 472 of 500 (94.4%) | 472 of 500 (94.4%) | 68.0% / 91.7% | 68.0% / 91.7% | 59.7%, 91.6% | yes | 39 | 39 |
+| `slow_three_replicas` | 279 of 500 (55.8%) | 279 of 500 (55.8%) | 67.0% / 94.6% | 67.0% / 94.6% | 57.1%, 90.5% | yes | 15 | 15 |
+| `transient_three_replicas` | 986 of 1000 (98.6%) | 986 of 1000 (98.6%) | 67.1% / 95.0% | 67.1% / 95.0% | 62.3%, 92.8% | yes | 49 | 49 |
+| `two_states_one_start` | 39 of 500 (7.8%) | 30 of 500 (6.0%) | 0.0% / 0.0% | 0.0% / 0.0% | 34.3%, 80.2% | no | 39 | 30 |
+| `two_states_drawn_starts` | 21 of 500 (4.2%) | 11 of 500 (2.2%) | 0.0% / 0.0% | 0.0% / 0.0% | 12.1%, 70.3% | no | 21 | 11 |
+| `slow_transient_one_run` | 994 of 1000 (99.4%) | 994 of 1000 (99.4%) | 0.1% / 1.9% | 0.1% / 1.9% | 62.4%, 92.8% | no | 975 | 975 |
+| `slow_transient_three_replicas` | 949 of 1000 (94.9%) | 949 of 1000 (94.9%) | 0.3% / 2.3% | 0.3% / 2.3% | 62.2%, 92.7% | no | 927 | 927 |
+| `fast_and_slow_one_run` | 494 of 500 (98.8%) | 494 of 500 (98.8%) | 41.3% / 70.0% | 41.3% / 70.0% | 59.9%, 91.7% | no | 148 | 148 |
+
+- Claims 1 and 2: 122 of 138 judged, and all pass. The least of the fair errors still
+  given is 99.1%, and 93.1% for a run arriving by a jump by a tenth of it; the most
+  of the wrong ones 22.3%.
+- Claim 3: the four floors hold; the nearest is `slow_one_run`, 91.7% against 91.6%,
+  the same without the rule.
+- Claim 4: 98.7%, 94.4% and 98.6% end determined; `slow_three_replicas` 279, as
+  without; the withholding check the same in all six rows.
+- Claim 5: 30 and 11, from 39 and 21.
+- Claim 6 has one set of cases, and was judged above.
+
+### Every row of both sets
+
+The share of the errors given without the rule that are still given with it, over the
+three lengths and two noises: the least and the most, wherever 100 or more of the
+errors in question are given without the rule ("few" where none has as many).
+
+| Row | Fair errors still given, registered | held out | Wrong errors still given, registered | held out |
+|---|---|---|---|---|
+| noise alone | 100% | 100% | few | few |
+| equilibration 3 T3 | 100% | 100% | few | few |
+| equilibration 3 T6 | 100% | 100% | few | few |
+| equilibration 3 T10 | 100% | 100% | 100% | 100% |
+| equilibration 3 T15 | 100% | 100% | 100% | 100% |
+| equilibration 10 T3 | 100% | 100% | few | few |
+| equilibration 10 T6 | 100% | 100% | 100% | 100% |
+| equilibration 10 T10 | 100% | 100% | 100% | 100% |
+| equilibration 10 T15 | 100% | 100% | 100% | 100% |
+| equilibration 30 T3 | 100% | 100% | 100% | 100% |
+| equilibration 30 T6 | 100% | 100% | 100% | 100% |
+| equilibration 30 T10 | 100% | 100% | 100% | 99% to 100% |
+| equilibration 30 T15 | 90% to 100% | 88% to 100% | 83% to 100% | 81% to 100% |
+| ringing 10 T6 | 100% | 100% | few | few |
+| ringing 10 T10 | 100% | 100% | 100% | 100% |
+| ringing 30 T6 | 100% | 100% | 100% | 100% |
+| ringing 30 T10 | 99% to 100% | 99% to 100% | 100% | 100% |
+| stretched 10 T3 | 100% | 100% | 100% | 100% |
+| stretched 10 T10 | few | few | 100% | 100% |
+| transient 3 T30 | 100% | 100% | 100% | 100% |
+| transient 3 T50 | few | few | 100% | 100% |
+| transient 3 T100 | few | few | 100% | 100% |
+| transient 10 T30 | few | few | 75% to 100% | 78% to 100% |
+| slow mode 1/20 | 100% | 100% | 98% to 100% | 98% to 100% |
+| slow mode 1/10 | 100% | 100% | 97% to 100% | 97% to 100% |
+| slow mode 1/5 | 99% to 100% | 99% to 100% | 96% to 100% | 98% to 100% |
+| slow mode 1/1 | 100% | 100% | 99% to 100% | 100% |
+| jump at 0.5 | few | few | 1% to 14% | 2% to 14% |
+| jump at 0.8 | few | few | few | few |
+| states half F1 | few | few | 11% to 16% | 12% to 15% |
+| states half F2 | few | few | 16% to 22% | 17% to 22% |
+| states half F5 | few | few | 33% to 50% | 38% |
+| states half F10 | 100% | 100% | few | few |
+| states half F20 | 100% | 100% | few | few |
+| states half F50 | 100% | 100% | few | few |
+| states 5% F2 | 88% to 92% | 88% to 94% | 57% to 62% | 56% to 65% |
+| states 5% F5 | 99% | 98% to 99% | 63% to 77% | 64% to 71% |
+| states 10% F2 | few | few | 43% to 49% | 40% to 53% |
+| states 10% F5 | 98% to 99% | 99% to 100% | 52% to 65% | 54% to 65% |
+| states 90% F2 | few | few | 45% to 52% | 45% to 54% |
+| states 90% F5 | 99% | 99% | 55% to 65% | 54% to 67% |
+| noisy states 1 apart F2 | 100% | 100% | 86% to 100% | 90% to 100% |
+| noisy states 1 apart F5 | 100% | 100% | 93% to 100% | 93% to 100% |
+| noisy states 1 apart F20 | 100% | 100% | 100% | few |
+| noisy states 2 apart F2 | few | few | 62% to 98% | 63% to 99% |
+| noisy states 2 apart F5 | 100% | 100% | 83% to 98% | 81% to 100% |
+| noisy states 2 apart F20 | 100% | 100% | 100% | few |
+| noisy states 5 apart F2 | few | few | 35% to 64% | 39% to 61% |
+| noisy states 5 apart F5 | few | few | 50% to 62% | 56% to 70% |
+| noisy states 5 apart F20 | 100% | 100% | few | few |
+| arrives by a jump of 5 at 5% | 99% to 100% | 100% | few | few |
+| arrives by a jump of 5 at 10% | 99% to 100% | 99% to 100% | 100% | 100% |
+| arrives by a jump of 5 at 20% | 90% to 97% | 90% to 98% | 93% | 90% to 94% |
+| arrives by a jump of 5 at 30% | 30% to 72% | 31% to 74% | 63% to 66% | 69% |
+| arrives by a jump of 10 at 5% | 98% to 100% | 98% to 100% | 98% | 99% |
+| arrives by a jump of 10 at 10% | 94% to 100% | 93% to 100% | few | few |
+| arrives by a jump of 10 at 20% | 33% to 90% | 31% to 88% | few | 64% |
+| arrives by a jump of 10 at 30% | 5% to 44% | 3% to 42% | few | few |
+
+### Found after the counts: other fair errors that it takes
+
+Not registered, and no claim is judged by it; found by the reviewers of this section
+and counted with [`arrival_after.py`](arrival_after.py) (200 runs a cell, 60 at 10,000
+frames, of which as few as 27 have a fair error; noise of inefficiency 10). The registration says that a gradual equilibration
+has come to the mean by the time its frames begin. That holds where it is over by about
+a fifth of the run and began within about 100 spreads. Of the fair errors, the share
+still given:
+
+| Series | 500 frames | 2,000 | 10,000 |
+|---|---|---|---|
+| straight climb of 10 spreads over a fifth of the run | 100% | 100% | 100% |
+| the same over half | 100% | 94% | 34% |
+| straight climb of 30 spreads over a fifth | 95% | 98% | 100% |
+| the same over 30% | 88% | 92% | 76% |
+| the same over half | 52% | 32% | 9% |
+| gradual change of 10 spreads around 30% | 96% | 93% | 71% |
+| 5 spreads away from 20% to 30% of the run, then back | 56% | 76% | 36% |
+| start 100 spreads away, relaxing over a tenth | 100% | 100% | 88% |
+| start 300 spreads away, relaxing over a tenth | 94% | 91% | 11% |
+
+So a quantity that begins hundreds of spreads from where it ends (a potential energy or
+a volume from a minimised structure), a restraint released in steps inside the frames
+analysed, and a ligand that leaves its pose and returns can lose an error that was
+fair. The message says that the run was somewhere else, not that it jumped.
+
+**A longer run does not by itself tell.** A run that jumps once, at frame 1,000, is
+given an error in 5% of runs at 2,000 frames, 48% at 3,000, 82% at 4,000 and 98% at
+6,000 and 8,000, though it never moves again: the jump is then a small part of a long
+run. That error is of the state it is in. The advice puts runs from different starting
+structures first and says so. Such runs are compared with each other; one that was
+somewhere else just before its frames is still said to be not determined. A stopping
+rule goes on in the same way, and can end determined after such a jump.
+
+**Not judged by the rule:** a reweighted mean (`analysis/reweight.py` has checks of its
+own), and the segments of a joined run, whose own record is judged as one series.
+
+### The counted studies
+
+"With" is the package from its commit "Withhold a mean before whose frames the run was
+somewhere else", "without" the one before it (`batch-1243`). `arrival_rows.py` counts
+"without" by the package's own mean, so it repeats that column only on a version whose
+`MEAN_RULES` is 5.
+
+| File | SHA-256 |
+|---|---|
+| `stopping-calibration-arrival-registered.json` | `d5c66a060ea3ec7d5c9d05870dcbebf6dd0700fc6b3a7a39f83e8dbc8de89f6f` |
+| `stopping-calibration-arrival-baseline-registered.json` | `9aa743bf608d2e5213c82ec0e9f159a6ffd121e75af198dbce28392241edc523` |
+| `stopping-calibration-arrival-rows-registered.json` | `6b5c119fbecc419639ec18e4a60fc4027ed052b85f0fcee7eaa56009b5937c5c` |
+| `stopping-calibration-arrival-heldout.json` | `69b0e41546b7bbfe3ed6e76058a2048c4797e80288de848ac921b41923677607` |
+| `stopping-calibration-arrival-baseline-heldout.json` | `fa639f946d96527ed7bee89a670d14d0617945e422c2c74f6b964bd4e283b352` |
+| `stopping-calibration-arrival-rows-heldout.json` | `71be6b12c27d1cbf9e2b3c4592c100aa5e0b2e4c1a1dc073679202311bfffcb9` |
+
+The tables are read from them. The corpus is counted by
+`fastmdxplora.validation.corpus`, the rows by [`arrival_rows.py`](arrival_rows.py),
+and the rest by `fastmdxplora.validation.stopping_calibration`.
