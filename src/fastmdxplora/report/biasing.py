@@ -379,13 +379,19 @@ def surface_said(simulation: Path | str) -> str | None:
     """How the run's free energy surface was made, from its record."""
     folder = Path(simulation)
     try:
-        record = json.loads(record_access.read_text(
-            folder / "metadynamics_surface.json", encoding="utf-8"))
+        from fastmdxplora.simulation.metad_surface import run_surface_file
+
+        own = folder / "metadynamics_surface.json"
+        held = run_surface_file(folder.parent) or own
+        try:
+            record = json.loads(record_access.read_text(held, encoding="utf-8"))
+        except OutsideWorkspace:
+            held, record = own, json.loads(record_access.read_text(own, encoding="utf-8"))
     except (OSError, ValueError, OutsideWorkspace):
         return None
     if not isinstance(record, dict) or record.get("free_energy_kjmol") is None:
         return None
-    from fastmdxplora.simulation.metad_surface import why_provisional
+    from fastmdxplora.simulation.metad_surface import why_out_of_date, why_provisional
 
     evidence = record.get("evidence") if isinstance(record.get("evidence"), dict) else {}
     hills, factor = evidence.get("hills"), evidence.get("bias_factor")
@@ -396,9 +402,15 @@ def surface_said(simulation: Path | str) -> str | None:
         text += (", whose heights PLUMED writes already multiplied by γ/(γ − 1) for the bias "
                  f"factor γ = {factor:g}")
     why = why_provisional(record)
-    return text + ", with its lowest point at zero." + (
+    text += ", with its lowest point at zero."
+    if held == own and (old := why_out_of_date(record, own.with_name("HILLS"))):
+        text += (f" It is of an earlier version. {old} Averages reweighted by that version take "
+                 "whole Gaussians, and have other faults: analyse the study again.")
+    elif isinstance(record.get("summed_again"), dict):
+        text += " It was summed again: the one made with the run is of an earlier version."
+    return text + (
         f" It is provisional: {why.short} (the reasons in full are in "
-        f"`simulation/metadynamics_surface.json`). {why.quoting}" if why else "")
+        f"`{held.parent.name}/{held.name}`). {why.quoting}" if why else "")
 
 
 def reweighting_said(record: dict[str, Any] | None, bias: Bias | None = None) -> str | None:

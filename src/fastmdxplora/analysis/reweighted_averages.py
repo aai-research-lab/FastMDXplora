@@ -123,6 +123,11 @@ def _find(output_dir: Path, filename: str) -> Path | None:
     return None
 
 
+def run_temperature(output_dir: Path) -> float:
+    """The temperature a run's analyses take it to have been at."""
+    return _temperature(output_dir)[0]
+
+
 def _temperature(output_dir: Path) -> tuple[float, bool]:
     """The production temperature, and whether it was actually found."""
     path = _find(output_dir, "simulation_parameters.json")
@@ -595,11 +600,12 @@ def weights_for_run(
     # and judging it a second time here by a different rule would let a run
     # be converged in the report and provisional in the analyses.
     from fastmdxplora.simulation.metad_surface import (
-        NOT_CONVERGED, NOT_JUDGED, why_provisional)
+        NOT_CONVERGED, NOT_JUDGED, run_surface_file, why_provisional)
 
     converged = False
     why = NOT_JUDGED
-    surface = _find(output_dir, "metadynamics_surface.json")
+    surface = run_surface_file(Path(output_dir).parent, output_dir) or _find(
+        output_dir, "metadynamics_surface.json")
     if surface is not None:
         try:
             record = json.loads(surface.read_text(encoding="utf-8"))

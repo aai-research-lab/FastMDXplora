@@ -323,7 +323,9 @@ with it. For `stretched-gaussian`, which PLUMED 2.8 and later write, the
 surface is the one `plumed sum_hills` gives on the same grid.
 A file that names no kernel, or one FastMDXplora does not know, is summed as
 whole Gaussians; `hill_kernel` in `metadynamics_surface.json` says which was
-used.
+used. A surface that an earlier version made is summed again when the study
+is analysed, into
+`analysis/metadynamics_surface_summed_again.json`, and the report says so.
 
 **The surface is judged one dimension at a time**, on the free energy along
 each variable with the other integrated out. That is the point of doing it that

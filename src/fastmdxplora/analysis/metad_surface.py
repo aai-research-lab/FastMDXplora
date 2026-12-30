@@ -13,7 +13,9 @@ The frames themselves are not averaged: a metadynamics trajectory is
 deliberately not a Boltzmann ensemble -- that is the point of the method --
 so the surface comes from the hills the simulation phase recorded, and this
 reads that record rather than trying to recompute it, which would invite two
-answers to the same question.
+answers to the same question. An earlier version's surface is summed again
+first (`sum_surface_again`), for the same reason: the averages beside it take
+the hills as this version does.
 
 (Why this analysis exists at all: the surface was once written to
 `metadynamics_surface.json` and stopped there -- no figure, no manifest
@@ -57,6 +59,11 @@ class MetadynamicsSurface(Analysis):
         # `self.output_dir` already has this analysis's own name appended,
         # so the run's directory is two levels up: <run>/analysis/<name>.
         output = Path(self.output_dir)
+        from fastmdxplora.simulation.metad_surface import run_surface_file
+
+        # The one summed again from an earlier version's hills comes first.
+        if (found := run_surface_file(output.parent.parent, output.parent)) is not None:
+            return found
         for candidate in (
             output.parent.parent / "simulation" / "metadynamics_surface.json",
             output.parent.parent / "metadynamics_surface.json",
