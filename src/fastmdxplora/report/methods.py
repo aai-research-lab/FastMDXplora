@@ -2322,7 +2322,7 @@ def _campaign_axes(project_root: Path, means: dict[str, dict[str, Any]],
     return {str(axis) for axis in sweep} if isinstance(sweep, dict) else None
 
 
-def _shared_start_said(shared: list[int], several: bool, axes: set[str] | None) -> str:
+def _shared_start_said(shared: list[int], what: str, axes: set[str] | None) -> str:
     """How a replica's averaging began from the start its replicas share
     (`stopping.share_the_start`), its replicas said as they differ
     (`batch.aggregate.how_replicas_differ`): from one structure by seed,
@@ -2332,7 +2332,6 @@ def _shared_start_said(shared: list[int], several: bool, axes: set[str] | None) 
     from fastmdxplora.batch.aggregate import SEED_AXES, how_replicas_differ
 
     frames = " or ".join(f"{frame:,}" for frame in shared)
-    what = "each quantity was" if several else "it was"
     by_seed = axes is not None and bool(axes) and axes <= SEED_AXES and "setup.model" not in axes
     if by_seed:
         return ("As one of a set of replicas started from one structure, "
@@ -2362,10 +2361,16 @@ def _analysis_paragraph(means: dict[str, dict[str, Any]],
         discard = _discard_sentence(means)
         if discard:
             said.append(discard)
-        shared = sorted({record["start_shared_with_replicas"] for record in means.values()
-                         if isinstance(record.get("start_shared_with_replicas"), int)})
-        if shared:
-            said.append(_shared_start_said(shared, len(means) > 1, axes))
+        # Not a quantity that never changed: every frame of it is averaged,
+        # from the first, whatever start its record names.
+        later = {name: record["start_shared_with_replicas"] for name, record in means.items()
+                 if isinstance(record.get("start_shared_with_replicas"), int)
+                 and record.get("withheld_code") != "analysis.sampling.no_variance"}
+        if later:
+            what = ("it was" if len(means) == 1 else "each quantity was"
+                    if len(later) == len(means) else
+                    _listed(sorted(later)) + (" was" if len(later) == 1 else " were each"))
+            said.append(_shared_start_said(sorted(set(later.values())), what, axes))
         withheld = sorted(name for name, record in means.items()
                           if record.get("not_a_measurement"))
         if biased:

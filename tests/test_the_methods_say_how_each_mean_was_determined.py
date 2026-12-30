@@ -94,6 +94,21 @@ def test_a_start_shared_with_replicas_is_said():
             "replicas' frame-by-frame average") in said
 
 
+def test_only_the_quantities_whose_start_is_shared_are_said_to_share_it():
+    """Said of "each quantity", with the start of one that never changed, of
+    which every frame is averaged: frame 333 beside "discarded from 0 to 204"."""
+    shares = _record(_relaxing(6), start_shared_with_replicas=600)
+    own = _record(_relaxing(8))
+    constant = {**own, "start_shared_with_replicas": 333,
+                "withheld_code": "analysis.sampling.no_variance"}
+    said = _analysis(means={"rmsd": shares, "rg": own, "hbonds": constant})
+    assert "`rmsd` was averaged from no earlier than frame 600, " in said and "333" not in said
+    said = _analysis(means={"rmsd": shares, "sasa": shares, "rg": own})
+    assert "`rmsd` and `sasa` were each averaged from no earlier than frame 600, " in said
+    assert "each quantity was averaged" in _analysis(means={"rmsd": shares, "rg": shares})
+    assert "replicas" not in _analysis(means={"rg": own, "hbonds": constant})
+
+
 def test_a_mean_without_an_error_is_named():
     short = _record(0.2 + _ar1(150, 7))
     assert short.get("not_a_measurement")
