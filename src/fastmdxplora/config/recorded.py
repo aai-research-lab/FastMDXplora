@@ -103,10 +103,17 @@ def _analysis_said(study: Path) -> dict[str, Any]:
     import json
 
     from fastmdxplora import record_access
+    from fastmdxplora.sharing import STUDY
 
     try:
-        said = json.loads(record_access.read_text(
-            Path(study) / "analysis" / "analysis_manifest.json", encoding="utf-8"))
+        text = record_access.read_text(
+            Path(study) / "analysis" / "analysis_manifest.json", encoding="utf-8")
+        # A share unpacked by hand still has the word its folder was written
+        # as: the study is where it lies, two above one of its runs.
+        home = Path(study).absolute()
+        if f"{STUDY}/runs/{home.name}/" in text and home.parent.name == "runs":
+            home = home.parent.parent
+        said = json.loads(text.replace(STUDY, json.dumps(str(home))[1:-1]))
     except (OSError, ValueError):
         return {}
     return said if isinstance(said, dict) else {}

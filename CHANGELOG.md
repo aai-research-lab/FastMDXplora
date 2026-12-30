@@ -159,8 +159,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   longer reweighted with that study's hills.
 - The report offers no extension of a run that cannot be carried on. The block it
   printed for a metadynamics run was refused when it was used.
-- The free energy of an umbrella study along a coordinate other than a distance is
-  zero at its lowest bin among the windows. Taken over the whole grid it was
+- The free energy of an umbrella study is zero at its lowest bin among the windows;
+  W(r), which is what is plotted along a distance, does not move. Taken over the whole grid it was
   sometimes the end bin, which one extreme sample puts low, and the whole curve
   stood up to 15 kJ/mol too high (2.6.1 too). Differences along the curve, its
   barrier and a binding free energy were right. What lies beyond the outermost

@@ -391,7 +391,8 @@ def surface_said(simulation: Path | str) -> str | None:
         return None
     if not isinstance(record, dict) or record.get("free_energy_kjmol") is None:
         return None
-    from fastmdxplora.simulation.metad_surface import why_out_of_date, why_provisional
+    from fastmdxplora.simulation.metad_surface import (
+        summed_again_said, why_out_of_date, why_provisional)
 
     evidence = record.get("evidence") if isinstance(record.get("evidence"), dict) else {}
     hills, factor = evidence.get("hills"), evidence.get("bias_factor")
@@ -406,8 +407,8 @@ def surface_said(simulation: Path | str) -> str | None:
     if held == own and (old := why_out_of_date(record, own.with_name("HILLS"))):
         text += (f" It is of an earlier version. {old} Averages reweighted by that version take "
                  "whole Gaussians, and have other faults: analyse the study again.")
-    elif isinstance(record.get("summed_again"), dict):
-        text += " It was summed again: the one made with the run is of an earlier version."
+    elif again := summed_again_said(record):
+        text += f" {again} Averages reweighted by that version differ from those here as well."
     return text + (
         f" It is provisional: {why.short} (the reasons in full are in "
         f"`{held.parent.name}/{held.name}`). {why.quoting}" if why else "")
@@ -679,7 +680,8 @@ def _joining_said(record: dict[str, Any], unit: str) -> str:
     if pmf is None:
         return " ".join(filter(None, said))
     bins = [v for v in pmf.get("coordinate") or [] if isinstance(v, (int, float))]
-    text = f"The rest were joined by the weighted histogram analysis method ({WHAM})"
+    text = ("The rest, where they lie within the curve's bins, were joined by the weighted "
+            f"histogram analysis method ({WHAM})")
     temperature = record.get("temperature_K")
     if isinstance(temperature, (int, float)):
         text += f" at {temperature:g} K"
