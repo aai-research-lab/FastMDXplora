@@ -117,7 +117,8 @@ def _refuse_what_did_not_finish(results: Any, output_dir: Path, study: str,
     after = (", so nothing that waited on it was run" if of_segments > 1 else "")
     again = (" The queue does not take up a segment carried on by hand: submit "
              "the study again under another name." if of_segments > 1 else "")
-    message = f"{which} did not finish{after}. {where}{why}{again}"
+    stop_mark = "" if why.rstrip().endswith((".", "!", "?")) else "."
+    message = f"{which} did not finish{after}. {where}{why.rstrip()}{stop_mark}{again}"
     if any(c == stop for _, _, c in failures):
         raise _Stopped(Refusal(code=stop, message=message))
     raise StudyError(message, code=code)

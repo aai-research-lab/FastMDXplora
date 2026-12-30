@@ -238,7 +238,8 @@ class TestTheBudgetIsArithmetic(unittest.TestCase):
     """Not a number in a prompt that a model is asked to respect."""
 
     def setUp(self):
-        self.queue = Queue(Path(tempfile.mkdtemp()) / "queue.db")
+        self.path = Path(tempfile.mkdtemp()) / "queue.db"
+        self.queue = Queue(self.path)
 
     def tearDown(self):
         self.queue.close()
@@ -298,6 +299,39 @@ class TestTheBudgetIsArithmetic(unittest.TestCase):
         self.assertIsNone(self.queue.claim("campaign"))
         self.assertEqual([j.status for j in self.queue.jobs("campaign")],
                          ["failed", "abandoned", "abandoned"])
+
+    def _taken_between_the_reading_and_the_writing(self):
+        """Another worker claims the job this one has just read."""
+        other = Queue(self.path)
+        self.addCleanup(other.close)
+        budget, claimed = self.queue.budget, []
+
+        def late(campaign):
+            if not claimed:
+                claimed.append(other.claim(campaign))
+            return budget(campaign)
+
+        self.queue.budget = late
+        return claimed
+
+    def test_two_workers_do_not_take_one_job(self):
+        self.queue.submit("campaign", "simulate", {"a": 1}, estimate_s=60)
+        self.queue.submit("campaign", "simulate", {"a": 2}, estimate_s=60)
+        claimed = self._taken_between_the_reading_and_the_writing()
+        mine = self.queue.claim("campaign")
+        self.assertEqual((claimed[0].payload["a"], mine.payload["a"]), (1, 2))
+        self.assertIsNone(self.queue.claim("campaign"))
+
+    def test_a_job_another_worker_took_is_not_refused_by_its_own_estimate(self):
+        self.queue.set_budget("campaign", hours=10)
+        self.queue.submit("campaign", "simulate", {"a": 1},
+                          estimate_s=12 * 3600, segments=2)
+        claimed = self._taken_between_the_reading_and_the_writing()
+        self.assertIsNone(self.queue.claim("campaign"))
+        self.assertEqual([j.status for j in self.queue.jobs("campaign")],
+                         ["running", "blocked"])
+        self.queue.finish(claimed[0].id, seconds=60)
+        self.assertEqual(self.queue.claim("campaign").segment, 1)
 
     def test_spending_accumulates_against_it(self):
         self.queue.set_budget("campaign", hours=10)
