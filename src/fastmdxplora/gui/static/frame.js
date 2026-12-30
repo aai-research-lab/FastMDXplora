@@ -319,8 +319,13 @@
   }
 
   function setCollapsed(yes, chosen) {
-    // Opened by the person: theirs, on this page, not folded to fit.
-    if (chosen !== false) heldOpen.panel = !yes;
+    // Opened by the person: theirs, on this page, not folded to fit. Nor
+    // closed by the study's status, arriving after (its first, or its run
+    // finishing): by its key or from the status bar, as by its buttons.
+    if (chosen !== false) {
+      heldOpen.panel = !yes;
+      panelChosen = true;
+    }
     if (onTheBuilder && !onTheViewer && chosen !== false) {
       keptOnTheBuilder = !yes;
       store.set("builderPanelOpen", yes ? "0" : "1");
