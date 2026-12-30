@@ -2199,5 +2199,6 @@ def _model_paragraph(written: dict[str, Any] | None,
         said.append("The conversation" + ("s" if conversations > 1 else "")
                     + " with the FastMDXplora Agent about this study "
                     + ("are" if conversations > 1 else "is")
-                    + " kept with it, in `agent/conversations`.")
+                    + " kept in the study's folder, in `agent/conversations`, and left out of its "
+                      "bundle and of a shared copy.")
     return (label if used else "How the configuration was written"), " ".join(said)
