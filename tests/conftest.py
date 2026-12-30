@@ -397,6 +397,31 @@ def _no_test_asks_a_hosted_ai_provider(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
 
 
+@pytest.fixture(autouse=True)
+def _no_test_asks_another_computer(request, monkeypatch):
+    """A `urllib` request from this process to any computer but this one is
+    refused as if there were no network, a redirect there too, unless the
+    test is marked ``network``. Some hundred tests fetched an entry from RCSB
+    to show a form something else was tested on, and waited, or failed, as
+    RCSB did."""
+    if request.node.get_closest_marker("network"):
+        return
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+
+    opened = urllib.request.OpenerDirector.open
+
+    def open_here(director, asked, *args, **kwargs):
+        parts = urllib.parse.urlsplit(str(getattr(asked, "full_url", asked)))
+        if parts.scheme in ("http", "https", "ftp") and parts.hostname not in (
+                "127.0.0.1", "localhost", "::1"):
+            raise urllib.error.URLError(f"a test asked {parts.hostname}, which no test asks")
+        return opened(director, asked, *args, **kwargs)
+
+    monkeypatch.setattr(urllib.request.OpenerDirector, "open", open_here)
+
+
 def _loopback_key(url: str):
     """The launch key of a GUI this process serves at ``url``, where ``url``
     is on loopback; None otherwise."""

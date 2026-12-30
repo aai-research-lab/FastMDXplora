@@ -239,6 +239,7 @@ def test_parse_input_list_prefers_clean_local_lines(tmp_path: Path) -> None:
     not bool(__import__("os").environ.get("FASTMDX_RUN_OPENMM_TESTS")),
     reason="set FASTMDX_RUN_OPENMM_TESTS=1 to run real OpenMM/PDBFixer smoke tests",
 )
+@pytest.mark.network
 def test_real_tiny_pdb_ids_when_openmm_enabled(tmp_path: Path) -> None:
     pytest.importorskip("openmm")
     pytest.importorskip("pdbfixer")
