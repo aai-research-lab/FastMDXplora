@@ -320,6 +320,8 @@ class AnalysisOrchestrator:
 
         logger.debug("Plan: %s", ", ".join(plan))
 
+        self._sum_an_older_surface_again()
+
         self.results = {}
         solute_image: dict[str, Any] | None = None
         image_series: Any = None
@@ -493,6 +495,21 @@ class AnalysisOrchestrator:
     # ------------------------------------------------------------------
     # Internals
     # ------------------------------------------------------------------
+    def _sum_an_older_surface_again(self) -> None:
+        """Before anything is analysed, whatever the plan: the averages of any
+        analysis are reweighted beside the surface."""
+        from fastmdxplora.analysis.reweighted_averages import run_temperature
+        from fastmdxplora.simulation.metad_surface import sum_surface_again
+
+        try:
+            said = sum_surface_again(Path(self.output_dir).parent, self.output_dir,
+                                     temperature_K=run_temperature(Path(self.output_dir)))
+        except Exception as exc:  # noqa: BLE001 - the analyses do not depend on it
+            logger.warning("The surface made with the run was not summed again: %s", exc)
+            return
+        if said:
+            logger.info("%s", said)
+
     def _build_plan(
         self,
         include: list[str] | None,

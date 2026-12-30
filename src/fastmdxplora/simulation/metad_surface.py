@@ -54,6 +54,7 @@ the reweighting all go through it.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
@@ -64,6 +65,9 @@ from typing import Any, Sequence
 
 import numpy as np
 from fastmdxplora.refusals import StudyError
+from fastmdxplora.utils.logging import get_logger
+
+logger = get_logger("simulation")
 
 __all__ = [
     "Hills",
@@ -959,6 +963,15 @@ def _hills_summed(record: dict[str, Any]) -> int | None:
     return int(counted) if isinstance(counted, (int, float)) else None
 
 
+def _hills_of(record: Path) -> Path:
+    """The HILLS a surface's record was made from: beside it, or the run's
+    where an analysis summed it again."""
+    for held in (record.parent, record.parent.parent / "simulation", record.parent.parent):
+        if (held / "HILLS").is_file():
+            return held / "HILLS"
+    return record.with_name("HILLS")
+
+
 def hills_left_out(path: str | Path) -> str | None:
     """What to say of a surface (`metadynamics_surface.json`) made without
     some of its run's hills; None where it holds them all, or it cannot be
@@ -973,7 +986,7 @@ def hills_left_out(path: str | Path) -> str | None:
     if summed is None:
         return None
     try:
-        written = len(read_hills(path.with_name("HILLS")))
+        written = len(read_hills(_hills_of(path)))
     except (OSError, ValueError):
         written = 0
     all_of_them = ("In `simulation/`, `plumed sum_hills --hills HILLS` makes the surface from "
@@ -1556,3 +1569,264 @@ def compute_surface_2d(
                     "This surface is not converged: " + "; ".join(reasons)
                     + "."),
     }
+
+
+def surface_record(output_dir: Path, *, temperature_K: float = 300.0) -> dict[str, Any] | None:
+    """The record of a run's free energy surface (`metadynamics_surface.json`),
+    from the HILLS and COLVAR in its folder; None where it has no HILLS."""
+    hills = output_dir / "HILLS"
+    if not hills.is_file():
+        return None
+
+    try:
+        n_dims = read_hills(hills).n_dims
+    except ValueError:
+        n_dims = 1
+
+    colvar = output_dir / "COLVAR"
+    sampled = None
+    if colvar.is_file():
+        rows = [
+            line.split()
+            for line in colvar.read_text(encoding="utf-8").splitlines()
+            if line.strip() and not line.lstrip().startswith("#")
+        ]
+        # One column per biased variable, in the order PRINT wrote them.
+        wide = [row[1:1 + n_dims] for row in rows if len(row) > n_dims]
+        if wide:
+            try:
+                [float(value) for value in wide[-1]]
+            except ValueError:
+                wide.pop()  # a kill can cut the last line inside a number
+        if wide:
+            block = np.array(wide, dtype=float)
+            sampled = block[:, 0] if n_dims == 1 else block
+
+    try:
+        # A torsion is a circle, and the Gaussians have to be summed the
+        # short way round. Read from the resolved script rather than passed
+        # in, because that is PLUMED's own statement of what the variable is
+        # and it sits beside the hills it produced. Without this the barrier
+        # came out at 60.7 kJ/mol on a run whose periodic value was 30.
+        script = output_dir / "plumed.dat"
+        per_dim = periodic_dimensions(script, n_dims)
+        if n_dims == 1:
+            outcome = compute_surface(hills, sampled, periodic=per_dim[0])
+        else:
+            # Per variable, from its own definition line. A run biasing a
+            # torsion against a distance is periodic in one and not the
+            # other, and a single flag for both wraps the distance around
+            # a circle it does not live on.
+            names = tuple(f"cv{i + 1}" for i in range(n_dims))
+            # The run's temperature, not the default. `marginal_profile`
+            # integrates a dimension out through exp(-F/kT), so at 350 K a
+            # 300 K constant misstated a basin free-energy difference by
+            # 0.81 kJ/mol on the reproduced case -- and the error is
+            # entropic, which is exactly the part the marginal exists to
+            # capture. The one-dimensional path had always passed it.
+            outcome = compute_surface_2d(
+                hills, sampled, periodic=per_dim, names=names,
+                temperature_K=float(temperature_K))
+    except ValueError as exc:
+        outcome = {"surface": None, "grid": None, "refused": str(exc)}
+
+    record = {
+        "refused": outcome.get("refused"),
+        # Whether the surface beside this is a finished answer or a snapshot
+        # of a landscape still filling. Both are worth having; only one is
+        # worth quoting.
+        "provisional": bool(outcome.get("provisional") or outcome.get("refused")),
+        "evidence": outcome.get("evidence"),
+        "dimensions": n_dims,
+        "grid": (None if outcome.get("grid") is None
+                 else [float(x) for x in outcome["grid"]]),
+        # Two axes and a grid of values, where a one-variable run writes one
+        # axis and a list. Named separately so a reader of the file does not
+        # have to infer the shape from the length.
+        "axes": outcome.get("axes"),
+        "free_energy_kjmol": (
+            None if outcome.get("surface") is None
+            else ([float(x) for x in outcome["surface"]] if n_dims == 1
+                  else [[float(x) for x in row] for row in outcome["surface"]])
+        ),
+    }
+    # Every hill of the run, or said: a surface without some is another one.
+    deposited = hills_deposited(output_dir)
+    if deposited is not None:
+        record["hills_deposited"] = deposited
+        try:
+            lost = deposited - len(read_hills(hills))
+        except ValueError:
+            lost = deposited
+        if lost > 0:
+            record["hills_lost"] = lost
+            logger.warning(
+                "The free energy surface is made without %d of the %d hills the run deposited: "
+                "PLUMED had not written them when the run ended.", lost, deposited)
+            if lost == deposited:
+                # It said that the run had deposited nothing.
+                record["refused"] = (
+                    f"The run ended before PLUMED had written any of its {deposited} hills, so "
+                    "there is none to build a surface from.")
+    return record
+
+
+#: The record of a surface that an analysis summed again.
+SUMMED_AGAIN = "metadynamics_surface_summed_again.json"
+
+
+def why_out_of_date(record: Any, hills_path: str | Path) -> str | None:
+    """Why the surface of a record is not the one that this version makes of
+    the same HILLS; None where it is, or it cannot be told."""
+    evidence = record.get("evidence") if isinstance(record, dict) else None
+    evidence = evidence if isinstance(evidence, dict) else {}
+    try:
+        hills = read_hills(hills_path)
+        summed = _hills_summed(record)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+    if summed is not None and summed > len(hills):
+        return None  # made of more than is left
+    if summed == 0 and len(hills):
+        return (f"The run ended with no surface, as none of its {len(hills):,} hills had been "
+                "written yet.")
+    why = []
+    if summed is not None and summed < len(hills):
+        why.append(f"It was made from {summed:,} of the {len(hills):,} hills in HILLS.")
+    if summed and not isinstance(evidence.get("hill_kernel"), dict) \
+            and hills.kernel in HILL_KERNELS:
+        why.append("It took each hill for a whole Gaussian, where PLUMED ends one at a "
+                   "cutoff: a small difference.")
+    return " ".join(why) or None
+
+
+def _made_with_the_run(run: Path) -> Path | None:
+    return next((path for path in (run / "simulation" / "metadynamics_surface.json",
+                                   run / "metadynamics_surface.json") if path.is_file()), None)
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run_surface_file(run: str | Path, analysis: str | Path | None = None) -> Path | None:
+    """The record of a run's surface: the one an analysis summed again in
+    place of the one made with the run, where there is one, else that.
+    ``analysis`` is the analyses' folder, where it is not the study's own."""
+    run = Path(run)
+    made = _made_with_the_run(run)
+    again = Path(analysis or run / "analysis") / SUMMED_AGAIN
+    if made is None or not again.is_file():
+        return made
+    try:
+        of = json.loads(again.read_text(encoding="utf-8"))["summed_again"]["of"]
+        return again if of == _digest(made) else made
+    except (OSError, ValueError, KeyError, TypeError):
+        return made
+
+
+def sum_surface_again(run: str | Path, analysis: str | Path | None = None, *,
+                      temperature_K: float = 300.0) -> str | None:
+    """Sum an earlier version's surface again from its run's HILLS, before
+    anything is analysed: what is said of it, or None where it stands.
+
+    A report held a surface of whole Gaussians, or without the last hills,
+    beside averages reweighted with every hill as PLUMED laid it. The run's
+    own record is left as it was made, for whoever quoted it.
+    """
+    run = Path(run)
+    made = _made_with_the_run(run)
+    if made is None:
+        return None
+    again = Path(analysis or run / "analysis") / SUMMED_AGAIN
+    try:
+        old = json.loads(made.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    why = why_out_of_date(old, made.with_name("HILLS"))
+    if why is None:
+        again.unlink(missing_ok=True)
+        return None
+    record = surface_record(made.parent, temperature_K=temperature_K)
+    if record is None:
+        return None
+    record["summed_again"] = {"because": why, "of": _digest(made),
+                              "in": made.parent.relative_to(run).as_posix(),
+                              "made_none": old.get("free_energy_kjmol") is None,
+                              "moved_kjmol": _moved(old, record),
+                              "highest_kjmol": [_highest(old), _highest(record)]}
+    again.parent.mkdir(parents=True, exist_ok=True)
+    again.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    return summed_again_said(record)
+
+
+def _highest(record: dict[str, Any]) -> float | None:
+    """How far a surface's highest point lies over its lowest."""
+    try:
+        values = np.array(record.get("free_energy_kjmol"), dtype=float)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(values).any():
+        return None  # it had no surface
+    return round(float(np.nanmax(values) - np.nanmin(values)), 3)
+
+
+def _moved(old: dict[str, Any], new: dict[str, Any]) -> float | None:
+    """The most a surface moved within the energies it is judged over; None
+    where the two are not on one grid."""
+    try:
+        before = np.array(old.get("free_energy_kjmol"), dtype=float)
+        after = np.array(new.get("free_energy_kjmol"), dtype=float)
+        same = all(np.allclose(np.asarray(old.get(key), dtype=float),
+                               np.asarray(new.get(key), dtype=float))
+                   for key in ("grid", "axes") if new.get(key) is not None)
+    except (TypeError, ValueError):
+        return None
+    if before.shape != after.shape or not after.size or not same \
+            or not np.isfinite(before).any() or not np.isfinite(after).any():
+        return None
+    before, after = before - np.nanmin(before), after - np.nanmin(after)
+    judged = after <= DRIFT_CEILING_KJMOL
+    return round(float(np.nanmax(np.abs(after - before)[judged])), 3) if judged.any() else None
+
+
+def summed_again_said(record: Any) -> str | None:
+    """That a surface was summed again, and why; None where it was not."""
+    again = record.get("summed_again") if isinstance(record, dict) else None
+    if not isinstance(again, dict):
+        return None
+    where = again.get("in") or "simulation"
+    if again.get("made_none"):
+        return f"This surface was summed when the study was analysed. {again.get('because')}"
+    text = ("This surface was summed again from the run's HILLS. The one made with the run is "
+            f"of an earlier version. {again.get('because')}")
+    moved = again.get("moved_kjmol")
+    if isinstance(moved, (int, float)):
+        text += (f" Within {DRIFT_CEILING_KJMOL:g} kJ/mol of its lowest point the surface moved by "
+                 + (f"at most {moved:.2g} kJ/mol." if moved >= 0.01 else "less than 0.01 kJ/mol."))
+    highest = again.get("highest_kjmol")
+    if isinstance(highest, list) and len(highest) == 2 and all(
+            isinstance(one, (int, float)) for one in highest):
+        text += (f" Its highest point was {highest[0]:.1f} kJ/mol over the lowest, and is "
+                 f"{highest[1]:.1f}.")
+    return text + (" The one made with the run is still in "
+                   f"`{where + '/' if where != '.' else ''}metadynamics_surface.json`.")
+
+
+def surface_note(run: str | Path) -> str | None:
+    """What a reader of a run's surface has to be told of how it was made."""
+    path = run_surface_file(run)
+    if path is None:
+        return None
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    said, left_out = summed_again_said(record), hills_left_out(path)
+    if left_out and left_out.startswith("No surface was made"):
+        return left_out
+    if said is None and (why := why_out_of_date(record, _hills_of(path))):
+        return (f"This surface is of an earlier version. {why} Averages reweighted for the bias "
+                "by that version take whole Gaussians, and have other faults. Analyse the study again "
+                "(`fastmdx analyze --output STUDY --rerun`) to make them all again.")
+    return " ".join(filter(None, (said, left_out))) or None

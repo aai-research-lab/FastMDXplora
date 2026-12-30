@@ -314,101 +314,11 @@ def _write_metadynamics_surface(
     """
     import json
 
-    import numpy as np
+    from fastmdxplora.simulation.metad_surface import surface_record
 
-    from fastmdxplora.simulation.metad_surface import (
-        compute_surface, compute_surface_2d, hills_deposited, periodic_dimensions,
-        read_hills)
-
-    hills = output_dir / "HILLS"
-    if not hills.is_file():
+    record = surface_record(output_dir, temperature_K=temperature_K)
+    if record is None:
         return None
-
-    try:
-        n_dims = read_hills(hills).n_dims
-    except ValueError:
-        n_dims = 1
-
-    colvar = output_dir / "COLVAR"
-    sampled = None
-    if colvar.is_file():
-        rows = [
-            line.split()
-            for line in colvar.read_text(encoding="utf-8").splitlines()
-            if line.strip() and not line.lstrip().startswith("#")
-        ]
-        # One column per biased variable, in the order PRINT wrote them.
-        wide = [row[1:1 + n_dims] for row in rows if len(row) > n_dims]
-        if wide:
-            block = np.array(wide, dtype=float)
-            sampled = block[:, 0] if n_dims == 1 else block
-
-    try:
-        # A torsion is a circle, and the Gaussians have to be summed the
-        # short way round. Read from the resolved script rather than passed
-        # in, because that is PLUMED's own statement of what the variable is
-        # and it sits beside the hills it produced. Without this the barrier
-        # came out at 60.7 kJ/mol on a run whose periodic value was 30.
-        script = output_dir / "plumed.dat"
-        per_dim = periodic_dimensions(script, n_dims)
-        if n_dims == 1:
-            outcome = compute_surface(hills, sampled, periodic=per_dim[0])
-        else:
-            # Per variable, from its own definition line. A run biasing a
-            # torsion against a distance is periodic in one and not the
-            # other, and a single flag for both wraps the distance around
-            # a circle it does not live on.
-            names = tuple(f"cv{i + 1}" for i in range(n_dims))
-            # The run's temperature, not the default. `marginal_profile`
-            # integrates a dimension out through exp(-F/kT), so at 350 K a
-            # 300 K constant misstated a basin free-energy difference by
-            # 0.81 kJ/mol on the reproduced case -- and the error is
-            # entropic, which is exactly the part the marginal exists to
-            # capture. The one-dimensional path had always passed it.
-            outcome = compute_surface_2d(
-                hills, sampled, periodic=per_dim, names=names,
-                temperature_K=float(temperature_K))
-    except ValueError as exc:
-        outcome = {"surface": None, "grid": None, "refused": str(exc)}
-
-    record = {
-        "refused": outcome.get("refused"),
-        # Whether the surface beside this is a finished answer or a snapshot
-        # of a landscape still filling. Both are worth having; only one is
-        # worth quoting.
-        "provisional": bool(outcome.get("provisional") or outcome.get("refused")),
-        "evidence": outcome.get("evidence"),
-        "dimensions": n_dims,
-        "grid": (None if outcome.get("grid") is None
-                 else [float(x) for x in outcome["grid"]]),
-        # Two axes and a grid of values, where a one-variable run writes one
-        # axis and a list. Named separately so a reader of the file does not
-        # have to infer the shape from the length.
-        "axes": outcome.get("axes"),
-        "free_energy_kjmol": (
-            None if outcome.get("surface") is None
-            else ([float(x) for x in outcome["surface"]] if n_dims == 1
-                  else [[float(x) for x in row] for row in outcome["surface"]])
-        ),
-    }
-    # Every hill of the run, or said: a surface without some is another one.
-    deposited = hills_deposited(output_dir)
-    if deposited is not None:
-        record["hills_deposited"] = deposited
-        try:
-            lost = deposited - len(read_hills(hills))
-        except ValueError:
-            lost = deposited
-        if lost > 0:
-            record["hills_lost"] = lost
-            logger.warning(
-                "The free energy surface is made without %d of the %d hills the run deposited: "
-                "PLUMED had not written them when the run ended.", lost, deposited)
-            if lost == deposited:
-                # It said that the run had deposited nothing.
-                record["refused"] = (
-                    f"The run ended before PLUMED had written any of its {deposited} hills, so "
-                    "there is none to build a surface from.")
     written = output_dir / "metadynamics_surface.json"
     written.write_text(json.dumps(record, indent=2), encoding="utf-8")
 
@@ -423,7 +333,7 @@ def _write_metadynamics_surface(
             presenter.step("No free energy surface: "
                            + record["refused"].split(":", 1)[-1].strip())
         else:
-            barrier = outcome["evidence"]["barrier_kjmol"]
+            barrier = record["evidence"]["barrier_kjmol"]
             presenter.step(
                 f"Free energy surface: barrier {barrier:.1f} kJ/mol",
                 explain="metadynamics")

@@ -1126,14 +1126,11 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
         lines.append("")
 
         if analysis == "metad_surface":
-            from fastmdxplora.simulation.metad_surface import hills_left_out
+            from fastmdxplora.simulation.metad_surface import surface_note
 
-            for held in (project_root / "simulation", project_root):
-                left_out = hills_left_out(held / "metadynamics_surface.json")
-                if left_out:
-                    lines.append(f"**{left_out}**")
-                    lines.append("")
-                    break
+            if note := surface_note(project_root):
+                lines.append(f"**{note}**")
+                lines.append("")
 
         # Per-analysis result row from the analysis manifest
         result_meta = results.get(analysis, {})
@@ -1149,12 +1146,12 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
             continue
 
         if analysis == "metad_surface":
-            from fastmdxplora.simulation.metad_surface import why_provisional
+            from fastmdxplora.simulation.metad_surface import (
+                run_surface_file, why_provisional)
 
             # Where the analysis itself looks for it.
-            why = why_provisional(
-                _load_json_safely(project_root / "simulation" / "metadynamics_surface.json")
-                or _load_json_safely(project_root / "metadynamics_surface.json"))
+            held = run_surface_file(project_root)
+            why = why_provisional(_load_json_safely(held)) if held else None
             if why:
                 # Only the figure's title said so.
                 lines.append(f"**This surface is provisional:** "

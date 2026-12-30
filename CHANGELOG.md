@@ -129,6 +129,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A metadynamics surface made by an earlier version is summed again from the
+  run's `HILLS` when the study is analysed, and the report says so, with how
+  far it moved. It stayed as it was made (each hill a whole Gaussian, or
+  without the last ones) beside averages reweighted with the hills as PLUMED
+  lays them. The run's own record is left; the new one is
+  `analysis/metadynamics_surface_summed_again.json`. `fastmdx report` alone
+  names such a surface and the command.
 - What a residue is bonded to, by distance, says whether it is the chain's or
   a ligand, wherever in the file it is written. A phosphoserine in a chain was
   warned of as "looks like a ligand", with its SDF asked for. A chromophore
