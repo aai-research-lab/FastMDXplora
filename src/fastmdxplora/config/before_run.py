@@ -18,6 +18,7 @@ Agent makes (`check_study`).
 from __future__ import annotations
 
 import inspect
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,12 @@ from fastmdxplora.config.loader import ConfigError
 
 PHASES = ("setup", "simulation", "analysis", "report")
 _STRUCTURE_SUFFIXES = {".pdb", ".cif", ".pdbx"}
+
+
+def _entries(config: dict[str, Any]) -> list[Any]:
+    """The systems listed. Anything else is the validator's to refuse."""
+    systems = config.get("systems")
+    return list(systems) if isinstance(systems, (list, tuple)) else []
 
 
 def phases_planned(config: dict[str, Any]) -> list[str]:
@@ -35,12 +42,14 @@ def phases_planned(config: dict[str, Any]) -> list[str]:
 
     # A list written as one string, `setup,report`, as the validator takes
     # it: read letter by letter, it named no phase.
+    # What cannot be listed (a number) is the validator's to refuse; here it
+    # names no phase. A tuple or a set, from Python, is read as a list is.
     include = _split_on_commas(config.get("include_phase") or config.get("include"))
-    if include:
+    if include and isinstance(include, Iterable):
         named = {str(p) for p in include}
         return [p for p in PHASES if p in named]
-    exclude = {str(p) for p in (_split_on_commas(
-        config.get("exclude_phase") or config.get("exclude")) or [])}
+    given = _split_on_commas(config.get("exclude_phase") or config.get("exclude"))
+    exclude = {str(p) for p in given} if isinstance(given, Iterable) else set()
     return [p for p in PHASES if p not in exclude]
 
 
@@ -120,7 +129,7 @@ def refuse_a_ligand_file_not_there(config: dict[str, Any], base: Path | None) ->
 
     sweep = config.get("sweep")
     swept = sweep.get("setup.ligand") if isinstance(sweep, dict) else None
-    for entry in config.get("systems") or []:
+    for entry in _entries(config):
         holder = entry if isinstance(entry, dict) else {"system": entry}
         if not setup_reads_the_system(config, holder):
             continue
@@ -247,7 +256,7 @@ def selections_in(config: dict[str, Any]) -> list[tuple[str, str]]:
                 found.append((f"{where}simulation.restrain{within}", selection))
 
     blocks("", config)
-    for entry in config.get("systems") or []:
+    for entry in _entries(config):
         if isinstance(entry, dict):
             blocks(f"systems[{entry.get('id') or entry.get('system')}].", entry)
     sweep = config.get("sweep")
@@ -298,17 +307,27 @@ def _refuse_analyses_with_nothing_to_read(config: dict[str, Any]) -> None:
         found = holder.get(phase) if isinstance(holder, dict) else None
         return found if isinstance(found, dict) else {}
 
-    for entry in config.get("systems") or []:
+    for entry in _entries(config):
         analysis = over("analysis", block(config, "analysis"), block(entry, "analysis"))
         simulation = over("simulation", block(config, "simulation"), block(entry, "simulation"))
         named = _split_on_commas(analysis.get("include")) or []
-        if not named or analysis.get("trajectory") or simulation.get("resume_from"):
+        if not isinstance(named, (list, tuple, set)) or not named or analysis.get("trajectory") or simulation.get("resume_from"):
             continue
-        steps = plan_stages(
-            duration_ns=simulation.get("duration_ns"),
-            timestep_fs=float(simulation.get("timestep_fs") or DEFAULT_TIMESTEP_FS),
-            nvt_steps=None, npt_steps=None,
-            production_steps=simulation.get("production_steps"))["production_steps"]
+        try:
+            steps = plan_stages(
+                duration_ns=simulation.get("duration_ns"),
+                timestep_fs=float(simulation.get("timestep_fs") or DEFAULT_TIMESTEP_FS),
+                nvt_steps=None, npt_steps=None,
+                production_steps=simulation.get("production_steps"))["production_steps"]
+        except (TypeError, ValueError, ZeroDivisionError):
+            continue  # A length that is no number: the validator names it.
+        except OverflowError:
+            given = "production_steps" if simulation.get("production_steps") else "duration_ns"
+            raise ConfigError(
+                f"simulation option '{given}' is too large to count in steps "
+                f"({simulation.get(given)!r}).",
+                code="config.option.not_permitted", option=given,
+                context="simulation") from None
         if steps == 0 and not swept & {"simulation.production_steps",
                                        "simulation.duration_ns"}:
             raise ConfigError(
@@ -342,7 +361,8 @@ def refuse_another_s_trajectory(config: dict[str, Any], *,
     planned = phases_planned(config) if phases is None else phases
     if not {"simulation", "analysis"} <= set(planned):
         return
-    if "analysis.trajectory" in {str(axis) for axis in config.get("sweep") or {}}:
+    sweep = config.get("sweep")
+    if isinstance(sweep, dict) and "analysis.trajectory" in sweep:
         return
 
     def settings(entry: Any, phase: str) -> dict[str, Any]:
@@ -408,7 +428,7 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
     is read from; with none, only what needs no folder is checked. ``source``
     is the file the Config was read from.
     """
-    for position, entry in enumerate(config.get("systems") or [], 1):
+    for position, entry in enumerate(_entries(config), 1):
         holder = entry if isinstance(entry, dict) else {"system": entry}
         system = holder.get("system")
         if system is None or not setup_reads_the_system(config, holder):

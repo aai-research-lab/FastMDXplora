@@ -233,6 +233,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   names its study. A study resumed so before still holds every piece:
   `fastmdx resume STUDY` carries it on whole, simulating again what ran inside
   the piece.
+- A Config whose phase list, block, `systems` or `sweep` is something else
+  (`include_phase: 5`, `analysis: 5`, `systems: 5`) is refused with the
+  setting's name. Some ended in a traceback, and `remote send` sent some on.
 - A study started from a checkpoint keeps it in its `resolved_config.yml` when
   its report or its analyses are run again. The checkpoint was taken out, so
   a rerun of that config started another run.

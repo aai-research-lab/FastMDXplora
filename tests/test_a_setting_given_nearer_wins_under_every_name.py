@@ -298,9 +298,8 @@ def test_a_flag_typed_auto_replaces_every_list(tmp_path) -> None:
 
 
 def test_a_flag_over_systems_that_are_no_list_is_left_to_the_check(tmp_path) -> None:
-    config = _built(tmp_path, {"systems": 5}, "--simulate-pressure-atm", "2")
-    with pytest.raises(ConfigError):
-        validate_config(config)
+    with pytest.raises(ConfigError, match="list of mappings"):
+        validate_config(_built(tmp_path, {"systems": 5}, "--simulate-pressure-atm", "2"))
 
 
 @pytest.mark.parametrize("phase, study, own, ran", [

@@ -1820,7 +1820,7 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     one, written with the flat output layout).
     """
     from fastmdxplora.config import load_config_file
-    from fastmdxplora.config.loader import every_word_for
+    from fastmdxplora.config.loader import every_word_for, refuse_what_has_no_shape
     from fastmdxplora.config.recorded import RECORDED as RECORDED_CONFIG
     from fastmdxplora.config.recorded import laid_over
 
@@ -1829,6 +1829,7 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
     recorded = None
     if getattr(args, "config", None):
         config = load_config_file(args.config)
+        refuse_what_has_no_shape(config)  # Before the flags are laid over it.
         # A study's own record, given back as a config: its header says to
         # run it that way. A setting an older release accepted and no run
         # used is taken out of it here as it is when the study is resumed,
@@ -1935,7 +1936,8 @@ def _build_explore_config(args: argparse.Namespace) -> dict[str, Any]:
         read_the_study_it_records(config, source=args.config)
     # An analysis of a trajectory from elsewhere names its topology, which
     # is the system; asked for it as well, the command was refused.
-    topology = (config.get("analysis") or {}).get("topology")
+    given = config.get("analysis")
+    topology = given.get("topology") if isinstance(given, dict) else None
     if not config.get("systems") and topology:
         from fastmdxplora.naming import default_system_id
 

@@ -979,6 +979,8 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
     """
     config = _windows_named_from_their_study(_the_one_system_s_umbrella(config))
     simulation = config.get("simulation") or {}
+    if not isinstance(simulation, dict):
+        return config  # The validator refuses it, naming what it got.
     spec = simulation.get("umbrella")
     if not spec or (isinstance(spec, dict) and spec.get("centre") is not None
                     and spec.get("index") is not None):
