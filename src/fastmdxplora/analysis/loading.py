@@ -66,6 +66,8 @@ TrajectoryInput = Union[PathLike, Sequence[PathLike]]
 # The loaded frame indices where recorded segments start, carried through
 # copies that preserve all frames. Spatial selections do not change them.
 SEGMENT_JOINS = "_fastmdxplora_segment_joins"
+# Whether the loaded frames' times are the file's own.
+THE_FILE_S_CLOCK = "_fastmdxplora_the_file_s_clock"
 
 
 def _loaded_joins(paths: list[Path], top: Path | None, stride: int | None,
@@ -473,7 +475,7 @@ def _with_a_real_clock(
             (np.asarray(written, dtype=np.float64) + 1.0) * interval
         ).astype(np.float32)
         logger.info(
-            "Time axis set from the run's own record: %.4g ps between saved "
+            "Time axis: %.4g ps between saved "
             "frames%s, so %d frames span %.4g ns. The file format does not "
             "carry this and MDTraj would otherwise report one picosecond per "
             "frame.",
@@ -488,7 +490,8 @@ def _with_a_real_clock(
         "carry one, so there is no way to know how much simulated time a "
         "frame represents. Time-series figures will be plotted against frame "
         "number rather than against a nanosecond axis that would be invented. "
-        "Pass saving_interval_ps to label them in time.",
+        "Give --saving-interval-ps (`analysis.saving_interval_ps`), the time "
+        "between two frames in ps, to label them in time.",
         ", ".join(sorted(suffixes)) or "the format",
     )
     return trajectory
@@ -608,8 +611,10 @@ def load_trajectory(
     # known the clock is marked absent rather than left as a frame index.
     written = (written_frames(traj_paths, top_path, stride, trajectory.n_frames)
                if saving_interval_ps else None)
+    times = np.array(trajectory.time, dtype=float)
     trajectory = _with_a_real_clock(
         trajectory, traj_paths, saving_interval_ps, stride, written)
+    its_own = np.array_equal(times, np.asarray(trajectory.time, dtype=float))
 
     joins = _loaded_joins(traj_paths, top_path, stride, trajectory.n_frames)
 
@@ -625,6 +630,7 @@ def load_trajectory(
         joins = tuple(j - f for j in joins if f < j < l)
 
     setattr(trajectory, SEGMENT_JOINS, joins)
+    setattr(trajectory, THE_FILE_S_CLOCK, its_own)
 
     # Measured once here, on what is handed on, so the analyses need not.
     from fastmdxplora.analysis.base import mark_wholeness

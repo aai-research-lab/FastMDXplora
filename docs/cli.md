@@ -330,6 +330,7 @@ place for one.
 ```bash
 --trajectory production.dcd
 --topology system.pdb
+--saving-interval-ps 10           # between two frames of a DCD of your own
 --analyses rmsd rmsf rg ss        # only these
 --exclude-analyses sasa dimred    # everything but
 --selection "protein and name CA"

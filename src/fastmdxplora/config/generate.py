@@ -285,6 +285,8 @@ def _leave_its_own_trajectory(block: dict[str, Any], out: Path, *,
     from fastmdxplora.config.recorded import _ITS_TOPOLOGIES, is_its_own, the_study_that_ran
 
     named = block.get("trajectory")
+    if not named and "saving_interval_ps" in block:
+        block["saving_interval_ps"] = None  # Of a trajectory from outside alone.
     if not named or isinstance(named, (list, tuple)):
         return
     read = Path(os.path.abspath(Path(str(named)).expanduser())).resolve()
@@ -297,6 +299,8 @@ def _leave_its_own_trajectory(block: dict[str, Any], out: Path, *,
             # one that cannot be told the name is all there is to go by.
             return
     block["trajectory"] = None
+    if "saving_interval_ps" in block:
+        block["saving_interval_ps"] = None
     topology = block.get("topology")
     if topology and Path(str(topology)).name in _ITS_TOPOLOGIES \
             and the_study_that_ran(Path(str(topology)).with_name("production.dcd")) is not None:

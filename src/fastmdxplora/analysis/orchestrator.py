@@ -255,11 +255,22 @@ class AnalysisOrchestrator:
             "saving_interval_ps": saving_interval_ps,
         }
 
+        #: Whether whoever gave the trajectory gave its interval too, and not
+        #: the record of the run that wrote it (`analyze.run` says).
+        self.interval_given = saving_interval_ps is not None
+
         logger.debug("AnalysisOrchestrator: loading trajectory...")
         self.traj: md.Trajectory = load_trajectory(
             trajectory, topology, stride=stride, first=first, last=last,
             saving_interval_ps=saving_interval_ps,
         )
+        from fastmdxplora.analysis.loading import THE_FILE_S_CLOCK
+
+        #: Whether the times are the file's own, so that the interval was not
+        #: used: recorded as used, it gave the GUI's axes another clock.
+        self._the_file_s_clock = bool(getattr(self.traj, THE_FILE_S_CLOCK, False))
+        if self._the_file_s_clock:
+            self._load_kwargs["saving_interval_ps"] = None
         # The insertion codes read with this topology, put back when it is
         # run: the table holds the codes of the topology read last, so an
         # orchestrator built after this one and before its run() left this
@@ -993,6 +1004,23 @@ class AnalysisOrchestrator:
             return {}
         return {"frame_times_ps": [round(float(t), 9) for t in times]}
 
+    def _clock(self) -> dict[str, Any]:
+        """Where the frames' times are from (`file`, `given` with the
+        trajectory, or the run's `record`; None with none), the first's, and
+        for a file's own the usual time between two frames written."""
+        import numpy as np
+
+        first = float(self.traj.time[0]) if self.traj.n_frames else float("nan")
+        if not np.isfinite(first):
+            return {"from": None}
+        if not self._the_file_s_clock:
+            return {"from": "given" if self.interval_given else "record",
+                    "first_frame_ps": round(first, 6)}
+        apart = (float(np.median(np.diff(np.asarray(self.traj.time, dtype=float))))
+                 / (self._load_kwargs.get("stride") or 1) if self.traj.n_frames > 1 else None)
+        return {"from": "file", "first_frame_ps": round(first, 6),
+                "interval_ps": None if apart is None else float(f"{apart:.4g}")}
+
     def _write_manifest(self) -> None:
         """Write the phase-level analysis manifest.
 
@@ -1021,6 +1049,7 @@ class AnalysisOrchestrator:
                 str(self._topology_input) if self._topology_input else None
             ),
             "load_kwargs": self._load_kwargs,
+            "clock": self._clock(),
             **self._frame_times_where_strided_across_files(),
             "figure_colours": self.figure_colours,
             "figure_width": self.figure_width,
@@ -1055,6 +1084,8 @@ class AnalysisOrchestrator:
                 "stride": self._load_kwargs.get("stride"),
                 "first": self._load_kwargs.get("first"),
                 "last": self._load_kwargs.get("last"),
+                **({"saving_interval_ps": self._load_kwargs["saving_interval_ps"]}
+                   if self.interval_given and self._load_kwargs["saving_interval_ps"] else {}),
                 "selection": self.default_selection,
                 "figure_colours": self.figure_colours,
                 "figure_width": self.figure_width,

@@ -1059,7 +1059,7 @@ def continuation_of(parent: str | Path, *, total_ns: float | None = None,
     # is the explicit join, which refuses gaps and unsealed segments and
     # is not something a resume should do silently.
     analysis = {k: v for k, v in (config.get("analysis") or {}).items()
-                if k not in ("trajectory", "topology")}
+                if k not in ("trajectory", "topology", "saving_interval_ps")}
     if analysis:
         new["analysis"] = analysis
     else:

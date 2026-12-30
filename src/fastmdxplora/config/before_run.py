@@ -372,11 +372,20 @@ def refuse_another_s_trajectory(config: dict[str, Any], *,
 
     entries = config.get("systems")
     for entry in entries if isinstance(entries, list) and entries else [{}]:
-        named = settings(entry, "analysis").get("trajectory")
+        analysis = settings(entry, "analysis")
+        named = analysis.get("trajectory")
         simulation = settings(entry, "simulation")
         lengths = [simulation.get(key) for key in ("production_steps", "duration_ns")]
         if 0 in lengths and not any(lengths):
             continue
+        if analysis.get("saving_interval_ps") is not None and not named:
+            raise ConfigError(
+                "`analysis.saving_interval_ps` is the time between the frames of a "
+                "trajectory of your own, given with `analysis.trajectory`, and this study "
+                "analyses what it simulates. How often it saves a frame is "
+                "`simulation.trajectory_interval_steps`, in steps.",
+                code="config.option.conflicting",
+                options=["analysis.saving_interval_ps", "simulation.trajectory_interval_steps"])
         home = the_study_that_ran(named)
         if home is not None and _is_now(home, config.get("output")):
             continue  # What it will simulate, by its name.

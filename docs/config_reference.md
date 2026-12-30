@@ -354,7 +354,7 @@ Nothing leaves the machine: these are files in the run directory that the
 
 ---
 
-## `analysis`: 14 settings
+## `analysis`: 15 settings
 
 ### How this phase was written
 
@@ -391,6 +391,7 @@ what gates it.
 |---|---|---|---|
 | `trajectory` | str | `simulation/production.dcd` | The trajectory to analyse |
 | `topology` | str | `simulation/trajectory_topology.pdb`, else `simulation/topology.pdb` | The topology that matches it |
+| `saving_interval_ps` | float | from the run's record | For a `trajectory` of your own in a format that does not give it (DCD): simulated time between two of its frames, in ps, counted before `stride`. Without it, figures are plotted against frame number |
 | `select_atoms` | str | none | Which atoms. Overrides `scope` |
 | `selection` | str | none | The earlier name for `select_atoms`. `selection` wins if both |
 | `scope` | str | `solute` | `solute`, `protein`, `ligand`, `all` |

@@ -307,8 +307,13 @@ No simulation, from any engine that writes a format MDTraj reads:
 fastmdx analyze \
   --trajectory production.dcd \
   --topology system.pdb \
+  --saving-interval-ps 10 \
   --output runs/analysis
 ```
+
+A DCD file does not say how much time passed between two frames, so give it
+in ps. XTC, TRR, NetCDF and HDF5 files do, and need no
+`--saving-interval-ps`.
 
 Or as a Config, which is easier to keep:
 
@@ -320,6 +325,7 @@ systems:
 analysis:
   trajectory: production.dcd
   topology: system.pdb
+  saving_interval_ps: 10
   include: [rmsd, rmsf, rg, ss, sasa]
 ```
 

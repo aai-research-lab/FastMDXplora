@@ -74,7 +74,7 @@ nearest match.
 |---|---|
 | `setup` | 48 settings: structure, ligand, membrane, solvent, force field, forces |
 | `simulation` | 45 settings: length, conditions, integrator, platform, enhanced sampling |
-| `analysis` | 14 settings: which analyses, over which atoms, over which frames |
+| `analysis` | 15 settings: which analyses, over which atoms, over which frames |
 | `report` | 11 settings: title, formats, highlighted regions |
 
 Every setting in each is in the [Config reference](config_reference.md).
@@ -155,8 +155,9 @@ studies are run, never what is simulated or which study's files are read:
 and so are the settings of one study, since every new study made in the
 folder would take them: the study it continues or is prepared from
 (`simulation.resume_from`, `resume_unsealed`, `extra_ns`, `setup_from`,
-`prepared_from`), the files it analyses (`analysis.trajectory`,
-`analysis.topology`), its structure, ligand, mutations, chains and model
+`prepared_from`), the files it analyses and the time
+between their frames (`analysis.trajectory`,
+`analysis.topology`, `saving_interval_ps`), its structure, ligand, mutations, chains and model
 (`setup.fixed_pdb`, `ligand`, `mutations`, `chains`, `model`), where its
 starting coordinates come from (`setup.ligand_pose`), and every setting
 that names one structure's parts: a ligand's charge and name
@@ -555,7 +556,7 @@ leaves a `resolved_config.yml` saying `ph: 6.0`, not the `7.0` the file said.
 **It carries every setting the run used, defaults included.** That is what the
 file is for: a study you can repeat from what the run left behind rather than
 from what somebody remembers typing. Every phase gets a block whether or not
-you touched it, and every option in that block is named: 118 settings for a
+you touched it, and every option in that block is named: 119 settings for a
 study that set two. The block is exactly the dictionary the phase was handed,
 not a reconstruction of it.
 

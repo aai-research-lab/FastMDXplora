@@ -1003,6 +1003,14 @@ ANALYSIS = PhaseSchema(
         Field("topology", str, None,
               "Topology file. Default: simulation/topology.pdb.",
               example="simulation/topology.pdb"),
+        Field("saving_interval_ps", float, None,
+              "Simulated time between two frames of a `trajectory` of your own, "
+              "in ps, counted before `stride`. A DCD file does not give it, and "
+              "without it figures are plotted against frame number. A study's own "
+              "run has it in its record, and a file with a clock of its own (XTC, "
+              "TRR, NetCDF, HDF5) needs none.",
+              example=10.0,
+              minimum=0, exclusive_minimum=True),
         Field("include", list, None,
               "Subset of analyses to run. Default: every analysis the "
               "system supports -- eleven always, the check of the solute "
@@ -1313,7 +1321,8 @@ SETTING_GROUPS: dict[str, tuple[tuple[str, str, tuple[str, ...]], ...]] = {
          ("include", "exclude", "options")),
         ("What to analyse it on",
          "The trajectory, and which atoms count.",
-         ("trajectory", "topology", "select_atoms", "selection", "scope")),
+         ("trajectory", "topology", "saving_interval_ps", "select_atoms",
+          "selection", "scope")),
         ("Which frames",
          "Trimming and thinning before anything is analysed.",
          ("first", "last", "stride")),
