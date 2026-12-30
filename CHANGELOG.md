@@ -247,6 +247,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   run. It was recorded as done, and the next segment started from the
   unfinished one. A study stopped before those finish also stops the
   worker, which went on to the next.
+- In a queued study split into segments, a segment the budget refused left
+  the ones after it blocked, and a worker polling the queue waited for them
+  without end. They are now abandoned, as after any other refusal. A queue
+  already stuck so, or left by a worker stopped as it recorded a segment,
+  is cleared when work is next taken from it.
 - A study started from a checkpoint keeps it in its `resolved_config.yml` when
   its report or its analyses are run again. The checkpoint was taken out, so
   a rerun of that config started another run.

@@ -267,6 +267,18 @@ class Queue:
         and a worker looping over several campaigns should move on to the
         next rather than stop.
         """
+        # A queue written before this, or a worker cut off between the two
+        # writes, holds jobs blocked on one that will never finish.
+        for row in self._db.execute(
+                "SELECT DISTINCT p.id FROM jobs p JOIN jobs c ON c.parent=p.id "
+                "WHERE p.status IN (?,?) AND c.status=?",
+                (FAILED, ABANDONED, BLOCKED)).fetchall():
+            self._abandon_after(row["id"])
+        # And one cut off in finish() left the next segment unreleased.
+        self._db.execute(
+            "UPDATE jobs SET status=? WHERE status=? AND parent IN "
+            "(SELECT id FROM jobs WHERE status=?)", (READY, BLOCKED, DONE))
+
         where = "WHERE status=?" + (" AND campaign=?" if campaign else "")
         args: tuple = (READY,) if not campaign else (READY, campaign)
         row = self._db.execute(
@@ -293,6 +305,10 @@ class Queue:
                     details={"estimate_hours": job.estimate_s / 3600,
                              "remaining_hours": allowance.remaining_s / 3600},
                 ).as_dict()), time.time(), job.id))
+            # It will not run, so neither will what waits on it; left
+            # blocked, a polling worker waited for it without end.
+            self._abandon_after(
+                job.id, "An earlier segment did not fit the budget.")
             return None
 
         self._db.execute(
