@@ -755,10 +755,9 @@ nothing interacting it falls as `-2kT ln r`. The curve plotted, and named
 on the figure's axis, is the potential of mean force,
 `W(r) = A(r) + 2kT ln r`, flat once the two no longer interact, with `kT`
 at the study's own `simulation.temperature_K`. `pmf.json` saves both, in
-kJ/mol against r in nm: `pmf.free_energy_kjmol` is A(r), zero at its
-lowest bin, and `pmf.potential_of_mean_force_kjmol` is W(r), zero at its
-lowest bin between the outermost windows' centres; `pmf.curves` says which
-is which. Beyond those centres a bin is read from one window's tail, and
+kJ/mol against r in nm: `pmf.free_energy_kjmol` is A(r) and
+`pmf.potential_of_mean_force_kjmol` is W(r), each zero at its lowest bin
+between the outermost windows' centres; `pmf.curves` says which is which. Beyond those centres a bin is read from one window's tail, and
 the bin at the end of the grid holds the extreme sample and reads low, so
 that stretch is plotted faint and dashed and W is not zeroed there: zeroed
 at the end bin, a free particle's W sat 2.7 kJ/mol above a dip that read as

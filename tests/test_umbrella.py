@@ -1886,7 +1886,11 @@ class TestAnUnsampledBinIsNotAMeasurement:
 
     def test_the_minimum_is_taken_over_what_was_sampled(self) -> None:
         result = self._pmf(gap=True)
-        values = [v for v in result["pmf"]["free_energy_kjmol"] if v is not None]
+        # Among the windows: an end bin beyond them may read lower.
+        low, high = result["covered"]
+        values = [v for x, v in zip(result["pmf"]["coordinate"],
+                                    result["pmf"]["free_energy_kjmol"])
+                  if v is not None and low <= x <= high]
         assert min(values) == pytest.approx(0.0, abs=1e-9)
 
 

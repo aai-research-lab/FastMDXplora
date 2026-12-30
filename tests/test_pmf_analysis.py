@@ -59,7 +59,10 @@ class TestItReadsWhatTheStudyComputed:
         (tmp_path / "analysis").mkdir()
         result = PMF(output_dir=tmp_path / "analysis").compute(None)
         assert list(result["coordinate"]) == stored["coordinate"]
-        assert list(result["free_energy_kjmol"]) == stored["free_energy_kjmol"]
+        # But for its zero, which is put among the windows.
+        energy = np.array(stored["free_energy_kjmol"])
+        among = (np.array(stored["coordinate"]) >= 0.6) & (np.array(stored["coordinate"]) <= 0.8)
+        np.testing.assert_allclose(result["free_energy_kjmol"], energy - energy[among].min())
 
     def test_a_run_without_an_umbrella_study_says_so(self, tmp_path) -> None:
         analysis = PMF(output_dir=tmp_path / "analysis")
@@ -79,7 +82,8 @@ class TestAnUnsampledBinStaysAGap:
         energy = result["free_energy_kjmol"]
 
         assert np.isnan(energy).sum() == 3
-        assert not (energy == 0).any()
+        # One zero, at the lowest bin that holds a value.
+        assert (energy == 0).sum() == 1
 
     def test_the_table_says_nan_rather_than_nothing(self, tmp_path) -> None:
         """A blank field makes a row two columns in some places and one in
@@ -162,9 +166,11 @@ class TestItIsAnAnalysisLikeAnyOther:
             verticals = sorted({round(float(line.get_xdata()[0]), 6) for line in ax.lines
                                 if len(set(line.get_xdata())) == 1})
             energy = result["free_energy_kjmol"]
-            lowest = float(result["coordinate"][np.nanargmin(energy)])
+            among = (result["coordinate"] >= 0.6) & (result["coordinate"] <= 0.8)
+            lowest = float(result["coordinate"][np.nanargmin(np.where(among, energy, np.nan))])
             assert round(lowest, 6) in verticals, "the minimum is not marked"
-            assert f"minimum at {lowest:.3g}" in ax.get_legend().get_texts()[0].get_text()
+            assert f"minimum at {lowest:.3g}" in " ".join(
+                one.get_text() for one in ax.get_legend().get_texts())
             for centre in (0.6, 0.7, 0.8):
                 assert round(centre, 6) in verticals, f"window centre {centre} not drawn"
             assert "3 bins unsampled" in ax.get_title()
@@ -349,7 +355,8 @@ def test_the_marked_minimum_is_the_one_inside_the_windows(tmp_path) -> None:
     figure, ax = plt.subplots()
     try:
         analysis.plot(result, ax)
-        text = ax.get_legend().get_texts()[0].get_text()
+        text = next(said for said in (one.get_text() for one in ax.get_legend().get_texts())
+                    if said.startswith("minimum"))
         assert text == f"minimum at {well:.3g}"
     finally:
         plt.close(figure)

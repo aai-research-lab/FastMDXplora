@@ -396,7 +396,8 @@ class TestATorsionsDataFileSaysItsUnits:
         lines = analysis.save_data(result, tmp_path / "pmf.dat").read_text().splitlines()
         assert lines[0] == "# coordinate free_energy_kjmol"
         assert lines[1] == ("# coordinate is the torsion in rad; free_energy_kjmol "
-                            "in kJ/mol, zero at its lowest bin.")
+                            "in kJ/mol, zero at its lowest bin between the outermost "
+                            "windows' centres.")
 
 
 class TestTheConsoleGivesTheBarrier:
@@ -582,7 +583,8 @@ class TestTheDataFileSaysWhereWIsZero:
         analysis = PMF(output_dir=tmp_path / "analysis")
         header = analysis.save_data(analysis.compute(None),
                                     tmp_path / "pmf.dat").read_text().splitlines()[1]
-        assert "W(r) at its lowest bin between the outermost windows' centres" in header
+        assert ("both curves in kJ/mol, each zero at its lowest bin between the outermost "
+                "windows' centres") in header
 
     def test_an_older_record_s_w_is_zeroed_there_too(self, tmp_path) -> None:
         from fastmdxplora.analysis.pmf import PMF

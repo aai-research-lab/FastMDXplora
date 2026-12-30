@@ -98,6 +98,12 @@ class PMF(Analysis):
              for value in curve.get("free_energy_kjmol", [])],
             dtype=float)
 
+        # Zero among the windows, as `compute_pmf` saves it: a curve recombined
+        # before 2.6.2 was sometimes zeroed at an end bin.
+        self._among = _among_the_windows_of(record, coordinate)
+        if energy.shape == self._among.shape and np.isfinite(energy[self._among]).any():
+            energy = energy - np.nanmin(energy[self._among])
+
         mean_force, recomputed = _potential_of_mean_force(record, coordinate,
                                                           energy)
 
@@ -166,22 +172,20 @@ class PMF(Analysis):
                   else result["free_energy_kjmol"])
         radial = result.get("potential_of_mean_force_kjmol") is not None
         covered = (result.get("summary") or {}).get("covered")
-        if radial and covered:
+        label = "W(r) = A(r) + 2kT ln r" if radial else None
+        between = getattr(self, "_among", None)
+        if covered and between is not None and between.shape == coordinate.shape:
             # Between the outermost windows' centres, plotted in full; beyond
             # them a bin is read from one window's tail and the end bin
             # holds the extreme sample, so it is plotted faint and dashed and
             # does not read as a well.
-            between = ((coordinate >= float(covered[0]))
-                       & (coordinate <= float(covered[1])))
             if not between.all():
                 ax.plot(coordinate, energy, linewidth=1.0, linestyle="--",
                         color=colour("FAINT"),
                         label="beyond the outermost windows' centres")
-            ax.plot(coordinate, np.where(between, energy, np.nan), linewidth=1.6,
-                    label="W(r) = A(r) + 2kT ln r")
+            ax.plot(coordinate, np.where(between, energy, np.nan), linewidth=1.6, label=label)
         else:
-            ax.plot(coordinate, energy, linewidth=1.6,
-                    label="W(r) = A(r) + 2kT ln r" if radial else None)
+            ax.plot(coordinate, energy, linewidth=1.6, label=label)
 
         # The minimum the summary gives: the lowest bin inside the range the
         # windows covered. Taken over the whole grid it marked 2.2 nm on a
@@ -189,8 +193,9 @@ class PMF(Analysis):
         # because the grid runs on past the last window into bins few
         # samples reached.
         sampled = np.isfinite(energy)
-        covered = (result.get("summary") or {}).get("covered")
-        if covered:
+        if between is not None and between.shape == coordinate.shape:
+            sampled &= between
+        elif covered:
             sampled &= ((coordinate >= float(covered[0]))
                         & (coordinate <= float(covered[1])))
         if sampled.any():
@@ -252,7 +257,8 @@ class PMF(Analysis):
                     f"# coordinate is the {variable.replace('_', ' ')}"
                     + (f" in {unit}" if unit else
                        " (no unit)" if unit == "" else "")
-                    + "; free_energy_kjmol in kJ/mol, zero at its lowest bin.")
+                    + "; free_energy_kjmol in kJ/mol, zero at its lowest bin between "
+                    "the outermost windows' centres.")
             for x, y in zip(result["coordinate"], result["free_energy_kjmol"]):
                 lines.append(f"{x:.6f} {said(y)}")
         else:
@@ -263,9 +269,9 @@ class PMF(Analysis):
                   f", kT = {KB_KJ * temperature:.4f} kJ/mol at {temperature:g} K")
             lines = [
                 "# coordinate free_energy_kjmol potential_of_mean_force_kjmol",
-                "# coordinate is r in nm; both curves in kJ/mol; A(r) is zero"
-                " at its lowest bin, W(r) at its lowest bin between the"
-                " outermost windows' centres (below zero beyond them).",
+                "# coordinate is r in nm; both curves in kJ/mol, each zero at"
+                " its lowest bin between the outermost windows' centres, and"
+                " maybe below zero beyond them.",
                 "# free_energy_kjmol is A(r) = -kT ln P(r), the distance's"
                 " distribution, shell included; the binding free energy reads"
                 " it.",
@@ -305,6 +311,30 @@ def _potential_of_mean_force(record: dict[str, Any], coordinate: np.ndarray,
         return None, False
     mean_force = energy + 2.0 * KB_KJ * float(temperature) * np.log(coordinate)
     return _zeroed_between(mean_force, coordinate, record.get("covered")), True
+
+
+def _among_the_windows_of(record: dict[str, Any], coordinate: np.ndarray) -> np.ndarray:
+    """Which bins lie among the study's windows, from what its record says of
+    them; every bin where it says nothing."""
+    from fastmdxplora.simulation.umbrella import (
+        PERIODIC_VARIABLES,
+        among_the_windows,
+        turn_is_tiled,
+    )
+
+    centres = sorted({float(c) for pair in record.get("overlaps") or []
+                      if isinstance(pair, dict) for c in pair.get("centres") or []})
+    covered = record.get("covered")
+    plan = record.get("plan") or {}
+    periodic = plan.get("collective_variable") in PERIODIC_VARIABLES
+    if len(centres) > 1:
+        return among_the_windows(coordinate, centres, periodic=periodic)
+    if not covered:
+        return np.ones(coordinate.shape, dtype=bool)
+    count = record.get("n_windows") or plan.get("n_windows")
+    if periodic and isinstance(count, int) and turn_is_tiled(covered[0], covered[1], count):
+        return np.ones(coordinate.shape, dtype=bool)
+    return (coordinate >= float(covered[0])) & (coordinate <= float(covered[1]))
 
 
 def _zeroed_between(mean_force: np.ndarray, coordinate: np.ndarray,
