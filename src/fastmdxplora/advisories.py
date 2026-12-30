@@ -430,6 +430,10 @@ def _a_bilayer_barely_equilibrated(
     """A bilayer's area relaxes over nanoseconds at constant pressure."""
     if not settings.get("membrane"):
         return None
+    if settings.get("resume_from"):
+        # A piece that carries on from a checkpoint has no equilibration of
+        # its own, and an NPT stage on it is refused.
+        return None
     timestep = float(settings.get("timestep_fs") or 2.0)
     if settings.get("npt_steps") is not None:
         npt_ns = int(settings["npt_steps"]) * timestep / 1e6
@@ -451,6 +455,30 @@ def _a_bilayer_barely_equilibrated(
             "read the area per lipid the membrane analysis reports and "
             "discard the stretch before it levels off."),
     )
+
+
+def of_a_bilayer_that_ran(lipid: Any, temperature_K: Any, npt_ns: Any,
+                          produced: bool = True) -> list[str]:
+    """What the two advisories on a bilayer come to for a study that has run,
+    said in its report: whoever reads it was not at the terminal. ``npt_ns``
+    is the length its record gives, None where it gives none."""
+    if not lipid:
+        return []
+    said = []
+    if isinstance(temperature_K, (int, float)):
+        gel = _a_bilayer_near_or_below_its_transition(
+            {}, {"membrane": lipid, "temperature_K": temperature_K})
+        if gel is not None:
+            said.append(f"{gel.summary} {gel.detail}")
+    # A millionth of 1 ns short is a whole number of steps of 3 fs.
+    if isinstance(npt_ns, (int, float)) and npt_ns < BILAYER_NPT_NS - 1e-3:
+        said.append(
+            f"{npt_ns:g} ns of NPT equilibration is short for a bilayer, whose area per lipid "
+            "relaxes over nanoseconds at constant pressure."
+            + (" Production began while the membrane was still equilibrating: leave the "
+               "stretch before the area per lipid levels off out of every average."
+               if produced else ""))
+    return said
 
 
 #: The longest timestep usually stable, by what holds the fastest motions:

@@ -558,6 +558,21 @@ def methods_prose(project_root: Path, orchestrator: Any = None, *,
     )
 
 
+def _of_the_bilayer(setup: dict[str, Any], sim: dict[str, Any]) -> list[str]:
+    from fastmdxplora.advisories import of_a_bilayer_that_ran
+    from fastmdxplora.simulation.lengths import stage_lengths
+
+    asked = sim.get("parameters") or {}
+    if asked.get("resume_from"):
+        npt = None  # its equilibration is that of the study it carries on
+    else:
+        npt = (stage_lengths(sim).get("npt") or {}).get("ns") if sim else None
+    resolved = sim.get("resolved") if isinstance(sim.get("resolved"), dict) else {}
+    temperature = resolved.get("temperature_K") or asked.get("temperature_K")
+    steps = resolved.get("production_steps", asked.get("production_steps"))
+    return of_a_bilayer_that_ran(setup.get("membrane"), temperature, npt, produced=steps != 0)
+
+
 def _methods_section(project_root: Path, phase_context: PhaseContext,
                      orchestrator: Any = None) -> str:
     from fastmdxplora.simulation.pipeline import setup_records_of
@@ -583,6 +598,11 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
         check += [f"{pose.get('name')}: {pose['warning']}."
                   for pose in (poses if isinstance(poses, list) else [])
                   if isinstance(pose, dict) and pose.get("warning")]
+        try:
+            if setup_params.get("membrane"):
+                check += _of_the_bilayer(setup_params, sim)
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            pass  # a record shaped any way
         check = [_md_with_code(said, limit=2000) for said in check if isinstance(said, str)]
         if check:
             lines.extend(["### To check in this study", "",
