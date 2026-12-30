@@ -69,12 +69,12 @@ def began(monkeypatch, tmp_path) -> dict[str, Path]:
     return found
 
 
-PULL = {"collective_variable": "torsion", "selection": "index 4 6 8 14", "from": 0.3, "to": 0.5}
+PULL = {"collective_variable": "ligand_distance", "ligand_resname": "LIG", "site_selection": "resid 1", "from": 0.3, "to": 0.5}
 
 
 def _config(**simulation) -> dict:
     return {"systems": [{"id": "s", "system": "181L"}], "simulation": {
-        "umbrella": {"collective_variable": "torsion", "selection": "index 4 6 8 14",
+        "umbrella": {"collective_variable": "ligand_distance", "ligand_resname": "LIG", "site_selection": "resid 1",
                      "centres": [0.3, 0.35, 0.4], "force_constant": 2000,
                      "bootstrap_resamples": 0}, **simulation}}
 

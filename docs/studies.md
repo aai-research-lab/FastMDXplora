@@ -1293,6 +1293,9 @@ steered run: pull once, take a frame near each window's centre, and each window
 begins near where it will sit. A `steered` block beside `umbrella` needs its
 `from` given for now, or the pull can be a study of its own named with
 `umbrella.seed_from` (see [Steered molecular dynamics](#steered-molecular-dynamics)).
+A seeded umbrella uses `collective_variable: ligand_distance` and names, in the
+`umbrella` block, `ligand_resname` (or `ligand_name`) and `site_selection`, even
+where the ligand could be worked out from the system.
 
 Each window's start is written to `seeds/window-NN/`: a copy of the prepared
 system, the chosen frame as `state.xml`, and `seeded_from.json`, which names the

@@ -964,6 +964,46 @@ def _is_a_window_s_seed(named: Any) -> bool:
     return re.search(r"(^|/)seeds/window-\d+/?$", str(named or "").replace("\\", "/")) is not None
 
 
+def _refuse_a_pull_that_cannot_seed(spec: dict[str, Any], simulation: dict[str, Any],
+                                    variable: str) -> None:
+    """Refused before the pull is run, not after it: a window's start is taken
+    from the pull by how far the ligand is from the site."""
+    from .metadynamics import with_general_selection_names
+
+    asked = [name for name, given in (("umbrella.seed_from", spec.get("seed_from")),
+                                      ("simulation.steered", simulation.get("steered")))
+             if given]
+    if not asked:
+        return
+    without = " and ".join(f"`{name}`" for name in asked)
+    remedy = f"take {without} out, and every window starts without a pull."
+    if isinstance(cone_from_config(spec.get("cone")), ConeToMeasure):
+        # A cone is only for a distance, and `auto` is read off the pull.
+        remedy += (" A `cone` left to `auto` is read off the pull too, so give "
+                   "its `half_angle_deg` and `axis_selection` then."
+                   if variable in ("ligand_distance", "distance")
+                   else f" Take `cone` out too: it is not for `{variable}`.")
+    seeded = "Windows seeded from a pull take their starts by how far the ligand is from the site"
+    if variable not in ("ligand_distance", "distance"):
+        raise StudyError(f"{seeded}, which `{variable}` is not. To go on, {remedy}",
+                         code="simulation.cv.inapplicable_setting")
+    missing = []
+    if not (spec.get("ligand_resname") or spec.get("ligand_name")):
+        missing.append("`umbrella.ligand_resname`")
+    # Read as the seeder reads it, `select_atoms` and all.
+    if not with_general_selection_names(dict(spec), variable).get("site_selection"):
+        missing.append("`umbrella.site_selection`")
+    if missing:
+        # Two groups that are not the ligand and the site would run the whole
+        # pull and be refused by it, so `distance` is not sent that way.
+        how = ("use `collective_variable: ligand_distance` with `ligand_resname` "
+               "and `site_selection`, in the `umbrella` block and in the pull"
+               if variable == "distance"
+               else f"give {' and '.join(missing)}")
+        raise StudyError(f"{seeded}. To go on, {how}, or {remedy}",
+                         code="simulation.bias.parameter_missing")
+
+
 def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
     """Turn a config with an umbrella block into one with a run per window.
 
@@ -1032,6 +1072,8 @@ def expand_umbrella(config: dict[str, Any]) -> dict[str, Any]:
     # expand it again.
     expanded["simulation"] = {k: v for k, v in simulation.items()
                               if k != "umbrella"}
+    _refuse_a_pull_that_cannot_seed(spec, what_the_windows_share(expanded),
+                                    plan.collective_variable)
     # The plan is deliberately not stashed in the config. It was, and
     # validation rejected the extra key -- correctly, since a config is what
     # a user wrote and not a place to hide state. Each window carries its own

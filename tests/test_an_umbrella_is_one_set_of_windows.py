@@ -180,8 +180,9 @@ class TestThePullRunsAsTheWindowsDo:
     def test_at_their_temperature_and_seed(self, tmp_path, ran, monkeypatch, where) -> None:
         given = {"temperature_K": 330, "random_seed": 7}
         config = _config(tmp_path, simulation={
+            "umbrella": {"collective_variable": "ligand_distance", "ligand_resname": "LIG", "site_selection": "resid 1", "centres": CENTRES, "force_constant": 2000, "bootstrap_resamples": 0},
             "temperature_K": 300,
-            "steered": {"collective_variable": "torsion", "selection": "index 4 6 8 14",
+            "steered": {"collective_variable": "ligand_distance", "ligand_resname": "LIG", "site_selection": "resid 1",
                         "from": 0.3, "to": 0.5}})
         if where == "system":
             config["systems"][0]["simulation"] = given

@@ -214,10 +214,13 @@ class TestTheRunsAStudyMakes:
         assert all(steps == 13_000 for _, _, steps in runs), "each window equilibrates"
 
     def test_the_pull_that_seeds_them_is_a_run_too(self, tmp_path) -> None:
-        runs, _ = _runs_of(_umbrella(tmp_path, steered={
-            "collective_variable": "radius_of_gyration", "selection": "protein and name CA",
-            "from": 0.4, "to": 0.6, "force_constant": 5000, "steps": 10_000}),
-            tmp_path / "out")
+        pulled = {"collective_variable": "ligand_distance", "ligand_resname": "LIG",
+                  "site_selection": "protein and name CA"}
+        config = _umbrella(tmp_path, steered={
+            **pulled, "from": 0.4, "to": 0.6, "force_constant": 5000, "steps": 10_000})
+        config["simulation"]["umbrella"] = {
+            **pulled, "from": 0.4, "to": 0.6, "n_windows": 3, "force_constant": 5000}
+        runs, _ = _runs_of(config, tmp_path / "out")
         assert [name for name, _, _ in runs][-1] == "the pull that seeds the windows"
         assert len(runs) == 4
 
