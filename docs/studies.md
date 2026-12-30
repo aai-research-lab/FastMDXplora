@@ -180,7 +180,12 @@ So each variable states what it does **not** separate:
 fixed plane: a membrane drifts, and depth against a fixed plane becomes depth
 against nothing. `q` is biased over exactly the contacts the
 [`qvalue` analysis](analyses.md) counts, so the coordinate a surface is plotted
-along is the one the run reports.
+along is the one the run reports. `ligand_rmsd` is defined as the
+[ligand RMSD analysis](analyses.md) defines it: the protein's alpha carbons are
+fitted onto the structure the run starts from, and the ligand's heavy atoms are
+measured, in the periodic copy nearest the protein. One difference: a symmetric
+ligand's atoms are taken as labelled, so a ring turned onto itself counts as
+moved. The atoms are in `ligand_rmsd_reference.pdb`, beside the run.
 
 Which selections each variable needs is in
 [Selections in a Config](selections.md#what-a-biased-coordinate-is-defined-between).

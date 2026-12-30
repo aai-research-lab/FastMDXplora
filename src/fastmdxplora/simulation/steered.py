@@ -237,7 +237,7 @@ def measure_in(cv: Any, structure: Any) -> float | None:
 
 
 def build_steered_script(plan: SteeredPlan,
-                         reference_pdb: str | None = None,
+                         reference_pdb: "str | dict[str, str] | None" = None,
                          first_step: int = 0) -> str:
     """The PLUMED input for a pull.
 
