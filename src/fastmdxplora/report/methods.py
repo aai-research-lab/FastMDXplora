@@ -2117,7 +2117,7 @@ def _estimator_sentences(means: dict[str, dict[str, Any]]) -> list[str]:
     this cannot describe a threshold the estimator no longer uses.
     """
     from fastmdxplora.statistics import (EQUILIBRATION_TOLERANCE,
-                                         MINIMUM_EFFECTIVE_SAMPLES, RESOLVED_SAMPLES,
+                                         ARRIVED_WITHIN, MINIMUM_EFFECTIVE_SAMPLES, RESOLVED_SAMPLES,
                                          UNCORRELATED_INEFFICIENCY, WHOLE_RUN_UNLESS_GAIN,
                                          WITHIN_ONE_RUN)
 
@@ -2156,6 +2156,9 @@ def _estimator_sentences(means: dict[str, dict[str, Any]]) -> list[str]:
         f"sample mean, is under {UNCORRELATED_INEFFICIENCY:g} are exempt from the "
         "second condition; their error is still computed with the corrected "
         "inefficiency.",
+        "Nor is one given where the last quarter of the frames discarded lies more than "
+        f"{ARRIVED_WITHIN:g} times the error of that difference from the mean: the run was "
+        "then somewhere else until just before the frames averaged.",
         WITHIN_ONE_RUN,
     ]
 

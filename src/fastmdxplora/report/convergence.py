@@ -100,6 +100,9 @@ class Assessment:
     #: independence it failed to rule out, which is the wrong direction for a
     #: convergence report to err in.
     correlation_is_measurable: bool = True
+    #: Whether the run was somewhere else just before the frames averaged
+    #: (`statistics.ARRIVED_WITHIN`), rather than too short for its correlation.
+    changed_state: bool = False
     #: Whether the series is long enough to say anything about drift at all.
     #: Two points cannot show a trend, and reporting one as equilibrated is a
     #: claim from no evidence -- the same defect as reporting independence that
@@ -434,6 +437,9 @@ def assess_series(name: str, values: Any,
         # pool by, which is not the whole run resolved.
         correlation_is_measurable=constant or code not in (
             "analysis.sampling.correlation_unresolved", "analysis.sampling.no_variance"),
+        changed_state="away_in_errors" in (
+            getattr(getattr(reason, "refusal", None), "details", None)
+            or (record if isinstance(record, dict) else {})),
         drift_is_measurable=bool(kept.size >= 6),
         is_constant=constant,
         withheld=str(reason) if reason else None,
@@ -613,10 +619,19 @@ def assess_run(
 
     unmeasurable = [a.name for a in assessments.values()
                     if not a.correlation_is_measurable]
-    if unmeasurable:
+    changed = [a.name for a in assessments.values() if a.changed_state]
+    if changed:
+        findings.append(
+            "Somewhere else until just before the frames averaged: " + _named(changed)
+            + ". How often the run moves so far has not been seen, so no error is given: "
+            "one read from those frames alone could be many times too small. One run cannot tell a "
+            "state it is caught in from the one where it belongs, reached late; runs from "
+            "different starting structures can.")
+    too_short = [name for name in unmeasurable if name not in changed]
+    if too_short:
         findings.append(
             "Too short to tell how correlated it is: "
-            + _named(unmeasurable)
+            + _named(too_short)
             + ". The correlation time is estimated by summing until the "
             "series forgets itself, and a run this length cannot see a memory "
             "longer than half of it. Any independence reported here is the "
@@ -644,7 +659,10 @@ def assess_run(
     elif assessments:
         verdicts["equilibrated"] = (None, still)
     if unmeasurable:
-        verdicts["correlation"] = (False, "not resolved: " + _named(unmeasurable))
+        verdicts["correlation"] = (False, "; ".join(
+            ([f"not resolved: {_named(too_short)}"] if too_short else [])
+            + ([f"somewhere else until just before the frames averaged: {_named(changed)}"]
+               if changed else [])))
     elif varying:
         verdicts["correlation"] = (True, "on " + _named([a.name for a in varying]))
     elif assessments:
@@ -665,7 +683,9 @@ def assess_run(
     elif assessments and not varying:
         verdicts["sampled"] = (None, still)
     elif assessments:
-        verdicts["sampled"] = (None, "no observable's correlation time could be resolved")
+        verdicts["sampled"] = (None, "no observable's correlation time could be resolved"
+                               if too_short else "no observable stayed where its mean is "
+                               "long enough to say how often it leaves")
 
     # Why a check could not be judged, where it could not.
     if "energy" not in verdicts:

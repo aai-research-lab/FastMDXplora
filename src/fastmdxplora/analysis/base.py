@@ -930,6 +930,9 @@ class Analysis(ABC):
             # Not for want of samples: a drifting mean can have hundreds.
             return (f"mean after equilibration {mean:.4g}{unit}\n"
                     "(still drifting: no error bar)")
+        if record.get("away_in_errors") is not None:
+            return (f"mean after equilibration {mean:.4g}{unit}\n"
+                    "(somewhere else just before it: no error bar)")
         if counted is None:
             return f"mean after equilibration {mean:.4g}{unit}\n(no error bar)"
         return (f"mean after equilibration {mean:.4g}{unit}\n"

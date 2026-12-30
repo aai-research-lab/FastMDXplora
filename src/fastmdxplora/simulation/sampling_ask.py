@@ -148,6 +148,10 @@ def sampling_asked_for(study: str | Path, *, ran_elsewhere: bool = False) -> Sam
             record, dict) else options.parent.name
         for said, mean in _means_of(name, findings):
             shortfall = mean.get("shortfall")
+            if isinstance(shortfall, dict) and shortfall.get("changed_state"):
+                # It has its samples: other starts are what it wants, as its
+                # own reason says, and no length gives it them.
+                continue
             more = shortfall.get("more_ns") if isinstance(shortfall, dict) else None
             if not isinstance(more, (int, float)) or isinstance(more, bool) \
                     or not math.isfinite(more) or more <= 0:
@@ -167,6 +171,8 @@ def sampling_asked_for(study: str | Path, *, ran_elsewhere: bool = False) -> Sam
         # potential energy's own).
         for key, mean in _thermodynamic_means_shown(root).items():
             shortfall = mean.get("shortfall") if isinstance(mean, dict) else None
+            if isinstance(shortfall, dict) and shortfall.get("changed_state"):
+                continue
             more = shortfall.get("more_ns") if isinstance(shortfall, dict) else None
             if isinstance(more, (int, float)) and not isinstance(more, bool) \
                     and math.isfinite(more) and more > 0:

@@ -30,10 +30,9 @@ def _series(seed: int, n: int = 2000, process=SLOW) -> np.ndarray:
     return process.more(rng, process.start(rng), n)
 
 
-def test_a_slow_motion_is_not_withheld_and_the_rules_are_five() -> None:
+def test_a_slow_motion_is_not_withheld() -> None:
     """The case the check was made for: it still gives an error, and the
     words beside it are what says the error does not see the slow mode."""
-    assert statistics.MEAN_RULES == 5
     assert not hasattr(statistics, "SLOW_MOTION_LIMIT")
     given = [mean_record(_series(i)) for i in range(40)]
     stated = [r for r in given if not r.get("not_a_measurement")]

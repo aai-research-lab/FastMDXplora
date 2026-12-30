@@ -38,8 +38,11 @@ def _with_transient(n: int = 400, seed: int = 0) -> np.ndarray:
     """A relaxation then a stationary, well-resolved stretch: the whole
     series' correlation is long, what is averaged after it is short."""
     series = 0.10 + _ar1(0.5, n, seed, 0.002)
-    series[: n // 2] += np.linspace(0.08, 0.0, n // 2)
-    return series
+    # Over by a third: one that falls in a straight line for half the run is
+    # still on its way just before the frames averaged, and is given no error
+    # (`statistics.ARRIVED_WITHIN`).
+    fall = np.arange(n) / (n / 12)
+    return series + 0.08 * np.exp(-fall)
 
 
 def _code(record: dict) -> str:
