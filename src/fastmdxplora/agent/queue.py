@@ -281,40 +281,48 @@ class Queue:
 
         where = "WHERE status=?" + (" AND campaign=?" if campaign else "")
         args: tuple = (READY,) if not campaign else (READY, campaign)
-        row = self._db.execute(
-            f"SELECT * FROM jobs {where} ORDER BY id LIMIT 1", args).fetchone()
-        if row is None:
-            return None
+        # Another worker may take the job between the reading of it and the
+        # writing: each write is of a job still ready, and the next is looked
+        # for where it was not. Two workers ran one job into one folder.
+        while True:
+            row = self._db.execute(
+                f"SELECT * FROM jobs {where} ORDER BY id LIMIT 1", args).fetchone()
+            if row is None:
+                return None
 
-        job = _row_to_job(row)
-        allowance = self.budget(job.campaign)
-        if allowance is not None and job.estimate_s > allowance.remaining_s:
-            # The arithmetic, not a judgement. A job that would take the
-            # campaign past its allowance does not start, and saying so on
-            # the job rather than only to the worker means a caller reading
-            # the queue later sees why it stopped.
-            self._db.execute(
-                "UPDATE jobs SET status=?, refusal=?, ended_at=? WHERE id=?",
-                (FAILED, json.dumps(Refusal(
-                    code="environment.budget.exhausted",
-                    message=(
-                        f"This job is estimated at {job.estimate_s / 3600:.1f} "
-                        f"GPU-hours and the campaign has "
-                        f"{allowance.remaining_s / 3600:.1f} left of "
-                        f"{allowance.allowance_s / 3600:.1f}."),
-                    details={"estimate_hours": job.estimate_s / 3600,
-                             "remaining_hours": allowance.remaining_s / 3600},
-                ).as_dict()), time.time(), job.id))
-            # It will not run, so neither will what waits on it; left
-            # blocked, a polling worker waited for it without end.
-            self._abandon_after(
-                job.id, "An earlier segment did not fit the budget.")
-            return None
+            job = _row_to_job(row)
+            allowance = self.budget(job.campaign)
+            if allowance is not None and job.estimate_s > allowance.remaining_s:
+                # The arithmetic, not a judgement. A job that would take the
+                # campaign past its allowance does not start, and saying so on
+                # the job rather than only to the worker means a caller reading
+                # the queue later sees why it stopped.
+                refused = self._db.execute(
+                    "UPDATE jobs SET status=?, refusal=?, ended_at=? "
+                    "WHERE id=? AND status=?",
+                    (FAILED, json.dumps(Refusal(
+                        code="environment.budget.exhausted",
+                        message=(
+                            f"This job is estimated at {job.estimate_s / 3600:.1f} "
+                            f"GPU-hours and the campaign has "
+                            f"{allowance.remaining_s / 3600:.1f} left of "
+                            f"{allowance.allowance_s / 3600:.1f}."),
+                        details={"estimate_hours": job.estimate_s / 3600,
+                                 "remaining_hours": allowance.remaining_s / 3600},
+                    ).as_dict()), time.time(), job.id, READY)).rowcount
+                if not refused:
+                    continue
+                # It will not run, so neither will what waits on it; left
+                # blocked, a polling worker waited for it without end.
+                self._abandon_after(
+                    job.id, "An earlier segment did not fit the budget.")
+                return None
 
-        self._db.execute(
-            "UPDATE jobs SET status=?, started_at=? WHERE id=?",
-            (RUNNING, time.time(), job.id))
-        return self.job(job.id)
+            taken = self._db.execute(
+                "UPDATE jobs SET status=?, started_at=? WHERE id=? AND status=?",
+                (RUNNING, time.time(), job.id, READY)).rowcount
+            if taken:
+                return self.job(job.id)
 
     def finish(self, job_id: int, *, seconds: float,
                result: dict[str, Any] | None = None) -> None:
