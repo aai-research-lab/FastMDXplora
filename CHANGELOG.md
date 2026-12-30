@@ -129,6 +129,19 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The report of a metadynamics run or a pull says of its frames' own means that they
+  are the biased trajectory's, in the summary, the convergence table, each analysis
+  and the slides. They stood as plain results, one with an error bar, beside a
+  reweighted value that contradicted them; and a reweighted mean on less than one
+  independent sample was given as the equilibrium average.
+- The Methods say rightly which states metadynamics empties: once it has built up, a
+  deep state is visited less than at equilibrium. They said the reverse (2.6.1 too).
+- The Methods of a pull say where the system went, not only where the restraint was
+  moved to: a pull may leave the system where it was, its work in the spring.
+- A trajectory from elsewhere, analysed in the folder of a metadynamics study, is no
+  longer reweighted with that study's hills.
+- The report offers no extension of a run that cannot be carried on. The block it
+  printed for a metadynamics run was refused when it was used.
 - The free energy of an umbrella study along a coordinate other than a distance is
   zero at its lowest bin among the windows. Taken over the whole grid it was
   sometimes the end bin, which one extreme sample puts low, and the whole curve

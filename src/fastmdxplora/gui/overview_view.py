@@ -381,6 +381,14 @@ def _lead(root: Path, means: int, determined: int, not_read: int = 0,
     if ask is None:
         why = (f"is not said: {', '.join(refused)} {'was' if len(refused) == 1 else 'were'} "
                f"not read." if refused else "is not in the records: each says why below.")
+        from fastmdxplora.report.reweighted import biased_by
+
+        if not refused and biased_by(root) in ("metadynamics", "steered"):
+            return {"said": f"{counted}.{drift} Production was biased, so a longer run would not "
+                            f"make an average over its frames the system's.{analyse}"
+                            f"{image_noted}{unread}",
+                    "undetermined": undetermined, "means": means, "more_ns": None,
+                    "seconds": None, "platform": "", "lower_bound": False}
         lifted = longer_run_said(finding).replace("`", "")
         why += analyse + (f" {lifted}" if lifted else "") + image_noted
         return {"said": f"{counted}.{drift} How much longer would determine {them} {why}"

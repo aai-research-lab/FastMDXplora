@@ -108,6 +108,14 @@ def made_elsewhere(study: str | Path) -> bool:
     return isinstance(read, str) and not Path(read).is_relative_to(root)
 
 
+def _of_biased_frames(root: Path) -> bool:
+    """Whether metadynamics or a pull biased the frames: a longer run would not
+    make their own mean the system's, and neither run can be carried on."""
+    from fastmdxplora.report.reweighted import biased_by
+
+    return biased_by(root) in ("metadynamics", "steered")
+
+
 def sampling_asked_for(study: str | Path, *, ran_elsewhere: bool = False) -> SamplingAsk | None:
     """What the study's analyses asked for, or None where none asked in
     nanoseconds (every mean measured, or no clock to say it in), or where a
@@ -124,6 +132,8 @@ def sampling_asked_for(study: str | Path, *, ran_elsewhere: bool = False) -> Sam
     if not record_access.is_dir(analysis):
         return None
     if not ran_elsewhere and made_elsewhere(root):
+        return None
+    if _of_biased_frames(root):
         return None
     asked: list[tuple[float, str, bool]] = []
     for options in sorted(record_access.glob(analysis, "*/options.json")):

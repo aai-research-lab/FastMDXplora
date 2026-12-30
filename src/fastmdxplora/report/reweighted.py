@@ -35,6 +35,48 @@ THIN_EFFECTIVE_FRAMES = 50.0
 THIN_INDEPENDENT_SAMPLES = 10.0
 
 
+#: What averages over a biased run's frames are, by the method.
+OF_BIASED_FRAMES = {
+    "metadynamics": (
+        "Production was biased by metadynamics, so averages over its frames, each counted "
+        "alike, are of the biased trajectory and not of the system at equilibrium."),
+    "steered": (
+        "Production was a steered pull, so averages over its frames describe the pulling. No "
+        "average of the structure is one of the system at equilibrium."),
+    "umbrella": (
+        "This run is one window of an umbrella study, so its averages are of the system as its "
+        "restraint held it."),
+}
+
+#: The averages the Convergence table and the slides give of the structure; the
+#: temperature and the density of a biased run are its own.
+STRUCTURAL = frozenset({"rmsd", "rg", "sasa"})
+
+#: Beside a table with that column.
+A_YES_SAYS = "A yes under equilibrated says that the frames averaged show no trend, and no more."
+
+
+def biased_by(project_root: Path | str) -> str | None:
+    """The method that biased the frames the analyses read, or None: none of a
+    trajectory from outside the study, whatever the study in whose folder it is
+    read. One inside it is the study's own, whole or a part."""
+    from fastmdxplora.analysis.reweighted_averages import biasing_method
+    from fastmdxplora.config.recorded import _analysis_said
+    from fastmdxplora.simulation.sampling_ask import made_elsewhere
+
+    root = Path(project_root)
+    try:
+        read = _analysis_said(root.absolute()).get("trajectory_read_at")
+        within = isinstance(read, str) and Path(read).is_relative_to(root.absolute())
+        if not within and made_elsewhere(root):
+            return None
+        # A script of one's own leaves its hills, and no marker of a method.
+        return biasing_method(root / "analysis") or (
+            "metadynamics" if record_access.is_file(root / "simulation" / "HILLS") else None)
+    except (OSError, ValueError):
+        return None
+
+
 def _record_path(project_root: Path) -> Path:
     return (Path(project_root) / "analysis" / "reweighted"
             / "reweighted_averages.json")
@@ -119,17 +161,19 @@ def still_held(project_root: Path | None, record: dict[str, Any]) -> str | None:
     undo the hills alone. The wall that no frame was past is not named."""
     made = record.get("provenance") if isinstance(record.get("provenance"), dict) else {}
     walls = made.get("walls")
-    if not isinstance(walls, list):
-        # Weighted by a version that did not count them: from the script.
-        from fastmdxplora.report.biasing import bias_of
+    from fastmdxplora.report.biasing import _BIASES, bias_of
 
-        bias = None if project_root is None else bias_of(
-            Path(project_root) / "simulation")
+    bias = None if project_root is None else bias_of(Path(project_root) / "simulation")
+    # A spring, or whatever else a script of one's own put beside the hills.
+    others = [] if bias is None else sorted({action.name for action in bias.named(
+        *(name for name in _BIASES if not name.endswith("_WALLS")))})
+    if not isinstance(walls, list) and not others:
+        # Weighted by a version that did not count them: from the script.
         return ("This run had a wall" if bias is not None
                 and bias.named("UPPER_WALLS", "LOWER_WALLS") else None)
     frames = record.get("n_frames")
-    said = []
-    for wall in walls:
+    said = [f"the run had PLUMED's {' and '.join(others)} beside the hills"] if others else []
+    for wall in walls or []:
         if not isinstance(wall, dict) or wall.get("frames_past") == 0:
             continue
         past = wall.get("frames_past")
@@ -177,10 +221,19 @@ def reweighted_line(record: dict[str, Any] | None, analysis: str,
         if item.get("analysis") != analysis:
             continue
         withheld = item.get("not_a_measurement")
+        independent = record.get("independent_samples")
+        if isinstance(independent, (int, float)) and independent < 1:
+            # Printed bold as the equilibrium average, on less than one sample.
+            return (f"**No reweighted mean is given**: the weights carry {_rests_on(record)}. "
+                    "The table of averages after reweighting has the number they give. The "
+                    f"average over the biased frames themselves is {_number(item.get('raw_mean'))}.")
         return (
             f"**Reweighted mean: {_with_spread(item.get('reweighted_mean'), item.get('reweighted_std'), item.get('reweighted_standard_error'))}**"
             + (", the equilibrium average," if still_held(project_root, record) is None
-               else ", the average with the walls of the run still holding the system,")
+               else ", the average with what else held the system in the run still on,")
+            + (" on too few independent samples to rest on,"
+               if isinstance(independent, (int, float))
+               and independent < THIN_INDEPENDENT_SAMPLES else "")
             + " recovered from the deposited bias on "
             f"{_rests_on(record)}. "
             + (f"No error is given: {withheld} " if withheld else "")

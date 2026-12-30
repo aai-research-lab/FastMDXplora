@@ -308,6 +308,10 @@ def run(
     )
 
     ao.interval_given = given
+    ao.frames_of_another_run = bool(
+        trajectory and own_path.is_file() and not Path(traj_path).samefile(own_path)
+        # One in the study's folder is taken for its own, whole or a part.
+        and not Path(traj_path).resolve().is_relative_to(project_root.resolve()))
 
     if presenter:
         presenter.info(

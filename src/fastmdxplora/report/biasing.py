@@ -490,11 +490,42 @@ def pull_said(bias: Bias, *, timestep_fs: Any, plumed: str | None,
     except (TypeError, ValueError):
         return text
     at = (first if late else begins) + ran
+    share = min(max((at - begins) / (ends - begins), 0.0), 1.0)
+    held_at = start + share * (stop - start)
     if at < ends - 0.5:
         text += (f" Production ran {_time_of(round(ran), timestep_fs)}, to a centre of about "
                  f"{centre(at)}.")
     elif at > ends + 0.5:
         text += " It was held at the end of it for the rest of production."
+    turns = (one := bias.by_label(pull.words.get("ARG", ""))) is not None \
+        and one.name == "TORSION"
+    return text + _how_far_it_was_pulled(bias, unit, held_at, pull.number("KAPPA1"), turns)
+
+
+def _how_far_it_was_pulled(bias: Bias, unit: str, held_at: float, spring: float | None,
+                           turns: bool) -> str:
+    """Where the system itself went, which the restraint's centre does not say:
+    a pull from 1 to 0.6 of the native contacts ended with 0.998 of them, and
+    the work was in the spring. ``held_at`` is the centre at production's end,
+    ``turns`` whether the variable is an angle about a turn."""
+    try:
+        record = json.loads(record_access.read_text(
+            bias.folder / "steered_work.json", encoding="utf-8"))
+        began, ended, work = (float(record[key]) for key in ("from", "to", "work_kjmol"))
+    except (OSError, ValueError, KeyError, TypeError, OutsideWorkspace):
+        return ""
+    if not all(map(math.isfinite, (began, ended, work))):
+        return ""
+    text = (f" The system went from {_amount(float(f'{began:.4g}'), unit)} to "
+            f"{_amount(float(f'{ended:.4g}'), unit)}, with {work:.1f} kJ/mol of work done by "
+            "the restraint.")
+    behind = ended - held_at
+    if turns:
+        behind = math.remainder(behind, 2 * math.pi)
+    stored = 0.5 * (spring or 0.0) * behind ** 2
+    if work > 0 and stored >= 0.5 * work:
+        text += (f" At the end the restraint's spring held {stored:.1f} kJ/mol, so most of that "
+                 "work did not go into the system.")
     return text
 
 

@@ -1,8 +1,9 @@
 """Recovering unbiased averages from a metadynamics trajectory.
 
 A metadynamics run deliberately distorts the ensemble: that is how it escapes
-minima. A state the bias filled early is visited more often than equilibrium
-would give, and one filled late less. An average over the frames is therefore
+minima. The bias pushes the system out of the states it fills, so once it has
+built up a deep state is visited less often than at equilibrium, and barriers
+and shallow states more. An average over the frames is therefore
 an average over a distribution nobody wanted, and reporting it as a property
 of the system is wrong in a way that looks entirely plausible.
 

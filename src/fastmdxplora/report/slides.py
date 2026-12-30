@@ -513,12 +513,19 @@ def _findings_bullets(project_root: Path) -> list[str]:
 
     from fastmdxplora.statistics import independent_samples_said, with_its_error
 
+    from fastmdxplora.report.reweighted import OF_BIASED_FRAMES, STRUCTURAL, biased_by
+
     noted = _image_notes(project_root)
-    bullets: list[str] = []
+    biased = biased_by(project_root)
+    said = OF_BIASED_FRAMES.get(biased or "")
+    bullets: list[str] = [said, ""] if said else []
     for name, record in assessed["observables"].items():
-        error = record["standard_error"]
+        of_biased = biased in ("metadynamics", "steered") and name in STRUCTURAL
+        error = None if of_biased else record["standard_error"]
         value = with_its_error(record["mean"], error)
-        if not record.get("determined"):
+        if of_biased:
+            value += ", of the biased frames"
+        elif not record.get("determined"):
             # Withheld: said so, not given bare as though it were a result.
             value += ", not determined"
         note = (" (the same in every frame averaged)" if record.get("constant") else
