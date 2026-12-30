@@ -617,8 +617,9 @@ class TestAFailureDuringSolvationExplainsItself:
                                            tmp_path / where.replace(" ", "_"),
                                            solvent_padding_nm=1.2, nonbonded_cutoff_nm=0.9)
             said = str(raised.value)
-            assert said.startswith("The force field has no parameters for ALA (chain"), (where, said)
-            assert "--setup-ligand" in said
+            # The force field does hold alanine, so it is the structure's that differs.
+            assert said.startswith("The force field has these residues"), (where, said)
+            assert "ALA (chain" in said and "setup.fixed_pdb" in said
 
     def test_the_explanation_says_what_to_do(self) -> None:
         from fastmdxplora.setup.prepare import _explain_unparameterized
