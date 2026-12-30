@@ -242,7 +242,7 @@ def test_the_paragraphs_carry_them(tmp_path):
     assert ("with the CHARMM-modified TIP3P (Lennard-Jones terms on its hydrogens too) water "
             "model.") in said
     assert "in an octahedron box" in said and "in a cubic box" in text("cubic")
-    assert "Velocities were then drawn at random for 310 K." in said
+    assert "Velocities were then assigned at random for 310 K." in said
     assert "Velocities were" not in text(minimize=False)
     assert "Velocities were" not in text(friction_per_ps=0)
     assert "CHARMM36 (Best et al., J. Chem. Theory Comput. 2012, 8, 3257)" in said

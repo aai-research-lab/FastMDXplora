@@ -531,11 +531,6 @@ def weights_for_run(
     if times.size == 0:
         provenance["reason"] = "The trajectory holds no frames to weight."
         return None, provenance
-    if not np.all(np.isfinite(times)):
-        provenance["reason"] = (
-            "The trajectory's frames have no times, so the hills laid before each "
-            "cannot be counted. The averages below are over the biased ensemble.")
-        return None, provenance
 
     # A torsion is a circle, and every Gaussian sum below has to measure the
     # separation the short way round: a frame at -175 degrees is 15 degrees

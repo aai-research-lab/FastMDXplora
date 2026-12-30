@@ -1680,7 +1680,7 @@ def methods_paragraphs(
                                      _minimized_said, sim))
             if temperature is not None and not holds_no_temperature(
                     _get(sim, "integrator"), _get(sim, "friction_per_ps")):
-                protocol.append(f"Velocities were then drawn at random for {temperature} K.")
+                protocol.append(f"Velocities were then assigned at random for {temperature} K.")
 
         # What was held while the solvent equilibrated. A restrained equilibration
         # is part of a protocol, and a reader cannot repeat one that held the
