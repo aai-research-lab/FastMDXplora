@@ -133,6 +133,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A side panel opened by its keyboard shortcut stays open when the study's first
+  status arrives after it (on a slow machine it shut), and one opened by the
+  shortcut or from the status bar stays open when its run finishes.
 - The barrier of an umbrella study over an arc of a torsion that crosses 180 degrees
   is read among its windows. It was read over the rest of the turn. An older `pmf.json`
   is read so as well.
