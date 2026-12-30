@@ -19,6 +19,7 @@ from typing import Any
 
 import numpy as np
 
+from fastmdxplora.analysis.connectivity import complete_protein_bonds
 from fastmdxplora.utils.logging import get_logger
 
 logger = get_logger("analysis.frame_coordinate")
@@ -92,7 +93,10 @@ def _names_the_same(traj: Any, simulation: Path) -> bool:
     name = "trajectory_topology.pdb"
     if not (simulation / name).is_file():
         name = "topology.pdb"
-    return named(md.load_topology(str(simulation / name))) == named(traj.topology)
+    written = md.load_topology(str(simulation / name))
+    # Named as the trajectory's were when it was loaded.
+    complete_protein_bonds(written)
+    return named(written) == named(traj.topology)
 
 
 def _serials_in(traj: Any, simulation: Path) -> dict[int, int] | None:
@@ -468,6 +472,7 @@ def same_frames(traj: Any, simulation: Path | str) -> bool | None:
         saved = simulation / "trajectory_topology.pdb"
         topology = md.load_topology(str(saved if saved.is_file()
                                         else simulation / "topology.pdb"))
+        complete_protein_bonds(topology)
         # By chain, unless the file's chains are not named as the run's are;
         # then what is in two chains is left out.
         for by_name in (True, False):

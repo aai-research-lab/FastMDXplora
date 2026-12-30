@@ -1265,6 +1265,8 @@ class TestProteinLigandHBondsNeedsTheLigandsBonds:
         top.add_bond(n, ca)
         top.add_bond(ca, c)
         top.add_bond(c, o)
+        # Its own hydrogen, turned away: with none the count is refused.
+        top.add_bond(n, top.add_atom("H", md.element.hydrogen, res))
 
         ligand_chain = top.add_chain()
         ligand = top.add_residue("LIG", ligand_chain, resSeq=900)
@@ -1275,6 +1277,7 @@ class TestProteinLigandHBondsNeedsTheLigandsBonds:
 
         # O1-H1 ... O : the ligand donating to the protein backbone oxygen.
         frame = np.array([[[0, 0, 0], [0.15, 0, 0], [0.30, 0, 0], [0.42, 0, 0],
+                           [-0.1, 0, 0],
                            [0.62, 0, 0], [0.52, 0, 0]]], dtype=np.float32)
         return md.Trajectory(xyz=np.repeat(frame, 4, axis=0), topology=top)
 
@@ -1302,8 +1305,7 @@ class TestProteinLigandHBondsNeedsTheLigandsBonds:
 
         traj = self._complex(True)
         heavy_only = traj.atom_slice(
-            [a.index for a in traj.topology.atoms
-             if a.element is None or a.element.symbol != "H"]
+            [a.index for a in traj.topology.atoms if a.name != "H1"]
         )
         counts = ProteinLigandHBonds(
             ligand_resname="LIG", protein_selection="not resname LIG",

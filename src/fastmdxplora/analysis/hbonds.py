@@ -115,6 +115,8 @@ class HBonds(Analysis):
     time_series = True
     reweightable = ("n_hbonds", "Hydrogen bonds")
     description = "Hydrogen bonds"
+    #: Left out of the plan where no nitrogen or oxygen has its hydrogen.
+    requires_polar_hydrogens = True
     default_selection = None  # MDTraj selects donors/acceptors automatically
 
     def __init__(
@@ -237,9 +239,19 @@ class HBonds(Analysis):
         # MDTraj's H-bond functions need explicit bond connectivity in the
         # topology to identify donor-H pairs. Most PDB-loaded trajectories
         # have this; some programmatically built or unusual ones don't.
-        # Create standard bonds if missing — a no-op when already present.
-        if traj.topology.n_bonds == 0:
-            traj.topology.create_standard_bonds()
+        # What is missing of a protein's is added; a no-op when all are there.
+        from fastmdxplora.analysis.connectivity import (
+            complete_protein_bonds, has_polar_hydrogens)
+
+        complete_protein_bonds(
+            traj.topology, traj.xyz[0] if traj.n_frames else None,
+            None if traj.unitcell_vectors is None else traj.unitcell_vectors[0])
+        if not has_polar_hydrogens(traj.topology, water=not self.exclude_water):
+            raise StudyError(
+                "No nitrogen or oxygen of the atoms selected has a hydrogen, so no hydrogen "
+                "bond can be seen, and 0 would not be a count of them. A trajectory written "
+                "without its hydrogens does this: give the one that has them.",
+                code="analysis.data.absent")
 
         if self.method == "wernet_nilsson":
             # Returns a list (one per frame) of (donor, H, acceptor) triplets.

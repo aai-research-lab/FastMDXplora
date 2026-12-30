@@ -30,6 +30,9 @@ from fastmdxplora.analysis.plotting import colour
 from fastmdxplora.analysis.base import Analysis
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.refusals import StudyError
+from fastmdxplora.utils.logging import get_logger
+
+logger = get_logger("analysis.pl_hbonds")
 
 
 #: The criterion, by name. Wernet-Nilsson's distance cutoff depends on the
@@ -61,6 +64,7 @@ class ProteinLigandHBonds(Analysis):
     name = "pl_hbonds"
     description = "Protein-ligand hydrogen bonds"
     requires_ligand = True
+    requires_polar_hydrogens = True
     default_selection = None
     #: This works out its own atoms, so a general selection has nothing to
     #: apply to.
@@ -115,9 +119,12 @@ class ProteinLigandHBonds(Analysis):
         # H-bond detection needs bond connectivity: a donor is found as a
         # nitrogen or oxygen with a hydrogen bonded to it. create_standard_bonds
         # knows the residues in its library, which does not include a ligand.
-        if traj.topology.n_bonds == 0:
-            traj.topology.create_standard_bonds()
+        from fastmdxplora.analysis.connectivity import (
+            complete_protein_bonds, has_polar_hydrogens)
 
+        complete_protein_bonds(
+            traj.topology, traj.xyz[0] if traj.n_frames else None,
+            None if traj.unitcell_vectors is None else traj.unitcell_vectors[0])
         # A ligand whose bonds are absent cannot be seen to donate, only to
         # accept, and the count then reports one direction under a name that
         # promises both. The protein having bonds is no comfort here: a PDB
@@ -145,6 +152,27 @@ class ProteinLigandHBonds(Analysis):
                     "with CONECT records for it, or the topology written by "
                     "the setup phase."
                 , code="analysis.selection.arity", expression=self.ligand_resname)
+
+        # A protein's nitrogens have hydrogens to give, so with none in the file
+        # only the ligand's bonds are seen, or none.
+        # Looked for in all of it: a part chosen can hold what only accepts.
+        whole = protein_idx | set(traj.topology.select("protein").tolist())
+        if (not has_polar_hydrogens(traj.topology, whole)
+                and any(getattr(traj.topology.atom(i).element, "symbol", "") == "N"
+                        for i in whole)):
+            raise StudyError(
+                "No nitrogen or oxygen of the protein has a hydrogen, so its hydrogen bonds "
+                "to the ligand cannot be seen, and what is left would not be a count of them. "
+                "A trajectory written without its hydrogens does this: give the one that has "
+                "them.",
+                code="analysis.data.absent")
+        self.findings.pop("ligand_without_hydrogens", None)
+        if not ligand_hydrogens:
+            said = (f"The ligand {self.ligand_resname} has no hydrogens in this trajectory, so "
+                    "the hydrogen bonds that it donates are not counted, only those that it "
+                    "accepts. A trajectory written without them does this.")
+            self.findings["ligand_without_hydrogens"] = said
+            logger.warning(said)
 
         # Wernet-Nilsson returns, per frame, an array of (donor, H, acceptor)
         # atom-index triplets. Keep a triplet only if the donor and acceptor

@@ -604,6 +604,13 @@ def load_trajectory(
     if isinstance(trajectory, list):
         trajectory = md.join(trajectory)
 
+    # The bonds a residue's own name kept from it, before anything reads them.
+    from fastmdxplora.analysis.connectivity import complete_protein_bonds
+
+    if trajectory.n_frames:
+        complete_protein_bonds(
+            trajectory.topology, trajectory.xyz[0],
+            None if trajectory.unitcell_vectors is None else trajectory.unitcell_vectors[0])
     trajectory = _made_whole(trajectory)
     trajectory = _with_one_clock(trajectory, len(traj_paths))
     # Last, so it wins: where the interval is known it supersedes both what

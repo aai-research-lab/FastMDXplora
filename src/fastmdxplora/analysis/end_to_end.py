@@ -321,6 +321,15 @@ class EndToEndDistance(Analysis):
     def compute(self, traj: md.Trajectory) -> np.ndarray:
         atom_idx = self.select_atoms(traj)
         sub = traj.atom_slice(atom_idx) if len(atom_idx) < traj.n_atoms else traj
+        # Two chains that the file gives as one: from the start of the first to
+        # the end of the last was no chain's distance.
+        from fastmdxplora.analysis.connectivity import split_at_chain_ends
+
+        split = split_at_chain_ends(sub.topology)
+        if split is not sub.topology:
+            sub = md.Trajectory(sub.xyz, split, time=sub.time,
+                                unitcell_lengths=sub.unitcell_lengths,
+                                unitcell_angles=sub.unitcell_angles)
 
         n_chains = sub.topology.n_chains
         if n_chains == 0:

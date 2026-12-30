@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+from fastmdxplora.protein_names import VARIANT_CODES, standard_name
 from fastmdxplora.refusals import StudyError
 
 __all__ = [
@@ -95,7 +96,11 @@ _METALS = frozenset({
 #: prepared system lost every histidine ring it had -- silently, because the
 #: variants were also on the "nothing to contribute" list below.
 _IMIDAZOLE = (("CG", "ND1", "CD2", "CE1", "NE2"),)
-_HISTIDINES = ("HIS", "HIE", "HID", "HIP", "HSD", "HSE", "HSP")
+#: GROMACS and AMBER name a chain's first and last residues, and each form of a
+#: histidine or a lysine, otherwise still (`protein_names.VARIANT_CODES`).
+_CALLED = {name: standard_name(name) for name in VARIANT_CODES if standard_name(name)}
+_HISTIDINES = ("HIS", "HIE", "HID", "HIP", "HSD", "HSE", "HSP",
+               *(name for name, called in _CALLED.items() if called == "HIS"))
 
 _AROMATIC_RINGS = {
     "PHE": (("CG", "CD1", "CD2", "CE1", "CE2", "CZ"),),
@@ -104,6 +109,8 @@ _AROMATIC_RINGS = {
             ("CD2", "CE2", "CE3", "CZ2", "CZ3", "CH2")),
     **{name: _IMIDAZOLE for name in _HISTIDINES},
 }
+_AROMATIC_RINGS.update({name: _AROMATIC_RINGS[called] for name, called in _CALLED.items()
+                        if called in ("PHE", "TYR", "TRP")})
 
 
 #: Charged side chains, by the atoms that carry the charge, keyed by the
@@ -124,6 +131,8 @@ _CHARGE_FAMILIES: dict[str, str] = {
     **{name: "GLU" for name in ("GLU", "GLH", "GLUH", "GLUP")},
     **{name: "LYS" for name in ("LYS", "LYN", "LSN", "LYSN")},
     **{name: "ARG" for name in ("ARG", "ARN")},
+    **{name: called for name, called in _CALLED.items()
+       if called in ("HIS", "ASP", "GLU", "LYS", "ARG")},
 }
 
 #: The atoms each family's charge sits on, and its sign when charged.
@@ -138,7 +147,8 @@ _CHARGED_ATOMS: dict[str, tuple[str, tuple[str, ...]]] = {
 #: For a residue that carries no hydrogens at all, the name is all there
 #: is, and the names that state a charge are these.
 _CHARGED_BY_NAME = frozenset({
-    "ARG", "LYS", "HIP", "HSP", "HISH", "HSH", "ASP", "GLU",
+    "ARG", "LYS", "HIP", "HSP", "HISH", "HSH", "ASP", "GLU", "LYSH", "HISP",
+    *(end + name for end in "NC" for name in ("ARG", "LYS", "HIP", "ASP", "GLU")),
 })
 
 
@@ -1339,7 +1349,7 @@ def residues_not_covered(topology: Any, atom_indices: Any) -> dict[str, int]:
     for residue in topology.residues:
         if not any(atom.index in wanted for atom in residue.atoms):
             continue
-        if residue.name.upper() in known:
+        if {residue.name.upper(), standard_name(residue.name)} & known:
             continue
         unknown[residue.name] = unknown.get(residue.name, 0) + 1
     return unknown

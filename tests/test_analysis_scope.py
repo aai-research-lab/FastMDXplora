@@ -236,9 +236,10 @@ class TestSolventBlindAnalysesSlice:
 
     def test_hbonds_slices_to_protein(self, protein_water_traj, tmp_path):
         from fastmdxplora.analysis.hbonds import HBonds
+        from tests._hydrogens import with_amide_hydrogens
 
         hb = HBonds(selection="protein", output_dir=tmp_path / "hb")
-        df = hb.compute(protein_water_traj)
+        df = hb.compute(with_amide_hydrogens(protein_water_traj))
         assert len(df) == 2
 
     def test_rg_already_slices(self, protein_water_traj, tmp_path):

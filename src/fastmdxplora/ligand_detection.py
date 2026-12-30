@@ -15,6 +15,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any, Iterable
 
+from fastmdxplora.protein_names import PROTEIN_VARIANTS
+
 WATER_RESNAMES = frozenset({
     "HOH", "WAT", "TIP", "TIP3", "SOL", "H2O",
 })
@@ -24,6 +26,7 @@ ION_RESNAMES = frozenset({
     "NI", "CO", "CD", "HG", "PB", "CS", "RB", "LI", "BA", "SR", "AU", "AG",
     "AL", "CR", "SN", "PT",
     "NA+", "K+", "CL-", "MG2+", "CA2+", "ZN2+",
+    "CAL",  # CHARMM's calcium
 })
 
 # Public so structure_info can re-use without importing this file's
@@ -35,7 +38,8 @@ AMINO_ACID_RESNAMES = frozenset({
     "SER", "THR", "TRP", "TYR", "VAL",
     # Modified residues PDBFixer commonly produces
     "MSE", "SEC", "PYL",
-})
+    "CYM", "HSE", "GLH", "LYN",
+}) | (PROTEIN_VARIANTS - {"NHE", "NH2"})
 
 #: Capping groups. Chemically they are not amino acids, and by the PDB's
 #: reckoning they are heterogens -- but they terminate a chain and belong to

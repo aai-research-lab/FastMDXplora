@@ -1906,6 +1906,8 @@ def _findings_notes(findings: dict[str, Any], *, biased: str | None = None) -> l
         notes.append(reason)
     if findings.get("made_whole"):
         notes.append(str(findings["made_whole"]))
+    if findings.get("ligand_without_hydrogens"):
+        notes.append(str(findings["ligand_without_hydrogens"]))
     # A clustering's populations counted at a stride (`max_frames`, or a
     # stride of its own): a fraction is of the frames clustered.
     counted = findings.get("populations")

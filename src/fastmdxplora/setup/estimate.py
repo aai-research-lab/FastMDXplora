@@ -64,7 +64,8 @@ _CAPS = {"ACE", "NME", "NMA"}
 #: Charges of the metal ions a structure may carry into the box.
 ION_CHARGE = {"NA": 1, "K": 1, "LI": 1, "CS": 1, "RB": 1, "CL": -1, "BR": -1, "I": -1,
               "F": -1, "MG": 2, "CA": 2, "ZN": 2, "MN": 2, "FE": 2, "FE2": 2, "CU": 2,
-              "CU1": 1, "NI": 2, "CO": 2, "CD": 2, "HG": 2, "BA": 2, "SR": 2}
+              "CU1": 1, "NI": 2, "CO": 2, "CD": 2, "HG": 2, "BA": 2, "SR": 2,
+              "CAL": 2}
 
 #: Water molecules per cubic nanometre in OpenMM's pre-equilibrated box, which
 #: every water model's `addSolvent` tiles: 895 waters in 27 nm^3.

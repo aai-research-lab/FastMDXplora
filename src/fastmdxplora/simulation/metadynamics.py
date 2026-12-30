@@ -33,6 +33,7 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
+from fastmdxplora.protein_names import NOT_PROTEIN, PROTEIN_VARIANTS
 from fastmdxplora.refusals import StudyError
 
 __all__ = [
@@ -267,7 +268,7 @@ _NOT_A_LIGAND = frozenset({
     "HOH", "WAT", "TIP", "TIP3", "SOL", "H2O",
     "NA", "CL", "K", "MG", "CA", "ZN", "FE", "MN",
     "POP", "POPC", "POPE", "DLPC", "DLPE", "DMPC", "DOPC", "DPPC",
-})
+}) | PROTEIN_VARIANTS | NOT_PROTEIN | {"CYM", "HSE"}
 
 
 def detect_ligand(topology: Any) -> str | None:
@@ -287,7 +288,10 @@ def detect_ligand(topology: Any) -> str | None:
     mdtop = (topology if isinstance(topology, md.Topology)
              else md.Topology.from_openmm(topology))
     candidates = {r.name.upper() for r in mdtop.residues
-                  if r.name.upper() not in _NOT_A_LIGAND}
+                  if r.name.upper() not in _NOT_A_LIGAND
+                  # CHARMM's sodium, potassium and chloride; a chlorophyll is
+                  # CLA too, of many atoms.
+                  and not (r.n_atoms == 1 and r.name.upper() in ("SOD", "POT", "CLA"))}
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 

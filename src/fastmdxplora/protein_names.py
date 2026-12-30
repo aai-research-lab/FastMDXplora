@@ -25,8 +25,9 @@ atoms whatever was imported before it; adding them where the analysis
 package happened to be imported gave a restraint on `protein` 8 atoms in
 one process and 20 in another. Each name is given its one-letter code
 beside it (CYX is C, HIE is H; a cap has none), which `Residue.code` and
-`Topology.to_fasta` read and which raised on an unlisted name. Nothing is
-taken out of either table, so a selection that matched an atom still does.
+`Topology.to_fasta` read and which raised on an unlisted name. One name is
+taken out: CAL, which CHARMM and NAMD give a calcium ion. Counted as protein, it
+was in the radius of gyration, the surface and the first peak of g(r).
 """
 
 from __future__ import annotations
@@ -38,13 +39,50 @@ from typing import Any
 #: Amino-acid residue names that force fields write and MDTraj does not
 #: count as protein, each with its one-letter code (None for a cap):
 #: AMBER (CYX, ASH, HID, HIE, HSP; the NHE and NH2 caps), CHARMM (HSD in
-#: MDTraj 1.10) and GROMACS (HISD, HISE, HISH, CYS1, CYS2, LYSN, ASPH, GLUH).
+#: MDTraj 1.10; ASPP, GLUP, LSN) and GROMACS, whose own force fields and those
+#: it carries name a residue by its protons (HISD, HISE, HISH, HISA, HISB, HIS1,
+#: HIS2, CYS1, CYS2, CYSH, CYSS, LYSH, LYSN, ASPH, GLUH). A residue
+#: missing here is left out of `protein`: with two LYSH a radius of gyration
+#: read 1.22 nm for 1.25.
 VARIANT_CODES: dict[str, str | None] = {
     "CYX": "C", "ASH": "D", "HID": "H", "HIE": "H", "HSP": "H", "HSD": "H",
     "NHE": None, "NH2": None,
     "HISD": "H", "HISE": "H", "HISH": "H", "CYS1": "C", "CYS2": "C",
     "LYSN": "K", "ASPH": "D", "GLUH": "E",
+    "HISA": "H", "HISB": "H", "HIS1": "H", "HIS2": "H", "HISP": "H",
+    "CYSH": "C", "CYSS": "C", "LYSH": "K", "ARGN": "R",
+    "ASPP": "D", "GLUP": "E", "LSN": "K", "TYM": "Y", "QLN": "Q",
 }
+
+_THREE_LETTERS = {
+    "A": "ALA", "R": "ARG", "N": "ASN", "D": "ASP", "C": "CYS", "Q": "GLN", "E": "GLU",
+    "G": "GLY", "H": "HIS", "I": "ILE", "L": "LEU", "K": "LYS", "M": "MET", "F": "PHE",
+    "P": "PRO", "S": "SER", "T": "THR", "W": "TRP", "Y": "TYR", "V": "VAL",
+}
+# AMBER's names of a chain's first and last residue, as its libraries and
+# GROMACS's older copies of them write them: NALA, CGLU.
+VARIANT_CODES.update({end + name: code for code, name in _THREE_LETTERS.items()
+                      for end in ("N", "C")})
+VARIANT_CODES.update({end + name: code for end in ("N", "C") for name, code in (
+    ("CYX", "C"), ("HID", "H"), ("HIE", "H"), ("HIP", "H"))})
+
+#: The other names MDTraj itself counts, whose residue is one of the twenty.
+_ALSO = {"CYM": "CYS", "HIP": "HIS", "HSE": "HIS", "GLH": "GLU", "LYN": "LYS"}
+
+#: Names MDTraj counts as protein that are an ion's: CHARMM's calcium.
+NOT_PROTEIN = frozenset({"CAL"})
+
+
+def standard_name(name: str) -> str | None:
+    """Which of the twenty amino acids a residue is, whatever force field named
+    it; None for a cap and for any other."""
+    name = str(name).strip().upper()
+    if name in _ALSO:
+        return _ALSO[name]
+    code = VARIANT_CODES.get(name)
+    if code is not None:
+        return _THREE_LETTERS[code]
+    return name if name in _THREE_LETTERS.values() else None
 
 PROTEIN_VARIANTS: frozenset[str] = frozenset(VARIANT_CODES)
 
@@ -71,7 +109,7 @@ def recognise_variants() -> None:
 
     for name, code in VARIANT_CODES.items():
         names._AMINO_ACID_CODES.setdefault(name, code)
-    wanted = frozenset(topology._PROTEIN_RESIDUES) | PROTEIN_VARIANTS
+    wanted = (frozenset(topology._PROTEIN_RESIDUES) | PROTEIN_VARIANTS) - NOT_PROTEIN
     if wanted != topology._PROTEIN_RESIDUES:
         topology._PROTEIN_RESIDUES = wanted
     if wanted != names._PROTEIN_RESIDUES:

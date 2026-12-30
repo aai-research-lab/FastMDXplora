@@ -156,6 +156,21 @@ of its own.
 - A side panel opened by its keyboard shortcut stays open when the study's first
   status arrives after it (on a slow machine it shut), and one opened by the
   shortcut or from the status bar stays open when its run finishes.
+- A protein is measured whole whatever force field named its residues. GROMACS's
+  LYSH, CYSH, HISA, HISB and HIS1 and CHARMM's ASPP, GLUP, LSN and the like were
+  left out of `protein`, with no word (two LYSH: a radius of gyration of 1.217 nm
+  for 1.265), and CHARMM's calcium, CAL, was counted in it. A residue in a PDB or
+  GRO file named HISD, HISE, HISH, CYS2, ASH, GLH, LYN, CYM or SEP had no bonds, so
+  its hydrogens gave no hydrogen bond (15.6 for 18.0) and its torsions were left
+  out: the bonds that are missing are now made from the residue's own kind. Two
+  chains that a file gives as one are told apart by the ends they have, so
+  each has its end-to-end distance. A trajectory whose hydrogens were not written
+  is no longer given 0 hydrogen bonds: the count is left out, with a warning, and
+  refused where it is asked for; one whose ligand alone has none is warned of. None
+  of these names is taken for a ligand any more (LYSH, HISB and CAL were, by the
+  dashboard and by a bias on a ligand), and their rings and charges are looked for
+  in interactions. A study prepared here changes only where its topology gives two
+  chains as one: each now has its own end-to-end distance.
 - The barrier of an umbrella study over an arc of a torsion that crosses 180 degrees
   is read among its windows. It was read over the rest of the turn. An older `pmf.json`
   is read so as well.

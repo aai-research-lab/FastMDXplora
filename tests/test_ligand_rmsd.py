@@ -15,6 +15,7 @@ import pytest
 
 from fastmdxplora.analysis.ligand_rmsd import LigandRMSD
 from fastmdxplora.analysis.orchestrator import AnalysisOrchestrator, _REGISTRY
+from tests._hydrogens import with_amide_hydrogens
 
 
 @pytest.fixture
@@ -220,7 +221,7 @@ class TestProteinLigandHBonds:
         from fastmdxplora.analysis.pl_hbonds import ProteinLigandHBonds
 
         plh = ProteinLigandHBonds(ligand_resname="LIG", output_dir=tmp_path)
-        df = plh.compute(complex_in_contact)
+        df = plh.compute(with_amide_hydrogens(complex_in_contact))
         assert list(df.columns) == ["frame", "n_hbonds"]
         assert len(df) == 4
         assert (df["n_hbonds"] >= 0).all()  # count is non-negative
@@ -230,7 +231,7 @@ class TestProteinLigandHBonds:
 
         result = ProteinLigandHBonds(
             ligand_resname="LIG", output_dir=tmp_path
-        ).run(complex_in_contact)
+        ).run(with_amide_hydrogens(complex_in_contact))
         assert result.status == "ok"
         assert (result.output_dir / "pl_hbonds.dat").exists()
 

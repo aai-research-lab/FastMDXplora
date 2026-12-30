@@ -714,6 +714,27 @@ class AnalysisOrchestrator:
             except Exception:
                 return False
 
+        def _polar_ok(name: str) -> bool:
+            """A hydrogen bond is counted by its hydrogen: without one, 0 was
+            given as a result."""
+            traj = getattr(self, "traj", None)
+            if traj is None or not getattr(_REGISTRY[name], "requires_polar_hydrogens", False):
+                return True
+            from fastmdxplora.analysis.connectivity import has_polar_hydrogens
+
+            # Where no bond is known yet, the analysis makes them.
+            if traj.topology.n_bonds == 0:
+                return True
+            protein = traj.topology.select("protein")
+            if has_polar_hydrogens(traj.topology, protein if len(protein) else None):
+                return True
+            logger.warning(
+                "%s is left out: no nitrogen or oxygen of the %s has a hydrogen in this "
+                "trajectory, so no hydrogen bond can be seen. A trajectory written without its "
+                "hydrogens does this: give the one that has them.",
+                name, "protein" if len(protein) else "molecules")
+            return False
+
         def _solute_ok(name: str) -> bool:
             """A check of the solute against its own images needs a solute:
             the macromolecules, with what of the scope's solute is not water,
@@ -873,7 +894,7 @@ class AnalysisOrchestrator:
             return [
                 n for n in all_names
                 if n not in exclude and _ligand_ok(n) and _water_ok(n)
-                and _amide_ok(n) and _bfactor_ok(n) and _state_ok(n)
+                and _amide_ok(n) and _polar_ok(n) and _bfactor_ok(n) and _state_ok(n)
                 and _box_ok(n) and _named_ok(n) and _bilayer_ok(n)
                 and _umbrella_ok(n) and _metadynamics_ok(n)
                 and _steered_ok(n) and _fold_ok(n)
@@ -883,7 +904,7 @@ class AnalysisOrchestrator:
         # Default plan: everything except ligand-only analyses when there is
         # no ligand. With a ligand, the ligand analyses run automatically.
         return [n for n in all_names
-                if _ligand_ok(n) and _water_ok(n) and _amide_ok(n)
+                if _ligand_ok(n) and _water_ok(n) and _amide_ok(n) and _polar_ok(n)
                 and _bfactor_ok(n) and _state_ok(n) and _box_ok(n)
                 and _named_ok(n) and _bilayer_ok(n) and _umbrella_ok(n)
                 and _metadynamics_ok(n) and _steered_ok(n)

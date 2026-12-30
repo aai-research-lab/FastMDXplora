@@ -144,23 +144,12 @@ MAX_ASA_TIEN_2013_A2: dict[str, float] = {
     "SER": 155.0, "THR": 172.0, "TRP": 285.0, "TYR": 263.0, "VAL": 174.0,
 }
 
-#: Force-field names of the twenty amino acids, read as the residue they are:
-#: AMBER's protonation and disulfide variants, CHARMM's histidines and
-#: GROMACS's, as `protein_names.PROTEIN_VARIANTS` lists them.
-_STANDARD_NAME = {
-    "CYX": "CYS", "CYM": "CYS", "CYS1": "CYS", "CYS2": "CYS",
-    "HID": "HIS", "HIE": "HIS", "HIP": "HIS", "HSD": "HIS", "HSE": "HIS",
-    "HSP": "HIS", "HISD": "HIS", "HISE": "HIS", "HISH": "HIS",
-    "ASH": "ASP", "ASPH": "ASP", "GLH": "GLU", "GLUH": "GLU",
-    "LYN": "LYS", "LYSN": "LYS",
-}
-
-
 def max_asa_nm2(residue_name: str) -> float:
     """The Tien et al. 2013 theoretical maximum area of a residue, in nm^2,
     or NaN for anything that is not one of the twenty amino acids."""
-    name = str(residue_name).strip().upper()
-    value = MAX_ASA_TIEN_2013_A2.get(_STANDARD_NAME.get(name, name))
+    from fastmdxplora.protein_names import standard_name
+
+    value = MAX_ASA_TIEN_2013_A2.get(standard_name(residue_name) or "")
     return float("nan") if value is None else value / 100.0
 
 

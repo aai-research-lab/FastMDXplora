@@ -26,6 +26,7 @@ from fastmdxplora.analysis.hbonds import HBonds
 from fastmdxplora.analysis.qvalue import QValue
 from fastmdxplora.analysis.sasa import SASA
 from fastmdxplora.analysis.ss import SS
+from tests._hydrogens import with_amide_hydrogens
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +93,16 @@ def protein_traj_files(tmp_path: Path, protein_traj: md.Trajectory):
     return dcd, pdb
 
 
+@pytest.fixture
+def hydrogens_files(tmp_path: Path, protein_traj: md.Trajectory):
+    pdb = tmp_path / "top.pdb"
+    dcd = tmp_path / "traj.dcd"
+    chained = with_amide_hydrogens(_chained(protein_traj))
+    chained[0].save_pdb(str(pdb))
+    chained.save_dcd(str(dcd))
+    return dcd, pdb
+
+
 # ===========================================================================
 # Registry — all 10 registered
 # ===========================================================================
@@ -109,18 +120,18 @@ def test_all_ten_registered():
 # ===========================================================================
 class TestHBonds:
     def test_returns_dataframe_with_correct_columns(self, protein_traj):
-        out = HBonds().compute(protein_traj)
+        out = HBonds().compute(with_amide_hydrogens(protein_traj))
         assert isinstance(out, pd.DataFrame)
         assert set(out.columns) == {"frame", "n_hbonds"}
         assert len(out) == protein_traj.n_frames
 
     def test_counts_are_nonnegative_int(self, protein_traj):
-        out = HBonds().compute(protein_traj)
+        out = HBonds().compute(with_amide_hydrogens(protein_traj))
         assert (out["n_hbonds"] >= 0).all()
         assert pd.api.types.is_integer_dtype(out["n_hbonds"])
 
     def test_wernet_nilsson_method(self, protein_traj):
-        out = HBonds(method="wernet_nilsson").compute(protein_traj)
+        out = HBonds(method="wernet_nilsson").compute(with_amide_hydrogens(protein_traj))
         assert len(out) == protein_traj.n_frames
 
     def test_invalid_method_raises(self):
@@ -128,7 +139,7 @@ class TestHBonds:
             HBonds(method="bogus")
 
     def test_run_writes_outputs(self, tmp_path: Path, protein_traj):
-        result = HBonds(output_dir=tmp_path).run(protein_traj)
+        result = HBonds(output_dir=tmp_path).run(with_amide_hydrogens(protein_traj))
         assert result.status == "ok"
         assert result.data_path.exists()
         assert result.figure_path.exists()
@@ -396,8 +407,8 @@ class TestAllAnalysesEndToEnd:
         for name, r in results.items():
             assert r.status == "ok", f"{name} failed: {r.message}"
 
-    def test_select_subset(self, tmp_path: Path, protein_traj_files):
-        dcd, pdb = protein_traj_files
+    def test_select_subset(self, tmp_path: Path, hydrogens_files):
+        dcd, pdb = hydrogens_files
         ao = AnalysisOrchestrator(
             trajectory=dcd, topology=pdb, output_dir=tmp_path / "out"
         )
@@ -406,8 +417,8 @@ class TestAllAnalysesEndToEnd:
         for r in results.values():
             assert r.status == "ok", r.message
 
-    def test_manifest_records_all_analyses(self, tmp_path, protein_traj_files):
-        dcd, pdb = protein_traj_files
+    def test_manifest_records_all_analyses(self, tmp_path, hydrogens_files):
+        dcd, pdb = hydrogens_files
         ao = AnalysisOrchestrator(
             trajectory=dcd, topology=pdb, output_dir=tmp_path / "out"
         )
