@@ -73,6 +73,9 @@ NOT_REFUSALS = frozenset({
     # A picture outside the study, refused to WeasyPrint, which leaves it
     # out of the PDF with a warning (`report/pdf.py`).
     "_NotInTheStudy",
+    # A queued study asked to stop: a KeyboardInterrupt carrying its
+    # refusal, coded `simulation.run.stopped` (`agent/run.py`).
+    "_Stopped",
 })
 
 #: Helpers that carry an inner refusal's code out to an outer raise. A site

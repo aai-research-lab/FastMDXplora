@@ -242,6 +242,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   coordinate is neither `ligand_distance` nor `distance`, or it does not name
   the ligand and the site. It was refused after the whole pull, or, where
   they were named on another coordinate, took its starts by the wrong one.
+- A queued study whose setup, simulation or stopping rule's round failed or
+  was stopped is recorded as failed, and the segments waiting on it are not
+  run. It was recorded as done, and the next segment started from the
+  unfinished one. A study stopped before those finish also stops the
+  worker, which went on to the next.
 - A study started from a checkpoint keeps it in its `resolved_config.yml` when
   its report or its analyses are run again. The checkpoint was taken out, so
   a rerun of that config started another run.

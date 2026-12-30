@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from fastmdxplora.agent.queue import Job, Queue
-from fastmdxplora.refusals import refusal_of
+from fastmdxplora.refusals import Refusal, StudyError, refusal_of
 from fastmdxplora.cost import Estimate
 from fastmdxplora.simulation.resume import (
     plan_segments,
@@ -54,6 +54,73 @@ def _explore_with_orchestrator(*, config: dict[str, Any],
     from fastmdxplora import FastMDXplora
 
     return FastMDXplora(config_data=config, output_dir=output_dir).explore()
+
+
+class _Stopped(KeyboardInterrupt):
+    """A queued study was asked to stop before it finished. The worker
+    records the job and takes no further one, as for Ctrl+C anywhere."""
+
+    def __init__(self, refusal: Refusal) -> None:
+        super().__init__(refusal.message)
+        self.refusal = refusal
+
+
+def _refuse_what_did_not_finish(results: Any, output_dir: Path, study: str,
+                                segment: int, of_segments: int) -> None:
+    """A study whose setup, simulation or rounds did not finish is refused.
+
+    The orchestrator returns such a study rather than raising, so it was
+    recorded as done, and the segment after it started from whatever
+    checkpoint the unfinished one had reached. A failed analysis or report
+    leaves the trajectory whole, and stays in the run's own record.
+    """
+    from fastmdxplora.batch.explorer import (WORKER_ENDED, _not_started_by_a_stop,
+                                                _was_stopped)
+    from fastmdxplora.simulation.stopping import round_ended
+
+    def of(thing: Any, key: str) -> Any:
+        return thing.get(key) if isinstance(thing, dict) else getattr(thing, key, None)
+
+    stop = "simulation.run.stopped"
+    failures: list[tuple[str, str, str]] = []   # which run, why, code
+    # A pool whose worker was killed files its other runs as stopped too,
+    # with no stop asked: that is a failure, and the worker goes on.
+    killed = isinstance(results, list) and any(
+        of(result, "error_type") == WORKER_ENDED for result in results)
+    # One result for each run, or for each phase where there is one run.
+    for result in results if isinstance(results, list) else []:
+        run = of(result, "run_id")
+        where = f"Run {run} ({of(result, 'output_dir')}): " if run else ""
+        # A run that ended with no phase of its own to say how.
+        stopped_outright = (run and not killed and not of(result, "phases")
+                            and _was_stopped(result))
+        if _not_started_by_a_stop(result) or stopped_outright:
+            failures.append((where, str(of(result, "message")), stop))
+            continue
+        for phase in of(result, "phases") or [result]:
+            if (of(phase, "status") == "error"
+                    and of(phase, "name") in ("setup", "simulation", None)):
+                why = of(phase, "message") or of(result, "message") or "No reason was recorded."
+                code = (of(phase, "refusal") or {}).get("code") or "unclassified"
+                failures.append((where, str(why), code))
+                break
+    # A stopping rule's extension is no phase of a run: the study's record says.
+    ended = round_ended(output_dir)
+    if ended is not None:
+        failures.append(("", ended.said,
+                         stop if ended.state == "stopped" else "unclassified"))
+    if not failures:
+        return
+    where, why, code = failures[0]
+    which = (f"Segment {segment + 1} of {of_segments} of `{study}`"
+             if of_segments > 1 else f"`{study}`")
+    after = (", so nothing that waited on it was run" if of_segments > 1 else "")
+    again = (" The queue does not take up a segment carried on by hand: submit "
+             "the study again under another name." if of_segments > 1 else "")
+    message = f"{which} did not finish{after}. {where}{why}{again}"
+    if any(c == stop for _, _, c in failures):
+        raise _Stopped(Refusal(code=stop, message=message))
+    raise StudyError(message, code=code)
 
 
 def segment_directory(root: Path | str, campaign: str, study: str,
@@ -169,6 +236,7 @@ def study_runner(
             config["simulation"] = block
 
         results = runner(config=config, output_dir=str(output_dir))
+        _refuse_what_did_not_finish(results, output_dir, study, segment, of_segments)
 
         record: dict[str, Any] = {
             "output_dir": str(output_dir),
