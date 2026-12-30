@@ -67,7 +67,11 @@ def _explore(tmp_path: Path, mode: str) -> subprocess.Popen:
         [sys.executable, str(script), mode, "explore", "--system", "1L2Y", "--output",
          str(tmp_path / "study"), "--dashboard", "--dashboard-port", "0"],
         cwd=tmp_path, env=env, text=True, stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        # As a shell starts one: tests run under `nohup` have SIGHUP ignored,
+        # and hand that on.
+        preexec_fn=(lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
+        if hasattr(signal, "SIGHUP") else None)
 
 
 def _once_said(command: subprocess.Popen, words: str) -> list[str]:
