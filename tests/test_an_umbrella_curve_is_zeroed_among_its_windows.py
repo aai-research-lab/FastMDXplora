@@ -119,3 +119,21 @@ def test_what_lies_beyond_the_windows_is_plotted_faint(tmp_path, variable, centr
     analysis.plot(read, ax)
     assert any("beyond the outermost" in str(line.get_label()) for line in ax.lines) is faint
     plt.close("all")
+
+
+@pytest.mark.parametrize("shift", [0, 90, 170])
+def test_an_arc_s_barrier_is_of_its_windows_wherever_it_lies(shift) -> None:
+    """Windows over 120 degrees, with a barrier in their middle. Across the seam,
+    an 11 kJ/mol barrier was quoted 70 degrees outside them."""
+    from fastmdxplora.simulation.umbrella import describe_pmf
+
+    centres = np.radians(np.arange(-60, 61, 15) + shift)
+    centres = (centres + np.pi) % (2 * np.pi) - np.pi
+    x = np.linspace(-np.pi, np.pi, 72, endpoint=False) + np.pi / 72
+    from_middle = (x - np.radians(shift) + np.pi) % (2 * np.pi) - np.pi
+    energy = 8 * np.exp(-(from_middle / 0.4) ** 2) + 20 * np.exp(
+        -((np.abs(from_middle) - 2.5) / 0.4) ** 2)
+    said = describe_pmf(x, energy, (float(centres.min()), float(centres.max())), periodic=True,
+                        closed=False, among=among_the_windows(x, list(centres), periodic=True))
+    off = (said["barrier_at"] - np.radians(shift) + np.pi) % (2 * np.pi) - np.pi
+    assert abs(off) < 0.1 and said["barrier_kjmol"] == pytest.approx(8.0, abs=0.2)
