@@ -129,6 +129,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Runs of a study that swept whole blocks (`metadynamics`) are named in the
+  comparison's legends and table by what differs between the blocks, not by
+  each block whole. A setting that no run used (`height`, accepted up to 2.6.1
+  in place of `height_kjmol`) is marked so.
 - A metadynamics surface made by an earlier version is summed again from the
   run's `HILLS` when the study is analysed, and the report says so, with how
   far it moved. It stayed as it was made (each hill a whole Gaussian, or

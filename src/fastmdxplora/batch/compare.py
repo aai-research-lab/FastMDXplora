@@ -112,14 +112,67 @@ def _primary_sweep_axis(manifest: dict[str, Any]) -> str | None:
     return next((axis for axis in sweep if axis not in SEED_AXES), None)
 
 
+#: The blocks whose method is asked which settings it has.
+_BIASING_BLOCKS = ("simulation.metadynamics", "simulation.steered", "simulation.umbrella")
+
+
+def _blocks_said_shortly(runs: list[dict[str, Any]]) -> None:
+    """Give each run, as ``swept_said``, what its swept blocks hold that
+    another run's do not, for its label. A sweep of `metadynamics` blocks had
+    each whole block in the legend and the table; and a setting the method does
+    not have, which releases before 2.6.2 accepted and gave to no run, named
+    the runs as though they had differed by it.
+    """
+    from fastmdxplora.report.document import _settings_no_run_used
+
+    held = [run["sweep_values"] for run in runs if isinstance(run.get("sweep_values"), dict)]
+    axes = {axis: [one.get(axis) for one in held] for axis in dict.fromkeys(
+        axis for one in held for axis, value in one.items() if isinstance(value, dict))}
+
+    def said(value: Any) -> str:
+        return json.dumps(value, sort_keys=True, default=str)
+
+    for axis, blocks in axes.items():
+        if not all(isinstance(block, dict) for block in blocks):
+            continue  # beside a run with none, a block is named whole
+        names = [name for name in dict.fromkeys(k for block in blocks for k in block)
+                 if not str(name).startswith("_")
+                 and len({said(block.get(name)) for block in blocks}) > 1]
+        for run in runs:
+            block = (run.get("sweep_values") or {}).get(axis)
+            if not isinstance(block, dict):
+                continue
+            unused = (_settings_no_run_used(block, _short_axis(axis))
+                      if axis in _BIASING_BLOCKS else [])
+            run.setdefault("swept_said", {})[axis] = ", ".join(
+                f"{name}={block[name]}" + (" (not used)" if name in unused else "")
+                if name in block else f"{name} not set" for name in names) or "the same"
+
+
+def _swept_said(run: dict[str, Any], axis: str) -> str:
+    """A run's value on a swept setting, as it is named by."""
+    shortly = (run.get("swept_said") or {}).get(axis)
+    value = (run.get("sweep_values") or {}).get(axis, "")
+    return str(value) if shortly is None else shortly
+
+
 def _run_label(run: dict[str, Any], axis: str | None) -> str:
     """A short label for a run in legends — its swept value, or run id."""
     sv = run.get("sweep_values") or {}
     if axis and axis in sv:
-        return f"{_short_axis(axis)}={sv[axis]}"
+        return _named_by(run, axis)
     if sv:
-        return ", ".join(f"{_short_axis(k)}={v}" for k, v in sv.items())
+        said = [_named_by(run, k) for k in sv]
+        return ", ".join([one for one in said if one != "the same"] or [
+            str(run.get("run_id") or said[0])])
     return run.get("run_id", "run")
+
+
+def _named_by(run: dict[str, Any], axis: str) -> str:
+    """`temperature_K=310`; of a block, what sets it apart by itself."""
+    if axis in (run.get("swept_said") or {}):
+        return _swept_said(run, axis)
+    return f"{_short_axis(axis)}={(run.get('sweep_values') or {})[axis]}"
 
 
 def _alike_but_for(axis: str, run: dict[str, Any]) -> tuple[str, ...]:
@@ -130,7 +183,7 @@ def _alike_but_for(axis: str, run: dict[str, Any]) -> tuple[str, ...]:
     values = run.get("sweep_values") or {}
     system, named, _swept = str(run.get("run_id", "")).partition("__")
     return (system if named else str(run.get("system", "")), *(
-        f"{_short_axis(name)}={value}" for name, value in values.items()
+        _named_by(run, name) for name in values
         if name != axis and name not in SEED_AXES))
 
 
@@ -306,6 +359,8 @@ def build_comparison_report(batch_output_dir: str | Path) -> Path | None:
         logger.info("No comparable analysis outputs found — skipping comparison.")
         return None
 
+    runs = [dict(run) for run in runs]
+    _blocks_said_shortly(runs)
     # There is something to compare — now create the report directory.
     cmp_dir.mkdir(parents=True, exist_ok=True)
 
@@ -736,7 +791,7 @@ def _write_markdown(
         cells = [rid]
         if axis is not None:
             sv = run.get("sweep_values") or {}
-            cells.append(str(sv.get(axis, "")))
+            cells.append(_swept_said(run, axis) if axis in sv else "")
         for a in summary_keys:
             mean = per_run_means.get(rid, {}).get(a)
             if mean is None:
