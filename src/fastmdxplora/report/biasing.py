@@ -657,7 +657,8 @@ def windows_method_said(windows: list[tuple[str, Path]], record: dict[str, Any],
                if isinstance(d, dict) and all(isinstance(d.get(key), (int, float)) for key in (
                    "window", "centre", "sampled_at"))]
     if strayed:
-        lines += ["Not every window stayed about its centre: " + _listed(
+        lines += [("No window" if len(strayed) == len(held) else "Not every window")
+                  + " stayed about its centre: " + _listed(
             [f"window {window}, restrained about {_amount(centre, unit)}, sampled around "
              f"{_amount(float(f'{at:.3g}'), unit)}" for window, centre, at in strayed]) + ".", ""]
     joined = _joining_said(record, unit)

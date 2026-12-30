@@ -2856,7 +2856,7 @@ def describe_pmf(coordinate: Any, energy: Any,
     if barrier is None and within:
         first = within[0]
         said["barrier_refused"] = (
-            f"The highest peak, {first['rise_kjmol']:.1f} kJ/mol at "
+            f"The peak that rises most, by {first['rise_kjmol']:.1f} kJ/mol at "
             f"{first['at']:.3g}{place}, stands less than "
             f"{first['multiplier']:.2f} times its error "
             f"({first['error_kjmol']:.1f} kJ/mol) above the lowest point "

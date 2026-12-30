@@ -428,7 +428,7 @@ class TestTheConsoleGivesTheBarrier:
         printed = [line for line in capsys.readouterr().out.splitlines()
                    if line.startswith("Barrier:")]
         assert printed == [
-            "Barrier:        none given. The highest peak, 6.0 kJ/mol at 1 nm, "
+            "Barrier:        none given. The peak that rises most, by 6.0 kJ/mol at 1 nm, "
             f"stands less than {summary['within_error'][0]['multiplier']:.2f} times "
             "its error (3.5 kJ/mol) above the lowest point beside it."]
 

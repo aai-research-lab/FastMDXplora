@@ -201,6 +201,21 @@ def _simulated_with(project_root: Path) -> dict:
     return {}
 
 
+#: What a piece that carries a study on has of its own: it does not minimise or
+#: equilibrate again, and names what it carries on.
+_A_PIECE_S_OWN = frozenset({
+    "minimize", "nvt_steps", "npt_steps", "nvt_duration_ns", "npt_duration_ns", "setup_from",
+    "prepared_from", "resume_from", "resume_unsealed", "extra_ns", "checkpoint_interval_steps"})
+
+
+def _shared_by_the_pieces(record: dict) -> dict:
+    """A later piece's record without what is that piece's own: listed as the
+    study's, it said that a study was neither minimised nor equilibrated."""
+    return {key: ({name: held for name, held in value.items() if name not in _A_PIECE_S_OWN}
+                  if key in ("parameters", "resolved") and isinstance(value, dict) else value)
+            for key, value in record.items()}
+
+
 def _study_in_one_paragraph(project_root: Path) -> str | None:
     """What was simulated, for how long, and what came of it.
 
@@ -592,7 +607,9 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
     prepared_in = setup_records_of(project_root)
     setup = (_load_json_safely(prepared_in / "setup_parameters.json") or {}
              if prepared_in is not None else {})
-    sim = _load_json_safely(project_root / "simulation" / "simulation_parameters.json") or {}
+    own = _load_json_safely(project_root / "simulation" / "simulation_parameters.json")
+    # Of a first piece stopped before its record, what a later one says.
+    sim = own or _shared_by_the_pieces(_simulated_with(project_root))
     setup_params = setup.get("parameters", {})
     sim_params = sim.get("parameters", {})
     extended = extended_production(project_root)
@@ -690,11 +707,14 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
             from fastmdxplora.simulation.sampling_ask import length_said
 
             lines.append(
-                f"These settings are the first piece's. {more} more piece"
+                (f"These settings are the first piece's. {more} more piece" if own else
+                 "The first piece was stopped before it wrote its settings, so these are the "
+                 f"ones it shared with a later piece, as that recorded them. {more} more piece")
                 + ("s" if more != 1 else "")
                 + f" continued the study, each from the checkpoint of the one "
                 f"before, to {length_said(extended[0])} of production in all; each "
-                "piece's own record is in its `segment-NNN/simulation` folder.")
+                "piece's own record, where it wrote one, is in its `segment-NNN/simulation` "
+                "folder.")
         lines.append("")
         lines.extend(_settings_listed(
             _resolve_derived(dict(sim_params), record=sim), project_root,
@@ -2036,7 +2056,9 @@ def _reproducibility_section(
     manifests: list[str] = []
     if phase_context.setup_present:
         manifests.append("`setup/setup_parameters.json`")
-    if phase_context.simulation_present:
+    root = Path(orchestrator.output_dir)
+    if phase_context.simulation_present and (
+            root / "simulation" / "simulation_parameters.json").is_file():
         manifests.append("`simulation/simulation_parameters.json`")
     if phase_context.analysis_present:
         manifests.append("`analysis/analysis_manifest.json`")

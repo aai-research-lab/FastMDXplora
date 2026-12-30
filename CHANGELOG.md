@@ -129,6 +129,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The report of a study whose first piece was stopped before its record gives the
+  settings a later piece recorded, where it said that none were.
+- A potential energy that trends is no longer put down to the integration: every
+  stage has a thermostat, so energy lost by it does not show there.
+- The report no longer lists as missing a water model that its own Methods name, and
+  a refused barrier is said by what it rises, not called the highest peak.
 - The report of a metadynamics run or a pull says of its frames' own means that they
   are the biased trajectory's, in the summary, the convergence table, each analysis
   and the slides. They stood as plain results, one with an error bar, beside a
