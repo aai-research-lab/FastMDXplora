@@ -511,7 +511,7 @@ CODES: tuple[Code, ...] = (
          "A residue bonded into a chain is neither one the force fields "
          "describe nor one with a standard equivalent to put in its place.",
          Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
-         detail_keys=("residues",)),
+         detail_keys=("residues", "step")),
     Code("setup.structure.modification_not_replaced",
          "A modified residue of a chain is to be left as it is, and nothing "
          "then keeps it: the removal takes it and leaves a hole in the chain.",
@@ -521,6 +521,11 @@ CODES: tuple[Code, ...] = (
          "Replacing a modified residue by its standard equivalent would "
          "change the charge or the chemistry the study is about.",
          Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("residues",)),
+    Code("setup.structure.residue_out_of_place",
+         "A residue is bonded into a chain and written in another part of the "
+         "file, so the chain would be prepared with a hole where it belongs.",
+         Kind.STRUCTURAL, Disclosure.ACTION, since="2.6.2",
          detail_keys=("residues",)),
     Code("setup.structure.residue_incomplete",
          "A residue the force field describes is not in the structure as it "

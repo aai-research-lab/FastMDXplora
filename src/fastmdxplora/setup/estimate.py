@@ -332,9 +332,13 @@ def estimate_system(structure: str | Path, setup: dict[str, Any] | None = None, 
             count += (2 if first not in _CAPS else 0) + (1 if last not in _CAPS else 0)
 
     ligands: list[str] = []
+    from fastmdxplora.structure_info import part_of_a_chain
+
+    # A chromophore or an amide cap is the chain's, and no ligand of the study.
+    inside = {(chain, number) for chain, _name, number in part_of_a_chain(lines)}
     unread = {one["name"].upper() for one in supplied or [] if one.get("atoms") is None}
     water_kept = 0
-    for members in others.values():
+    for (chain, resseq, icode), members in others.items():
         resname = members[0].resname
         if resname in WATER_RESNAMES:
             water_kept += 1
@@ -354,7 +358,8 @@ def estimate_system(structure: str | Path, setup: dict[str, Any] | None = None, 
         # A deposited ligand rarely carries its hydrogens; a drug-like
         # molecule has about one for each heavy atom.
         count += heavy + (hydrogens or heavy)
-        ligands.append(resname)
+        if (chain.strip() or "A", f"{resseq}{icode.strip()}") not in inside:
+            ligands.append(resname)
     stated = setup.get("ligand_net_charge")
     if stated is not None and not supplied:
         charge += int(stated)

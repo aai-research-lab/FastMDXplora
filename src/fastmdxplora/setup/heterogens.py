@@ -22,13 +22,13 @@ of an ambiguous structure produces results that look fine and are not.
 from __future__ import annotations
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 
 from fastmdxplora.utils.logging import get_logger
-from fastmdxplora.refusals import CodedError
+from fastmdxplora.refusals import CodedError, StudyError
 
 logger = get_logger("setup.heterogens")
 
@@ -208,6 +208,9 @@ class Heterogen:
     #: resseq, icode): which residue, not only what kind, so a glycan can be
     #: followed from the protein through its sugars.
     linked_to: tuple[tuple, ...] = ()
+    #: What the polymer is bonded to it by, read from the distances
+    #: (`chain_or_not`).
+    place: "Place | None" = None
 
     @property
     def key(self) -> tuple:
@@ -239,6 +242,8 @@ class Decision:
     action: Action
     reason: str
     instances: tuple[Heterogen, ...] = field(default_factory=tuple)
+    #: The refusal's own code, where a STOP is one that has it.
+    code: str | None = None
 
     @property
     def count(self) -> int:
@@ -279,11 +284,16 @@ class AmbiguousStructureError(CodedError, RuntimeError):
 
 
 def _standard_residues() -> frozenset[str]:
-    """Polymer residues, which are never heterogens."""
+    """Names of polymer residues. The modified ones among them can also be a
+    free molecule's (`chain_or_not`)."""
+    return _SURELY_POLYMER | _MODIFIED
+
+
+def _names() -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
     amino = (
         "ALA ARG ASN ASP CYS GLN GLU GLY HIS ILE LEU LYS MET PHE PRO SER THR "
         "TRP TYR VAL HID HIE HIP HSD HSE HSP CYX CYM ASH GLH LYN MSE SEC PYL "
-        "ACE NME NHE"
+        "ACE NME NHE NH2 FOR NMA"
     ).split()
     # Modified residues are polymer, not ligands. Preparation substitutes the
     # standard equivalent, so classifying them here would refuse a structure
@@ -299,7 +309,182 @@ def _standard_residues() -> frozenset[str]:
         "A C G U T I DA DC DG DT DU DI RA RC RG RU "
         "A3 A5 C3 C5 G3 G5 U3 U5 T3 T5 DA3 DA5 DC3 DC5 DG3 DG5 DT3 DT5"
     ).split()
-    return frozenset(amino + modified + nucleic)
+    return frozenset(amino + nucleic), frozenset(modified), frozenset(nucleic)
+
+
+_SURELY_POLYMER, _MODIFIED, NUCLEIC_NAMES = _names()
+
+#: Covalent radii in angstrom (Cordero et al., Dalton Trans. 2008, 2832); an
+#: element not here is taken for a carbon.
+_RADII = {"C": 0.76, "N": 0.71, "O": 0.66, "F": 0.57, "P": 1.07, "S": 1.05, "CL": 1.02,
+          "SE": 1.20, "BR": 1.20, "I": 1.39, "B": 0.84, "SI": 1.11, "AS": 1.19}
+#: Two atoms closer than their radii and this are bonded: C-N within 1.72, C-S
+#: within 2.06. A bond of a refined structure is within a tenth of its length;
+#: a close contact is longer (1AKE's Ap5A has an oxygen 2.00 from an
+#: arginine's nitrogen, and no bond).
+_BOND_SLACK_A = 0.25
+#: More bonds than this between two residues is one lying over the other, as
+#: overlapping copies do, and says nothing of what is bonded.
+_BONDS_AT_MOST = 2
+#: The longest there is: two iodines.
+_LONGEST_A = 2 * 1.39 + _BOND_SLACK_A
+#: Closer than any bond: one atom at two locations, or two readings of one.
+_OVERLAID_A = 0.9
+
+
+@dataclass(frozen=True)
+class Place:
+    """Where a residue stands: whether the polymer's backbone is bonded to it
+    before and after, itself or through others like it, and the polymer's
+    residues it is bonded to in any other way. ``peptide`` names the standard
+    residues of its chain where they are few and other chains hold more."""
+
+    before: bool = False
+    after: bool = False
+    beside: tuple[tuple, ...] = ()
+    peptide: tuple[str, ...] = ()
+
+    @property
+    def in_the_chain(self) -> bool:
+        return self.before and self.after
+
+
+def chain_or_not(atoms: list[Atom], ends: list[tuple[str, int]] = (),
+                 declared: dict[tuple, str] | None = None,
+                 linked: dict[tuple, set[tuple]] | None = None) -> dict[tuple, Place | None]:
+    """For each residue, None where it is the polymer's, else its `Place`.
+
+    ``atoms`` in the file's order, without water and ions; ``ends`` the TER
+    records, as (chain, how many atoms stood before it); ``declared`` the
+    standard parent that a MODRES record gives a residue; ``linked`` the
+    residues that LINK records bond.
+
+    A name settles most. The rest is told by bonds, by distance to the
+    polymer wherever in the file it is written: some programs write every
+    HETATM last. A chromophore stands between two residues, bonded to both. A
+    modified residue's name can be a free molecule's as well (SAH, what a
+    methyltransferase leaves of its cofactor, or a D amino acid): it is the
+    chain's where it is bonded to it, or stands in a gap of it.
+    """
+    rows: dict[tuple, list[Atom]] = defaultdict(list)
+    starts: dict[tuple, int] = {}
+    for i, atom in enumerate(atoms):
+        rows[atom.key].append(atom)
+        starts.setdefault(atom.key, i)
+    found: dict[tuple, Place | None] = {key: None for key in rows}
+    open_ = {key for key in rows if key[0] not in _SURELY_POLYMER}
+    if not open_:
+        return found
+    bonds = _bonds_of(open_, rows)
+
+    before = {k for k in open_ for mine, other, theirs in bonds[k]
+              if other not in open_ and theirs in ("C", "O3'", "O3*")}
+    after = {k for k in open_ for mine, other, theirs in bonds[k]
+             if other not in open_ and theirs in ("N", "P")}
+    joined: dict[tuple, set[tuple]] = {
+        k: {other for _mine, other, _theirs in bonds[k] if other in open_} for k in open_}
+    for side in (before, after):
+        waiting = list(side)
+        while waiting:
+            for one in joined[waiting.pop()] - side:
+                side.add(one)
+                waiting.append(one)
+
+    seeds: dict[str, list[tuple[tuple[int, str], int]]] = defaultdict(list)
+    for key in rows:
+        if key[0] in _SURELY_POLYMER:
+            seeds[key[1]].append((key[2:], starts[key]))
+    longest = max((len(held) for held in seeds.values()), default=0)
+    short = {chain: tuple(key[0] for key in rows if key[1] == chain and key[0] in _SURELY_POLYMER)
+             for chain, held in seeds.items() if len(held) <= _A_PEPTIDE < longest}
+    for key in open_:
+        name, chain, names = key[0], key[1], {a.name for a in rows[key]}
+        place = Place(key in before, key in after, tuple(sorted(
+            {other for _mine, other, theirs in bonds[key]
+             if other not in open_ and theirs not in ("C", "N", "P", "O3'", "O3*")})),
+            peptide=short.get(chain, ()))
+        parent = (declared or {}).get(key)
+        if parent in NUCLEIC_NAMES:
+            declared_so = {"C3'", "C4'"} <= names or {"C3*", "C4*"} <= names
+        else:
+            # A chromophore made of three residues is declared modified too,
+            # and is not one residue's worth: it has no backbone of its own.
+            declared_so = parent is not None and {"N", "CA", "C"} <= names
+        attached = bool(bonds[key]) or any(
+            one[0] in _SURELY_POLYMER for one in (linked or {}).get(key, ()))
+        if name in _MODIFIED or declared_so:
+            if not attached:
+                attached = _in_a_gap(key, names, starts[key], seeds[chain],
+                                     [at for c, at in ends if c == chain])
+            if attached:
+                continue
+        found[key] = place
+    return found
+
+
+#: A chain of no more standard residues than this, beside a longer one, is a
+#: peptide bound to it as far as the advice goes.
+_A_PEPTIDE = 10
+#: How far past the last residue seen a chain may go on unseen, in residues.
+_UNSEEN_AT_MOST = 30
+
+
+def _in_a_gap(key: tuple, names: set[str], start: int,
+              seeds: list[tuple[tuple[int, str], int]], ends: list[int]) -> bool:
+    """Whether a modified residue bonded to nothing is a chain's, its
+    neighbours not seen, rather than a molecule of its own."""
+    if not seeds or key[0] == "SAH":  # a nucleoside, in no chain
+        return False
+    numbers = [number for number, _start in seeds]
+    # A free amino acid has both oxygens of its acid, and a number of its own.
+    if "OXT" in names or key[2:] in numbers:
+        return False
+    if not {"N", "CA", "C"} <= names:
+        return True  # part of a residue: a free molecule is seen whole
+    if min(numbers) < key[2:] < max(numbers):
+        return True
+    if any(at <= start for at in ends) and not any(first > start for _n, first in seeds):
+        return False
+    return (min(numbers)[0] - _UNSEEN_AT_MOST <= key[2]
+            <= max(numbers)[0] + _UNSEEN_AT_MOST)
+
+
+def _bonds_of(some: set[tuple], rows: dict[tuple, list[Atom]]
+              ) -> dict[tuple, list[tuple[str, tuple, str]]]:
+    """For each of ``some``, its bonds to other residues, by distance: its own
+    atom's name, the other residue, and that one's atom's name. Atoms at
+    alternate locations of two letters are never there together."""
+    cells: dict[tuple[int, int, int], list[Atom]] = defaultdict(list)
+    size = _LONGEST_A
+    for one in rows.values():
+        for atom in one:
+            if atom.element not in ("H", "D"):
+                cells[int(atom.x // size), int(atom.y // size), int(atom.z // size)].append(atom)
+    found: dict[tuple, list[tuple[str, tuple, str]]] = {}
+    near = [(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)]
+    for key in some:
+        bonds: set[tuple[str, tuple, str]] = set()
+        overlaid: set[tuple] = set()
+        for a in rows[key]:
+            if a.element in ("H", "D"):
+                continue
+            at = int(a.x // size), int(a.y // size), int(a.z // size)
+            for step in near:
+                for b in cells.get((at[0] + step[0], at[1] + step[1], at[2] + step[2]), ()):
+                    # Two names at one number are two readings of one residue.
+                    if b.key[1:] == key[1:] or (
+                            a.altloc.strip() and b.altloc.strip() and a.altloc != b.altloc):
+                        continue
+                    apart = math.dist((a.x, a.y, a.z), (b.x, b.y, b.z))
+                    if apart <= _OVERLAID_A:
+                        overlaid.add(b.key)
+                    elif apart < (_RADII.get(a.element, 0.76) + _RADII.get(b.element, 0.76)
+                                  + _BOND_SLACK_A):
+                        bonds.add((a.name, b.key, b.name))
+        many = Counter(other for _mine, other, _theirs in bonds)
+        found[key] = [bond for bond in sorted(bonds)
+                      if bond[1] not in overlaid and many[bond[1]] <= _BONDS_AT_MOST]
+    return found
 
 
 #: The partner of a LINK record too malformed to name one.
@@ -324,21 +509,35 @@ def parse_structure(pdb_path: str | Path) -> tuple[list[Atom], list[Atom], dict[
         two demand opposite answers; and which residue it is, so a glycan
         can be followed sugar by sugar from the protein.
     """
-    standard = _standard_residues()
+    return _read_structure(pdb_path)[:3]
+
+
+def _read_structure(pdb_path: str | Path) -> tuple[
+        list[Atom], list[Atom], dict[tuple, set[tuple]], dict[tuple, Place | None]]:
+    """What :func:`parse_structure` gives, and :func:`chain_or_not` of it."""
+    return read_lines(Path(pdb_path).read_text(encoding="utf-8", errors="ignore").splitlines(),
+                      Path(pdb_path).name)
+
+
+def read_lines(lines: list[str], called: str = "The structure") -> tuple[
+        list[Atom], list[Atom], dict[tuple, set[tuple]], dict[tuple, Place | None]]:
+    """:func:`_read_structure`, of a PDB file's lines."""
+    everything: list[Atom] = []
+    ends_of_chains: list[tuple[str, int]] = []
+    declared: dict[tuple, str] = {}
     polymer: list[Atom] = []
     heteroatoms: list[Atom] = []
     linked: dict[tuple, set[tuple]] = defaultdict(set)
     models = 0
 
-    for raw in Path(pdb_path).read_text(encoding="utf-8", errors="ignore").splitlines():
+    for raw in lines:
         record = raw[:6].strip()
 
         if record == "MODEL":
             models += 1
             if models > 1:
                 logger.info("%s holds more than one model; the first is the "
-                            "one read, as it is the one prepared.",
-                            Path(pdb_path).name)
+                            "one read, as it is the one prepared.", called)
                 break
             continue
         if record == "ENDMDL":
@@ -372,6 +571,15 @@ def parse_structure(pdb_path: str | Path) -> tuple[list[Atom], list[Atom], dict[
                 linked[ends[0]].add(UNNAMED_PARTNER)
             continue
 
+        if record == "TER" and everything:
+            ends_of_chains.append((raw[21:22].strip() or everything[-1].chain, len(everything)))
+            continue
+        if record == "MODRES":
+            seq = raw[18:22].strip()
+            if raw[24:27].strip().upper() in _SURELY_POLYMER and seq.lstrip("-").isdigit():
+                declared[raw[12:15].strip().upper(), raw[16:17].strip(), int(seq),
+                         raw[22:23] or " "] = raw[24:27].strip().upper()
+            continue
         if record not in {"ATOM", "HETATM"}:
             continue
 
@@ -386,19 +594,26 @@ def parse_structure(pdb_path: str | Path) -> tuple[list[Atom], list[Atom], dict[
         # Modified residues are deposited as HETATM: an oxidised cysteine in
         # a protease is written that way, and requiring an ATOM record meant
         # the list of known polymer residues never applied to any of them.
-        # The name settles it, not the record type.
-        if atom.resname in standard:
-            polymer.append(atom)
-        else:
+        # The name settles it, not the record type; where a name can be either
+        # a chain's or a free molecule's, what it is bonded to does.
+        if atom.resname in WATER_NAMES or atom.resname in ION_NAMES:
             heteroatoms.append(atom)
+        else:
+            everything.append(atom)
 
-    return polymer, heteroatoms, linked
+    sides = chain_or_not(everything, ends_of_chains, declared, linked)
+    for atom in everything:
+        (polymer if sides[atom.key] is None else heteroatoms).append(atom)
+
+    return polymer, heteroatoms, linked, sides
 
 
 def group_heterogens(
-    heteroatoms: list[Atom], linked: dict[tuple, set[tuple]]
+    heteroatoms: list[Atom], linked: dict[tuple, set[tuple]],
+    places: dict[tuple, Place | None] | None = None,
 ) -> list[Heterogen]:
     """Collect heterogen atoms into residue instances."""
+    places = places or {}
     grouped: dict[tuple, list[Atom]] = defaultdict(list)
     for atom in heteroatoms:
         grouped[atom.key].append(atom)
@@ -416,6 +631,7 @@ def group_heterogens(
                 atoms=_one_position_per_ion(resname, atoms),
                 covalent_to=partners,
                 linked_to=ends,
+                place=places.get((resname, chain, resseq, icode)),
             )
         )
     return out
@@ -644,6 +860,13 @@ def _glycan_residues(
     return carried
 
 
+#: What to do about a residue of a chain that nothing here can prepare.
+_IN_THE_CHAIN = (
+    "Keep it (`setup.keep_heterogens: true`) with a force field that has parameters for it, "
+    "named as its own files (`setup.force_field`), or take it out of the structure yourself "
+    "and say so in the paper")
+
+
 def _classify_one(
     resname: str,
     instances: list[Heterogen],
@@ -840,6 +1063,19 @@ def _classify_one(
             pack,
         )
 
+    within = [h for h in instances if h.place is not None and h.place.in_the_chain]
+    if within:
+        return Decision(
+            resname,
+            Action.STOP,
+            f"{', '.join(h.label for h in within)} "
+            f"{'is' if len(within) == 1 else 'are'} part of the chain, bonded to the residues "
+            "before and after, so not a ligand: given as one, it would leave a hole in the "
+            f"chain. No standard residue is known to put in its place. {_IN_THE_CHAIN}",
+            pack,
+            code="setup.structure.residue_unreplaceable",
+        )
+
     # A LINK to a monatomic ion is coordination, not covalency -- the same rule
     # the ion branch above applies, seen from the other end. Both partners of a
     # LINK are recorded, so a nucleotide chelating a magnesium was marked linked
@@ -880,6 +1116,28 @@ def _classify_one(
 
     if resname in CRYSTALLIZATION_ADDITIVES:
         return Decision(resname, Action.DISCARD, "crystallization additive", pack)
+
+    beside = [h for h in instances if h.place is not None
+              and (h.place.before or h.place.after or h.place.beside)]
+    if beside:
+        to = sorted({f"{o[0]} {o[1]}{o[2]}{o[3].strip()}" for h in beside for o in h.place.beside})
+        chain, peptide = beside[0].chain, beside[0].place.peptide
+        advice = (
+            f"With {', '.join(dict.fromkeys(peptide))} of chain {chain} it is one molecule: take "
+            f"all of chain {chain} out of the structure, and to simulate the molecule give it "
+            "whole as one ligand file"
+            if peptide and not to else
+            "A covalent adduct is part of the macromolecule and cannot be treated as a free "
+            "ligand; prepare it with a force field that describes the linkage, or remove it "
+            "deliberately")
+        return Decision(
+            resname,
+            Action.STOP,
+            f"bonded to {', '.join(to) if to else f'an end of chain {chain}'} "
+            f"({', '.join(h.label for h in beside)}; read from the distance, a "
+            f"bond's length, as no LINK record says so). {advice}",
+            pack,
+        )
 
     unresolved = []
     for het in instances:
@@ -931,14 +1189,19 @@ def decide(pdb_path: str | Path, *, keep_water: bool = False) -> list[Decision]:
     leaves the other components as it always has, so only the ions' STOP
     is passed to `refuse_undetermined`.
     """
-    polymer, heteroatoms, linked = parse_structure(pdb_path)
-    heterogens = group_heterogens(heteroatoms, linked)
+    polymer, heteroatoms, linked, sides = _read_structure(pdb_path)
+    heterogens = group_heterogens(heteroatoms, linked, sides)
     return classify(heterogens, polymer, keep_water=keep_water)
 
 
 def refuse_undetermined(decisions: list[Decision]) -> None:
     """Refuse if any of these decisions is STOP, naming each one."""
     blocking = [d for d in decisions if d.action is Action.STOP]
+    if blocking and all(d.code for d in blocking):
+        said = " ".join(d.reason.replace(_IN_THE_CHAIN, "").strip() for d in blocking)
+        raise StudyError(
+            f"{said}\n\n{_IN_THE_CHAIN}. Nothing has been simulated.", code=blocking[0].code,
+            residues=[h.label for d in blocking for h in d.instances], step=f"{_IN_THE_CHAIN}.")
     if blocking:
         detail = "\n".join(f"  - {d.resname}: {d.reason}" for d in blocking)
         raise AmbiguousStructureError(

@@ -221,13 +221,16 @@ def _runs_of_the_chain(fixer) -> dict[int, tuple[bool, bool]]:
 
 
 def _unreplaceable_in_the_chain(fixer, modified: list, sparing: frozenset[str],
-                                explained: tuple[str, ...] = ()) -> list[str]:
+                                explained: tuple[str, ...] = (), *,
+                                described: bool = False) -> list[str]:
     """Residues bonded into a chain that are neither standard nor replaceable.
 
     A chromophore, a methylated lysine a file declares nothing about: PDBFixer
     has no template for them and no substitution to make, so the removal took
     them and left a hole in the chain with nothing said. Named, so the run is
-    refused rather than quietly simulating a shorter protein.
+    refused rather than quietly simulating a shorter protein. ``described``
+    asks instead for those a ligand's file was given for: taken out and put
+    back as a free molecule, they leave the same hole.
     """
     # What the removal itself keeps: PDBFixer's own lists where they can be
     # read (`N` and `UNK` among them, which a low-resolution model is full
@@ -251,7 +254,9 @@ def _unreplaceable_in_the_chain(fixer, modified: list, sparing: frozenset[str],
         name = (residue.name or "").strip().upper()
         if not all(runs.get(id(residue), (False, False))) or id(residue) in replaced:
             continue
-        if name in standard or name in sparing or name in decided:
+        if name in standard or name in decided or (name in sparing and not described):
+            continue
+        if described and name not in sparing:
             continue
         found.append(f"{residue.name} {':'.join(_numbered(residue))}")
     return found
@@ -838,6 +843,67 @@ _D_RESIDUES = frozenset({"DAL", "DAR", "DAS", "DCY", "DGL", "DGN", "DHI", "DIL",
                          "DTY", "DVA"})
 
 
+def _refuse_one_written_away_from_its_chain(fixer) -> None:
+    """Refuse a residue bonded into a chain and written elsewhere in the file.
+
+    Some programs write every HETATM last. The repair goes by the file's
+    order: such a phosphoserine or chromophore was removed as a heterogen, or
+    taken for a ligand, and its chain bonded across the place it left.
+    """
+    from openmm import unit
+
+    from fastmdxplora.setup.heterogens import _SURELY_POLYMER, Atom, _bonds_of
+
+    at = fixer.positions.value_in_unit(unit.angstrom) \
+        if hasattr(fixer.positions, "value_in_unit") else fixer.positions
+    beside = _bonded_into_a_chain(fixer)
+    rows: dict[tuple, list] = {}
+    of = {}
+    for residue in fixer.topology.residues():
+        name = (residue.name or "").strip().upper()
+        if name in _UNREMARKABLE_RESIDUES or name == "HOH":
+            continue
+        key = (name, residue.chain.index, residue.index, "")
+        of[key] = residue
+        rows[key] = [Atom(a.name, *key, "", 1.0, getattr(a.element, "symbol", "").upper(),
+                          *(float(x) for x in at[a.index])) for a in residue.atoms()]
+    some = {key for key, residue in of.items()
+            if key[0] not in _SURELY_POLYMER and id(residue) not in beside}
+    if not some:
+        return
+    found = []
+    for key, bonds in _bonds_of(some, rows).items():
+        ends = {"C" if theirs in ("C", "O3'", "O3*") else "N" for _mine, other, theirs in bonds
+                if other[0] in _SURELY_POLYMER and theirs in ("C", "O3'", "O3*", "N", "P")}
+        if len(ends) == 2:
+            found.append(f"{of[key].name} {':'.join(_numbered(of[key]))}")
+    if not found:
+        return
+    raise StudyError(
+        f"{_and_said(found)} {'is' if len(found) == 1 else 'are'} bonded into a chain, to "
+        "the residues before and after, and written in another part of the file. The chain "
+        "is prepared in the file's order, so it would be simulated with a hole there.\n\n"
+        "Move the residue's lines to their place in the chain, between the residues it is "
+        "bonded to, with the chain's letter, and prepare again.",
+        code="setup.structure.residue_out_of_place", residues=list(found))
+
+
+def _refuse_a_chain_s_residue_as_the_ligand(found: list[str]) -> None:
+    """Refuse a ligand's file for a residue the chain is bonded to on both sides."""
+    if not found:
+        return
+    raise StudyError(
+        f"{_and_said(found)} {'is' if len(found) == 1 else 'are'} bonded into a chain, "
+        "to the residues before and after, and `setup.ligand` describes a free molecule. "
+        "Simulated so, the chain would have a hole where it was, with the molecule loose "
+        "in it.\n\n"
+        "Leave out `setup.ligand` for it, and keep it in the chain "
+        "(`setup.keep_heterogens: true`) with a force field that has parameters for it, "
+        "named as its own files (`setup.force_field`); or take it out of the structure "
+        "yourself and say so in the paper.",
+        code="setup.structure.residue_unreplaceable", residues=list(found))
+
+
 def _refuse_what_cannot_be_replaced(found: list[str], *, keep_water: bool) -> None:
     """Refuse a chain holding a residue that can be neither kept nor replaced."""
     if not found:
@@ -1122,6 +1188,7 @@ def fix_pdb_with_pdbfixer(
                       {"chain": chain_id, "applied": applied})
 
     around = frozenset(str(name).upper() for name in reinstated)
+    _refuse_one_written_away_from_its_chain(fixer)
     # Before anything is removed: these are the residues of the chains, and
     # the removal is what used to take them.
     in_the_chain = _modified_in_the_chain(fixer)
@@ -1136,6 +1203,8 @@ def fix_pdb_with_pdbfixer(
     if not replace_nonstandard:
         _refuse_a_modification_left_as_it_is(in_the_chain,
                                              keep_heterogens=keep_heterogens)
+    _refuse_a_chain_s_residue_as_the_ligand(
+        _unreplaceable_in_the_chain(fixer, modified, around, described=True))
     if not keep_heterogens:
         _refuse_what_cannot_be_replaced(
             _unreplaceable_in_the_chain(fixer, modified, around, explained),

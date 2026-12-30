@@ -1135,12 +1135,13 @@ def _retain_in_structure(input_pdb, setup_dir, keep_decisions):
     its chain.
     """
     from fastmdxplora.setup.heterogens import (
-        ION_NAMES, _standard_residues, atom_from_record,
+        ION_NAMES, atom_from_record, parse_structure,
     )
 
     keep = {atom.identity for d in keep_decisions
             for het in d.instances for atom in het.atoms}
-    polymer = _standard_residues()
+    # Read once, by residue: a name can be a chain's or a free molecule's.
+    polymer = {atom.key for atom in parse_structure(input_pdb)[0]}
     target = Path(setup_dir) / "retained.pdb"
     target.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1162,7 +1163,7 @@ def _retain_in_structure(input_pdb, setup_dir, keep_decisions):
                 if record == "HETATM":
                     dropped.add(raw[6:11].strip())
                     continue
-            elif atom.resname not in polymer and atom.identity not in keep:
+            elif atom.key not in polymer and atom.identity not in keep:
                 dropped.add(raw[6:11].strip())
                 continue
             elif atom.resname in ION_NAMES:

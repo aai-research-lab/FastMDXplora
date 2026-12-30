@@ -293,7 +293,9 @@ def _a_ligand_with_no_chemistry(structure: dict[str, Any],
     and the check for an identifier read the path, so 181L's benzene was
     said to have no chemistry and the Agent asked for a file it did not need.
     """
-    ligands = structure.get("ligand_resnames") or []
+    # One bonded to the protein is not asked for: setup refuses it as what it is.
+    bonded = set(structure.get("bonded_resnames") or ())
+    ligands = [name for name in structure.get("ligand_resnames") or [] if name not in bonded]
     if not ligands or settings.get("ligand"):
         return None
     if structure.get("entry") or structure.get("prepared"):
