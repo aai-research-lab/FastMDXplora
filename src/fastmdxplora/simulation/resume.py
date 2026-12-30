@@ -1718,8 +1718,11 @@ def _extend_study(study: str | Path, *, total_ns: float | None = None,
     segment = Path(plan.config["output"])
     config_path = segment.with_name(segment.name + ".yml")
     segment.parent.mkdir(parents=True, exist_ok=True)
-    config_path.write_text(yaml.safe_dump(plan.config, sort_keys=False),
-                           encoding="utf-8")
+    _write_atomically(config_path, yaml.safe_dump(plan.config, sort_keys=False))
+    # Its folder as soon as what is asked of it is written whole: a piece
+    # killed before it wrote its own config is then found, set aside and run
+    # again as it was asked.
+    segment.mkdir(exist_ok=True)
 
     from fastmdxplora import FastMDXplora
 
@@ -2571,6 +2574,8 @@ RESUMED_FROM_START = "restarted"
 #: (its number is not the whole of what follows ``segment-``), and its
 #: frames are kept.
 NEVER_CHECKPOINTED = "-stopped-before-its-checkpoint"
+#: In a piece set aside that wrote no config of its own: what was asked of it.
+ASKED_OF_IT = "asked.yml"
 
 
 def _a_segment_never_checkpointed(root: Path) -> Path | None:
@@ -2619,6 +2624,11 @@ def _set_aside_a_segment_never_checkpointed(root: Path) -> Path | None:
     while aside.exists():
         aside = last.with_name(f"{last.name}{NEVER_CHECKPOINTED}-{n}")
         n += 1
+    # A piece killed before it wrote its own config: what was asked of it is
+    # in the file beside it, which the next piece of its number writes over.
+    asked = last.with_name(last.name + ".yml")
+    if not (last / "resolved_config.yml").is_file() and asked.is_file():
+        _write_atomically(last / ASKED_OF_IT, asked.read_text(encoding="utf-8"))
     last.rename(aside)
     return aside
 
@@ -2675,8 +2685,11 @@ def _length_asked_of(aside: Path) -> tuple[float | None, str | None, str | None]
     them; Nones where unreadable."""
     import yaml
 
+    recorded = aside / "resolved_config.yml"
+    if not recorded.is_file():
+        recorded = aside / ASKED_OF_IT
     try:
-        config = _as_a_record(yaml.safe_load((aside / "resolved_config.yml").read_text(encoding="utf-8")))
+        config = _as_a_record(yaml.safe_load(recorded.read_text(encoding="utf-8")))
         simulation = config.get("simulation") or {}
         output = str(config.get("output") or "")
         return (float(simulation["duration_ns"]), str(simulation.get("resume_from") or ""),

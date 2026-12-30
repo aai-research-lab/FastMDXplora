@@ -783,3 +783,40 @@ def test_a_finished_study_whose_pieces_cannot_be_read_is_said_not_raised(tmp_pat
     answer = resume_study(study)
     assert (answer["ok"], answer["did"]) == (False, "nothing")
     assert "both segment 1" in answer["error"]
+
+
+class _Killed(BaseException):
+    """A kill: nothing in the program catches it."""
+
+
+@pytest.mark.skipif(not HAS_BACKENDS, reason="OpenMM, PDBFixer and MDTraj are needed")
+@pytest.mark.parametrize("at", ["__init__", "explore"])
+def test_an_extension_killed_in_its_first_moment_is_run_as_it_was_asked(tmp_path, at):
+    """Killed before the piece wrote its own config, what was asked of it was
+    only in `segment-001.yml`, and `resume` said the study had finished."""
+    from unittest import mock
+
+    from fastmdxplora import FastMDXplora
+    from fastmdxplora.simulation.resume import extend_study, production_done_ns, resume_study
+
+    pdb = tmp_path / "tri-ala.pdb"
+    pdb.write_text(TRI_ALANINE)
+    study = tmp_path.resolve() / "study"
+    FastMDXplora(config_data=_config(pdb, telemetry_interval=25),
+                 output_dir=str(study)).explore()
+    planned = production_done_ns(study)
+
+    def killed(*_args, **_kwargs):
+        raise _Killed
+
+    with mock.patch.object(FastMDXplora, at, killed), pytest.raises(_Killed):
+        extend_study(study, more_ns=planned)
+    assert not (study / "segment-001" / "resolved_config.yml").exists()
+
+    answer = resume_study(study)
+
+    assert answer["ok"], answer.get("error")
+    assert production_done_ns(study) == pytest.approx(2 * planned)
+    aside = study / "segment-001-stopped-before-its-checkpoint"
+    assert answer["set_aside"] == str(aside)
+    assert (aside / "asked.yml").is_file()
