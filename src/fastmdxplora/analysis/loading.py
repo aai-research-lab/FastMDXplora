@@ -68,6 +68,29 @@ TrajectoryInput = Union[PathLike, Sequence[PathLike]]
 SEGMENT_JOINS = "_fastmdxplora_segment_joins"
 # Whether the loaded frames' times are the file's own.
 THE_FILE_S_CLOCK = "_fastmdxplora_the_file_s_clock"
+# Set where the frames were fitted onto a reference before they were given,
+# and their box, which was not turned with them, was put aside.
+FITTED = "_fastmdxplora_fitted"
+# Or that this cannot be told, where it matters: what is said of it.
+MAYBE_FITTED = "_fastmdxplora_maybe_fitted"
+#: Of a fitted trajectory: the fit atoms' centre stays where it is to within
+#: this, in nm, or to what rounding each place to 0.001 nm leaves of so many
+#: atoms, and turning a frame best onto the first moves them by no more than
+#: this part of their radius, half a degree. Fitted onto an outside structure
+#: or a later frame, or each onto the one before, frames of a flexible
+#: molecule are turned to each other by more, and so are those of a run that
+#: was centred alone: their centre is still, and that is all that is told.
+FITTED_CENTRE_NM = 3e-4
+ROUNDED_CENTRE_NM = 2e-3
+FITTED_TURN = 9e-3
+#: A fit onto part of a molecule leaves the whole of it nearly in place: its
+#: centre within this, in nm, and turned by no more than this part of its
+#: radius. So does a short run, or one held by restraints.
+MAYBE_CENTRE_NM = 0.3
+MAYBE_TURN = 0.35
+#: And they move about in the fit: atoms that a run froze are not fitted.
+FITTED_LEAST_MOTION_NM = 0.005
+FITTED_FRAMES_READ = 40
 
 
 def _loaded_joins(paths: list[Path], top: Path | None, stride: int | None,
@@ -273,6 +296,204 @@ def _made_whole(trajectory: md.Trajectory) -> md.Trajectory:
                 "nearest the macromolecule (%s); a ligand or ion may be analysed "
                 "in a periodic copy up to a box length away.", _named(exc),
             )
+    return trajectory
+
+
+def _solute_molecules(topology: md.Topology) -> tuple[list[list[int]], list[list[int]]]:
+    """The atoms of each protein or nucleic acid molecule, and of each other
+    one that an analysis measures from it: no water, ion or lipid."""
+    from fastmdxplora.analysis.frame_coordinate import _molecule_of
+    from fastmdxplora.analysis.residues import _is_polymer
+    from fastmdxplora.lipids import is_lipid
+
+    # A ligand's bonds are often not in a file: a residue is one molecule.
+    of = _molecule_of(topology)
+    held: dict[int, list[int]] = {}
+    chains, left_out = set(), set()
+    for residue in topology.residues:
+        water_or_lipid = residue.is_water or is_lipid(residue.name)
+        for atom in residue.atoms:
+            held.setdefault(int(of[atom.index]), []).append(atom.index)
+            if water_or_lipid:
+                left_out.add(int(of[atom.index]))
+        if residue.n_atoms and _is_polymer(residue):
+            chains.add(int(of[next(residue.atoms).index]))
+    return ([atoms for m, atoms in held.items() if m in chains],
+            [atoms for m, atoms in held.items()
+             if m not in chains and m not in left_out and len(atoms) >= 6])
+
+
+def is_fitted(trajectory: md.Trajectory) -> bool | None:
+    """Whether the frames were fitted onto a reference before they were given;
+    None where they may have been.
+
+    In a run a molecule moves and turns; in a fitted trajectory the atoms it
+    was fitted by keep their centre and do not turn, in every frame. Looked
+    for with the selections programs fit by (alpha carbons, the backbone, all
+    but hydrogen, all), by mass and not, for each molecule and for all. Where
+    their centre is still and they turn, the frames were fitted onto another
+    structure, or centred and no more. A fit onto a part (a domain, a pocket)
+    leaves the whole of the molecule nearly in place, as a short run does."""
+    if trajectory.unitcell_vectors is None or trajectory.n_frames < 3:
+        return False
+    molecules, _others = _solute_molecules(trajectory.topology)
+    if not molecules:
+        return False
+    groups = [sorted(i for m in molecules for i in m)]
+    if len(molecules) > 1:
+        groups += sorted(molecules, key=len, reverse=True)[:8]
+    frames = np.unique(np.linspace(0, trajectory.n_frames - 1, FITTED_FRAMES_READ).astype(int))
+    atoms = list(trajectory.topology.atoms)
+    by_name = ({"CA", "P"}, {"N", "CA", "C"}, {"N", "CA", "C", "O"},
+               {"P", "O5'", "C5'", "C4'", "C3'", "O3'"})
+    everything = list(range(trajectory.n_atoms))
+    still = False
+    for group in [*groups, everything]:
+        chosen = [[i for i in group if atoms[i].name in names] for names in by_name]
+        chosen += [[i for i in group if atoms[i].element is not None
+                    and atoms[i].element.symbol != "H"], group]
+        for of in chosen if group is not everything else [group]:
+            if len(of) < 4:
+                continue
+            xyz = np.asarray(trajectory.xyz[np.ix_(frames, of)], dtype=np.float64)
+            masses = np.array([atoms[i].element.mass if atoms[i].element is not None else 0.0
+                               for i in of])
+            for weights in (np.ones(len(of)), masses):
+                if weights.sum() <= 0:
+                    continue
+                if _stays_put(xyz, weights / weights.sum()):
+                    return True
+                still = still or _stays_put(xyz, weights / weights.sum(), turn=np.inf)
+    if still:
+        return None
+    largest = max(molecules, key=len)
+    xyz = np.asarray(trajectory.xyz[np.ix_(frames, largest)], dtype=np.float64)
+    even = np.full(len(largest), 1.0 / len(largest))
+    return None if _stays_put(xyz, even, MAYBE_CENTRE_NM, MAYBE_TURN) else False
+
+
+def _stays_put(xyz: np.ndarray, weights: np.ndarray, centre: float | None = None,
+               turn: float = FITTED_TURN) -> bool:
+    if centre is None:
+        centre = max(FITTED_CENTRE_NM, ROUNDED_CENTRE_NM * float(np.sqrt(np.sum(weights ** 2))))
+    centres = np.einsum("fai,a->fi", xyz, weights)
+    if np.max(np.linalg.norm(centres - centres[0], axis=1)) > centre:
+        return False
+    about = xyz - centres[:, None, :]
+    moved = np.sqrt(np.einsum("fai,a->f", (about - about[0]) ** 2, weights))
+    if np.max(moved) < FITTED_LEAST_MOTION_NM:
+        return False
+    # The turn of each frame that would lay it best on the first.
+    left, _held, right = np.linalg.svd(
+        np.einsum("fai,a,aj->fij", about, weights, about[0]))
+    sign = np.sign(np.linalg.det(left @ right))
+    left[:, :, 2] *= sign[:, None]
+    # By how far it moves the atoms: about its own axis a rod's turn is noise.
+    turned = np.einsum("fai,fij->faj", about, left @ right - np.eye(3))
+    far = np.sqrt(np.einsum("fai,a->f", turned ** 2, weights))
+    radius = np.sqrt(np.einsum("fai,a->f", about ** 2, weights))
+    return bool(np.all(far <= turn * radius))
+
+
+def _in_contact(xyz: np.ndarray, one: list[int], other: list[int], within: float = 0.6) -> bool:
+    from scipy.spatial import cKDTree
+
+    return bool(np.min(cKDTree(xyz[one]).query(xyz[other])[0]) <= within)
+
+
+def _in_other_copies(trajectory: md.Trajectory) -> str | None:
+    """Which molecules of the solute lie in another copy of the box than the
+    first, or are broken across it, as the frames are given; None for none.
+
+    By lengths alone, which a fit leaves as they were. A molecule further off
+    than half the box's longest diagonal is not in its nearest copy; one whose
+    distance changes by more than half the box from a frame to the next was
+    put in another."""
+    from fastmdxplora.analysis.base import _bonds_and_widths, _split_frames, narrowest_width
+
+    molecules, others = _solute_molecules(trajectory.topology)
+    solute = np.zeros(trajectory.n_atoms, dtype=bool)
+    solute[[i for m in (*molecules, *others) for i in m]] = True
+    bonds, widths = _bonds_and_widths(trajectory)
+    if bonds is not None:
+        # Not those written over a loop that the structure lacks.
+        at = np.array([a.residue.resSeq for a in trajectory.topology.atoms])
+        bonds = bonds[solute[bonds[:, 0]] & (np.abs(at[bonds[:, 0]] - at[bonds[:, 1]]) <= 1)]
+        if len(bonds) and (broken := _split_frames(trajectory, bonds, widths)).any():
+            return f"a molecule is broken across the box in frame {int(np.argmax(broken))}"
+    half = 0.5 * np.asarray(narrowest_width(trajectory), dtype=np.float64)
+    box = np.asarray(trajectory.unitcell_vectors, dtype=np.float64)
+    signs = np.array([(1, a, b) for a in (-1, 1) for b in (-1, 1)], dtype=np.float64)
+    farthest = 0.5 * np.linalg.norm(np.einsum("si,fij->fsj", signs, box), axis=2).max(axis=1)
+    first = max(molecules, key=len)
+    named = trajectory.topology.atom
+    centre = trajectory.xyz[:, first].mean(axis=1, dtype=np.float64)
+    for molecule in (*molecules, *others):
+        if molecule is first:
+            continue
+        away = np.linalg.norm(
+            trajectory.xyz[:, molecule].mean(axis=1, dtype=np.float64) - centre, axis=1)
+        # Two long ones in contact can have their centres that far apart.
+        off = [int(f) for f in np.flatnonzero(away > farthest)
+               if not _in_contact(trajectory.xyz[f], first, molecule)]
+        if off:
+            at = off[0]
+        elif len(away) > 1 and (jumps := np.abs(np.diff(away)) > half[1:]).any():
+            at = int(np.argmax(jumps)) + 1
+        else:
+            continue
+        return (f"{named(molecule[0]).residue} and the rest of its molecule lie in another copy "
+                f"of the box than {named(first[0]).residue}'s in frame {at}")
+    return None
+
+
+def _without_a_box_that_no_longer_fits(trajectory: md.Trajectory) -> md.Trajectory:
+    """A fitted trajectory with its box put aside, or refused where its
+    molecules lie in different copies of the box.
+
+    A fit turns the atoms and not the box, so the box no longer says where
+    their copies are. Molecules moved by it were torn apart: the radius of
+    gyration of a peptide's four chains came out at 0.56 nm for 0.47."""
+    fitted = is_fitted(trajectory)
+    if fitted is False:
+        return trajectory
+    from fastmdxplora.analysis.base import _mark
+
+    apart = _in_other_copies(trajectory)
+    instead = ("Give the trajectory as it was before the fit, as each analysis makes the fit it "
+               "needs itself; or make its molecules whole and bring them together first, and fit "
+               "it then.")
+    if fitted is None:
+        if apart is not None:
+            said = ("It cannot be told whether the frames of this trajectory were fitted onto a "
+                    "reference before they were given: the structure stays in place as a fit "
+                    f"leaves it, as centring or a short run does too, and {apart}. Molecules are "
+                    "made whole and brought together by the box, which is right for the frames of "
+                    "a run. If these were fitted, the box was not turned with them, and radii, "
+                    f"contacts and distances between molecules are wrong. {instead}")
+            logger.warning(said)
+            _mark(trajectory, MAYBE_FITTED, said)
+        else:
+            logger.info(
+                "The structure stays in place in this trajectory, as a fit leaves it, and as "
+                "centring or a short run does too. If it was fitted, what needs its box (the "
+                "image check, radial distributions, coordination numbers, water sites) is "
+                "wrong, as a fit does not turn the box.")
+        return trajectory
+    if apart is not None:
+        raise TrajectoryLoadError(
+            "The frames of this trajectory look fitted onto a reference (or centred, of a "
+            f"molecule held as it was), and {apart}. A fit does not turn the box, so "
+            "they cannot be brought together again, and numbers over both would be wrong. "
+            + instead, code="analysis.trajectory.fitted_apart")
+    logger.warning(
+        "The frames of this trajectory look fitted onto a reference (or centred, of a molecule "
+        "held as it was) before they were given. A fit does not turn the box, so the box "
+        "is not used: what needs one (the image check, radial distributions, coordination "
+        "numbers, water sites, a bilayer's area) is not computed. Give the trajectory as it was "
+        "before the fit to have them: each analysis makes the fit it needs itself.")
+    trajectory.unitcell_vectors = None
+    _mark(trajectory, FITTED)
     return trajectory
 
 
@@ -505,6 +726,7 @@ def load_trajectory(
     first: int | None = None,
     last: int | None = None,
     saving_interval_ps: float | None = None,
+    as_simulated: bool = False,
 ) -> md.Trajectory:
     """Load one or more trajectory files into a single MDTraj trajectory.
 
@@ -528,6 +750,9 @@ def load_trajectory(
         above all -- on a real time axis; without it such a trajectory is
         given a NaN clock and every time series is drawn against frame
         number. Ignored for formats that carry the clock themselves.
+    as_simulated : bool
+        The file is as the run that made it wrote it, so it is not looked at
+        for a fit made since.
 
     Returns
     -------
@@ -611,6 +836,10 @@ def load_trajectory(
         complete_protein_bonds(
             trajectory.topology, trajectory.xyz[0],
             None if trajectory.unitcell_vectors is None else trajectory.unitcell_vectors[0])
+    if not as_simulated:
+        trajectory = _without_a_box_that_no_longer_fits(trajectory)
+    fitted = {name: getattr(trajectory, name) for name in (FITTED, MAYBE_FITTED)
+              if hasattr(trajectory, name)}
     trajectory = _made_whole(trajectory)
     trajectory = _with_one_clock(trajectory, len(traj_paths))
     # Last, so it wins: where the interval is known it supersedes both what
@@ -638,6 +867,8 @@ def load_trajectory(
 
     setattr(trajectory, SEGMENT_JOINS, joins)
     setattr(trajectory, THE_FILE_S_CLOCK, its_own)
+    for name, value in fitted.items():
+        setattr(trajectory, name, value)
 
     # Measured once here, on what is handed on, so the analyses need not.
     from fastmdxplora.analysis.base import mark_wholeness

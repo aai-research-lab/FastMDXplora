@@ -292,6 +292,8 @@ def run(
         ligand_resname or _detect_ligand_resname(project_root)
     )
 
+    from fastmdxplora.config.recorded import the_study_that_ran
+
     ao = AnalysisOrchestrator(
         trajectory=str(traj_path),
         topology=str(top_path) if top_path is not None else None,
@@ -303,6 +305,8 @@ def run(
         first=first,
         last=last,
         saving_interval_ps=interval,
+        # A study's own frames are as its run wrote them.
+        as_simulated=not trajectory or the_study_that_ran(traj_path) is not None,
         figure_colours=figure_colours,
         figure_width=figure_width,
     )

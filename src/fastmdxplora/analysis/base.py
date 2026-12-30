@@ -1158,14 +1158,15 @@ def _checked_whole(traj) -> bool:
 def carry_wholeness(source, copy):
     """``copy`` with what is known of ``source``'s wholeness: an MDTraj
     slice is a new object and keeps none of it."""
-    from fastmdxplora.analysis.loading import SEGMENT_JOINS
+    from fastmdxplora.analysis.loading import FITTED, SEGMENT_JOINS
 
     if getattr(source, "n_frames", None) == getattr(copy, "n_frames", None):
         joins = getattr(source, SEGMENT_JOINS, None)
         if joins is not None:
             _mark(copy, SEGMENT_JOINS, joins)
-    if getattr(source, IMAGING_FAILED, False):
-        _mark(copy, IMAGING_FAILED)
+    for name in (IMAGING_FAILED, FITTED):
+        if getattr(source, name, False):
+            _mark(copy, name)
     mark = getattr(source, WHOLE_CHECKED, None)
     if mark is not None:
         _mark(copy, WHOLE_CHECKED, mark)

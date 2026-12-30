@@ -180,6 +180,11 @@ of its own.
   dashboard and by a bias on a ligand), and their rings and charges are looked for
   in interactions. A study prepared here changes only where its topology gives two
   chains as one: each now has its own end-to-end distance.
+- A trajectory that looks fitted onto a reference before it is given is analysed without its
+  box, which a fit does not turn. Its chains and its ligand were moved by that box and torn
+  apart, so that a radius of gyration came out at 0.56 nm for 0.47. One fitted while a
+  molecule was broken or lay in another copy of the box is refused, and one that may have
+  been fitted onto a part of the structure is warned of where that would matter.
 - The barrier of an umbrella study over an arc of a torsion that crosses 180 degrees
   is read among its windows. It was read over the rest of the turn. An older `pmf.json`
   is read so as well.

@@ -435,6 +435,17 @@ def _summary_section(phase_context: PhaseContext, project_root: Path) -> str:
     elsewhere = _made_from_elsewhere(project_root)
     if elsewhere:
         said.append(elsewhere)
+    analysed = _load_json_safely(project_root / "analysis" / "analysis_manifest.json")
+    if isinstance(analysed, dict) and isinstance(analysed.get("may_be_fitted"), str):
+        said.append(f"**{analysed['may_be_fitted'].split(': ', 1)[0]}:** "
+                    + analysed["may_be_fitted"].split(": ", 1)[-1])
+    if isinstance(analysed, dict) and analysed.get("fitted_before"):
+        said.append(
+            "The frames look fitted onto a reference before they were analysed (or centred, of a "
+            "molecule held as it was). A fit does not "
+            "turn the periodic box, so the box was not used, and what needs one (the image "
+            "check, radial distributions, coordination numbers, water sites, a bilayer's area) "
+            "was not computed.")
 
     return "## Summary\n\n" + " ".join(said)
 

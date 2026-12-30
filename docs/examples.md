@@ -315,6 +315,12 @@ A DCD file does not say how much time passed between two frames, so give it
 in ps. XTC, TRR, NetCDF and HDF5 files do, and need no
 `--saving-interval-ps`.
 
+Give the trajectory as the run wrote it, or with its molecules whole, not fitted onto a
+reference: a fit does not turn the periodic box, so what needs the box (radial
+distributions, coordination numbers, water sites, the image check) is wrong or left out
+for a fitted trajectory, and so is all that lies in another copy of it. A fit is seen
+where it can be, and not every one can. Each analysis makes the fit it needs itself.
+
 Or as a Config, which is easier to keep:
 
 ```yaml

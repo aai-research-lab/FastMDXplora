@@ -38,6 +38,8 @@ from fastmdxplora.analysis.base import Analysis, AnalysisResult, carry_wholeness
 from fastmdxplora.analysis.plotting import settle_figure_colours, settle_figure_width
 from fastmdxplora.config.schema import ANALYSIS
 from fastmdxplora.analysis.loading import (
+    FITTED,
+    MAYBE_FITTED,
     PathLike,
     TrajectoryInput,
     load_trajectory,
@@ -217,6 +219,7 @@ class AnalysisOrchestrator:
         first: int | None = None,
         last: int | None = None,
         saving_interval_ps: float | None = None,
+        as_simulated: bool = False,
         figure_colours: str | None = None,
         figure_width: str | None = None,
     ) -> None:
@@ -268,7 +271,7 @@ class AnalysisOrchestrator:
         logger.debug("AnalysisOrchestrator: loading trajectory...")
         self.traj: md.Trajectory = load_trajectory(
             trajectory, topology, stride=stride, first=first, last=last,
-            saving_interval_ps=saving_interval_ps,
+            saving_interval_ps=saving_interval_ps, as_simulated=as_simulated,
         )
         from fastmdxplora.analysis.loading import THE_FILE_S_CLOCK
 
@@ -761,9 +764,11 @@ class AnalysisOrchestrator:
             distribution function. Left out rather than run and refused.
             """
             cls = _REGISTRY[name]
+            traj = getattr(self, "traj", None)
+            if name == "water_sites" and getattr(traj, FITTED, False):
+                return False  # its waters lie in the copies of another box
             if not getattr(cls, "requires_periodic_box", False):
                 return True
-            traj = getattr(self, "traj", None)
             if traj is None:
                 return True
             return getattr(traj, "unitcell_lengths", None) is not None
@@ -1083,6 +1088,8 @@ class AnalysisOrchestrator:
             ),
             "load_kwargs": self._load_kwargs,
             "clock": self._clock(),
+            **({"fitted_before": True} if getattr(self.traj, FITTED, False) else {}),
+            **({"may_be_fitted": said} if (said := getattr(self.traj, MAYBE_FITTED, None)) else {}),
             **self._frame_times_where_strided_across_files(),
             "figure_colours": self.figure_colours,
             "figure_width": self.figure_width,

@@ -211,6 +211,14 @@ class WaterSites(Analysis):
                 "explicitly solvated system; a run stripped of water, or one "
                 "using an implicit solvent, has no water sites to find."
             , code="analysis.sampling.too_few_frames")
+        from fastmdxplora.analysis.loading import FITTED
+
+        if getattr(traj, FITTED, False):
+            raise StudyError(
+                "The frames were fitted onto a reference before they were given, and the box was "
+                "not turned with them, so the water on the far side of the box cannot be brought "
+                "to the protein and sites would be missed. Give the trajectory as it was before "
+                "the fit.", code="analysis.system.inapplicable")
 
         site_atoms, site_expression = self._resolve_site(traj)
         self.findings["site"] = {
