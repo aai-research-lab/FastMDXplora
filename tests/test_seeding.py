@@ -210,6 +210,7 @@ def test_the_plan_still_rebuilds_from_a_seeded_study():
         "simulation": {
             "steered": {"to": 2.0, "from": 0.334},
             "umbrella": {"collective_variable": "ligand_distance",
+                         "ligand_resname": "LIG", "site_selection": "resid 0",
                          "force_constant": 3000.0,
                          "from": 0.4, "to": 2.0, "n_windows": 5},
         },
@@ -685,3 +686,68 @@ def test_a_missing_preparation_says_where_it_looked(tmp_path):
 
     with pytest.raises(FileNotFoundError, match="Looked in:"):
         _prepared_files(tmp_path / "runs" / "nothing-here")
+
+
+def _seeded_umbrella(variable, seeded, **keys):
+    umbrella = {"collective_variable": variable, "from": 0.3, "to": 0.8,
+                "n_windows": 4, "force_constant": 1000, **keys}
+    simulation: dict = {"umbrella": umbrella}
+    if seeded == "seed_from":
+        umbrella["seed_from"] = "seed_pull"
+    else:
+        simulation["steered"] = {"collective_variable": variable}
+    return {"systems": [{"system": "x.pdb"}], "simulation": simulation}
+
+
+LIGAND = {"ligand_resname": "LIG", "site_selection": "resid 0"}
+
+
+@pytest.mark.parametrize("seeded", ["steered", "seed_from"])
+@pytest.mark.parametrize("variable, keys, named", [
+    ("radius_of_gyration", {"selection": "protein", **LIGAND}, "radius_of_gyration"),
+    ("ligand_rmsd", LIGAND, "ligand_rmsd"),
+    ("distance", {"selection_a": "resid 0", "selection_b": "resid 1"}, "ligand_resname"),
+    ("ligand_distance", {"site_selection": "resid 0"}, "ligand_resname"),
+    ("ligand_distance", {"ligand_resname": "LIG"}, "site_selection"),
+])
+def test_a_pull_that_cannot_seed_the_windows_is_refused_before_it_runs(
+        seeded, variable, keys, named):
+    """The whole pull ran, and only then was it refused."""
+    from fastmdxplora.config.loader import ConfigError, validate_config
+
+    with pytest.raises(ConfigError, match=named):
+        validate_config(_seeded_umbrella(variable, seeded, **keys))
+
+
+@pytest.mark.parametrize("variable, keys", [
+    ("ligand_distance", LIGAND),
+    ("ligand_distance", {"ligand_name": "LIG", "select_atoms": "resid 0"}),
+    ("distance", {"selection_a": "resname LIG", "selection_b": "resid 0", **LIGAND}),
+])
+def test_a_pull_that_can_seed_the_windows_is_not_refused(variable, keys):
+    expanded = expand_umbrella(_seeded_umbrella(variable, "steered", **keys))
+
+    assert len(expanded["systems"]) == 4
+
+
+@pytest.mark.parametrize("variable, keys, says", [
+    ("distance", {}, "in the `umbrella` block and in the pull"),
+    ("ligand_rmsd", {**LIGAND, "cone": "auto"}, "Take `cone` out too"),
+    ("distance", {**LIGAND, "cone": "auto", "ligand_resname": ""}, "half_angle_deg"),
+])
+def test_the_advice_is_one_that_can_be_followed(variable, keys, says):
+    from fastmdxplora.config.loader import ConfigError, validate_config
+
+    with pytest.raises(ConfigError, match=says):
+        validate_config(_seeded_umbrella(variable, "steered", **keys))
+
+
+def test_a_pull_given_by_a_sweep_of_one_value_is_refused_too():
+    from fastmdxplora.config.loader import ConfigError, validate_config
+
+    config = _seeded_umbrella("radius_of_gyration", "seed_from", selection="protein")
+    del config["simulation"]["umbrella"]["seed_from"]
+    config["sweep"] = {"simulation.steered": [{"collective_variable": "radius_of_gyration"}]}
+
+    with pytest.raises(ConfigError, match="radius_of_gyration"):
+        validate_config(config)

@@ -1023,7 +1023,7 @@ MARKED = '{"keep": false, "plan": ["setup", "simulation"], "runs": [], "record":
 WINDOWS = """systems: [{id: a, system: ala.pdb}]
 simulation:
   duration_ns: 1
-  umbrella: {collective_variable: distance, selection_a: "index 0", selection_b: "index 3",
+  umbrella: {collective_variable: ligand_distance, ligand_resname: ALA, site_selection: "index 3",
              from: 0.3, to: 0.5, n_windows: 3, force_constant: 1000}
 """
 
@@ -1290,8 +1290,8 @@ def test_what_an_earlier_stop_set_aside_is_not_put_back_for_this_study_s(windows
     assert windows.ran_shared() == windows.record()["setup"]["ph"] == 5.0
 
 
-PULLED = WINDOWS + """  steered: {collective_variable: distance, selection_a: "index 0",
-             selection_b: "index 3", from: 0.3, to: 0.6, force_constant: 1000}
+PULLED = WINDOWS + """  steered: {collective_variable: ligand_distance, ligand_resname: ALA, site_selection: "index 3",
+             from: 0.3, to: 0.6, force_constant: 1000}
 """
 
 
