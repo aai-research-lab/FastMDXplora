@@ -183,7 +183,7 @@ against nothing. `q` is biased over exactly the contacts the
 along is the one the run reports. `ligand_rmsd` is defined as the
 [ligand RMSD analysis](analyses.md) defines it: the protein's alpha carbons are
 fitted onto the structure the run starts from, and the ligand's heavy atoms are
-measured, in the periodic copy nearest the protein. One difference: a symmetric
+measured, in the periodic copy beside the protein atom it started nearest. One difference: a symmetric
 ligand's atoms are taken as labelled, so a ring turned onto itself counts as
 moved. The atoms are in `ligand_rmsd_reference.pdb`, beside the run.
 

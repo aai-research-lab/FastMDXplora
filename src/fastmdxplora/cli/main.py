@@ -170,7 +170,8 @@ _ANALYSIS_OPTIONS: list[tuple[str, str, dict[str, Any]]] = [
     ("stride", "stride", {"type": int,
         "help": "Frame stride for trajectory loading (default 1)."}),
     ("first", "first", {"type": int,
-        "help": "First frame index to include (default 0)."}),
+        "help": "First frame to include, counted from 0 among "
+                "the frames --stride leaves (default 0)."}),
     ("last", "last", {"type": int,
         "help": "Last frame index (exclusive). Default: full trajectory."}),
     ("dimred-methods", "dimred_methods", {"nargs": "+", "choices": ["pca", "tsne", "umap"],

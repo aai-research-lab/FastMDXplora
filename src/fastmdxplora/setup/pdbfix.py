@@ -1116,6 +1116,8 @@ def fix_pdb_with_pdbfixer(
             chain_id, ", ".join(applied),
         )
         fixer.applyMutations(applied, chain_id)
+        if built is not None:
+            built["mutated"] = {"chain": chain_id, "applied": list(applied)}
         observe_fixer(audit, "apply_mutations", fixer,
                       {"chain": chain_id, "applied": applied})
 

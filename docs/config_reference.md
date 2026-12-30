@@ -402,11 +402,12 @@ what gates it.
 
 | Setting | Type | Default | What it does |
 |---|---|---|---|
-| `first` | int | `0` | First frame |
-| `last` | int | end | Last frame, exclusive |
+| `first` | int | `0` | First frame, counted from 0 among those `stride` leaves |
+| `last` | int | end | Last frame, exclusive, counted the same way |
 | `stride` | int | `1` | Take every *n*th frame |
 
-These choose the frames every analysis reads. Clustering then clusters at
+These choose the frames every analysis reads. `stride` is applied first: with
+`stride: 2`, `first: 10` begins at the 21st frame written. Clustering then clusters at
 most 5,000 of them, every k-th frame past that, k the least stride that leaves
 at most 5,000, the stride recorded with its populations; it is set under
 `options`, as `cluster: {max_frames: 5000}` (`null` for every frame) or
