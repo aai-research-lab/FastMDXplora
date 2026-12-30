@@ -3566,6 +3566,11 @@ def compute_pmf(
         "converged": converged,
         "final_residual_kjmol": None if residual == float("inf") else residual,
         "wham_tolerance_kjmol": WHAM_TOLERANCE_KJMOL,
+        "wham_subdivisions": WHAM_SUBDIVISIONS,
+        # How many of each window's values are in the curve: after the
+        # discard, and inside its range (a distance's stops at the outermost
+        # centre).
+        "values_per_window": {str(w.index): int(n) for w, n in zip(ordered, n_per_window)},
         # How hard it was, not only whether it finished. A study needing tens
         # of thousands of passes is saying something about its conditioning
         # that a bare `converged: true` hides.

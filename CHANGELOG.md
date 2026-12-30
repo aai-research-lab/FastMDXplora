@@ -27,6 +27,24 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 
+- The Methods of a report say what biased a run, read from the PLUMED input
+  that ran and not from the settings asked for: the variable with its atoms;
+  a hill's height, width and pace, the bias factor, the walls and the funnel;
+  a pull's path and spring; where a window was held and how firmly; the PLUMED
+  version; and how the surface and the reweighted averages were made. Input a
+  study wrote itself is named and not interpreted. An umbrella study's own
+  report has a Methods section: each window's centre, spring and production,
+  what was discarded, how the windows were joined and how the error was made.
+- The Methods say which point mutations were made, which of the frames written
+  were analysed and from what time, the minimizer with where it stops, and
+  whether each step of a restraint's release lasted equally long. A mutated protein was
+  described as the deposited one.
+- A comparison of runs says when a setting they differ in was recorded and
+  never used (a metadynamics `height` before 2.6.2), instead of listing it as
+  a difference.
+- `pmf.json` holds how many of each window's values are in the curve
+  (`values_per_window`).
+
 - An interaction's occupancy is given an error from 10 formations seen, not
   2: how long a contact stays, and stays away, is known only from the times
   it did. Counted over the registered set of 24,000 synthetic contacts, the

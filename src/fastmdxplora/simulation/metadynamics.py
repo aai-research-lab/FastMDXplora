@@ -1245,6 +1245,8 @@ def _q_contact_lines(plan: "MetadynamicsPlan",
     lines = [
         f"# Q over {len(pairs)} native contacts taken from {reference_pdb}.",
         "# Best, Hummer & Eaton, PNAS 2013, 110, 17874.",
+        f"# Native: heavy atoms within {plan.q_cutoff:g} nm there, of residues at least "
+        f"{plan.q_min_seq_separation} apart in the structure's order, between chains too.",
         f"{label}: CONTACTMAP ...",
     ]
     for n, ((i, j), d0) in enumerate(zip(pairs, r0), start=1):

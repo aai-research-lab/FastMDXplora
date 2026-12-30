@@ -134,3 +134,21 @@ def test_a_trend_is_read_within_one_system(tmp_path) -> None:
     # Named by their runs: their values alone are the same for both.
     assert ("340 K (warm__pressure-bar-1, warm__pressure-bar-2); "
             "300 K (plain__pressure-bar-1, plain__pressure-bar-2)") in said
+
+
+def test_a_setting_no_run_used_is_not_a_difference_between_them(tmp_path) -> None:
+    """2.6.1 took `height` for `height_kjmol`, recorded it, and ran 1.2."""
+    def block(height, **more):
+        return {"metadynamics": {"collective_variable": "torsion", "sigma": 0.3,
+                                 "height": height, **more}}
+
+    said = _compared(tmp_path / "a", {}, {"low": block(2.0), "high": block(3.0)})
+    assert ("**`simulation.metadynamics.height` was recorded and never used.** The method has no "
+            "such setting, and the version that ran these accepted it, so the runs do not differ "
+            "in it.") in said
+    assert "not have the same settings" not in said
+    # One that was used is still a difference.
+    said = _compared(tmp_path / "b", {}, {"low": block(2.0, pace_steps=250),
+                                          "high": block(3.0, pace_steps=500)})
+    assert "never used" in said and "| `simulation.metadynamics.pace_steps` | " in said
+    assert "| `simulation.metadynamics.height` |" not in said

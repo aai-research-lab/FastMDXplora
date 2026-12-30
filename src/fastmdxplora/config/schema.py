@@ -1053,11 +1053,14 @@ ANALYSIS = PhaseSchema(
               example=1,
               minimum=1),
         Field("first", int, None,
-              "First frame index to include.",
+              "First frame to include, counted from 0 among the frames `stride` "
+              "leaves: with `stride: 2`, `first: 10` begins at the 21st frame "
+              "written.",
               example=0,
               minimum=0),
         Field("last", int, None,
-              "Last frame index (exclusive). Default: full trajectory.",
+              "Last frame (exclusive), counted as `first` is. Default: full "
+              "trajectory.",
               example=10000,
               minimum=0),
         Field("figure_colours", str, "colour",

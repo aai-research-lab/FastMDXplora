@@ -778,7 +778,7 @@ def _said_or(otherwise: Any, sentence: Any, *arguments: Any) -> Any:
     without what the damage hides."""
     try:
         return sentence(*arguments)
-    except (TypeError, ValueError, KeyError, AttributeError, IndexError):
+    except (TypeError, ValueError, KeyError, AttributeError, IndexError, ArithmeticError):
         return otherwise
 
 
@@ -980,6 +980,154 @@ def _ligand_protonation_said(records: list[Any]) -> list[str]:
     return said
 
 
+def _bias_said(project_root: Any, sim: dict[str, Any], timestep: Any,
+               plumed: str | None, ran_ns: Any = None) -> list[str]:
+    """What the bias was, from the PLUMED input that ran (`report/biasing.py`)."""
+    from fastmdxplora.report import biasing
+    from fastmdxplora.report.reweighted import load_reweighted
+
+    block = next((name for name in ("metadynamics", "umbrella", "steered") if _get(sim, name)),
+                 None)
+    supplied = _get(sim, "plumed")
+    if block is None and not (isinstance(supplied, dict) and supplied.get("enabled")):
+        return []
+    simulation = None if project_root is None else Path(project_root) / "simulation"
+    bias = biasing.bias_of(simulation)
+    if bias is None:
+        return ["The PLUMED input that ran (`simulation/plumed.dat`) is not in the study, so "
+                "the variable and the bias are not described here."]
+    if block is None:
+        return [biasing.supplied_said(bias, plumed=plumed)]
+    if block == "metadynamics":
+        said = [biasing.metadynamics_said(bias, timestep_fs=timestep, plumed=plumed),
+                biasing.surface_said(simulation),
+                biasing.reweighting_said(load_reweighted(Path(project_root)), bias)]
+    elif block == "umbrella":
+        said = [biasing.window_said(bias, plumed=plumed)]
+    else:
+        said = [biasing.pull_said(bias, timestep_fs=timestep, plumed=plumed,
+                                  ran_ns=ran_ns)]
+    if said[0] is None:
+        said[0] = ("The variable and the bias are in the PLUMED input that ran, "
+                   "`simulation/plumed.dat`.")
+    return [text for text in said if text]
+
+
+def _mutations_said(setup: dict[str, Any]) -> str:
+    """The point mutations made, which the source of the coordinates does not
+    have. From the repair's record; a study from before it kept them says the
+    ones it asked for, which the repair makes or stops on."""
+    from fastmdxplora.setup.pdbfix import parse_mutation
+
+    if _get(setup, "fixed_pdb"):
+        return ""                       # used as given: nothing was mutated here
+    built = _get(setup, "_repair_built")
+    made = built.get("mutated") if isinstance(built, dict) else None
+    if isinstance(made, dict):
+        asked, chain = made.get("applied") or [], made.get("chain")
+    else:
+        asked, chain = _get(setup, "mutations") or [], _get(setup, "mutation_chain")
+    changes = []
+    for text in [asked] if isinstance(asked, str) else asked:
+        try:
+            original, number, replacement = parse_mutation(str(text))
+            changes.append(f"{original} {number} to {replacement}")
+        except (ValueError, TypeError):
+            changes.append(str(text))
+    if not changes:
+        return ""
+    several = len(changes) > 1
+    return (f"The protein was then mutated in {f'chain {chain}' if chain else 'its first chain'}: "
+            f"{_and(changes)}. The new side chain{'s were' if several else ' was'} placed "
+            "geometrically by PDBFixer, not modelled, so "
+            f"{'their starting conformations rest' if several else 'its starting conformation rests'}"
+            " on the minimization and equilibration.")
+
+
+def _frames_said(project_root: Any, record: dict[str, Any], extended: Any) -> str:
+    """Which of the frames written the analyses read, where not all of them.
+    ``first`` and ``last`` count among the frames ``stride`` leaves."""
+    import json
+
+    from fastmdxplora import record_access
+    from fastmdxplora.refusals import OutsideWorkspace
+
+    if project_root is None:
+        return ""
+    try:
+        manifest = json.loads(record_access.read_text(
+            Path(project_root) / "analysis" / "analysis_manifest.json", encoding="utf-8"))
+        asked = manifest.get("load_kwargs") or {}
+        read = int(manifest["n_frames"])
+        stride, first = int(asked.get("stride") or 1), int(asked.get("first") or 0)
+        last = asked.get("last")
+        # Past the end, it is the end.
+        last = None if last is None else min(int(last), first + read)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OutsideWorkspace):
+        return ""
+    if stride <= 1 and not first and last is None:
+        return ""
+    files = manifest.get("trajectory_input")
+    one = not isinstance(files, list) or len(files) == 1
+    name = str(files[0] if isinstance(files, list) and files else files)
+    written = record.get("n_production_frames")
+    own = (one and not extended and isinstance(written, int)
+           and PurePosixPath(name.replace("\\", "/")).parts[-2:] == ("simulation", "production.dcd"))
+    span = ""
+    if first or last is not None:
+        span = (f"the {_ordinal(first + 1)} to the "
+                + ("last" if last is None else _ordinal(int(last))))
+    said = "Of the frames written, "
+    if stride > 1:
+        said += (f"every {_ordinal(stride)} was "
+                 + (f"taken, and of those {span} were analysed" if span else "analysed")
+                 + ("" if one else f", counted in each of the {len(files)} trajectory files"))
+    else:
+        said += f"{span} were analysed"
+    said += f": {read:,} frame{'' if read == 1 else 's'}"
+    said += f" of {written:,}" if own else ""
+    if first and one:
+        said += f", beginning at frame {first * stride + 1:,} as written"
+        try:
+            at = (first * stride + 1) * float(asked["saving_interval_ps"])
+            said += f" ({_ps_said(at)} into production)"
+        except (KeyError, TypeError, ValueError):
+            pass
+    return said + "."
+
+
+def _ordinal(number: int) -> str:
+    end = "th" if 10 <= number % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number:,}{end}"
+
+
+def _in_equal_parts(sim: dict[str, Any], steps: int) -> bool:
+    """Whether a restraint's steps lasted equally long. They are applied where
+    the run pauses to write its state, so an equilibration of few pauses
+    misses some."""
+    try:
+        length = int(_get(sim, "nvt_steps") or 0) + int(_get(sim, "npt_steps") or 0)
+        pause = int(_get(sim, "telemetry_interval", default=1000))
+    except (TypeError, ValueError):
+        return False
+    return steps > 1 and length >= 20 * steps * max(pause, 1)
+
+
+def _minimized_said(sim: dict[str, Any]) -> str:
+    """The minimization, its algorithm and where it stops."""
+    tolerance = _get(sim, "minimize_tolerance_kjmol_per_nm")
+    most = _get(sim, "minimize_max_iterations")
+    text = "The system was energy-minimized before dynamics"
+    if tolerance is None:
+        return text + "."
+    text += (" with OpenMM's L-BFGS minimizer, until the root mean square of the "
+             f"force components fell to {float(tolerance):g} kJ/mol/nm")
+    if most:
+        text += (f" or for {int(most):,} iterations, whichever came first (which it was is "
+                 "not recorded)")
+    return text + "."
+
+
 def methods_paragraphs(
     project_root: Path,
     setup: dict[str, Any],
@@ -1106,6 +1254,9 @@ def methods_paragraphs(
                 f"SHA-256 digest ({digest[:12]}), which identifies it "
                 f"independently of the path it was read from."
             )
+        mutated = _said_or("", _mutations_said, setup)
+        if mutated:
+            preparation.append(mutated)
         left_out = _left_out_said(project_root)
         if left_out:
             preparation.append(left_out)
@@ -1495,7 +1646,8 @@ def methods_paragraphs(
             else:
                 protocol.append(f"The run started from the checkpoint of {started_from}.")
         if _get(sim, "minimize", default=True):
-            protocol.append("The system was energy-minimized before dynamics.")
+            protocol.append(_said_or("The system was energy-minimized before dynamics.",
+                                     _minimized_said, sim))
 
         # What was held while the solvent equilibrated. A restrained equilibration
         # is part of a protocol, and a reader cannot repeat one that held the
@@ -1507,6 +1659,10 @@ def methods_paragraphs(
             release = _get(sim, "restraint_release") or [1000.0, 500.0, 100.0, 0.0]
             steps = ", ".join(f"{float(k):g}" for k in release)
             kept = _get(sim, "restrain_production", default=False)
+            parts_of_it = (f", each for one of {len(release)} equal parts of the equilibration"
+                           if _in_equal_parts(sim, len(release)) else
+                           ", each applied where the run paused, so that in an equilibration this "
+                           "short some may have been missed" if each else "")
             if isinstance(each, list) and each:
                 # What each held, toward what and how firmly, in the form the
                 # energy was written in: another program's k for the same
@@ -1517,7 +1673,7 @@ def methods_paragraphs(
                     + "; ".join(_restraint_phrase(r) for r in each) + "."
                     + ("" if kept else
                        f" During equilibration each was stepped down in the "
-                       f"proportions of {steps} kJ/mol/nm².")
+                       f"proportions of {steps} kJ/mol/nm²{parts_of_it}.")
                 )
             elif isinstance(held, str):
                 protocol.append(
@@ -1586,15 +1742,23 @@ def methods_paragraphs(
              "single non-equilibrium trajectory. The work is reported as a "
              "pathway rather than a free energy for the same reason."),
         ):
-            if _get(sim, block):
+            if _get(sim, block) and production != 0:
                 protocol.append(paragraph)
+        from fastmdxplora.simulation.runner import VARIABLE_STEP_INTEGRATORS
+
+        if production != 0:
+            protocol += _said_or(
+                ["What biased production is in `simulation/plumed.dat`, the PLUMED input that ran."],
+                _bias_said, project_root, sim,
+                # Steps times it are not a time where the integrator chose its own.
+                None if str(_get(sim, "integrator")).lower() in VARIABLE_STEP_INTEGRATORS
+                else timestep, versions.get("PLUMED"),
+                stopped_after if stopped_after is not None else record.get("duration_ns_actual"))
 
         # A variable-step integrator chose its own step, so a stage's steps
         # times the timestep is not its length: the stages are said in steps,
         # and production at the run's own clock. Said as 4 ps where its clock
         # read 3.28 ps, the methods disagreed with the run by a fifth.
-        from fastmdxplora.simulation.runner import VARIABLE_STEP_INTEGRATORS
-
         own_step = str(_get(sim, "integrator")).lower() in VARIABLE_STEP_INTEGRATORS
 
         def length_of(steps: Any) -> str:
@@ -1816,8 +1980,9 @@ def methods_paragraphs(
     # ---- analysis -----------------------------------------------------
     analysis = _analysis_paragraph(means or {}, stopping,
                                    axes=_campaign_axes(project_root, means or {}, stopping))
-    if analysis:
-        parts.append("**Analysis.** " + analysis)
+    frames = _said_or("", _frames_said, project_root, record, extended)
+    if frames or analysis:
+        parts.append("**Analysis.** " + " ".join(filter(None, [frames, analysis])))
 
     # ---- an AI model ---------------------------------------------------
     label, disclosed = _model_paragraph(written, conversations)

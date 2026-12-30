@@ -551,6 +551,21 @@ def _not_compared(manifest: dict[str, Any], compared: list[dict[str, Any]]) -> l
                  f"and {'is' if len(left_out) == 1 else 'are'} not compared:** {named}.")]
 
 
+def _umbrella_methods(root: Path, runs: list[dict[str, Any]],
+                      record: dict[str, Any]) -> list[str]:
+    """What the windows ran and how they were joined, for a methods section."""
+    from fastmdxplora.report.biasing import windows_method_said
+
+    versions = {str(phase["produced_by"]["environment"]["plumed"])
+                for run in runs for phase in run.get("phases") or []
+                if isinstance(phase, dict) and phase.get("name") == "simulation"
+                and ((phase.get("produced_by") or {}).get("environment") or {}).get("plumed")}
+    version = versions.pop() if len(versions) == 1 else None
+    return windows_method_said(
+        [(str(run.get("run_id")), member_directory(root, run)) for run in runs], record,
+        plumed=None if version == "loaded" else version)
+
+
 def _umbrella_preamble(
     free_energy: Path | None, refused: str | None = None, *,
     radial: bool = False, barrier: str | None = None,
@@ -650,6 +665,8 @@ def _write_markdown(
         starts = said_of_starts_not_used(_free_energy_record(md_path), md_path.parent.parent)
         if starts and "did not begin from the starts" not in str(umbrella[1]):
             lines += [f"**Where the windows began.** {starts}", ""]
+        if root is not None:
+            lines += _umbrella_methods(root, runs, _free_energy_record(md_path) or {})
 
     n = len(runs)
     sweep = manifest.get("sweep") or {}
@@ -888,6 +905,22 @@ _NOT_OF_THE_PHYSICS = frozenset({
 })
 
 
+def _never_reached_the_run(config: dict[str, Any]) -> set[str]:
+    """The settings of a recorded biasing block that its method does not have."""
+    from fastmdxplora.report.document import _settings_no_run_used
+
+    simulation = config.get("simulation")
+    return {f"simulation.{name}.{setting}"
+            for name in ("metadynamics", "steered", "umbrella")
+            if isinstance(simulation, dict) and isinstance(simulation.get(name), dict)
+            for setting in _settings_no_run_used(simulation[name], name)}
+
+
+def _series_of_code(names: list[str]) -> str:
+    quoted = [f"`{name}`" for name in names]
+    return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
+
+
 def _settings_that_differ(root: Path, runs: list[dict[str, Any]], axis: str | None,
                           sweep: dict[str, Any]) -> list[str]:
     """The settings the runs were given that are not the same in all of them,
@@ -929,9 +962,19 @@ def _settings_that_differ(root: Path, runs: list[dict[str, Any]], axis: str | No
            for _label, one in flat):
         # Filled from the run's own temperature, which is said.
         named = [name for name in named if name != "setup.temperature_K"]
+    # Written, and never given to PLUMED: a study before 2.6.2 whose runs were
+    # to differ in a hill's height had `height: 2.0` and `3.0`, and all at 1.2.
+    unused = [name for name in dict.fromkeys([*map(str, sweep), *named])
+              if any(name in _never_reached_the_run(config) for _label, config in held)]
+    named = [name for name in named if name not in unused]
+    said_unused = ([
+        f"**{_series_of_code(unused)} {'was' if len(unused) == 1 else 'were'} recorded and never "
+        "used.** The method has no such setting, and the version that ran these accepted it, so "
+        f"the runs do not differ in {'it' if len(unused) == 1 else 'them'}. What biased each run "
+        "is in the Methods of its own report.", ""] if unused else [])
     if not named:
-        return []
-    lines = ["**The runs did not have the same settings.** What differs between them below "
+        return said_unused
+    lines = [*said_unused, "**The runs did not have the same settings.** What differs between them below "
              "is not of " + ("the system" if axis is None else f"`{_short_axis(axis)}`")
              + " alone where one of these differs:", "", "| Setting | Values |", "|---|---|"]
     for setting in named:
