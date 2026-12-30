@@ -481,7 +481,12 @@ def build_scene(root: str | Path, view: dict[str, Any] | None = None,
     if ligands is None:
         from fastmdxplora.ligand_detection import detect_ligands
 
-        ligands = list(detect_ligands((run[0], run[3], str(run[1])) for run in runs)["resnames"])
+        from fastmdxplora.structure_info import part_of_a_chain
+
+        inside = part_of_a_chain(lines)
+        ligands = list(detect_ligands(
+            (run[0], run[3], str(run[1])) for run in runs
+            if (run[0].strip() or "A", run[3].strip().upper(), str(run[1])) not in inside)["resnames"])
     framed = _frame_lines(base, view, ligands, notes, most_frames)
     of, frame = "structure", 0
     secondary = None

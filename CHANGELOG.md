@@ -129,6 +129,17 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- What a residue is bonded to, by distance, says whether it is the chain's or
+  a ligand, wherever in the file it is written. A phosphoserine in a chain was
+  warned of as "looks like a ligand", with its SDF asked for. A chromophore
+  that no LINK record named was simulated as a free ligand beside a chain with
+  a hole; it is refused, by name, and so is a ligand's file given for it. A
+  covalent inhibitor without a LINK record is refused as one with it is. SAH,
+  or a free D amino acid, was read as part of the protein and removed with
+  nothing asked; it is treated as a ligand. An amide cap (NH2) is a cap.
+- A phosphoserine or another modified residue written after its chain (some
+  programs write every HETATM last) is refused, with what to move. It was
+  removed as a heterogen, and the chain simulated with a hole there.
 - A preparation stopped because a residue lacks atoms, hydrogens or bonds says
   so, by name, and what to give instead: "SEP (chain A, residue 3) holds no
   hydrogens". It said that the force field had no parameters, though it did;

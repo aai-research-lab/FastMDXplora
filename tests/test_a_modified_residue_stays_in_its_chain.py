@@ -29,7 +29,7 @@ REPLACED = {"MSE": "MET", "SEP": "SER"}
 def _backbone(name, number, x, chain="A", serial=1):
     """N, CA and C along x, 0.133 nm from the next residue 0.38 nm on."""
     return "".join(
-        f"HETATM{serial + k:>5}  {atom:<3} {name} {chain}{number:>4}    "
+        f"HETATM{serial + k:>5}  {atom:<3} {name:>3} {chain}{number:>4}    "
         f"{x + at:8.3f}{0.0:8.3f}{0.0:8.3f}  1.00  0.00           {atom[0]}\n"
         for k, (atom, at) in enumerate((("N", 0.0), ("CA", 1.2), ("C", 2.47))))
 
@@ -258,9 +258,16 @@ class TestWhatCannotBeReplaced:
         assert refused.value.refusal.code == "setup.structure.residue_unreplaceable"
         assert "keep_heterogens" in str(refused.value)
 
-    def test_one_the_study_keeps_is_not_refused(self, tmp_path, pdbfixer):
-        """A covalent ligand reinstated with its own parameters."""
-        pdbfixer(self._fixer(tmp_path), tmp_path, reinstated=("CRO",))
+    @pytest.mark.parametrize("keep", [False, True])
+    def test_one_given_as_the_ligand_is_refused(self, tmp_path, pdbfixer, keep):
+        """Taken out and put back as a free molecule, it left the chain open."""
+        from fastmdxplora.refusals import StudyError
+
+        with pytest.raises(StudyError, match="describes a free molecule") as refused:
+            pdbfixer(self._fixer(tmp_path), tmp_path, reinstated=("CRO",),
+                     keep_heterogens=keep)
+        assert refused.value.refusal.code == "setup.structure.residue_unreplaceable"
+        assert "CRO A:2" in str(refused.value)
 
     def test_nor_one_that_is_replaced_or_standard(self, tmp_path, pdbfixer):
         pdbfixer(self._fixer(tmp_path, "MSE"), tmp_path)
