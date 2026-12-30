@@ -399,7 +399,8 @@ def missing_from_methods(setup: dict[str, Any], sim: dict[str, Any]) -> list[str
 
     resolved = setup.get("resolved_forcefield")
     resolved = resolved if isinstance(resolved, dict) else {}
-    if setup and not (resolved.get("water_model") or _get(setup, "water_model")):
+    if setup and not (water_named(resolved.get("xmls") or []) or resolved.get("water_name")
+                      or resolved.get("water_model") or _get(setup, "water_model")):
         gaps.append("water model")
     if setup and _get(setup, "n_atoms_solvated", "solvated_atoms",
                       "n_atoms", "atom_count") is None:

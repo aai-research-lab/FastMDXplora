@@ -45,8 +45,9 @@ __all__ = ["CHECKS", "Assessment", "assess_series", "assess_run", "autocorrelati
 # statistics.py with its reasoning; this is a reference to it.
 from fastmdxplora.statistics import MINIMUM_EFFECTIVE_SAMPLES as _ENOUGH_SAMPLES
 
-#: Energy drift above this, per nanosecond per degree of freedom, is the
-#: conventional sign that the integration is not conserving what it should.
+#: A trend of the potential energy above this is worth a word. The limit is
+#: that of an energy conserved by a run with no thermostat, and every stage
+#: here has one: past it, the system is still relaxing, or is being moved.
 #: In units of kJ/mol per ns per atom.
 _ENERGY_DRIFT_LIMIT = 1.0
 
@@ -536,9 +537,10 @@ def assess_run(
             findings.append(
                 f"The potential energy's trend moved it by {moved:,.0f} kJ/mol over "
                 f"{duration_ns:.3g} ns, which is {drift:.2g} kJ/mol per ns "
-                f"per atom. Above about {_ENERGY_DRIFT_LIMIT} the integration "
-                "is usually the cause rather than the system: check the "
-                "timestep and the constraints."
+                f"per atom. Under a thermostat, as every stage now runs, energy lost by "
+                "the integration does not show there: a trend above about "
+                f"{_ENERGY_DRIFT_LIMIT} is the system still relaxing, or, in a biased run, "
+                "being moved. Look at the density and the structure over the same time."
             )
 
     temperature = assessments.get("temperature")

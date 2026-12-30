@@ -323,7 +323,7 @@ class TestTheBarrierIsSaidInOneLine:
         x, e = TestAPeakWithinItsErrorIsRefused()._curve()
         line = the_barrier_in_a_line(self._record(
             describe_pmf(x, list(e), errors=[2.5] * x.size, unit="rad")))
-        assert line.startswith("none given. The highest peak, 6.0 kJ/mol at 0.5 rad, "
+        assert line.startswith("none given. The peak that rises most, by 6.0 kJ/mol at 0.5 rad, "
                                "stands less than")
         assert "times its error" in line and "\n" not in line
 
