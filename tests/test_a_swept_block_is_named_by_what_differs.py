@@ -59,3 +59,37 @@ def test_blocks_that_are_the_same_leave_the_name_to_what_differs() -> None:
     runs = _named(TORSION, TORSION, **{"simulation.temperature_K": 310})
     assert _run_label(runs[0], None) == "temperature_K=310"
     assert _run_label(_named(TORSION, TORSION)[1], None) == "s__1"
+
+
+def test_a_pair_is_named_by_the_setting_of_the_one_that_differs() -> None:
+    def pair(sigma, height):
+        return {"variables": [{**TORSION, "height_kjmol": 1.0},
+                              {**TORSION, "collective_variable": "psi", "sigma": sigma,
+                               "height": height}]}
+
+    runs = _named(pair(0.2, 2.0), pair(0.3, 2.0))
+    assert [_run_label(run, AXIS) for run in runs] == [
+        "variables[1].sigma=0.2", "variables[1].sigma=0.3"]
+    runs = _named(pair(0.2, 2.0), pair(0.2, 3.0))
+    assert _run_label(runs[1], AXIS) == "variables[1].height=3.0 (not used)"
+
+
+def test_a_wall_is_named_by_its_place() -> None:
+    runs = _named({**TORSION, "walls": {"upper": 2.0}}, {**TORSION, "walls": {"upper": 2.5}},
+                  TORSION)
+    assert [_run_label(run, AXIS) for run in runs] == [
+        "walls.upper=2.0", "walls.upper=2.5", "walls.upper not set"]
+
+
+def test_blocks_that_differ_in_all_they_hold_are_named_by_the_first_of_it() -> None:
+    other = {"collective_variable": "distance", "selection_a": "resid 1",
+             "selection_b": "resid 5", "sigma": 0.05, "height_kjmol": 2.0}
+    runs = _named(TORSION, other)
+    assert _run_label(runs[0], AXIS) == (
+        "collective_variable=phi, selection=resid 1, sigma=0.35 and 3 more")
+    # Each block twice, beside a second swept setting.
+    runs = _named(TORSION, other, TORSION, other)
+    assert _run_label(runs[2], AXIS).endswith("and 3 more")
+    # Not where the first of it does not tell them apart.
+    runs = _named(TORSION, other, {**other, "height_kjmol": 3.0})
+    assert _run_label(runs[2], AXIS).endswith("height_kjmol=3.0")

@@ -262,7 +262,13 @@ class TestWhatItRefuses:
                 cutoff="rdf").compute(_gas())
 
         assert re.search("no first shell (is )?resolved", str(raised.value))
-        assert raised.value.code == "analysis.sampling.no_variance"
+        assert raised.value.code == "analysis.sampling.no_first_minimum"
+        assert "Give `analysis.options.coordination_number.cutoff`, the distance in nm" in str(
+            raised.value)
+        from fastmdxplora.remedies import remedy_for
+
+        assert "coordination_number.cutoff" in str(
+            remedy_for(raised.value.refusal, where="the analysis").as_record())
 
 
 class TestReadingTheCutoffOffTheCurve:
@@ -373,3 +379,8 @@ def test_the_counts_are_those_of_a_search_per_atom(angles, monkeypatch) -> None:
     monkeypatch.setattr(module.md, "compute_neighbors", real)
     assert got.tolist() == _per_atom_loop(traj, 0.45, a, b).tolist()
     assert got.sum() > 0
+
+
+def test_a_cutoff_that_cannot_be_is_refused_by_its_name() -> None:
+    with pytest.raises(StudyError, match=r"`coordination_number\.cutoff` is 3\.5"):
+        CoordinationNumber(cutoff=3.5)
