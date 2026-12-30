@@ -134,6 +134,7 @@ FastMDXplora/
 │       │   ├── area_per_lipid.py bilayer_thickness.py lipid_order.py   # the bilayer itself
 │       │   ├── reweight.py         # Weights that undo a known bias
 │       │   ├── reweighted_averages.py  # Those weights applied to the analyses
+│       │   ├── frame_coordinate.py  # A biased coordinate's own value in each frame
 │       │   └── describe.py        # What each analysis is, for the GUI and the docs
 │       ├── report/
 │       │   ├── run.py             # Top-level report() entry point

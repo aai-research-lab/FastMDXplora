@@ -411,8 +411,19 @@ def reweighting_said(record: dict[str, Any] | None, bias: Bias | None = None) ->
     return ("Reweighted averages weight each frame by exp((V − c(t))/RT), with V the bias of "
             "the hills deposited before it and c(t) the time-dependent offset of "
             f"{OFFSET.split(',')[0]} ({OFFSET.split(', ', 1)[1]})."
+            + _between_rows_said(made.get("frame_coordinate"))
             + (" The bias of a wall is not undone: these are averages of the system within it."
                if bias is not None and bias.named("UPPER_WALLS", "LOWER_WALLS") else ""))
+
+
+def _between_rows_said(placed: Any) -> str:
+    """Where s came from in the frames PLUMED wrote no row at."""
+    if not isinstance(placed, dict) or not placed.get("frames_between_rows"):
+        return ""
+    return (f" In {placed['frames_between_rows']:,} of the {placed.get('frames'):,} frames, at "
+            "which PLUMED wrote no value of s, it was "
+            + ("read on the line between the values before and after."
+               if placed.get("interpolated") else "computed from the frame."))
 
 
 # ---- a pull, a window, a hand-written input -------------------------------
@@ -513,7 +524,7 @@ def window_said(bias: Bias, *, plumed: str | None) -> str | None:
 
 def supplied_said(bias: Bias, *, plumed: str | None) -> str:
     """PLUMED input the study wrote itself: what it applies, as written. The
-    settings say it did: text of ours, copied and edited, begins as ours."""
+    settings say it did: a copy of FastMDXplora's own, edited, begins as it does."""
     applied = [a for a in bias.actions if a.name in _BIASES or a.name.startswith(
         ("METAD", "PBMETAD", "OPES"))]
     whole = "The whole input is `simulation/plumed.dat`."

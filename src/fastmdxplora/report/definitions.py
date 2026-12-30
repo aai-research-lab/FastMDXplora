@@ -169,10 +169,12 @@ def _qvalue(over: str, o: dict[str, Any], _found: dict[str, Any]) -> str:
 def _ligand_rmsd(over: str, o: dict[str, Any], found: dict[str, Any]) -> str:
     symmetry = found.get("symmetry")
     symmetry = symmetry if isinstance(symmetry, dict) else {}
+    # Where the ligand's site was looked at, it was followed across the box.
+    across = ", the ligand followed across the periodic box" if "site" in found else ""
     # A version with no such option measured every atom.
     atoms = "heavy atoms" if o.get("include_hydrogens") is False else "atoms"
     return (f"the RMSD of the ligand {o['ligand_resname']} was taken over its {atoms} from "
-            f"{_frame(o.get('ref'))}, after fitting `{o['align_selection']}`"
+            f"{_frame(o.get('ref'))}, after fitting `{o['align_selection']}`{across}"
             + (", at the relabelling of a symmetric ligand that fits best"
                + (" of those tried" if symmetry.get("capped") else "")
                if symmetry.get("applied") else ", its atoms as labelled"))

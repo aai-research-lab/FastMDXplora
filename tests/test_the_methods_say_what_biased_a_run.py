@@ -190,6 +190,17 @@ def test_a_funnel_and_the_surface_and_the_weights(tmp_path):
     assert ("minus the sum of the 1,200 hills in PLUMED's `HILLS`, whose heights PLUMED writes "
             "already multiplied by γ/(γ − 1) for the bias factor γ = 10") in text
     assert "J. Phys. Chem. B 2015, 119, 736" in text
+    from fastmdxplora.report.biasing import reweighting_said
+
+    def placed(**where):
+        return reweighting_said({"quantities": [1], "provenance": {
+            "estimator": "Tiwary-Parrinello c(t)", "frame_coordinate": where}})
+
+    assert ("In 50 of the 1,000 frames, at which PLUMED wrote no value of s, it was computed "
+            "from the frame.") in placed(frames_between_rows=50, frames=1000, interpolated=False)
+    assert "read on the line between" in placed(
+        frames_between_rows=50, frames=1000, interpolated=True)
+    assert "wrote no value" not in placed(frames_between_rows=0, frames=1000)
 
 
 def test_a_surface_the_run_does_not_support_is_given_as_provisional(tmp_path):

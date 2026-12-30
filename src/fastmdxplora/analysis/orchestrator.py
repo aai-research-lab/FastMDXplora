@@ -431,6 +431,7 @@ class AnalysisOrchestrator:
                 output_dir=self.output_dir,
                 solute_image=solute_image,
                 solute_image_series=image_series,
+                trajectory=self.traj,
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("Reweighting failed")

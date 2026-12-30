@@ -134,7 +134,7 @@ def test_a_frame_with_no_weight_is_refused(tmp_path, monkeypatch):
     times = np.linspace(1.0, 200.0, 40)
     real = reweighting.weights_for_run
 
-    def with_a_gap(directory, frame_times):
+    def with_a_gap(directory, frame_times, trajectory=None):
         found, provenance = real(directory, frame_times)
         values = found.values.copy()
         values[6] = np.nan
