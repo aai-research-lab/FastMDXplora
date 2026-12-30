@@ -183,6 +183,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   refused for an hour, as a study still running on the first.
 - An extension killed as its piece starts is run again as it was asked by
   `fastmdx resume`. It was dropped without a word.
+- Extending a study opened from a share said it may not have reached
+  production. It now says the share left the checkpoint out, and that
+  `--share-all` keeps it.
+
 - **A study extended before can be extended again once it is moved or renamed.**
   Where one of its pieces had been killed and carried on, the next extension
   was simulated whole and then not joined: "2 different sets of settings". The

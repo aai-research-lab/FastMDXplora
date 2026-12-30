@@ -43,6 +43,7 @@ it.
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 import os
 import threading
@@ -858,6 +859,17 @@ def _ran_with_no_thermostat(config: dict[str, Any], root: Path) -> str | None:
             "`integrator: langevin_middle` and `friction_per_ps: 1`")
 
 
+def _its_production_ran(simulation_dir: Path) -> bool:
+    """Whether the run's record says how long its production was. A run that
+    failed writes the record without that, and a killed one writes none."""
+    try:
+        record = json.loads(_records.read_text(
+            simulation_dir / "simulation_parameters.json", encoding="utf-8"))
+        return record.get("duration_ns_actual") is not None
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def continuation_of(parent: str | Path, *, total_ns: float | None = None,
                     more_ns: float | None = None,
                     from_segment: str | Path | None = None) -> Continuation:
@@ -904,6 +916,16 @@ def continuation_of(parent: str | Path, *, total_ns: float | None = None,
         return Continuation(**{**empty, "checkpoint": ""}, refusal=verdict.reason)
     if not _records.is_file(checkpoint):
         where = "the study" if source == root else source.name
+        # A share leaves checkpoints out: production ran, and saying it may
+        # not have been reached sent the reader looking for a failed run. A
+        # share of an extended study keeps no piece's own frames, so by the
+        # length the run's record says it ran.
+        opened = [root, root.parent.parent] if root.parent.name == "runs" else [root]
+        if (_its_production_ran(source / "simulation")
+                and any(_records.is_file(study / "shared_from.json") for study in opened)):
+            return Continuation(**empty, refusal=(
+                f"{where} has no checkpoint: it was opened from a share, which leaves "
+                "checkpoints out unless packed with `--share-all`"))
         return Continuation(**empty,
                             refusal=f"{where} has no checkpoint; checkpoints are written "
                                     "during production, so it may not have reached it")
