@@ -464,11 +464,12 @@ class ProteinLigandInteractions(Analysis):
         if notes:
             import textwrap
 
-            # Wrapped, so a note does not run past the axes onto a bar.
-            ax.text(0.98, 0.02,
-                    "\n".join(textwrap.fill(note, 72) for note in notes),
-                    transform=ax.transAxes, ha="right", va="bottom",
-                    fontsize=8, color=colour("ANNOTATION"))
+            # Under the axis and its label: inside, they lay over the lowest
+            # bars, which are the least present and so the ones noted.
+            ax.annotate("\n".join(textwrap.fill(note, 72) for note in notes),
+                        xy=(1, 0), xycoords="axes fraction", xytext=(0, -36),
+                        textcoords="offset points", ha="right", va="top",
+                        fontsize=8, color=colour("ANNOTATION"), annotation_clip=False)
 
     def default_xlabel(self) -> str | None:
         return "Fraction of frames present"

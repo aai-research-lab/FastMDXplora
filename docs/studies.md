@@ -508,22 +508,26 @@ What setup does with one that is part of a chain:
   chromophore) is refused by name. At a chain's end it is removed, and listed
   among the components removed.
 - **To simulate a phosphoserine, phosphothreonine or phosphotyrosine as it is,**
-  keep it, say that it is not to be replaced, and use a force field that
-  describes it. Every other non-polymer component of the file is kept as well:
+  give the structure with its hydrogens as `setup.fixed_pdb`, keep the residue,
+  say that it is not to be replaced, and use a force field that describes it.
+  Every other non-polymer component of the file is kept as well:
 
   ```yaml
   systems:
     - system: protein.pdb
   setup:
+    fixed_pdb: protein_with_hydrogens.pdb
     keep_heterogens: true
     replace_nonstandard_residues: false
     force_field: [charmm36_2024.xml, charmm36_2024/water.xml]
   ```
 
   The hydrogens on the phosphate decide its charge: with none it is -2, as it
-  mostly is at pH 7.4, and with one it is -1. PDBFixer takes the hydrogens of such
-  a residue from the Chemical Component Dictionary, so look at what it added; a
-  structure with its own hydrogens can be given as `setup.fixed_pdb` instead.
+  mostly is at pH 7.4, and with one it is -1. Without `fixed_pdb`, PDBFixer adds
+  the hydrogens from the Chemical Component Dictionary. That needs the internet
+  as setup runs, and the Dictionary describes the uncharged acid, with two
+  hydrogens on the phosphate, for which CHARMM36 has no parameters: setup then
+  stops with "no parameters for".
 
 Up to 2.6.1 such a residue could be removed and the residues on either side
 bonded to each other, or a standard residue built there from the sequence.
