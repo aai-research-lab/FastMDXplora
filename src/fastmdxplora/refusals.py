@@ -949,6 +949,11 @@ CODES: tuple[Code, ...] = (
          "nothing to decompose, nor a spread to put an error on.",
          Kind.INSUFFICIENT, Disclosure.NOTHING,
          detail_keys=("analysis",)),
+    Code("analysis.sampling.no_first_minimum",
+         "g(r) shows no first minimum these frames resolve, so a count up to "
+         "it has no end.",
+         Kind.INSUFFICIENT, Disclosure.ACTION, since="2.6.2",
+         detail_keys=("step",)),
     Code("analysis.sampling.too_few_independent",
          "The trajectory holds too few independent samples to support the "
          "claim that was asked for.",

@@ -129,6 +129,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Runs of a swept two-variable bias are named by the setting that differs
+  (`variables[1].sigma=0.2`), not by the whole pair.
+- `coordination_number` with `cutoff: rdf` and no first minimum to read has a
+  refusal of its own that says what to give; it was coded as a quantity that does
+  not vary.
+- The report says of the CPU platform on several threads, as of GPUs, that a run
+  given its seed need not repeat step for step.
 - Reweighted averages of a metadynamics run with a wall or a funnel are no longer
   headed "equilibrium" where one acted: the weights take away the bias of the
   hills alone. The report says how many frames were past each wall.

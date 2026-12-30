@@ -51,6 +51,11 @@ SHELL_BIN_WIDTH = 0.005
 #: this caps only the curve the cutoff is read from.
 MAX_PAIRS_FOR_SHELL = 200_000
 
+#: What to do where the frames show no first shell to end the count at.
+_THE_CUTOFF = ("`analysis.options.coordination_number.cutoff`, the distance in nm at which the "
+               "shell you count ends")
+_GIVE_A_CUTOFF = f"Give {_THE_CUTOFF}."
+
 #: Distances computed at once when counting, so a large ``selection_a``
 #: against a large shell is taken in pieces rather than in one array.
 PAIRS_PER_PASS = 2_000_000
@@ -233,7 +238,7 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             after = ("There is no first shell resolved here, so there is no "
                      "first minimum to take a cutoff from")
         return float("nan"), (
-            f"{why} {after}. Give `cutoff` explicitly"
+            f"{why} {after}. Give {_THE_CUTOFF}"
             + (f". {remedy}" if remedy else "."))
 
     after_r = radii[peak:]
@@ -304,13 +309,13 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
                 "fall below bulk by more than its scatter within the range "
                 "the cell resolves, so there is no trough and no minimum to "
                 "read, and the count goes on rising with the bulk past the "
-                f"shell. Give `cutoff` explicitly{ended}."
+                f"shell. Give {_THE_CUTOFF}{ended}."
             )
         if int(np.argmin(smooth)) >= n - bins:
             return float("nan"), (
                 "g(r) is still falling where the box runs out, so the lowest "
                 "point after the first peak is the end of the range rather than "
-                "a shell boundary. Give `cutoff` explicitly."
+                f"a shell boundary. Give {_THE_CUTOFF}."
             )
         lowest = int(np.argmin(smooth[:end]))
         return float("nan"), (
@@ -319,7 +324,7 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             f"(smoothed over {bins * width:.2g} nm), and does not climb back "
             "out of the trough by more than its scatter, so the trough has no "
             "minimum to read, and a cutoff in it would be a choice rather "
-            f"than a measurement. Give `cutoff` explicitly{longer}."
+            f"than a measurement. Give {_THE_CUTOFF}{longer}."
         )
 
     # The basin the minimum lies in, up to where the curve climbs out of it
@@ -354,7 +359,7 @@ def _first_minimum(radii: np.ndarray, g: np.ndarray, noise: np.ndarray,
             f"{high:.3f} nm, and the count changes by {100.0 * change:.0f}% "
             "across that, so the trough has no minimum to read, and a cutoff "
             "anywhere in it would be a choice rather than a measurement. "
-            f"Give `cutoff` explicitly{longer}."
+            f"Give {_THE_CUTOFF}{longer}."
         )
     return float(after_r[minimum]), ""
 
@@ -520,7 +525,7 @@ class CoordinationNumber(Analysis):
 
         cutoff, reason, found = read(slice(None))
         if reason:
-            raise StudyError(reason, code="analysis.sampling.no_variance")
+            raise StudyError(reason, code="analysis.sampling.no_first_minimum", step=_GIVE_A_CUTOFF)
 
         # Neighbours per atom of `a` up to r, from the curve: the pairs in a
         # shell are g times all the pairs times the shell over the volume.
@@ -576,8 +581,8 @@ class CoordinationNumber(Analysis):
                     f"g(r) over the whole run has a first minimum at "
                     f"{cutoff:.3f} nm, but neither half of the run resolves "
                     "one on its own, so the minimum rests on too few frames "
-                    "to be a measurement. Give `cutoff` explicitly, or run "
-                    "for longer.", code="analysis.sampling.no_variance")
+                    f"to be a measurement. Give {_THE_CUTOFF}, or run "
+                    "for longer.", code="analysis.sampling.no_first_minimum", step=_GIVE_A_CUTOFF)
             margin = SHELL_BIN_WIDTH
             outside = [v for v in read_in if not low - margin <= v <= high + margin]
             if outside:
@@ -588,9 +593,9 @@ class CoordinationNumber(Analysis):
                     f"{cutoff:.3f} nm, within its scatter from {low:.3f} to "
                     f"{high:.3f} nm, but the two halves of the run put it at "
                     f"{said_halves} nm: the cutoff moves with the frames read, "
-                    "so it is not one the run measures. Give `cutoff` "
-                    "explicitly, or run for longer.",
-                    code="analysis.sampling.no_variance")
+                    "so it is not one the run measures. Give "
+                    f"{_THE_CUTOFF}, or run for longer.",
+                    code="analysis.sampling.no_first_minimum", step=_GIVE_A_CUTOFF)
             if len(read_in) == 2:
                 counts = [count(v) for v in halves]
                 shell["coordination_number_at_each_half_s_cutoff"] = counts

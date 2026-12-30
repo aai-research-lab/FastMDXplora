@@ -2093,7 +2093,8 @@ def _what_a_rerun_repeats(root: Path) -> str:
             + ". Whether the trajectory then repeats "
             "step for step depends on the platform: OpenMM's GPU platforms can "
             "differ in the last bit of a force from one run to the next unless "
-            "asked for deterministic forces, and dynamics this chaotic grow such a "
+            "asked for deterministic forces, as its CPU platform can on more than "
+            "one thread, and dynamics this chaotic grow such a "
             "difference, so it is the statistics rather than the frames that a "
             "rerun is expected to reproduce.")
     else:

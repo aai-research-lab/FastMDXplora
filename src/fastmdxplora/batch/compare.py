@@ -116,6 +116,22 @@ def _primary_sweep_axis(manifest: dict[str, Any]) -> str | None:
 _BIASING_BLOCKS = ("simulation.metadynamics", "simulation.steered", "simulation.umbrella")
 
 
+def _leaves(block: dict[str, Any], within: str = "") -> dict[str, Any]:
+    """A block's settings by their paths, `variables[1].sigma` and
+    `walls.upper`: two that differ in one of a pair were named by both whole."""
+    found: dict[str, Any] = {}
+    for name, value in block.items():
+        path = f"{within}{name}"
+        if isinstance(value, dict) and value:
+            found.update(_leaves(value, f"{path}."))
+        elif isinstance(value, list) and value and all(isinstance(one, dict) for one in value):
+            for index, one in enumerate(value):
+                found.update(_leaves(one, f"{path}[{index}]."))
+        else:
+            found[path] = value
+    return found
+
+
 def _blocks_said_shortly(runs: list[dict[str, Any]]) -> None:
     """Give each run, as ``swept_said``, what its swept blocks hold that
     another run's do not, for its label. A sweep of `metadynamics` blocks had
@@ -135,18 +151,30 @@ def _blocks_said_shortly(runs: list[dict[str, Any]]) -> None:
     for axis, blocks in axes.items():
         if not all(isinstance(block, dict) for block in blocks):
             continue  # beside a run with none, a block is named whole
+        blocks = [_leaves(block) for block in blocks]
         names = [name for name in dict.fromkeys(k for block in blocks for k in block)
                  if not str(name).startswith("_")
                  and len({said(block.get(name)) for block in blocks}) > 1]
+        parts: dict[int, list[str]] = {}
         for run in runs:
             block = (run.get("sweep_values") or {}).get(axis)
             if not isinstance(block, dict):
                 continue
             unused = (_settings_no_run_used(block, _short_axis(axis))
                       if axis in _BIASING_BLOCKS else [])
-            run.setdefault("swept_said", {})[axis] = ", ".join(
+            block = _leaves(block)
+            parts[id(run)] = [
                 f"{name}={block[name]}" + (" (not used)" if name in unused else "")
-                if name in block else f"{name} not set" for name in names) or "the same"
+                if name in block else f"{name} not set" for name in names]
+        # Blocks that differ in all they hold are named by the first of it,
+        # where that is enough to tell them apart.
+        whole = {tuple(one) for one in parts.values()}
+        cut = len(names) > 3 and len({one[:3] for one in whole}) == len(whole)
+        for run in runs:
+            if (said_of := parts.get(id(run))) is not None:
+                run.setdefault("swept_said", {})[axis] = (
+                    ", ".join(said_of[:3]) + f" and {len(names) - 3} more" if cut
+                    else ", ".join(said_of) or "the same")
 
 
 def _swept_said(run: dict[str, Any], axis: str) -> str:
