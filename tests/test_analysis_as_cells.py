@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._page_state import tell
+
 
 @pytest.fixture(scope="module")
 def study(tmp_path_factory) -> Path:
@@ -512,15 +514,12 @@ def test_a_cell_follows_its_page_and_says_what_its_analysis_read(full):
             page.wait_for_function(f"() => document.querySelector('{rmsf}').dataset.view === ''")
             page.wait_for_timeout(600)
             where = page.evaluate("() => document.documentElement.dataset.page")
-            states = page.evaluate("""() => {
-                const board = window.FastMDXDashboard, now = board.state.appState;
-                const said = () => [document.getElementById('analysis-again').disabled,
-                    [...document.querySelectorAll('.cell-again')].map((b) => b.disabled)];
-                board.applyAppState({...now, process_running: true});
-                const going = said();
-                board.applyAppState({...now, process_running: false});
-                return [going, said()];
-            }""")
+            said = """() => [document.getElementById('analysis-again').disabled,
+                [...document.querySelectorAll('.cell-again')].map((b) => b.disabled)]"""
+            states = []
+            for going_on in (True, False):
+                tell(page, process_running=going_on)
+                states.append(page.evaluate(said))
             browser.close()
     finally:
         session.server.shutdown()

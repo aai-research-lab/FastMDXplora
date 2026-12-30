@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -217,20 +218,33 @@ def test_a_failed_read_is_visible_and_can_be_retried(browser, sessions):
         page.context.close()
 
 
+def _switch(session, folder):
+    """Another window opens ``folder``."""
+    asked = urllib.request.Request(
+        session.url.split("#")[0].rstrip("/") + "/api/explore/switch", method="POST",
+        data=json.dumps({"folder": str(folder)}).encode(),
+        headers={"content-type": "application/json"})
+    with urllib.request.urlopen(asked, timeout=30) as answer:
+        assert json.loads(answer.read()).get("ok") is not False
+
+
 def test_a_late_response_cannot_restore_the_previous_study(browser, sessions):
     from playwright.sync_api import expect
 
-    page = _open(browser, sessions[0]["first"])
+    session, studies = sessions[0]["first"], sessions[1]
+    page = _open(browser, session)
     try:
         expect(page.locator("#problems-summary")).to_have_text("1 recorded problem")
+        first = page.locator(".problem-item").inner_text()
         # Let the HTTP request reach the old study, but hold its reply while
-        # app-state moves on. The promise must remain harmless after that.
+        # the study moves on. The promise must remain harmless after that.
         page.evaluate("""() => {
             const original = window.fetch;
             window.__releaseProblems = null;
             window.fetch = (...args) => {
                 const answer = original(...args);
-                if (!String(args[0]).startsWith('/api/problems')) return answer;
+                if (window.__releaseProblems || !String(args[0]).startsWith('/api/problems'))
+                    return answer;
                 return answer.then(response => new Promise(resolve => {
                     window.__releaseProblems = () => resolve(response);
                 }));
@@ -238,16 +252,18 @@ def test_a_late_response_cannot_restore_the_previous_study(browser, sessions):
         }""")
         page.get_by_role("button", name="Refresh problems", exact=True).click()
         page.wait_for_function("() => !!window.__releaseProblems")
-        page.evaluate("""() => window.FastMDXDashboard.applyAppState({
-            mode: 'run', active_run: '/different-study', status: 'idle'
-        })""")
-        assert page.locator(".problem-item").count() == 0
+        _switch(session, studies["second"])
+        page.evaluate("() => document.getElementById('refresh-now').click()")
+        expect(page.locator(".problem-item")).to_contain_text("Second study's reason.")
         page.evaluate("() => window.__releaseProblems()")
-        expect(page.locator("#problems-body .fmx-state")).to_contain_text("Reading the study's records")
-        assert page.locator(".problem-item").count() == 0
+        page.wait_for_timeout(500)
+        expect(page.locator(".problem-item")).to_have_count(1)
+        expect(page.locator(".problem-item")).to_contain_text("Second study's reason.")
+        assert page.locator(".problem-item").inner_text() != first
         expect(page.get_by_role("button", name="Refresh problems", exact=True)).to_be_enabled()
     finally:
         page.context.close()
+        _switch(session, studies["first"])
 
 
 def test_no_study_does_not_claim_a_clean_bill_of_health(browser, sessions):

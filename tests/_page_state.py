@@ -13,7 +13,8 @@ from typing import Any
 
 def tell(page: Any, **detail: Any) -> None:
     """Have the server's answers say ``detail`` from now on, and the page
-    hear it at once."""
+    hear it at once. Returns once a poll has been applied that says it: an
+    answer asked before this one, still on its way, is then let go."""
     def answered(route: Any) -> None:
         try:
             response = route.fetch()
@@ -25,3 +26,10 @@ def tell(page: Any, **detail: Any) -> None:
     page.route("**/api/app-state", answered)
     page.evaluate("d => window.dispatchEvent(new CustomEvent('dashboard:app-state', {detail: d}))",
                   detail)
+    applied = page.evaluate("() => window.FastMDXDashboard.state.pollApplied || 0")
+    page.evaluate("() => document.getElementById('refresh-now').click()")
+    page.wait_for_function("""([d, before]) => {
+        const state = window.FastMDXDashboard.state;
+        return state.pollApplied > before && Object.keys(d).every(
+            (key) => JSON.stringify((state.appState || {})[key]) === JSON.stringify(d[key]));
+    }""", arg=[detail, applied])

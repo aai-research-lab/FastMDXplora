@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from tests._page_state import tell
 from tests.test_a_study_of_runs_is_shown_as_one import _recorded
 from tests.test_the_frame_holds_the_study import _a_finished_study
 
@@ -304,11 +305,9 @@ def test_the_side_panel_reads_again_after_a_switch_and_says_times_as_the_overvie
             page.click("#timeline-tab")
             page.wait_for_function("() => typeof window.__release === 'function'")
             # The study switches while the read is out.
-            page.evaluate("""() => {
-                const app = window.FastMDXDashboard.state.appState;
-                window.FastMDXDashboard.applyAppState({...app, active_run: '/another/study'});
-                window.__release();
-            }""")
+            app = page.evaluate("() => window.FastMDXDashboard.state.appState")
+            tell(page, **{**app, "active_run": "/another/study"})
+            page.evaluate("() => window.__release()")
             page.wait_for_function("() => window.__asked === 2")
             page.wait_for_selector("#study-timeline-list .tl-event")
             page.click('.tl-event[data-kind="piece"] .tl-changes > summary')

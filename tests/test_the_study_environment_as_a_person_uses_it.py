@@ -19,6 +19,7 @@ import pytest
 
 pytest.importorskip("playwright.sync_api")
 
+from tests._page_state import tell  # noqa: E402
 from tests.test_the_ide_bugs_in_a_browser import DONE, _serve  # noqa: E402
 
 
@@ -61,18 +62,13 @@ def test_the_run_menu_stays_open_while_runs_move_and_the_table_keeps_the_keyboar
         page.wait_for_selector("#overview-runs:not([hidden]) .overview-runs-open")
         page.click(".page[data-page=overview] .place-run")
         page.wait_for_selector(".place-menu-item:focus")
-        # Set and read in one step: a poll of the study's own records coming
-        # between the two puts the run back to completed.
-        menu = page.evaluate("""() => {
-            const d = window.FastMDXDashboard;
-            const next = d.state.appState;
-            next.runs[0].state = 'running';
-            next.runs[0].fraction = 0.42;
-            d.applyAppState(next);
-            return [window.FastMDXPlace.menuOpen(),
-                document.activeElement.className,
-                document.querySelectorAll('.place-menu-item .place-menu-said')[1].textContent];
-        }""")
+        # The whole state: what hears it reads it as all the server says.
+        app = page.evaluate("() => window.FastMDXDashboard.state.appState")
+        app["runs"][0].update(state="running", fraction=0.42)
+        tell(page, **app)
+        menu = page.evaluate("""() => [window.FastMDXPlace.menuOpen(),
+            document.activeElement.className,
+            document.querySelectorAll('.place-menu-item .place-menu-said')[1].textContent]""")
         page.keyboard.press("Escape")
         # The runs table, drawn again, keeps the run the keyboard is on.
         page.locator(".overview-runs-open").nth(1).focus()

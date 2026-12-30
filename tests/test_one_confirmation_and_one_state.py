@@ -17,6 +17,7 @@ import json
 
 import pytest
 
+from tests._page_state import tell
 from tests.test_the_workspace_says_its_studies import _study
 
 ASK = """async () => {
@@ -145,7 +146,6 @@ def test_not_now_and_escape_do_nothing_and_give_the_keyboard_back(tmp_path):
     from playwright.sync_api import sync_playwright
 
     from fastmdxplora.gui.server import start_dashboard_session
-    from tests._page_state import tell
     from tests.test_the_scratch_is_cleared_after_asking import _study as _with_scratch
 
     root = _with_scratch(tmp_path / "study")
@@ -292,10 +292,9 @@ def test_one_frame_for_a_question_a_whole_count_and_a_notice_beside_the_list(tmp
             page.goto(session.url + "#overview", wait_until="domcontentloaded")
             page.wait_for_selector("body.state-ready")
             page.wait_for_function("() => !!window.FastMDXNotices && !!window.FastMDXStop")
-            # Said, pressed and read in one step: a poll of the study, which
-            # is not running, coming between them hides the button again.
+            tell(page, process_running=True)
+            page.wait_for_selector("#sb-stop", state="visible")
             shown, frame = page.evaluate("""() => {
-                window.dispatchEvent(new CustomEvent('dashboard:app-state', {detail: {process_running: true}}));
                 const stop = document.getElementById('sb-stop');
                 const shown = stop.checkVisibility();
                 stop.click();

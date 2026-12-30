@@ -25,6 +25,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._page_state import tell
+
 STATIC = Path(__file__).resolve().parents[1] / "src" / "fastmdxplora" / "gui" / "static"
 CSS = (STATIC / "dashboard.css").read_text(encoding="utf-8")
 LEAST = {"viewer": 788, "run": 784}
@@ -350,8 +352,7 @@ def test_the_prompt_beside_a_page_follows_the_study_and_fits(browser, session) -
     in the column's words, and they fit."""
     tab = _page(browser, session, width=1024)
     tab.evaluate("() => window.FastMDXAgentBeside.open(true)")
-    tab.evaluate("""() => window.FastMDXDashboard.applyAppState(
-        {status: 'running', process_running: true})""")
+    tell(tab, status="running", process_running=True)
     tab.wait_for_timeout(300)
     beside = tab.evaluate("""() => { const a = document.getElementById('agent-request');
         return [a.placeholder, a.scrollHeight <= a.clientHeight + 1]; }""")
