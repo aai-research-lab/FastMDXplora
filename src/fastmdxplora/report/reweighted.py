@@ -114,6 +114,42 @@ def _count(value: Any) -> str:
     return f"{number:.0f}" if abs(number) >= 10 else f"{number:.1f}"
 
 
+def still_held(project_root: Path | None, record: dict[str, Any]) -> str | None:
+    """What held the system and the weights do not take away, or None: they
+    undo the hills alone. The wall that no frame was past is not named."""
+    made = record.get("provenance") if isinstance(record.get("provenance"), dict) else {}
+    walls = made.get("walls")
+    if not isinstance(walls, list):
+        # Weighted by a version that did not count them: from the script.
+        from fastmdxplora.report.biasing import bias_of
+
+        bias = None if project_root is None else bias_of(
+            Path(project_root) / "simulation")
+        return ("This run had a wall" if bias is not None
+                and bias.named("UPPER_WALLS", "LOWER_WALLS") else None)
+    frames = record.get("n_frames")
+    said = []
+    for wall in walls:
+        if not isinstance(wall, dict) or wall.get("frames_past") == 0:
+            continue
+        past = wall.get("frames_past")
+        name = wall.get("along")
+        if name == "outside":
+            said.append("a funnel held the ligand")
+        elif isinstance(past, int) and isinstance(wall.get("at"), (int, float)):
+            side = "above" if wall.get("side") == "upper" else "below"
+            of = f"{past:,} of the {frames:,} frames" if isinstance(frames, int) else (
+                f"{past:,} frames")
+            at = f"{wall['at']:g}{' ' + wall['unit'] if wall.get('unit') else ''}"
+            said.append(f"{of} were {side} the wall at {at} on `{wall.get('variable') or name}`")
+        else:
+            said.append(f"the run had a wall on `{name}`" if name else "the run had a wall")
+    if not said:
+        return None
+    text = said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
+    return text[0].upper() + text[1:]
+
+
 def _rests_on(record: dict[str, Any]) -> str:
     """What a reweighted mean rests on, in the words the record allows."""
     ess = record.get("effective_sample_size")
@@ -127,7 +163,8 @@ def _rests_on(record: dict[str, Any]) -> str:
     return said
 
 
-def reweighted_line(record: dict[str, Any] | None, analysis: str) -> str | None:
+def reweighted_line(record: dict[str, Any] | None, analysis: str,
+                    project_root: Path | None = None) -> str | None:
     """One line for an analysis's own section, leading with the correction.
 
     A reader who goes straight to the RMSD heading should not have to find
@@ -142,7 +179,9 @@ def reweighted_line(record: dict[str, Any] | None, analysis: str) -> str | None:
         withheld = item.get("not_a_measurement")
         return (
             f"**Reweighted mean: {_with_spread(item.get('reweighted_mean'), item.get('reweighted_std'), item.get('reweighted_standard_error'))}**"
-            f", the equilibrium average, recovered from the deposited bias on "
+            + (", the equilibrium average," if still_held(project_root, record) is None
+               else ", the average with the walls of the run still holding the system,")
+            + " recovered from the deposited bias on "
             f"{_rests_on(record)}. "
             + (f"No error is given: {withheld} " if withheld else "")
             + f"The average over the biased frames themselves is "
@@ -215,7 +254,7 @@ def reweighted_section(project_root: Path,
         "ensemble and an average over its frames is not an estimate for the "
         "unbiased system. Each frame is weighted by exp((V − c(t))/RT), where V is the "
         "bias it was actually sampled under and c(t) is the Tiwary-Parrinello "
-        "offset, which recovers the unbiased average. **The reweighted column "
+        "offset, which takes the deposited bias away. **The reweighted column "
         "is the result; the biased column is shown so the size of the "
         "correction is visible.**")
     lines.append("")
@@ -249,7 +288,14 @@ def reweighted_section(project_root: Path,
             if why["averages"] in (record.get("warnings") or []) else f"_{why['averages']}_")
     lines.append("")
 
-    lines.append("| Quantity | Reweighted (equilibrium) | Biased trajectory | Change |")
+    held = still_held(project_root, record)
+    if held:
+        lines.append(
+            f"**{held}, and the weights take away the bias of the hills alone.** These are "
+            "averages of the system as it was held, not of one free of it.")
+        lines.append("")
+    lines.append(f"| Quantity | Reweighted ({'as held' if held else 'equilibrium'}) "
+                 "| Biased trajectory | Change |")
     lines.append("| --- | --- | --- | --- |")
     withheld: list[str] = []
     for item in record.get("quantities") or []:

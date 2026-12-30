@@ -1181,7 +1181,7 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
         # Where this analysis reports a per-frame quantity on a biased run,
         # its corrected value goes first: the section heading is where a
         # reader looking for that number actually goes.
-        corrected = reweighted_line(reweighted_record, analysis)
+        corrected = reweighted_line(reweighted_record, analysis, project_root)
         if corrected:
             lines.append(corrected)
             lines.append("")

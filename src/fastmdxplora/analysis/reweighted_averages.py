@@ -583,6 +583,8 @@ def weights_for_run(
         **({"why": why_not} if missed and own is None else {})}
     frame_cv = columns[:, 0] if hills.n_dims == 1 else columns
 
+    provenance["walls"] = walls_that_held(colvar_path.parent, columns, cv_names, wraps)
+
     heights = deposited_heights(hills)
     felt = felt_bias(
         hills, heights, times=before_deposition(hills, times),
@@ -673,6 +675,50 @@ def weights_for_run(
         "largest_disagreement_with_plumed": agreement,
     })
     return weights, provenance
+
+
+def walls_that_held(output_dir: Path, columns: Any, names: list[str],
+                    wraps: tuple[bool, ...]) -> list[dict[str, Any]]:
+    """The walls of the script that ran, and how many frames were past each.
+
+    The weights take away the bias metadynamics laid, which HILLS records, and
+    not a wall's: where one acted, the averages are of the system as it held
+    it. ``frames_past`` is None for one along what COLVAR does not hold, as a
+    funnel's is, or written in a way not read here."""
+    from fastmdxplora.report.biasing import bias_of
+    from fastmdxplora.simulation.umbrella import variable_unit
+
+    script = _find(output_dir, "plumed.dat")
+    bias = None if script is None else bias_of(script.parent)
+    if bias is None:
+        return []
+    values = np.asarray(columns, dtype=float).reshape(len(columns), -1)
+    variable = _configured_cv(output_dir) if len(names) == 1 else None
+    found = []
+    for action in bias.named("UPPER_WALLS", "LOWER_WALLS"):
+        upper = action.name == "UPPER_WALLS"
+        along = [one for one in action.words.get("ARG", "").split(",") if one] or [None]
+        places, offsets = action.numbers("AT"), action.numbers("OFFSET")
+        for index, arg in enumerate(along):
+            wall: dict[str, Any] = {"side": "upper" if upper else "lower", "along": arg,
+                                    "at": None, "frames_past": None}
+            found.append(wall)
+            if arg not in names or len(places) != len(along) or (
+                    "OFFSET" in action.words and len(offsets) != len(along)):
+                continue
+            if variable:
+                wall.update(variable=variable, unit=variable_unit(variable))
+            column = names.index(arg)
+            past = values[:, column] - places[index]
+            if wraps[column]:
+                past = np.arctan2(np.sin(past), np.cos(past))
+            # PLUMED's OFFSET moves either wall inwards.
+            within = offsets[index] if offsets else 0.0
+            # Where it begins to act.
+            wall["at"] = places[index] - within if upper else places[index] + within
+            wall["frames_past"] = int(np.count_nonzero(
+                past + within > 0 if upper else past - within < 0))
+    return found
 
 
 def _cv_inefficiency(frame_cv: Any, periodic: Any) -> float:
