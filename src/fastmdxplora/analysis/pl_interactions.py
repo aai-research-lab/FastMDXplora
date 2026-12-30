@@ -464,9 +464,11 @@ class ProteinLigandInteractions(Analysis):
         if notes:
             import textwrap
 
+            # As wide as the figure: 72 characters to 6.4 inches.
+            width = max(30, int(11.2 * ax.figure.get_figwidth()))
             # Under the axis and its label: inside, they lay over the lowest
             # bars, which are the least present and so the ones noted.
-            ax.annotate("\n".join(textwrap.fill(note, 72) for note in notes),
+            ax.annotate("\n".join(textwrap.fill(note, width) for note in notes),
                         xy=(1, 0), xycoords="axes fraction", xytext=(0, -36),
                         textcoords="offset points", ha="right", va="top",
                         fontsize=8, color=colour("ANNOTATION"), annotation_clip=False)

@@ -304,6 +304,27 @@ def test_a_window_not_begun_is_carried_on_after_a_report(tmp_path, began, named)
     assert held[2]["setup_from"] == str(out / "seeds" / "window-02")
 
 
+@pytest.mark.parametrize("left", [None, "steered: {to: 0.5}\n  setup_from: {shared}"])
+@pytest.mark.parametrize("seeded", [True, False])
+def test_a_window_not_begun_is_given_what_the_others_have(tmp_path, began, seeded, left) -> None:
+    """With no pull and no system named, it was given nothing, and prepared a
+    system of its own: another box of water, recombined with the others."""
+    out = tmp_path / "out"
+    config = _config(**({"steered": PULL} if seeded else {}))
+    BatchExplorer(config_data=copy.deepcopy(config), output_dir=str(out)).run()
+    shared = out / "shared_setup" / "setup"
+    run = sorted((out / "runs").iterdir())[2]
+    run.rename(tmp_path / "never begun")
+    if left:            # by a report an earlier version wrote
+        run.mkdir()
+        (run / "resolved_config.yml").write_text(
+            "simulation:\n  " + left.replace("{shared}", str(shared)) + "\n", encoding="utf-8")
+    batch = BatchExplorer(config_data=copy.deepcopy(config), output_dir=str(out))
+    batch._maybe_prepare_once(["report"], None)
+    start = batch.run_specs[2].options["simulation"]["setup_from"]
+    assert start == str(out / "seeds" / "window-02" if seeded else shared)
+
+
 def test_a_window_named_stays_where_the_study_is_still_running(tmp_path, began, monkeypatch) -> None:
     from fastmdxplora.refusals import StudyError
     from fastmdxplora.simulation import resume

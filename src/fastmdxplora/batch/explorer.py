@@ -3536,6 +3536,9 @@ class BatchExplorer:
         """
         import yaml
 
+        self._give_each_window_its_cone()
+        shares = self._windows_share()
+        seeded = shares.get("steered") or (shares.get("umbrella") or {}).get("seed_from")
         for spec in self.run_specs:
             simulation = dict(spec.options.get("simulation") or {})
             index = (simulation.get("umbrella") or {}).get("index")
@@ -3550,9 +3553,17 @@ class BatchExplorer:
             except (OSError, yaml.YAMLError, AttributeError):
                 start = None
             seed = self.output_dir / "seeds" / f"window-{int(index):02d}"
-            if start is None and not (run / "simulation").is_dir() \
-                    and _a_prepared_system_is_there(seed):
-                start = str(seed)
+            if not (run / "simulation").is_dir():
+                # Not begun: its seed, or the system all the windows share.
+                # Its record is of an earlier report, which knew neither, and
+                # carried on with no start it prepared a system of its own,
+                # another box of water in one free energy.
+                shared = self.output_dir / "shared_setup" / "setup"
+                named = simulation.get("setup_from") or simulation.get("prepared_from")
+                if seeded and _a_prepared_system_is_there(seed):
+                    start = str(seed)
+                elif named or _a_prepared_system_is_there(shared):
+                    start = str(named or shared)
             if start:
                 simulation["prepared_from"] = simulation["setup_from"] = str(start)
             spec.options["simulation"] = simulation
