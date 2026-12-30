@@ -129,6 +129,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A stopping rule with two or more of its parts left out is refused once, with
+  all of them and a rule that is accepted; each was refused alone.
+- A stopping rule over `pair_distance` or `coordination_number` is refused where
+  `analysis.include` does not list it. They are run only where they are listed,
+  so the study simulated and then had nothing to judge.
 - The time between the frames of a DCD of your own can be given
   (`analysis.saving_interval_ps`, `--saving-interval-ps`), as the warning about
   it asks; no setting took it, so its figures were plotted against frame number.
