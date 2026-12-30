@@ -70,6 +70,9 @@ NOT_REFUSALS = frozenset({
     # recording did: judged as the trial's verdict where it is caught
     # (`validation/agent_eval.py`), never a study refused.
     "ReplayDiverged",
+    # A picture outside the study, refused to WeasyPrint, which leaves it
+    # out of the PDF with a warning (`report/pdf.py`).
+    "_NotInTheStudy",
 })
 
 #: Helpers that carry an inner refusal's code out to an outer raise. A site

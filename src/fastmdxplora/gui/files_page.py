@@ -266,6 +266,8 @@ def files_model(root: Path, records: list[dict[str, Any]], *,
             "href": record.get("href_here") or record.get("href") or "",
             "download_href": record.get("download_href") or "",
         }
+        if phase == "deposit" and rel.endswith(".zip"):
+            entry["earlier"] = _held(_of_an_earlier_version, root / rel)[0]
         if record.get("absolute_path"):
             entry["absolute_path"] = record["absolute_path"]
         files.append(entry)
@@ -489,6 +491,21 @@ def _bundle_said(path: Path) -> str:
     return said + (". An earlier version made this one: it may hold your conversations with the "
                    "Agent, your notes and your folders' names, until the report is written again"
                    if earlier else "")
+
+
+def _of_an_earlier_version(path: Path) -> bool:
+    """Whether an earlier version wrote the data deposit at ``path``, with
+    the person's folders and computer named in it."""
+    import zipfile
+
+    from fastmdxplora import record_access
+    from fastmdxplora.deposit import NAMES_NOBODY
+
+    try:
+        with record_access.open_binary(path) as opened, zipfile.ZipFile(opened) as made:
+            return made.comment != NAMES_NOBODY
+    except (OSError, zipfile.BadZipFile):
+        return False
 
 
 def _load_json_list(path: Path) -> list[dict[str, Any]]:
@@ -785,6 +802,10 @@ def _section(key: str, title: str, meta: str, body: str, extra: str = "") -> str
 def _meta(entries: list[dict[str, Any]], note: str = "") -> str:
     count = len(entries)
     said = f'{count} file{"s" if count != 1 else ""} · {human_size(sum(e["size"] for e in entries))}'
+    earlier = [e["name"] for e in entries if e.get("earlier")]
+    if earlier:
+        note = (f"{' and '.join(earlier)}, written by an earlier version, may name your home "
+                "folder and your computer: prepare the deposit again before you publish it")
     return escape(said + (f" · {note}" if note else ""))
 
 

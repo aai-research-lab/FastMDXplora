@@ -143,6 +143,10 @@ list, and its files' paths and names are replaced in the same way. It is a
 copy of your study, not one made to be opened by somebody else: it has no
 checksums, and `fastmdx gui --open` does not open it.
 
+A data deposit made on the Files page follows the same list and the same
+replacements. Its `SHA256SUMS` is of the files as they are in it, and its
+`README.md` says what each placeholder stands for.
+
 The report's PDF is made again for a share with everything in it and for the
 bundle, since a PDF names your folders in its text and its links. Where it
 cannot be (WeasyPrint is not installed, say) it is left out, and said so;

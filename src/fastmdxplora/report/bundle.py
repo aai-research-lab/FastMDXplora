@@ -138,10 +138,6 @@ WRITTEN_AS_IT_ENDS = ("resolved_config.yml", "simulation/live_status.json",
 NAMES_NOBODY = b"FastMDXplora project bundle, 2"
 
 
-#: Why a prepared system's file is left out.
-NAMES_A_FOLDER = "it names a folder of this computer, and is of use only as it is"
-
-
 #: Up to this, a bundle is refreshed in a copy and put in its place, so one
 #: killed meanwhile is left as it was. Past it a copy takes the disk and the
 #: time of the trajectory again, and its end is written in place.
@@ -261,7 +257,13 @@ def _put_as_it_was(archive: zipfile.ZipFile, was: zipfile.ZipFile, one: zipfile.
     one made of it, as it was but for its paths and names: whether that is
     done (not for what goes in as it was), and why it was left out. A document
     no longer the study's own cannot be made again, and is left out."""
-    from fastmdxplora.sharing.pack import _AS_THEY_ARE, _NOT_TEXT, text_of, text_scrubbed
+    from fastmdxplora.sharing.pack import (
+        _AS_THEY_ARE,
+        _NOT_TEXT,
+        NAMES_A_FOLDER,
+        text_of,
+        text_scrubbed,
+    )
 
     name = one.filename
     path = PurePosixPath(name)
@@ -294,31 +296,12 @@ def _put(archive: zipfile.ZipFile, path: Path, name: str, scrub: "_Scrubber") ->
     """Write the study's file at ``path`` into the bundle as ``name``, its
     paths and names said as a shared study says them; why it was left out,
     where they cannot be."""
-    from fastmdxplora.sharing import ShareRefused
-    from fastmdxplora.sharing.pack import (
-        _AS_THEY_ARE,
-        UNSCRUBBED_DOCUMENT,
-        document_scrubbed,
-        text_of,
-        text_scrubbed,
-    )
+    from fastmdxplora.sharing.pack import as_given
 
-    body: bytes | None = None
-    held = text_of(name, path, scrub)
-    if path.name in _AS_THEY_ARE:
-        # A run finds its system by its content: whole, or not at all.
-        if held is not None and scrub.left(held[0], hosts=False):
-            return NAMES_A_FOLDER
-    elif held is not None:
-        text, used, _ = text_scrubbed(name, held[0], scrub)
-        if used:
-            body = text.encode(held[1])
-    else:
-        try:
-            body = document_scrubbed(name, path, scrub)
-        except ShareRefused as exc:
-            logger.warning("bundle: %s is left out: %s (%s)", name, UNSCRUBBED_DOCUMENT, exc)
-            return UNSCRUBBED_DOCUMENT
+    body, _, why = as_given(name, path, scrub)
+    if why:
+        logger.warning("bundle: %s is left out: %s", name, why)
+        return why
     if body is None:
         archive.write(path, arcname=name)
     else:

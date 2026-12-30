@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+from typing import Any
 from fastmdxplora.refusals import CodedError
 
 __all__ = ["render_pdf", "PdfUnavailable", "STYLESHEET"]
@@ -127,12 +128,15 @@ def render_pdf(
     *,
     title: str = "FastMDXplora report",
     text: str | None = None,
+    within: Path | None = None,
 ) -> Path:
     """Write ``report.pdf`` beside the Markdown it came from.
 
     ``text``: the report as it is said to somebody else, in place of what the
     file holds. A link in it to a file of the study is then left as words: in
-    a PDF it is the file's whole path on this computer.
+    a PDF it is the file's whole path on this computer. ``within``: the folder
+    its pictures are read from, and nowhere else: not a file elsewhere on this
+    computer, nor an address.
 
     Raises :class:`PdfUnavailable` where the tools are absent, naming what to
     install. The caller decides whether that is fatal; for the report phase it
@@ -191,9 +195,49 @@ def render_pdf(
         html = _LINK_TO_A_FILE.sub("<a>", html)
     # Resolved against the report's own directory, so the figures it references
     # by relative path are found rather than silently dropped.
-    document = HTML(string=html, base_url=str(markdown_path.parent))
+    only = {} if within is None else {"url_fetcher": _files_of(Path(within))}
+    document = HTML(string=html, base_url=str(markdown_path.parent), **only)
     document.write_pdf(str(target), stylesheets=[CSS(string=STYLESHEET)])
     return target
+
+
+class _NotInTheStudy(ValueError):
+    """Said to WeasyPrint, which leaves the picture out and warns."""
+
+
+def _files_of(folder: Path) -> Any:
+    """What WeasyPrint reads a picture with, held to the files in ``folder``:
+    it leaves out, with a warning, one that is refused."""
+    from urllib.parse import urlsplit
+    from urllib.request import url2pathname
+
+    inside = folder.resolve()
+
+    def held(url: str) -> None:
+        parts = urlsplit(url)
+        if parts.scheme != "data" and not (
+                parts.scheme == "file"
+                and Path(url2pathname(parts.path)).resolve().is_relative_to(inside)):
+            raise _NotInTheStudy(f"{url} is not in the study")
+
+    try:
+        from weasyprint.urls import URLFetcher
+    except ImportError:
+        # Before 68 a function, not a class.
+        from weasyprint import default_url_fetcher
+
+        def fetch(url: str, *args: Any, **kwargs: Any) -> Any:
+            held(url)
+            return default_url_fetcher(url, *args, **kwargs)
+
+        return fetch
+
+    class Held(URLFetcher):
+        def fetch(self, url: str, headers: Any = None) -> Any:
+            held(url)
+            return super().fetch(url, headers)
+
+    return Held()
 
 
 def try_render_pdf(

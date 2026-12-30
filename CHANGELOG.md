@@ -157,6 +157,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   prepared; and the pull that seeds the windows ran at the study's
   temperature, not theirs. The pull's price and its GPU are read from the
   windows' settings too.
+- **A data deposit made on the Files page no longer names your home folder or
+  your computer.** They are replaced by placeholders, as in a shared study,
+  your tags and notes are left out, and `SHA256SUMS` is of the files as
+  deposited. A file that cannot be given without them is left out, and the
+  page and the deposit's README say so. A deposit written before may name
+  them: write it again before you publish it.
+- A study named by a relative folder (`-o study`), analysed and then moved, is
+  shared without the folder it ran in, which its analyses' record named.
 - **The report's `project_bundle.zip` no longer carries what is yours alone.**
   It held your conversations with the Agent, your tags and private note, the
   record of the process that ran the study, and your user name, home folder
