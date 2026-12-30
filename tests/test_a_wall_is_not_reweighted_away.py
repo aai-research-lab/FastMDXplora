@@ -45,7 +45,7 @@ def test_the_frames_past_a_wall_are_counted_and_said(tmp_path) -> None:
     assert f"**{past} of the 200 frames were above the wall at 0.9 on `cv`, and" in section
     assert "Reweighted (as held)" in section and "equilibrium" not in section
     assert "-2" not in section and "unbiased average" not in section
-    assert "with what else held the system in the run still on" in line
+    assert "the average of the system as it was held (see the table)" in line
 
 
 @pytest.mark.parametrize("script", [

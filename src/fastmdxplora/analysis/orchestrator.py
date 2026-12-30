@@ -258,6 +258,9 @@ class AnalysisOrchestrator:
         #: Whether the frames are another run's than the study's in whose
         #: folder they are analysed (`analyze.run` says): its bias is not theirs.
         self.frames_of_another_run = False
+        #: Whether they are from the run's own trajectory, not another file of
+        #: its frames, whose times may be its own.
+        self.the_run_s_file = True
         #: Whether whoever gave the trajectory gave its interval too, and not
         #: the record of the run that wrote it (`analyze.run` says).
         self.interval_given = saving_interval_ps is not None
@@ -453,6 +456,7 @@ class AnalysisOrchestrator:
                 solute_image=solute_image,
                 solute_image_series=image_series,
                 trajectory=self.traj,
+                the_run_s_file=self.the_run_s_file,
             )
         except Exception as exc:  # noqa: BLE001
             logger.exception("Reweighting failed")

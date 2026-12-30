@@ -468,10 +468,26 @@ def _c_of_t_nd(
 # ---------------------------------------------------------------------------
 # The weights for a run
 # ---------------------------------------------------------------------------
+#: Said where another file of a run's frames is not at the times it is given.
+TIMES_NOT_THE_RUN_S = (
+    "The file analysed is not the run's own trajectory, and its frames are not those the run "
+    "saved at the times they are given, so which hills each frame felt is not known. The frames "
+    "of a file are timed from its first: to weight a part of a run, analyse its own trajectory "
+    "with `analysis.first`, `analysis.last` or `analysis.stride`.")
+#: And where the run's own frames are not there to compare, or tell nothing.
+TIMES_NOT_CHECKED = (
+    "The file analysed is not the run's own trajectory, and it could not be checked that its "
+    "frames are the run's at the times they are given, so which hills each frame felt is not "
+    "known. To weight them, analyse the run's own trajectory, or a copy with all the atoms "
+    "that the run saved.")
+
+
 def weights_for_run(
     output_dir: Path,
     frame_times_ps: Any,
     trajectory: Any = None,
+    *,
+    the_run_s_file: bool = True,
 ) -> tuple[Weights | None, dict[str, Any]]:
     """Per-frame weights undoing the metadynamics bias, where one was applied.
 
@@ -486,6 +502,11 @@ def weights_for_run(
     neither can be had the variable is read between the rows, and not PLUMED's
     bias column: the bias is a sum of narrow Gaussians, which a straight line
     misstates far more.
+
+    ``the_run_s_file`` is False for another file of the run's frames, whose
+    times are counted from its own start: a second half was weighted with the
+    hills of the first. Its frames are weighted where they are the run's at
+    the times they are given, by the run's own or by PLUMED's rows.
     """
     from fastmdxplora.analysis.frame_coordinate import (
         between_rows, coordinate_of_frames, rows_of_frames)
@@ -577,6 +598,28 @@ def weights_for_run(
             source = "computed from the frame, where PLUMED wrote no row at it"
         else:
             source = "on the line between PLUMED's rows, where it wrote none at the frame"
+    if not the_run_s_file and trajectory is not None:
+        from fastmdxplora.analysis.frame_coordinate import (
+            DISAGREES, NOT_ITS_FRAMES, same_frames)
+
+        its_own = same_frames(trajectory, colvar_path.parent)
+        if its_own is None and not missed:
+            _none, why_not = coordinate_of_frames(
+                trajectory, colvar_path.parent, cv_names, table, colvar["time"], rows,
+                np.median(np.asarray(hills.sigma, dtype=float).reshape(len(hills), -1), axis=0),
+                wraps)
+        if its_own is None:
+            its_own = True if not why_not else None
+            # The run's own there and nothing told by it (places rounded, atoms
+            # numbered otherwise), a coordinate that is off tells no more.
+            if (why_not in (DISAGREES, NOT_ITS_FRAMES)
+                    and not (colvar_path.parent / "production.dcd").is_file()):
+                its_own = False
+        if not its_own:
+            provenance["reason"] = (TIMES_NOT_CHECKED if its_own is None
+                                    else TIMES_NOT_THE_RUN_S)
+            return None, provenance
+        provenance["frames_checked"] = True
     provenance["frame_coordinate"] = {
         "source": source, "frames_between_rows": missed, "frames": int(times.size),
         "interpolated": bool(missed and own is None),
@@ -908,6 +951,7 @@ def reweight_results(
     solute_image: dict[str, Any] | None = None,
     solute_image_series: Any = None,
     trajectory: Any = None,
+    the_run_s_file: bool = True,
 ) -> dict[str, Any] | None:
     """Recompute every reweightable average against the metadynamics bias.
 
@@ -958,9 +1002,21 @@ def reweight_results(
             json.dumps(record, indent=2), encoding="utf-8")
         return record
 
-    weights, provenance = weights_for_run(Path(output_dir), frame_times_ps, trajectory)
+    weights, provenance = weights_for_run(Path(output_dir), frame_times_ps, trajectory,
+                                          the_run_s_file=the_run_s_file)
     if weights is None:
         method = biasing_method(Path(output_dir))
+        if provenance.get("reason") in (TIMES_NOT_THE_RUN_S, TIMES_NOT_CHECKED):
+            logger.warning("Not reweighted: %s", provenance["reason"])
+            record = {"n_frames": int(n_frames), "applies": False,
+                      "biasing_method": method or "metadynamics",
+                      "reason": provenance["reason"], "quantities": [], "populations": [],
+                      "warnings": []}
+            directory = Path(output_dir) / "reweighted"
+            directory.mkdir(parents=True, exist_ok=True)
+            (directory / "reweighted_averages.json").write_text(
+                json.dumps(record, indent=2), encoding="utf-8")
+            return record
         if method is None or method not in NOT_REWEIGHTABLE:
             # Either an ordinary run, whose averages are already equilibrium
             # averages, or metadynamics whose bias could not be read -- and

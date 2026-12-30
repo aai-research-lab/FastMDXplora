@@ -56,19 +56,88 @@ STRUCTURAL = frozenset({"rmsd", "rg", "sasa"})
 A_YES_SAYS = "A yes under equilibrated says that the frames averaged show no trend, and no more."
 
 
+#: The reason given for a record of another file's frames made before 2.6.2.
+NOT_CHECKED_WHOSE = (
+    "The analyses were made from a file not known to be the one this study saved, and the version "
+    "that reweighted them did not check that its frames are this run's at the times they are "
+    "given, so those averages are not shown. Analyse it again with this version.")
+
+
+def weighted_by(project_root: Path | str) -> str | None:
+    """How another file's frames were weighted: ``"checked"`` to be the run's,
+    ``"unchecked"`` by a version that did not look, None where they were not."""
+    record = _as_written(Path(project_root))
+    if not record or not record.get("applies", True):
+        return None
+    return ("checked" if (record.get("provenance") or {}).get("frames_checked")
+            else "unchecked")
+
+
+def weighted_unchecked(project_root: Path | str) -> str | None:
+    """The file, not the one the study saved, that a version before 2.6.2
+    reweighted without looking whose frames it holds; else None."""
+    import os
+
+    from fastmdxplora.analysis.analyze import own_frames
+    from fastmdxplora.config.recorded import _analysis_said, is_its_own
+
+    root = Path(project_root).absolute()
+    if weighted_by(root) != "unchecked":
+        return None
+    said = _analysis_said(root)
+    read = said.get("trajectory_read_at") or said.get("trajectory_input")
+    if not isinstance(read, str):
+        return None
+    try:
+        own = own_frames(root)[0]
+        if Path(read).is_absolute() and Path(read).is_file() and own.is_file() \
+                and own.samefile(read):
+            return None
+        # A path typed relative is from a folder 2.6.1 does not name, but the
+        # analyses' own folders are written as seen from the same one.
+        wrote = next((Path(one["output_dir"]).parent.parent
+                      for one in (said.get("results") or {}).values()
+                      if isinstance(one, dict) and isinstance(one.get("output_dir"), str)), None)
+        if not Path(read).is_absolute() and wrote is not None and not wrote.is_absolute():
+            its_own = os.path.normpath(read) in {
+                os.path.normpath(wrote / "simulation" / "production.dcd"),
+                os.path.normpath(wrote / own.relative_to(root))}
+        else:
+            its_own = is_its_own(read, root, phases=("analysis",))
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        return None
+    # Where it cannot be told, the report says that (`frames_not_told`).
+    return read if its_own is False else None
+
+
+def read_within_the_study(project_root: Path | str) -> bool:
+    """Whether the file the analyses read was in the study, by its record:
+    where the study was then, wherever it is now."""
+    from fastmdxplora.config.recorded import _analysis_said
+
+    root = Path(project_root)
+    said = _analysis_said(root.absolute())
+    read, there = said.get("trajectory_read_at"), said.get("analysed_in")
+    if not isinstance(read, str):
+        return False
+    homes = [root.absolute(), *([Path(there).parent] if isinstance(there, str) else [])]
+    # Through links, as `analyze` judges it: one in the study to another's
+    # trajectory is another's.
+    return any(Path(read).resolve().is_relative_to(home.resolve()) for home in homes)
+
+
 def biased_by(project_root: Path | str) -> str | None:
     """The method that biased the frames the analyses read, or None: none of a
     trajectory from outside the study, whatever the study in whose folder it is
     read. One inside it is the study's own, whole or a part."""
     from fastmdxplora.analysis.reweighted_averages import biasing_method
-    from fastmdxplora.config.recorded import _analysis_said
     from fastmdxplora.simulation.sampling_ask import made_elsewhere
 
     root = Path(project_root)
     try:
-        read = _analysis_said(root.absolute()).get("trajectory_read_at")
-        within = isinstance(read, str) and Path(read).is_relative_to(root.absolute())
-        if not within and made_elsewhere(root):
+        if (not read_within_the_study(root) and made_elsewhere(root)
+                # Weighted, its frames were found to be the run's.
+                and weighted_by(root) != "checked"):
             return None
         # A script of one's own leaves its hills, and no marker of a method.
         return biasing_method(root / "analysis") or (
@@ -83,12 +152,23 @@ def _record_path(project_root: Path) -> Path:
 
 
 def load_reweighted(project_root: Path) -> dict[str, Any] | None:
-    """What the analysis phase computed, or None where no bias applied.
+    """What the analysis phase computed, or None where no bias applied. Of
+    another file's frames, weighted by a version that did not look whose they
+    were, the reason alone: no page then gives its averages.
 
     Absent for plain MD, for a steered pull and for an umbrella window, and
     that absence is not a gap: none of those has a set of weights that
     recovers an equilibrium average, which the methods text already says.
     """
+    record = _as_written(project_root)
+    if record is None or weighted_unchecked(project_root) is None:
+        return record
+    return {**record, "applies": False, "quantities": [], "populations": [], "warnings": [],
+            "reason": NOT_CHECKED_WHOSE}
+
+
+def _as_written(project_root: Path) -> dict[str, Any] | None:
+    """The record as the analysis wrote it."""
     import json
 
     path = _record_path(project_root)
@@ -230,8 +310,8 @@ def reweighted_line(record: dict[str, Any] | None, analysis: str,
         return (
             f"**Reweighted mean: {_with_spread(item.get('reweighted_mean'), item.get('reweighted_std'), item.get('reweighted_standard_error'))}**"
             + (", the equilibrium average," if still_held(project_root, record) is None
-               else ", the average with what else held the system in the run still on,")
-            + (" on too few independent samples to rest on,"
+               else ", the average of the system as it was held (see the table),")
+            + (" from too few independent samples to rely on,"
                if isinstance(independent, (int, float))
                and independent < THIN_INDEPENDENT_SAMPLES else "")
             + " recovered from the deposited bias on "

@@ -447,6 +447,16 @@ def _made_from_elsewhere(project_root: Path) -> str:
 
     from fastmdxplora.analysis.analyze import frames_from_elsewhere, frames_not_told
 
+    from fastmdxplora.report.reweighted import weighted_unchecked
+
+    if named := weighted_unchecked(project_root):
+        return (f"**The averages after reweighting are not to be used:** the analyses were made "
+                f"from `{named}`, not known to be the file this study saved, and the version that reweighted "
+                "them did not check that its frames are this run's at the times they are given. "
+                "A file from outside the study is reweighted only where its frames are found to "
+                "be this run's. Analyse it again: "
+                f"`fastmdx analyze --output {shlex.quote(str(Path(project_root).absolute()))} "
+                "--rerun`.")
     unsure = frames_not_told(project_root)
     if unsure:
         return (f"**It cannot be told whether the analyses are of the trajectory this study "
@@ -454,8 +464,26 @@ def _made_from_elsewhere(project_root: Path) -> str:
                 "this study simulated. To make them from this study's own: "
                 f"`fastmdx analyze --output {shlex.quote(str(project_root))} --rerun`.")
     read = frames_from_elsewhere(project_root)
+    if not read:
+        return ""
+    from fastmdxplora import record_access
+    from fastmdxplora.analysis.reweighted_averages import biasing_method
+    from fastmdxplora.report.reweighted import read_within_the_study, weighted_by
+
+    if read_within_the_study(project_root):
+        return (f"**The analyses are not of the study's whole trajectory as it was saved:** they "
+                f"were made from another file in its folder, `{read}`.")
+    if weighted_by(project_root) == "checked":
+        return (f"**The analyses are not of the file this study saved:** they were made from "
+                f"`{read}`, whose frames agree with what this study's run recorded, so the "
+                "averages after reweighting are given as well.")
+    biased = (biasing_method(project_root / "analysis")
+              or record_access.is_file(project_root / "simulation" / "HILLS"))
     return (f"**The analyses are not of the trajectory this study simulated:** they were made "
-            f"from `{read}`." if read else "")
+            f"from `{read}`." + (
+                " This study's run was biased. Whether that bias acted on those frames is not "
+                "known, so the averages are of the frames as they are, and nothing is reweighted."
+                if biased else ""))
 
 
 def _recorded_means(project_root: Path) -> dict[str, dict[str, Any]]:

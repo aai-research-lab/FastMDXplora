@@ -129,6 +129,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A part of a metadynamics run, cut to a file of its own, is no longer reweighted with
+  the hills of another part: its frames are timed from the file's first, so a second
+  half was weighted by the bias of the first. The frames are compared with the run's own,
+  by the atoms both hold, and what does not match or cannot be checked is not reweighted.
+  A study whose other file 2.6.1 reweighted without looking no longer shows those
+  averages, and says to analyse it again.
+- The report says so where the frames analysed are from outside a study whose own run was
+  biased. Only the terminal did.
 - The report of a study whose first piece was stopped before its record gives the
   settings a later piece recorded, where it said that none were.
 - A potential energy that trends is no longer put down to the integration: every

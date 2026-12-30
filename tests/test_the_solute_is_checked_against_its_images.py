@@ -793,7 +793,7 @@ class TestANoteNotAWithheldError:
         rng = np.random.default_rng(0)
         series = 1.0 + 0.05 * rng.normal(size=n)
         monkeypatch.setattr(rw, "biasing_method", lambda _: "metadynamics")
-        monkeypatch.setattr(rw, "weights_for_run", lambda *_: (
+        monkeypatch.setattr(rw, "weights_for_run", lambda *_, **__: (
             Weights(values=np.ones(n), effective_sample_size=float(n), converged=True),
             {"cv_statistical_inefficiency": 1.0}))
 

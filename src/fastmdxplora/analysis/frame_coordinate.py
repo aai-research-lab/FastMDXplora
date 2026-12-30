@@ -23,7 +23,7 @@ from fastmdxplora.utils.logging import get_logger
 
 logger = get_logger("analysis.frame_coordinate")
 
-__all__ = ["between_rows", "coordinate_of_frames", "rows_of_frames"]
+__all__ = ["between_rows", "coordinate_of_frames", "rows_of_frames", "same_frames"]
 
 #: How far a value computed here may lie from PLUMED's, where both exist, in
 #: hill widths: the hills summed at it then differ by well under a hundredth
@@ -45,6 +45,8 @@ SEARCHED = 20
 MOST_WORK = 1_000_000_000
 
 #: Of a definition written in a way that is not read here.
+DISAGREES = "what the frames give does not agree with PLUMED's own values"
+NOT_ITS_FRAMES = "the trajectory is not the run's own, and has no frame to check it by"
 NOT_KNOWN = "its definition is not one that can be computed here"
 
 
@@ -378,6 +380,7 @@ class _TheRun:
         self.apart = (float(settings["trajectory_interval_steps"])
                       * float(settings["timestep_fs"]) / 1000)
         self.path, self.like = simulation / "production.dcd", traj
+        self.topology = traj.topology
 
     def times(self) -> np.ndarray:
         import mdtraj as md
@@ -397,10 +400,121 @@ class _TheRun:
                 if length is not None:
                     lengths.append(length[0] / 10)
                     angles.append(angle[0])
-        found = md.Trajectory(np.array(xyz), self.like.topology)
+        found = md.Trajectory(np.array(xyz), self.topology)
         if self.like.unitcell_vectors is not None and len(lengths) == len(chosen):
             found.unitcell_lengths, found.unitcell_angles = np.array(lengths), np.array(angles)
         return found
+
+
+#: How far, in nm, a distance within one molecule may differ between two copies
+#: of a frame: a compressed file rounds each place to 0.001 nm.
+SAME_WITHIN_NM = 0.005
+#: Up to here it tells nothing: a file rounded to 0.01 nm, or a frame just after.
+NOT_THE_SAME_NM = 0.02
+#: Atoms compared, spread over those both files hold.
+ATOMS_COMPARED = 80
+
+
+def _molecule_of(topology: Any) -> np.ndarray:
+    """A number for each atom, one for all of a molecule: what bonds join, and
+    a residue whose bonds the file does not give."""
+    of = np.arange(topology.n_atoms)
+
+    def root(i: int) -> int:
+        while of[i] != i:
+            of[i] = of[of[i]]
+            i = of[i]
+        return i
+
+    for residue in topology.residues:
+        first = None
+        for atom in residue.atoms:
+            first = atom.index if first is None else first
+            of[root(atom.index)] = root(first)
+    for one, other in topology.bonds:
+        of[root(one.index)] = root(other.index)
+    return np.array([root(i) for i in range(topology.n_atoms)])
+
+
+def same_frames(traj: Any, simulation: Path | str) -> bool | None:
+    """Whether the frames of a file are the run's own at the times the file
+    gives them; None where that cannot be told.
+
+    Judged by distances within each molecule, between the atoms both files
+    hold: a copy with atoms left out, turned onto a reference or with its
+    molecules put in another copy of the box keeps them, and another part of
+    the run does not. Between two molecules of one chain (its ions, its
+    lipids) a distance changes with the copy of the box.
+    """
+    import mdtraj as md
+
+    simulation = Path(simulation)
+
+    def named(topology: Any, by_chain: bool) -> dict[tuple, int]:
+        found: dict[tuple, int] = {}
+        twice = set()
+        for atom in topology.atoms:
+            if atom.residue.is_water:
+                continue
+            residue = atom.residue
+            key = (getattr(residue.chain, "chain_id", None) if by_chain else None,
+                   residue.resSeq, residue.name, atom.name)
+            if key in found:
+                twice.add(key)
+            found[key] = atom.index
+        return {key: at for key, at in found.items() if key not in twice}
+
+    try:
+        saved = simulation / "trajectory_topology.pdb"
+        topology = md.load_topology(str(saved if saved.is_file()
+                                        else simulation / "topology.pdb"))
+        # By chain, unless the file's chains are not named as the run's are;
+        # then what is in two chains is left out.
+        for by_name in (True, False):
+            ours, theirs = named(traj.topology, by_name), named(topology, by_name)
+            both = [key for key in ours if key in theirs]
+            if len(both) > 1:
+                break
+        # Residues numbered otherwise match some atoms by chance, and wrongly.
+        if len(both) < len(ours):
+            return None
+        molecule = _molecule_of(topology)
+        together: dict[int, list[tuple]] = {}
+        for key in both:
+            together.setdefault(int(molecule[theirs[key]]), []).append(key)
+        pairs = []
+        # The largest first, so that many small ones do not take its place.
+        for keys in sorted(together.values(), key=len, reverse=True)[:ATOMS_COMPARED]:
+            of = _some(np.arange(len(keys)), max(4, ATOMS_COMPARED * len(keys) // len(both)))
+            pairs += [(keys[a], keys[b]) for i, a in enumerate(of) for b in of[i + 1:]]
+        here = _some(np.arange(traj.n_frames), FRAMES_READ_TO_CHECK)
+        if not pairs or not here.size:
+            return None
+        run = _TheRun(traj, simulation)
+        run.topology = topology
+        saved_at = run.times()
+        same = rows_of_frames(np.asarray(traj.time, float)[here], saved_at)
+        if np.any(same < 0):
+            return False
+
+        def apart(held: Any, chosen: np.ndarray, index: dict[tuple, int]) -> np.ndarray:
+            first = np.array([index[a] for a, _b in pairs])
+            second = np.array([index[b] for _a, b in pairs])
+            return np.array([np.linalg.norm(held.xyz[f][first] - held.xyz[f][second], axis=1)
+                             for f in chosen])
+
+        every = np.arange(len(here))
+        own = apart(run.frames(same), every, theirs)
+        most = float(np.max(np.abs(apart(traj, here, ours) - own)))
+        if most > SAME_WITHIN_NM:
+            return False if most > NOT_THE_SAME_NM else None
+        # A rigid piece has the same distances in every frame, and tells nothing.
+        other = apart(run.frames((same + len(saved_at) // 2) % len(saved_at)), every, theirs)
+        moved = np.any(np.abs(other - own) > SAME_WITHIN_NM, axis=1)
+        return True if moved.any() else None
+    except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+        logger.debug("The file's frames were not compared with the run's: %r", exc)
+        return None
 
 
 def _some(of: np.ndarray, most: int) -> np.ndarray:
@@ -465,8 +579,7 @@ def coordinate_of_frames(traj: Any, simulation: Path | str, labels: list[str],
                 here = _some(np.arange(traj.n_frames), FRAMES_READ_TO_CHECK)
                 same = rows_of_frames(np.asarray(traj.time, float)[here], saved)
                 if np.any(same < 0):
-                    raise NotComputed("the trajectory is not the run's own, and has no frame "
-                                      "to check it by")
+                    raise NotComputed(NOT_ITS_FRAMES)
                 if on.size >= FRAMES_TO_CHECK_ON:
                     few, twins = run.frames(on), run.frames(same)
             except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -476,12 +589,11 @@ def coordinate_of_frames(traj: Any, simulation: Path | str, labels: list[str],
                                   "to check it by")
             every = np.arange(len(here))
             if not agrees(values(traj, here), values(twins, every)):
-                raise NotComputed("the trajectory is not the run's own, and has no frame to "
-                                  "check it by")
+                raise NotComputed(NOT_ITS_FRAMES)
             checked, theirs = values(few, np.arange(few.n_frames)), plumed[found[on]]
         if not agrees(checked, theirs):
-            raise NotComputed("what the frames give does not agree with PLUMED's own values")
-        return values(traj, missed), ""
+            raise NotComputed(DISAGREES)
+        return (values(traj, missed) if missed.size else np.empty((0, len(labels)))), ""
     except NotComputed as why:
         return None, str(why)
     except Exception as exc:  # noqa: BLE001 - a refinement: the averages stand without it

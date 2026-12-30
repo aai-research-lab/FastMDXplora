@@ -79,10 +79,10 @@ def test_less_than_one_sample_is_no_equilibrium_average() -> None:
     line = reweighted_line(record, "rg")
     assert "No reweighted mean is given" in line and "7.194" not in line
     line = reweighted_line({**record, "independent_samples": 3.0}, "rg")
-    assert ", the equilibrium average, on too few independent samples to rest on, rec" in line
+    assert ", the equilibrium average, from too few independent samples to rely on, rec" in line
     held = {"walls": [{"side": "upper", "along": "outside", "at": None, "frames_past": None}]}
     line = reweighted_line({**record, "independent_samples": 3.0, "provenance": held}, "rg")
-    assert "what else held the system in the run still on, on too few independent" in line
+    assert "as it was held (see the table), from too few independent samples" in line
     line = reweighted_line({**record, "independent_samples": 12.0}, "rg")
     assert "7.194" in line and ", the equilibrium average, recovered" in line
 
@@ -112,12 +112,30 @@ def test_a_trajectory_from_elsewhere_is_not_biased_by_the_study_it_is_read_in(tm
         "trajectory_read_at": str(tmp_path / "theirs.dcd"),
         "analysed_in": str(root / "analysis")}))
     assert biased_by(root) is None and sampling_asked_for(root, ran_elsewhere=True) is not None
+    from fastmdxplora.report.document import _made_from_elsewhere
+
+    # Said on the report, not in the terminal alone.
+    assert "Whether that bias acted on those frames is not known" in _made_from_elsewhere(root)
     # A copy in the study's folder, water taken out, is the study's.
     (root / "dry.dcd").write_bytes(b"2")
     (root / "analysis" / "analysis_manifest.json").write_text(json.dumps({
         "trajectory_input": "dry.dcd", "trajectory_read_at": str(root / "dry.dcd"),
         "analysed_in": str(root / "analysis")}))
     assert biased_by(root) == "metadynamics"
+    said = _made_from_elsewhere(root)
+    assert "another file in its folder" in said and "not known" not in said
+    # Through a link to the study as well.
+    (tmp_path / "link").symlink_to(root, target_is_directory=True)
+    assert biased_by(tmp_path / "link") == "metadynamics"
+    # One in it to another's trajectory is another's.
+    (root / "linked.dcd").symlink_to(tmp_path / "theirs.dcd")
+    record = root / "analysis" / "analysis_manifest.json"
+    was = record.read_text()
+    record.write_text(was.replace("dry.dcd", "linked.dcd"))
+    assert biased_by(root) is None
+    record.write_text(was)
+    # And once the study is renamed, by what its record says of where it was.
+    assert biased_by(root.rename(tmp_path / "renamed")) == "metadynamics"
 
 
 def test_a_spring_beside_the_hills_still_holds_the_system(tmp_path) -> None:
