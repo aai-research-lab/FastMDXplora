@@ -199,6 +199,9 @@ class HBonds(Analysis):
             periodic=self.periodic,
             freq=self.freq,
             candidate_freq=self.candidate_freq,
+            # The mean turns on both, and neither was recorded.
+            sidechain_only=self.sidechain_only,
+            exclude_water=self.exclude_water,
             count_multiplier=self.count_multiplier,
         )
 
@@ -285,7 +288,9 @@ class HBonds(Analysis):
                 (occupancy > self.freq).sum()
             )
             self.options["n_candidate_bonds"] = int(len(bonds))
-            counts = self.count_multiplier * counts
+        # For either criterion: under Wernet-Nilsson it was logged, recorded
+        # and not applied.
+        counts = self.count_multiplier * counts
 
         return pd.DataFrame({"frame": np.arange(traj.n_frames), "n_hbonds": counts})
 

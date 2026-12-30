@@ -29,6 +29,14 @@ import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
+from fastmdxplora.report.definitions import (
+    definitions_said,
+    ions_said,
+    ordinal,
+    references_said,
+    water_named,
+)
+
 __all__ = ["methods_paragraphs", "missing_from_methods", "CHECKLIST"]
 
 #: What each integrator is called in the literature. The identifiers are FastMDXplora's
@@ -1075,11 +1083,11 @@ def _frames_said(project_root: Any, record: dict[str, Any], extended: Any) -> st
            and PurePosixPath(name.replace("\\", "/")).parts[-2:] == ("simulation", "production.dcd"))
     span = ""
     if first or last is not None:
-        span = (f"the {_ordinal(first + 1)} to the "
-                + ("last" if last is None else _ordinal(int(last))))
+        span = (f"the {ordinal(first + 1)} to the "
+                + ("last" if last is None else ordinal(int(last))))
     said = "Of the frames written, "
     if stride > 1:
-        said += (f"every {_ordinal(stride)} was "
+        said += (f"every {ordinal(stride)} was "
                  + (f"taken, and of those {span} were analysed" if span else "analysed")
                  + ("" if one else f", counted in each of the {len(files)} trajectory files"))
     else:
@@ -1096,9 +1104,30 @@ def _frames_said(project_root: Any, record: dict[str, Any], extended: Any) -> st
     return said + "."
 
 
-def _ordinal(number: int) -> str:
-    end = "th" if 10 <= number % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
-    return f"{number:,}{end}"
+def _ligand_force_field(setup: dict[str, Any]) -> Any:
+    """What a ligand was parameterized with: as built, then as asked for, and
+    the protein force field's own pairing only where neither is recorded."""
+    resolved = setup.get("resolved_forcefield")
+    resolved = resolved if isinstance(resolved, dict) else {}
+    built = resolved.get("ligand")
+    return ((built.get("small_molecule_forcefield") if isinstance(built, dict) else None)
+            or _get(setup, "ligand_forcefield") or resolved.get("small_molecule_forcefield"))
+
+
+def _a_box(shape: Any) -> str:
+    """The box's shape with its article ("a octahedron box")."""
+    return f"{'an' if str(shape)[:1].lower() in 'aeiou' else 'a'} {shape}"
+
+
+def _prepared_in(project_root: Any) -> Path | None:
+    """Where the system simulated was prepared, where its records may be read."""
+    from fastmdxplora.refusals import OutsideWorkspace
+    from fastmdxplora.simulation.pipeline import setup_records_of
+
+    try:
+        return setup_records_of(project_root)
+    except (OSError, ValueError, OutsideWorkspace):
+        return None
 
 
 def _in_equal_parts(sim: dict[str, Any], steps: int) -> bool:
@@ -1384,10 +1413,9 @@ def methods_paragraphs(
             ", ".join(str(x) for x in xmls) if xmls
             else _get(setup, "forcefield", "force_field")
         )
-        water = (resolved.get("water_name") or resolved.get("water_model")
-                 or _get(setup, "water_model"))
-        ligand_ff = (resolved.get("small_molecule_forcefield")
-                     or _get(setup, "ligand_forcefield"))
+        water = (water_named(xmls) or resolved.get("water_name")
+                 or resolved.get("water_model") or _get(setup, "water_model"))
+        ligand_ff = _ligand_force_field(setup)
         # Whether a ligand was *parameterised*, not whether one could have
         # been. `ligand_name` defaults to LIG -- a naming convention for a
         # ligand if there is one -- and the small-molecule force field is a
@@ -1498,7 +1526,7 @@ def methods_paragraphs(
             was_grown = isinstance(grown, (int, float)) and grown != padding
             used = grown if was_grown else padding
             solvation.append(
-                f"The complex was solvated in a {box or 'cubic'} box sized to "
+                f"The complex was solvated in {_a_box(box or 'cubic')} box sized to "
                 f"leave at least {_nm(used)} between the solute and its nearest "
                 f"periodic image"
                 + (f" (grown from the {_nm(padding)} asked for, so that the box "
@@ -1511,7 +1539,9 @@ def methods_paragraphs(
             solvation.append("No ions were added to neutralize the solute's "
                              "net charge (`neutralize: false`).")
         if atoms:
-            solvation.append(f"The solvated system contained {int(atoms):,} atoms.")
+            ions = _said_or("", ions_said, _prepared_in(project_root), positive, negative)
+            solvation.append(f"The solvated system contained {int(atoms):,} atoms"
+                             + (f", {ions} among them." if ions else "."))
         # Read from what the phase used: `random_seed` here is the setting,
         # and it is absent where a seed was drawn.
         seed = _get(setup, "_random_seed")
@@ -1648,6 +1678,9 @@ def methods_paragraphs(
         if _get(sim, "minimize", default=True):
             protocol.append(_said_or("The system was energy-minimized before dynamics.",
                                      _minimized_said, sim))
+            if temperature is not None and not holds_no_temperature(
+                    _get(sim, "integrator"), _get(sim, "friction_per_ps")):
+                protocol.append(f"Velocities were then drawn at random for {temperature} K.")
 
         # What was held while the solvent equilibrated. A restrained equilibration
         # is part of a protocol, and a reader cannot repeat one that held the
@@ -1981,8 +2014,9 @@ def methods_paragraphs(
     analysis = _analysis_paragraph(means or {}, stopping,
                                    axes=_campaign_axes(project_root, means or {}, stopping))
     frames = _said_or("", _frames_said, project_root, record, extended)
-    if frames or analysis:
-        parts.append("**Analysis.** " + " ".join(filter(None, [frames, analysis])))
+    defined = definitions_said(project_root)
+    if frames or defined or analysis:
+        parts.append("**Analysis.** " + " ".join(filter(None, [frames, defined, analysis])))
 
     # ---- an AI model ---------------------------------------------------
     label, disclosed = _model_paragraph(written, conversations)
@@ -2012,6 +2046,16 @@ def methods_paragraphs(
                     " The run did not record its libraries, so these are the "
                     "versions installed where this report was written.")
             parts.append(sentence)
+
+    if sim and stopped_after != 0:
+        used = _get(setup, "resolved_forcefield")
+        used = used if isinstance(used, dict) else {}
+        cited = references_said(used.get("xmls"), _ligand_force_field(setup)
+                                if _get(setup, "ligand") else None,
+                                _get(setup, "nonbonded_method"), _get(sim, "integrator"),
+                                versions if tools_recorded else {})
+        if cited:
+            parts.append(cited)
 
     gaps = missing_from_methods(setup, sim)
     if stopped_after == 0:

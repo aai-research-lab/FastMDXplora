@@ -145,6 +145,7 @@ FastMDXplora/
 │       │   ├── methods.py         # The methods section, including what a biased run is not
 │       │   ├── convergence.py     # Whether the run had equilibrated before the frames analysed
 │       │   ├── reweighted.py      # Equilibrium averages recovered from a biased run
+│       │   ├── definitions.py     # What a report's numbers are defined by, and what to cite
 │       │   ├── biasing.py         # What biased a run, in words, from the PLUMED input that ran
 │       │   ├── pdf.py             # Markdown → PDF
 │       │   ├── markdown_html.py   # Markdown as HTML that carries no markup of its own

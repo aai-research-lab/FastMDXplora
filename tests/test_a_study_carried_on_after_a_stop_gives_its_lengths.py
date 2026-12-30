@@ -472,3 +472,32 @@ def test_a_record_names_itself_only_for_what_it_holds(tmp_path: Path) -> None:
     assert read_from["integrator"] == read_from["production"] == \
         "simulation/simulation_parameters.json"
     assert read_from["pressure"] is None and read_from["nvt"] is None
+
+
+def test_the_pressure_is_read_past_a_piece_that_was_stopped_too(tmp_path: Path) -> None:
+    """A run stopped before its record, whose next piece was stopped as well:
+    that piece's record leaves the pressure empty, and reading ended there."""
+    root = tmp_path / "study"
+    asked = {"integrator": "langevin_middle", "timestep_fs": 2.0, "temperature_K": 300.0,
+             "friction_per_ps": 1.0, "ensemble": "npt", "nvt_steps": 0, "npt_steps": 0,
+             "production_steps": 3000, "pressure_bar": None, "minimize": False,
+             "barostat_frequency": 25, "trajectory_interval_steps": 100}
+    own = _piece(root, None)
+    _config(root, asked)
+    _checkpoint(own, 1000, finished=False)
+
+    def said() -> str:
+        return methods_paragraphs(root, {}, {}, extended=(0.006, 3))
+
+    stopped = _piece(root, "segment-001")
+    _checkpoint(stopped, 1000, finished=False)
+    # No piece could record one, and none was asked for: the runner's own.
+    assert "Pressure was maintained at 1.0 bar" in said()
+    record = {"phase": "simulation", "parameters": asked, "resolved": {}}
+    (stopped / "simulation_parameters.json").write_text(json.dumps(
+        {**record, "pressure_bar_used": None, "barostat": None}), encoding="utf-8")
+    last = _piece(root, "segment-002")
+    _checkpoint(last, 1000, finished=True)
+    (last / "simulation_parameters.json").write_text(json.dumps(
+        {**record, "pressure_bar_used": 1.5, "barostat": "isotropic"}), encoding="utf-8")
+    assert "Pressure was maintained at 1.5 bar" in said()

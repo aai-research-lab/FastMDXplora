@@ -610,7 +610,14 @@ def unwritten_record(root: object) -> tuple[dict, dict]:
             if parameters.get(key) is None and value is not None:
                 parameters[key] = value
                 settings_from[key] = f"{folder.name}/{OWN_RECORD}"
-        break
+        # On to the next: a piece stopped in its turn has a record with the
+        # pressure left empty, and reading ended there.
+        if read_from["pressure"] is not None:
+            break
+    if read_from["pressure"] is None and config_read:
+        # No piece could record one, and none was asked for: empty, as a
+        # stopped run records it, which `ensembles.pressure_held` reads.
+        beside.setdefault("pressure_bar_used", None)
     _platform(root, pieces, parameters, beside, settings_from)
     read_from["settings"] = settings_from
     if read_from["timestep_fs"] is None:
