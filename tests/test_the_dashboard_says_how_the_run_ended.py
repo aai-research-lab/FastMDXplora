@@ -22,7 +22,7 @@ pytest.importorskip("mdtraj")
 
 RECORDED = Path(__file__).parent / "data" / "report_traced" / "clean-tri-alanine"
 STRUCTURE = Path(__file__).parent / "data" / "ligands_real" / "2gqg_1N1.pdb"
-GOING = re.compile(r"Running(?! <)|is being written|In progress|recorded when the run ends|>running<")
+GOING = re.compile(r"Running(?! <| `)|is being written|In progress|recorded when the run ends|>running<")
 
 
 @pytest.fixture
