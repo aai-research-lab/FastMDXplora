@@ -105,6 +105,31 @@ def load_config_file(path: str | Path) -> dict[str, Any]:
     return normalise_config(data)
 
 
+def refuse_what_has_no_shape(config: dict[str, Any]) -> None:
+    """Refuse a list or a block given as something else, as
+    :func:`validate_config` does, for a caller that reads them first."""
+    for field in ("include_phase", "exclude_phase"):
+        value = config.get(field)
+        if value is not None and not isinstance(value, (str, list)):
+            raise ConfigError(
+                f"top-level option '{field}' should be list, "
+                f"got {type(value).__name__} ({value!r}).",
+                code="config.option.wrong_type", option=field, context="top-level",
+                expected_type="list", found_type=type(value).__name__)
+    for block in (*PHASE_KEYS, "execution", "sweep", "systems"):
+        value = config.get(block)
+        expected = list if block == "systems" else dict
+        if value is None or isinstance(value, expected):
+            continue
+        what = ("a list of mappings" if block == "systems"
+                else "a mapping of options" if block in PHASE_KEYS else "a mapping")
+        raise ConfigError(
+            f"The '{block}' block must be {what}, got {type(value).__name__}.",
+            code="config.option.wrong_type", option=block, context="top-level",
+            expected_type="list" if block == "systems" else "mapping",
+            found_type=type(value).__name__)
+
+
 # ---------------------------------------------------------------------------
 # Validation
 # ---------------------------------------------------------------------------
