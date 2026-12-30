@@ -119,6 +119,7 @@ class AnalyzeSettings(TypedDict, total=False):
     agent: Literal['assisted', 'autonomous', 'unvalidated']
     trajectory: str
     topology: str
+    saving_interval_ps: float
     include: list[Literal[
         'rmsd', 'rmsf', 'rg', 'hbonds', 'ss', 'sasa', 'dihedrals', 'qvalue', 'cluster', 'dimred',
         'water_sites', 'ligand_rmsd', 'ligand_rmsf', 'pl_contacts', 'pl_hbonds', 'pl_interactions',

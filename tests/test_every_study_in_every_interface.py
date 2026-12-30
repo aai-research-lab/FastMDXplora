@@ -44,7 +44,8 @@ KNOWN_GAPS = {'cli': {'(study).systems': 'undescribed in the schema, so nothing 
  'gui': {'(study).systems': 'undescribed in the schema, so nothing is generated from it',
          '(top-level).output': 'by design: the server places each study in its workspace'},
  'python_script': {},
- 'resolved_config': {}}
+ 'resolved_config': {'analysis.saving_interval_ps': 'by design: it is of a trajectory from outside '
+                                                    'the study, and refused without one'}}
 
 #: Command-line flags whose name is not the config's by the one rule a flag
 #: follows (the phase prefix, then the setting with `_` as `-`, negated with

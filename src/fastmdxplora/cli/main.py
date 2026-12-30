@@ -158,6 +158,9 @@ _ANALYSIS_OPTIONS: list[tuple[str, str, dict[str, Any]]] = [
         "help": "Trajectory file (default: simulation/production.dcd)."}),
     ("topology", "topology", {"type": str, "metavar": "PATH",
         "help": "Topology file (default: simulation/topology.pdb)."}),
+    ("saving-interval-ps", "saving_interval_ps", {"type": float, "metavar": "PS",
+        "help": "Simulated time between two frames of a --trajectory of your own, in ps, "
+                "for a file that does not give it (DCD)."}),
     ("ligand-resname", "ligand_resname", {"type": str, "metavar": "NAME",
         "help": "Ligand residue name for ligand-aware analyses."}),
     ("analyses", "include", {"nargs": "+", "metavar": "NAME",

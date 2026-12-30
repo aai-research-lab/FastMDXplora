@@ -129,6 +129,16 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The time between the frames of a DCD of your own can be given
+  (`analysis.saving_interval_ps`, `--saving-interval-ps`), as the warning about
+  it asks; no setting took it, so its figures were plotted against frame number.
+- `analyze --trajectory` with no topology says to give `--topology`. It looked for
+  one in a study that was not there, and named no step. A PDB file of the same
+  name beside the trajectory is read.
+- The report of a trajectory from elsewhere says who gave the time between its
+  frames, gives a frame's time by the file's own clock, and does not offer to
+  extend a run that was not made there. A trajectory from elsewhere analysed in a
+  study's folder was read at that study's saving interval.
 - Advice on a study's setup and equilibration is given before it is prepared
   or simulated, and not again at each `report` and `analyze`. An extension of a
   membrane study is no longer told that its 0 ns of NPT equilibration is short.

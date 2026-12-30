@@ -1073,8 +1073,19 @@ def _frames_said(project_root: Any, record: dict[str, Any], extended: Any) -> st
         last = None if last is None else min(int(last), first + read)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OutsideWorkspace):
         return ""
+    clock = manifest.get("clock") if isinstance(manifest.get("clock"), dict) else {}
+    given = ""
+    if clock.get("from") == "file" and clock.get("interval_ps"):
+        given = (f"The frames written are {float(clock['interval_ps']):g} ps apart by the "
+                 "trajectory file's own clock.")
+    if clock.get("from") == "given" and asked.get("saving_interval_ps"):
+        each = float(asked["saving_interval_ps"])
+        given = (f"The time between the frames written, {each:g} ps, was given with the "
+                 "trajectory, whose file does not hold it")
+        given += f"; the {read:,} frames analysed span {_ps_said((read - 1) * stride * each)}." \
+            if read > 1 else "."
     if stride <= 1 and not first and last is None:
-        return ""
+        return given
     files = manifest.get("trajectory_input")
     one = not isinstance(files, list) or len(files) == 1
     name = str(files[0] if isinstance(files, list) and files else files)
@@ -1097,11 +1108,16 @@ def _frames_said(project_root: Any, record: dict[str, Any], extended: Any) -> st
     if first and one:
         said += f", beginning at frame {first * stride + 1:,} as written"
         try:
-            at = (first * stride + 1) * float(asked["saving_interval_ps"])
-            said += f" ({_ps_said(at)} into production)"
+            if clock.get("from") == "file":
+                said += f" ({_ps_said(float(clock['first_frame_ps']))} by the file's own clock)"
+            else:
+                each = float(asked["saving_interval_ps"])
+                at = _ps_said((first * stride + 1) * each)
+                said += f" ({at}, counting the first as {each:g} ps)" if given else (
+                    f" ({at} into production)")
         except (KeyError, TypeError, ValueError):
             pass
-    return said + "."
+    return f"{said}. {given}".rstrip()
 
 
 def _ligand_force_field(setup: dict[str, Any]) -> Any:

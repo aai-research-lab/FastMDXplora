@@ -218,6 +218,8 @@ def leave_the_study_s_own_files(settings: dict[str, Any], recorded_at: Any, stud
             path = study / path
         if any(path.resolve().is_relative_to(home) for home in homes):
             settings.pop(key)
+    if not settings.get("trajectory"):
+        settings.pop("saving_interval_ps", None)
 
 
 def _found_as_typed(settings: dict[str, Any], recorded_at: Any, study: Path,
@@ -295,7 +297,7 @@ def leave_what_it_will_simulate(config: Any, *, source: str | Path | None = None
             own = maybe is True or (maybe is None and record) or _is_now(home, said)
         if not own:
             continue
-        left = {"trajectory", *(["topology"] if topology and Path(str(topology)).expanduser()
+        left = {"trajectory", "saving_interval_ps", *(["topology"] if topology and Path(str(topology)).expanduser()
                                 .absolute().is_relative_to(home) else [])}
         holder["analysis"] = {key: value for key, value in block.items() if key not in left}
         dropped = True

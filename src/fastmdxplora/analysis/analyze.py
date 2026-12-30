@@ -187,6 +187,7 @@ def run(
     stride: int | None = None,
     first: int | None = None,
     last: int | None = None,
+    saving_interval_ps: float | None = None,
     **_extra: Any,
 ) -> list[str]:
     """Adapter from the project-level orchestrator to AnalysisOrchestrator.
@@ -223,6 +224,8 @@ def run(
         saved = project_root / "simulation" / "trajectory_topology.pdb"
         top_path = (saved if saved.is_file()
                     else project_root / "simulation" / "topology.pdb")
+        if traj_path.is_file() and not top_path.is_file():
+            top_path = _topology_of_ones_own(traj_path)
     else:
         top_path = own_topology
     if trajectory and own_path.is_file() and Path(traj_path).is_file():
@@ -241,6 +244,9 @@ def run(
             top_path = own_topology
 
     presenter = getattr(orchestrator, "_presenter", None)
+    interval, given = _interval_to_read_with(
+        project_root, traj_path, own_path, saving_interval_ps)
+    _refuse_an_interval_the_file_denies(traj_path, top_path, saving_interval_ps)
 
     # A study that asked for no production (`duration_ns: 0`) has nothing to
     # analyse, and says so as a skip with its reason rather than as a
@@ -288,7 +294,7 @@ def run(
 
     ao = AnalysisOrchestrator(
         trajectory=str(traj_path),
-        topology=str(top_path),
+        topology=str(top_path) if top_path is not None else None,
         output_dir=output_dir,
         selection=selection,
         scope=scope,
@@ -296,10 +302,12 @@ def run(
         stride=stride,
         first=first,
         last=last,
-        saving_interval_ps=_saving_interval_ps(project_root, trajectory=traj_path),
+        saving_interval_ps=interval,
         figure_colours=figure_colours,
         figure_width=figure_width,
     )
+
+    ao.interval_given = given
 
     if presenter:
         presenter.info(
@@ -365,7 +373,89 @@ def run(
     return artifacts
 
 
-def _saving_interval_ps(project_root: Path, *, trajectory: str | Path | None = None) -> float | None:
+def _topology_of_ones_own(trajectory: Path) -> Path | None:
+    """The topology of a trajectory given with none: None where the file holds
+    its own, or the PDB file named as it is, beside it."""
+    from fastmdxplora.analysis.loading import SELF_TOPOLOGY_FORMATS, TrajectoryLoadError
+
+    beside = trajectory.with_suffix(".pdb")
+    if trajectory.suffix.lower() in SELF_TOPOLOGY_FORMATS:
+        return None
+    if beside.is_file():
+        return beside
+    raise TrajectoryLoadError(
+        f"{trajectory.name} holds coordinates and no atom names, and no topology was given with "
+        "it. Give --topology (`analysis.topology`): a PDB file of the same atoms in the same "
+        "order, such as the first frame saved as PDB.",
+        code="analysis.trajectory.no_topology",
+        step="Give --topology (`analysis.topology`), a PDB file of the same atoms in the "
+             "same order.")
+
+
+def _interval_to_read_with(project_root: Path, trajectory: Path, own: Path,
+                           stated: float | None) -> tuple[float | None, bool]:
+    """The time between frames, and whether it is the one stated.
+
+    A run has it in its record, whichever study's its frames are, and a join
+    beside it. Any other file, one in the study's folder too, has the one
+    stated."""
+    from fastmdxplora.config.recorded import the_study_that_ran
+    from fastmdxplora.simulation.runner import chose_its_own_step
+
+    is_own = own.is_file() and trajectory.is_file() and trajectory.samefile(own)
+    ran = project_root if is_own else the_study_that_ran(trajectory)
+    recorded = _saving_interval_ps(ran, trajectory=trajectory)
+    if stated is None:
+        return recorded, False
+    if recorded is None and ran is not None and chose_its_own_step(ran / "simulation"):
+        logger.warning(
+            "`analysis.saving_interval_ps` is not used: this run's integrator chose its own "
+            "step, so its frames are not a fixed time apart.")
+        return None, False
+    if recorded is None:
+        return float(stated), True
+    if abs(recorded - float(stated)) > 1e-3 * recorded:
+        logger.warning(
+            "The run that wrote these frames has one every %g ps in its record, and that is "
+            "used, not `analysis.saving_interval_ps` (%g ps), which is for a trajectory of "
+            "your own.", recorded, float(stated))
+    return recorded, False
+
+
+def _refuse_an_interval_the_file_denies(trajectory: Path, topology: Path | None,
+                                        stated: Any) -> None:
+    """A file with a clock of its own is read by it; one stated beside it, and
+    another, would be left unused with nothing said. Asked of its first frames,
+    before anything is cleared for the analysis."""
+    import numpy as np
+
+    from fastmdxplora.analysis.loading import FORMATS_THAT_CARRY_A_CLOCK, TrajectoryLoadError
+    from fastmdxplora.utils import suppress_native_output
+
+    if not stated or trajectory.suffix.lower() not in FORMATS_THAT_CARRY_A_CLOCK:
+        return
+    import mdtraj as md
+
+    try:
+        with suppress_native_output():
+            times = np.asarray(next(iter(md.iterload(
+                str(trajectory), chunk=10,
+                **({"top": str(topology)} if topology is not None else {})))).time, dtype=float)
+    except Exception:  # noqa: BLE001 - loading it says what is wrong with it
+        return
+    if len(times) < 2 or not np.all(np.isfinite(times)) or np.allclose(times, times[0]):
+        return
+    # The middle one of the steps: a gap where two runs were joined is not one.
+    found, used = float(np.median(np.diff(times))), float(stated)
+    if abs(found - used) > 0.01 * used + 2 * float(np.spacing(np.float32(times[-1]))):
+        raise TrajectoryLoadError(
+            f"`analysis.saving_interval_ps` is {used:g} ps, and {trajectory.name} itself gives "
+            f"{found:g} ps between frames. Leave the setting out to read the file's times.",
+            code="analysis.trajectory.has_its_clock",
+            step="Leave `analysis.saving_interval_ps` out, to read the file's own times.")
+
+
+def _saving_interval_ps(project_root: Path | None, *, trajectory: str | Path | None = None) -> float | None:
     """Picoseconds between saved frames, from the run's own record.
 
     DCD does not carry this through MDTraj, so without it every time series
@@ -389,7 +479,7 @@ def _saving_interval_ps(project_root: Path, *, trajectory: str | Path | None = N
 
     from fastmdxplora.simulation.runner import chose_its_own_step
 
-    if chose_its_own_step(project_root / "simulation"):
+    if project_root is not None and chose_its_own_step(project_root / "simulation"):
         return None
 
     # A joined trajectory says its own spacing, which is the one to use: its
@@ -405,6 +495,8 @@ def _saving_interval_ps(project_root: Path, *, trajectory: str | Path | None = N
             except (OSError, ValueError, TypeError):
                 continue
 
+    if project_root is None:
+        return None
     manifest = project_root / "simulation" / "simulation_parameters.json"
     try:
         record = json.loads(manifest.read_text(encoding="utf-8"))
@@ -473,15 +565,23 @@ def nothing_to_analyse(project_root: Path, options: dict[str, Any]) -> str | Non
 
     It wrote that it was deferred and was said complete, its earlier results
     cleared first where it was forced; a mistyped `analysis.trajectory` read
-    the same. A study with no production is skipped with its reason."""
+    the same. A study with no production is skipped with its reason. What a
+    trajectory of one's own lacks raises its own refusal."""
     for key in ("trajectory", "topology"):
         named = options.get(key)
         if named and not Path(str(named)).is_file():
             return (f"`analysis.{key}` names {named}, which is not a file that is there. A "
                     "relative path is read from where fastmdx was run.")
-    if options.get("trajectory"):
-        return None
     root = Path(project_root).absolute()
+    if options.get("trajectory"):
+        trajectory, topology = Path(str(options["trajectory"])), options.get("topology")
+        if topology is None and not any((root / "simulation" / one).is_file() for one in (
+                "trajectory_topology.pdb", "topology.pdb")):
+            topology = _topology_of_ones_own(trajectory)
+        _refuse_an_interval_the_file_denies(
+            trajectory, None if topology is None else Path(str(topology)),
+            options.get("saving_interval_ps"))
+        return None
     path = study_trajectory(root)[0] or root / "simulation" / "production.dcd"
     if (path.is_file() and path.stat().st_size) or _production_was_zero(root):
         return None

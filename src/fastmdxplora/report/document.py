@@ -1687,16 +1687,24 @@ def _what_more_sampling_needs(project_root: Path) -> str:
     run's speed, and the config that runs it. The analyses said "the remedy
     is a longer run" and left the length to guess."""
     try:
+        from dataclasses import replace
+
         import yaml
 
-        from fastmdxplora.simulation.sampling_ask import sampling_asked_for
+        from fastmdxplora.simulation.sampling_ask import made_elsewhere, sampling_asked_for
 
-        ask = sampling_asked_for(project_root)
+        ask = sampling_asked_for(project_root, ran_elsewhere=True)
+        elsewhere = made_elsewhere(project_root)
     except Exception:  # noqa: BLE001 - a report section must never fail a report
         return ""
     if ask is None:
         return ""
+    if elsewhere:
+        ask = replace(ask, seconds=None)  # This study's speed is not that one's.
     text = ask.as_text()
+    if elsewhere:
+        return (f"**What would support it.** {text[0].upper()}{text[1:]} The trajectory was made "
+                "elsewhere, so it is extended there.")
     config = yaml.safe_dump(ask.config(project_root), sort_keys=False,
                             default_flow_style=False).strip()
     return (f"**What would support it.** {text[0].upper()}{text[1:]} This extends "

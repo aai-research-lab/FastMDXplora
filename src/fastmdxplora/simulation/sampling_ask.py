@@ -94,9 +94,25 @@ class SamplingAsk:
                 "platform": self.platform}
 
 
-def sampling_asked_for(study: str | Path) -> SamplingAsk | None:
+def made_elsewhere(study: str | Path) -> bool:
+    """Whether the analyses read a trajectory this study did not run, so that
+    extending the study would not lengthen it."""
+    from fastmdxplora import record_access
+    from fastmdxplora.analysis.analyze import frames_from_elsewhere
+    from fastmdxplora.config.recorded import _analysis_said
+
+    root = Path(study).absolute()
+    if record_access.is_dir(root / "simulation"):
+        return frames_from_elsewhere(root) is not None
+    read = _analysis_said(root).get("trajectory_read_at")
+    return isinstance(read, str) and not Path(read).is_relative_to(root)
+
+
+def sampling_asked_for(study: str | Path, *, ran_elsewhere: bool = False) -> SamplingAsk | None:
     """What the study's analyses asked for, or None where none asked in
-    nanoseconds (every mean measured, or no clock to say it in)."""
+    nanoseconds (every mean measured, or no clock to say it in), or where a
+    trajectory from elsewhere was analysed: nothing here can extend it.
+    ``ran_elsewhere`` asks for that one's too, to say how much is wanted."""
     import os
 
     from fastmdxplora import record_access
@@ -106,6 +122,8 @@ def sampling_asked_for(study: str | Path) -> SamplingAsk | None:
     root = Path(study)
     analysis = root / "analysis"
     if not record_access.is_dir(analysis):
+        return None
+    if not ran_elsewhere and made_elsewhere(root):
         return None
     asked: list[tuple[float, str, bool]] = []
     for options in sorted(record_access.glob(analysis, "*/options.json")):

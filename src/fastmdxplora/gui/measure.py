@@ -101,7 +101,7 @@ def _the_trajectory(base: Path, topology: Path) -> dict[str, Any] | str:
             return ("The trajectory the analyses read is not one of this study's own records, "
                     "so it is not named here.")
         found = {"trajectory": str(trajectory), "topology": str(topology)}
-        for key in ("stride", "first", "last"):
+        for key in ("stride", "first", "last", "saving_interval_ps"):
             if resolved.get(key) is not None:
                 found[key] = resolved[key]
         return found

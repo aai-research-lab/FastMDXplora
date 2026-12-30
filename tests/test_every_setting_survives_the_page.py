@@ -27,6 +27,8 @@ except ImportError:
 KNOWN_GAPS: dict[str, str] = {
     "analysis.topology": "only meaningful for a study that starts from a trajectory; "
                          "dropped beside a structure, which is right",
+    "analysis.saving_interval_ps": "of a trajectory of one's own; refused beside a study "
+                                   "that simulates, which this one does",
 }
 
 
