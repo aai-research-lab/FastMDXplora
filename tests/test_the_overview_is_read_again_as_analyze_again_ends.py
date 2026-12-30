@@ -39,9 +39,10 @@ def _study(tmp_path):
 
 
 def _app_state(page, root, *, running, returncode=None):
-    page.evaluate("d => window.dispatchEvent(new CustomEvent('dashboard:app-state', "
-                  "{detail: d}))", {"active_run": str(root), "process_running": running,
-                                    "started_at": BEGAN, "returncode": returncode})
+    from tests._page_state import tell
+
+    tell(page, active_run=str(root), process_running=running, started_at=BEGAN,
+         returncode=returncode)
 
 
 def _session(root):

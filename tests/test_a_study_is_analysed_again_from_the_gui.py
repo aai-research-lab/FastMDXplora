@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from test_a_phase_command_is_explore_with_one_phase import _analysed, _made  # noqa: E402
 
 from fastmdxplora.gui.exploration import DashboardRuntime  # noqa: E402
+from tests._page_state import tell
 
 
 def _runtime(root: Path) -> DashboardRuntime:
@@ -180,8 +181,7 @@ def test_a_state_sent_before_the_run_began_is_not_its_end(tmp_path) -> None:
             page.wait_for_selector("#analysis-again-ask:has-text('Analyzing again.')")
 
             def sent(detail):
-                page.evaluate("d => window.dispatchEvent(new CustomEvent("
-                              "'dashboard:app-state', {detail: d}))", detail)
+                tell(page, **detail)
                 return page.text_content("#analysis-again-ask .again-said")
 
             before = sent(state(started_at=None, returncode=None))
@@ -219,10 +219,8 @@ def test_a_run_again_that_fails_is_said_to_have_failed(tmp_path) -> None:
             page.click("#analysis-again")
             page.click("#analysis-again-ask .fix-confirm")
             page.wait_for_selector("#analysis-again-ask:has-text('Analyzing again.')")
-            page.evaluate("d => window.dispatchEvent(new CustomEvent('dashboard:app-state', "
-                          "{detail: d}))", {"active_run": str(root), "process_running": False,
-                                            "started_at": began, "returncode": 1,
-                                            "error": "The workflow exited with code 1."})
+            tell(page, active_run=str(root), process_running=False, started_at=began,
+                 returncode=1, error="The workflow exited with code 1.")
             said = page.text_content("#analysis-again-ask .again-said")
             browser.close()
     finally:

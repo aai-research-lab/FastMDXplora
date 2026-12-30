@@ -145,12 +145,11 @@ def test_not_now_and_escape_do_nothing_and_give_the_keyboard_back(tmp_path):
     from playwright.sync_api import sync_playwright
 
     from fastmdxplora.gui.server import start_dashboard_session
+    from tests._page_state import tell
     from tests.test_the_scratch_is_cleared_after_asking import _study as _with_scratch
 
     root = _with_scratch(tmp_path / "study")
     session = start_dashboard_session(output=str(root), host="127.0.0.1", port=0)
-    running = """() => window.dispatchEvent(new CustomEvent('dashboard:app-state',
-        {detail: {process_running: true}}))"""
     after = """(button) => ({focus: document.activeElement === document.querySelector(button),
         asked: !!document.querySelector('.fmx-ask')})"""
     answers = []
@@ -194,7 +193,7 @@ def test_not_now_and_escape_do_nothing_and_give_the_keyboard_back(tmp_path):
             page.wait_for_selector("body.state-ready")
             for button, keys in (("#sb-stop", ["Escape"]), ("#sb-stop", ["Shift+Tab", "Escape"]),
                                  ("#sb-stop", ["Enter"])):
-                page.evaluate(running)
+                tell(page, process_running=True)
                 page.wait_for_selector(button, state="visible")
                 page.focus(button)
                 page.keyboard.press("Enter")

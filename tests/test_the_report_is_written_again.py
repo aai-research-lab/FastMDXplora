@@ -21,6 +21,7 @@ import pytest
 
 from fastmdxplora.cli.main import main
 from fastmdxplora.gui.exploration import DashboardRuntime
+from tests._page_state import tell
 
 PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01"
@@ -211,9 +212,7 @@ def test_only_the_end_of_the_writing_started_here_is_said(tmp_path) -> None:
                               {"started_at": began, "returncode": None, "process_running": True},
                               {"started_at": began, "returncode": end,
                                "error": "The workflow exited with code 1." if end else None}):
-                    page.evaluate("d => window.dispatchEvent(new CustomEvent("
-                                  "'dashboard:app-state', {detail: d}))",
-                                  {"active_run": str(root), "process_running": False, **state})
+                    tell(page, **{"active_run": str(root), "process_running": False, **state})
                     said.append(page.text_content("#report-write-ask").strip())
             browser.close()
     finally:
