@@ -63,6 +63,9 @@ def test_a_ligand_s_rmsd_says_what_was_done_not_what_was_asked(tmp_path):
     capped = definitions_said(_recorded(tmp_path / "b", "ligand_rmsd", asked,
                                         symmetry={"applied": True, "capped": True}))
     assert "that fits best of those tried." in capped
+    assert "across the periodic box" not in made
+    assert "`protein and name CA`, the ligand followed across the periodic box" in (
+        definitions_said(_recorded(tmp_path / "e", "ligand_rmsd", asked, site={"left": False})))
     not_made = definitions_said(_recorded(tmp_path / "c", "ligand_rmsd", asked,
                                           symmetry={"applied": False}))
     assert "its atoms as labelled" in not_made

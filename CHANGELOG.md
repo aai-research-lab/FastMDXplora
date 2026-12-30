@@ -129,6 +129,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Reweighted averages take the biased variable from each frame. Where frames
+  were saved between PLUMED's rows of `COLVAR`, theirs was read on the straight
+  line between two, on a torsion 0.4 rad off on average and up to 3 where it
+  crossed ±pi. Averages of such a run change when it is analysed again; where
+  every frame has a row they agree to the digits printed. A variable that cannot
+  be computed from the frames is still read between the rows, and the averages
+  say so and why.
 - The Methods name the force field that a ligand was built with. A ligand
   built with `ligand_forcefield: gaff-2.11` was said to be OpenFF's.
 - `count_multiplier` applies to hydrogen bonds counted by Wernet-Nilsson too.

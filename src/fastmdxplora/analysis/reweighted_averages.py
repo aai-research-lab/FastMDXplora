@@ -466,6 +466,7 @@ def _c_of_t_nd(
 def weights_for_run(
     output_dir: Path,
     frame_times_ps: Any,
+    trajectory: Any = None,
 ) -> tuple[Weights | None, dict[str, Any]]:
     """Per-frame weights undoing the metadynamics bias, where one was applied.
 
@@ -473,13 +474,16 @@ def weights_for_run(
     metadynamics -- plain MD, a steered pull, an umbrella window -- because
     none of those has a set of weights that recovers an equilibrium average.
 
-    The bias each frame felt is rebuilt from the hills deposited before it,
-    using that frame's own value of the collective variable interpolated from
-    COLVAR. Interpolating the variable rather than PLUMED's bias column is
-    deliberate: the variable is a smooth physical coordinate, while the bias
-    is a sum of narrow Gaussians that interpolation would badly misstate
-    between rows.
+    The bias each frame felt is rebuilt from the hills deposited before it, at
+    that frame's own value of the collective variable: PLUMED's row where it
+    wrote one at that step, else the value in the frame itself, computed from
+    ``trajectory`` (:mod:`fastmdxplora.analysis.frame_coordinate`). Where
+    neither can be had the variable is read between the rows, and not PLUMED's
+    bias column: the bias is a sum of narrow Gaussians, which a straight line
+    misstates far more.
     """
+    from fastmdxplora.analysis.frame_coordinate import (
+        between_rows, coordinate_of_frames, rows_of_frames)
     from fastmdxplora.simulation.metad_surface import (
         hill_kernel_record, read_hills)
 
@@ -528,15 +532,6 @@ def weights_for_run(
         provenance["reason"] = "The trajectory holds no frames to weight."
         return None, provenance
 
-    # Frames written outside the recorded window would extrapolate; numpy
-    # clamps to the end values instead, which is the right behaviour for the
-    # one or two frames that can fall outside by a single stride.
-    frame_columns = [
-        np.interp(times, colvar["time"], colvar[name])
-        for name in cv_names]
-    frame_cv = (frame_columns[0] if hills.n_dims == 1
-                else np.column_stack(frame_columns))
-
     # A torsion is a circle, and every Gaussian sum below has to measure the
     # separation the short way round: a frame at -175 degrees is 15 degrees
     # from a hill at +170, not 345. Decided from the configured name before
@@ -553,6 +548,35 @@ def weights_for_run(
         script = _find(output_dir, "plumed.dat")
         periodic = (periodic_dimensions(script, hills.n_dims)
                     if script is not None else (False,) * hills.n_dims)
+
+    # The coordinate where each frame was: PLUMED's own row where one was
+    # written at that step, else computed from the frame's atoms. Between two
+    # rows it is a guess, and only where the variable is not one of those.
+    wraps = (bool(periodic),) if hills.n_dims == 1 else tuple(map(bool, periodic))
+    table = np.column_stack([colvar[name] for name in cv_names])
+    rows = rows_of_frames(times, colvar["time"])
+    columns = np.column_stack([
+        between_rows(times, colvar["time"], table[:, i], wraps[i])
+        for i in range(hills.n_dims)])
+    columns[rows >= 0] = table[rows[rows >= 0]]
+    missed = int(np.count_nonzero(rows < 0))
+    source = "PLUMED's row at each frame"
+    if missed:
+        sigmas = np.asarray(hills.sigma, dtype=float).reshape(len(hills), -1)
+        own, why_not = ((None, "the trajectory was not at hand") if trajectory is None
+                        else coordinate_of_frames(
+            trajectory, colvar_path.parent, cv_names, table, colvar["time"], rows,
+            np.median(sigmas, axis=0), wraps))
+        if own is not None:
+            columns[rows < 0] = own
+            source = "computed from the frame, where PLUMED wrote no row at it"
+        else:
+            source = "on the line between PLUMED's rows, where it wrote none at the frame"
+    provenance["frame_coordinate"] = {
+        "source": source, "frames_between_rows": missed, "frames": int(times.size),
+        "interpolated": bool(missed and own is None),
+        **({"why": why_not} if missed and own is None else {})}
+    frame_cv = columns[:, 0] if hills.n_dims == 1 else columns
 
     heights = deposited_heights(hills)
     felt = felt_bias(
@@ -831,6 +855,7 @@ def reweight_results(
     output_dir: Path,
     solute_image: dict[str, Any] | None = None,
     solute_image_series: Any = None,
+    trajectory: Any = None,
 ) -> dict[str, Any] | None:
     """Recompute every reweightable average against the metadynamics bias.
 
@@ -881,7 +906,7 @@ def reweight_results(
             json.dumps(record, indent=2), encoding="utf-8")
         return record
 
-    weights, provenance = weights_for_run(Path(output_dir), frame_times_ps)
+    weights, provenance = weights_for_run(Path(output_dir), frame_times_ps, trajectory)
     if weights is None:
         method = biasing_method(Path(output_dir))
         if method is None or method not in NOT_REWEIGHTABLE:
@@ -1037,6 +1062,15 @@ def reweight_results(
             f"No production temperature was recorded, so the weights assume "
             f"{FALLBACK_TEMPERATURE_K:g} K. A run at another temperature "
             "would need these recomputed.")
+    placed = provenance.get("frame_coordinate") or {}
+    if placed.get("interpolated"):
+        warnings.append(
+            f"PLUMED wrote no value of the biased variable at "
+            f"{placed['frames_between_rows']:,} of the {placed['frames']:,} frames, and it "
+            f"was not computed from them ({placed.get('why')}), so theirs is read on the "
+            "straight line between the values before and after. A variable that moves much "
+            "between two of them is misplaced, and its frames' weights with it. Frames "
+            "saved at multiples of `pace_steps` each have a value.")
     disagreement = provenance.get("largest_disagreement_with_plumed")
     if disagreement is not None and disagreement > 0.05:
         warnings.append(

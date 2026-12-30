@@ -631,6 +631,13 @@ accumulate: on a converged well-tempered test run, the last fifth of the frames
 carried the entire weight and an average over five hundred rested on seven of
 them.
 
+The variable is taken where each frame was: from PLUMED's row of `COLVAR` at
+that step, and for a frame saved between two rows from the frame's own atoms,
+as `plumed.dat` defines it, once the value agrees with PLUMED's at a few
+frames of the run that do have a row. A variable that cannot be computed so is read on the line
+between the rows, and the result says how many frames that was
+(`provenance.frame_coordinate`).
+
 The corrected value is reported first and the biased one beside it, so the size
 of the correction stays visible, and the **effective sample size** is printed
 with it rather than in a footnote. A reweighted mean over a thousand frames
