@@ -679,9 +679,9 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
             from fastmdxplora.simulation.sampling_ask import length_said
 
             lines.append(
-                f"These are the first piece's. {more} more piece"
+                f"These settings are the first piece's. {more} more piece"
                 + ("s" if more != 1 else "")
-                + f" extended the study, each from the checkpoint of the one "
+                + f" continued the study, each from the checkpoint of the one "
                 f"before, to {length_said(extended[0])} of production in all; each "
                 "piece's own record is in its `segment-NNN/simulation` folder.")
         lines.append("")
