@@ -255,6 +255,9 @@ class AnalysisOrchestrator:
             "saving_interval_ps": saving_interval_ps,
         }
 
+        #: Whether the frames are another run's than the study's in whose
+        #: folder they are analysed (`analyze.run` says): its bias is not theirs.
+        self.frames_of_another_run = False
         #: Whether whoever gave the trajectory gave its interval too, and not
         #: the record of the run that wrote it (`analyze.run` says).
         self.interval_given = saving_interval_ps is not None
@@ -433,6 +436,11 @@ class AnalysisOrchestrator:
         disk, and correct as biased-ensemble averages, which is what the
         methods text already calls them.
         """
+        if self.frames_of_another_run:
+            logger.warning(
+                "Not reweighted: the frames analysed are from outside this study, and whether "
+                "the bias recorded here acted on them is not known.")
+            return
         from fastmdxplora.analysis.reweighted_averages import reweight_results
 
         try:

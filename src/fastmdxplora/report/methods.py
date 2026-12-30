@@ -1768,9 +1768,10 @@ def methods_paragraphs(
         for block, paragraph in (
             ("metadynamics",
              "Production was biased by metadynamics, so the trajectory is not "
-             "a Boltzmann ensemble: a state the bias filled early is visited "
-             "more often than equilibrium would give, and one filled late "
-             "less. The free energy surface accounts for this. Trajectory "
+             "a Boltzmann ensemble: the bias pushes the system out of the "
+             "states it fills, so once it has built up a deep state is visited "
+             "less often than at equilibrium, and barriers and shallow states "
+             "more. The free energy surface accounts for this. Trajectory "
              "analyses reported alongside it do not unless they say they "
              "were reweighted, and the weights are recoverable from the "
              "deposited bias."),
@@ -1785,8 +1786,8 @@ def methods_paragraphs(
              "-- not an average of any quantity across them."),
             ("steered",
              "Production was a steered pull, which is not an equilibrium "
-             "ensemble: the system was dragged along the coordinate rather "
-             "than sampling it. Trajectory analyses describe the pulling, "
+             "ensemble: a moving restraint pulled the system along the "
+             "coordinate rather than letting it sample it. Trajectory analyses describe the pulling, "
              "and no reweighting recovers an equilibrium average from a "
              "single non-equilibrium trajectory. The work is reported as a "
              "pathway rather than a free energy for the same reason."),
@@ -2027,7 +2028,11 @@ def methods_paragraphs(
         parts.append("**Simulation protocol.** " + " ".join(protocol))
 
     # ---- analysis -----------------------------------------------------
+    from fastmdxplora.report.reweighted import biased_by
+
     analysis = _analysis_paragraph(means or {}, stopping,
+                                   biased=project_root is not None
+                                   and biased_by(project_root) in ("metadynamics", "steered"),
                                    axes=_campaign_axes(project_root, means or {}, stopping))
     frames = _said_or("", _frames_said, project_root, record, extended)
     defined = definitions_said(project_root)
@@ -2342,7 +2347,7 @@ def _shared_start_said(shared: list[int], several: bool, axes: set[str] | None) 
 
 def _analysis_paragraph(means: dict[str, dict[str, Any]],
                         stopping: dict[str, Any] | None, *,
-                        axes: set[str] | None = None) -> str:
+                        axes: set[str] | None = None, biased: bool = False) -> str:
     """How each mean and its error were determined, and, for a study run
     until it knew, why it ran as long as it did. Empty where nothing
     recorded a mean and the study ran to a fixed length. ``axes`` are
@@ -2362,7 +2367,10 @@ def _analysis_paragraph(means: dict[str, dict[str, Any]],
             said.append(_shared_start_said(shared, len(means) > 1, axes))
         withheld = sorted(name for name, record in means.items()
                           if record.get("not_a_measurement"))
-        if withheld:
+        if biased:
+            said.append("No error is given for an average of the structure over the biased "
+                        "frames, which is not one of the system.")
+        elif withheld:
             said.append(f"No error is given for {_listed(withheld)}; the report says why"
                         + (" for each." if len(withheld) > 1 else "."))
     if isinstance(stopping, dict):

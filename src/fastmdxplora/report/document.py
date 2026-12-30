@@ -29,6 +29,7 @@ from urllib.parse import quote
 
 from fastmdxplora.report.context import PhaseContext, load_phase_context
 from fastmdxplora.report.reweighted import (
+    biased_by,
     load_reweighted,
     reweighted_line,
     reweighted_section,
@@ -316,6 +317,16 @@ def _study_in_one_paragraph(project_root: Path) -> str | None:
 
 
 def _what_the_run_supports(project_root: Path) -> str | None:
+    """How much of the run can be interpreted, and first, where production was
+    biased, whose the averages over its frames are."""
+    from fastmdxplora.report.reweighted import OF_BIASED_FRAMES
+
+    said = _how_many_equilibrated(project_root)
+    biased = OF_BIASED_FRAMES.get(biased_by(project_root) or "")
+    return f"{biased} {said}" if said and biased else said
+
+
+def _how_many_equilibrated(project_root: Path) -> str | None:
     """One line on how much of the run can be interpreted.
 
     The convergence section reports this per observable. Saying it once at the
@@ -1226,7 +1237,7 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
         # and a reader needs to know that the chemistry was resolved, not to
         # read the tuples.
         findings = per_analysis.get("findings") or {}
-        notes = _findings_notes(findings)
+        notes = _findings_notes(findings, biased=biased_by(project_root))
         if notes:
             # A list of its own: straight after the parameters, the findings
             # read as more of them.
@@ -1492,6 +1503,11 @@ def _convergence_section(project_root: Path) -> str:
         "count the former."
     )
     lines.append("")
+    from fastmdxplora.report.reweighted import A_YES_SAYS, OF_BIASED_FRAMES, STRUCTURAL
+
+    of_a_bias = biased_by(project_root) in ("metadynamics", "steered")
+    if said := OF_BIASED_FRAMES.get(biased_by(project_root) or ""):
+        lines.extend([f"**{said}** {A_YES_SAYS}", ""])
     lines.append(
         "| observable | frames | discarded | independent | mean | uncertainty "
         "| equilibrated |"
@@ -1514,12 +1530,16 @@ def _convergence_section(project_root: Path) -> str:
                     if field not in recorded]
         error = record["standard_error"]
         determined = record.get("determined", error is not None) and error is not None
+        of_biased = of_a_bias and record["observable"] in STRUCTURAL
+        if of_biased:
+            determined = False
         # The mean to the place its error allows, as every page gives it,
         # and no error where the analyses withheld one.
         said = with_its_error(record["mean"], error if determined else None)
         mean, _, uncertainty = said.partition(" \u00b1 ")
         if not determined:
-            mean, uncertainty = four_figures(record["mean"]), "not determined"
+            mean, uncertainty = four_figures(record["mean"]), (
+                "of the biased frames" if of_biased else "not determined")
         elif "standard_error" not in recorded:
             missing.append("error")
         lines.append(
@@ -1705,6 +1725,15 @@ def _what_more_sampling_needs(project_root: Path) -> str:
     if elsewhere:
         return (f"**What would support it.** {text[0].upper()}{text[1:]} The trajectory was made "
                 "elsewhere, so it is extended there.")
+    from fastmdxplora.simulation.resume import segmentability
+
+    ran = (_load_json_safely(Path(project_root) / "simulation" / "simulation_parameters.json")
+           or {}).get("parameters")
+    split = segmentability({"simulation": ran if isinstance(ran, dict) else {}})
+    if not split.allowed:
+        # The block below was printed all the same, and refused when it was run.
+        return (f"**What would support it.** {text[0].upper()}{text[1:]} This run cannot be "
+                f"carried on, so that is a new one, longer by as much. {split.reason}")
     config = yaml.safe_dump(ask.config(project_root), sort_keys=False,
                             default_flow_style=False).strip()
     return (f"**What would support it.** {text[0].upper()}{text[1:]} This extends "
@@ -1747,8 +1776,10 @@ def image_note_said(image: Any) -> str | None:
             f"{used:,} {noun} ({share_said(under, used)}), so {what}{where}.")
 
 
-def _findings_notes(findings: dict[str, Any]) -> list[str]:
-    """What an analysis worked out, in sentences.
+def _findings_notes(findings: dict[str, Any], *, biased: str | None = None) -> list[str]:
+    """What an analysis worked out, in sentences. ``biased`` is the method that
+    biased the run: its frames' mean is said to be theirs, and with no error of
+    its own beside the reweighted one.
 
     The findings themselves are structures -- lists of binding modes, matrices
     of transitions -- kept in ``options.json`` for anyone who wants them. What
@@ -1777,25 +1808,33 @@ def _findings_notes(findings: dict[str, Any]) -> list[str]:
             # it, as every page says it (an error was given with "from 9
             # independent samples" beside a mean withheld for them).
             error = None
-        value = with_its_error(measured["mean"], error)
+        of_a_bias = biased in ("metadynamics", "steered")
+        value = with_its_error(measured["mean"], None if of_a_bias else error)
         if measured.get("unit"):
             value += f" {measured['unit']}"
         independent = measured.get("effective_samples")
-        said = f"Mean over the equilibrated part of the run: {value}"
-        if isinstance(independent, (int, float)) and not isinstance(independent, bool):
+        said = ("Mean over the frames of the "
+                + ("pull" if biased == "steered" else "biased run") if of_a_bias
+                else "Mean over the equilibrated part of the run") + f": {value}"
+        if of_a_bias:
+            said += ", each counted alike"
+        elif isinstance(independent, (int, float)) and not isinstance(independent, bool):
             from fastmdxplora.statistics import independent_samples_said
 
             said += ", from " + independent_samples_said(independent)
         discarded = measured.get("discard")
         if isinstance(discarded, int) and discarded:
-            said += f" after discarding {discarded:,} " + (
+            said += f"{',' if of_a_bias else ''} after discarding {discarded:,} " + (
                 "frame" if discarded == 1 else "frames")
-        notes.append(said + ".")
+        notes.append(said + "." + (" It is not the system's, and a longer run would not make "
+                                   "it so." if of_a_bias else ""))
+        if of_a_bias:
+            withheld = None  # Its remedy is a longer run.
         from fastmdxplora.statistics import drift_unseen_said
 
         # A joined run of three or four segments not called drifting: how
         # large a drift that few could miss, as every page says it.
-        unseen = "" if withheld else drift_unseen_said(measured)
+        unseen = "" if withheld or of_a_bias else drift_unseen_said(measured)
         if unseen:
             notes.append(f"{unseen[:1].upper()}{unseen[1:]}.")
     if withheld:
