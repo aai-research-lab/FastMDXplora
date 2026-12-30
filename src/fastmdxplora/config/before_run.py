@@ -561,8 +561,12 @@ def refuse_a_pull_for_nothing(config: dict[str, Any], *, output: Any = None,
     if "simulation" not in (phases_planned(config) if phases is None else phases):
         return
     where = output or config.get("output")
-    if where and not again and (Path(str(where)).expanduser() / "seeds" / "seeds.json").is_file():
-        return
+    try:
+        if where and not again and (
+                Path(str(where)).expanduser() / "seeds" / "seeds.json").is_file():
+            return
+    except (OSError, ValueError, RuntimeError):
+        pass  # A folder that cannot be is refused as the study's folder is.
     try:
         refuse_a_pull_that_cannot_seed(config)
     except ConfigError:

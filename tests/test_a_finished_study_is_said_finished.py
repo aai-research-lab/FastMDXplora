@@ -126,6 +126,10 @@ def test_a_run_killed_and_then_analysed_is_not_said_running(tmp_path) -> None:
         {"name": "analysis", "status": "ok", "finished_at": _ago(1)}]})
     [said] = runs_of_a_study(tmp_path / "study")
     assert (said["state"], study_state(run)) == ("interrupted", "interrupted")
+    # As `fastmdx analyze` records such a run now.
+    _write(tmp_path / "study" / "batch_manifest.json", {"planned": [{"run_id": "one"}], "runs": [
+        {"run_id": "one", "status": "error", "error_type": "WorkerEnded"}]})
+    assert runs_of_a_study(tmp_path / "study")[0]["state"] == "interrupted"
     # One whose study recorded why it failed (its worker killed) is failed.
     _write(tmp_path / "study" / "batch_manifest.json", {
         "planned": [{"run_id": "one"}], "runs": [{"run_id": "one", "status": "error"}]})

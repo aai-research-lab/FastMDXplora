@@ -200,8 +200,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   (`analysis.saving_interval_ps`, `--saving-interval-ps`), as the warning about
   it asks; no setting took it, so its figures were plotted against frame number.
 - `analyze --trajectory` with no topology says to give `--topology`. It looked for
-  one in a study that was not there, and named no step. A PDB file of the same
-  name beside the trajectory is read.
+  one in a study that was not there, and named no step. A Config that names no
+  topology reads a PDB file of the same name beside the trajectory.
 - The report of a trajectory from elsewhere says who gave the time between its
   frames, gives a frame's time by the file's own clock, and does not offer to
   extend a run that was not made there. A trajectory from elsewhere analysed in a
@@ -408,6 +408,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   longer record as "ok" a run whose simulation failed, was killed or never
   began, or say "Batch complete". The study is said as it stands, with what
   would fix it. The report asked for is written, and the command exits 0.
+- `fastmdx analyze` and `report` on a study of several runs that is still running are
+  refused. A report was written into each run not started, which then failed: its
+  folder "already holds output from report".
+- The Methods of a replica name the quantities averaged from the start its replicas
+  share. Where only some were, all were said to be.
 - `fastmdx resume`, and `fastmdx explore` extending a study, exit 1 where an
   analysis the study's config named failed, as `fastmdx explore` does of a
   study run whole. They said so and exited 0, which a job script took for
