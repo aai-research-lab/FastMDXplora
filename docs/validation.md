@@ -126,6 +126,11 @@ runs from two
 **versions** is a real comparison, not a false alarm: if a default moved
 between them, the studies differ.
 
+A setting that names a file of the run itself holds a different whole path in
+each environment. It is compared by its path inside the run's folder, so the
+same file of each run is not a difference; `read_within_the_run` in the result
+lists what was read so, with each run's folder.
+
 The preparation is seeded (`setup.random_seed`) and the seed is written into
 `resolved_config.yml`, drawn and recorded where the Config gave none. So give
 `setup.random_seed` in the Config, or run one environment's

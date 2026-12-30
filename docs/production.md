@@ -619,6 +619,13 @@ Concatenation is four lines. The refusals are the module:
   complaint. Each segment's resolved Config says which study it was, and the
   settings that vary between segments by design (production steps, minimize,
   `resume_from`) are excluded before comparing.
+- **A piece with frames missing**, its trajectory cut short or removed after it
+  ran (`simulation.resume.frames_missing`). Nothing is joined or extended over
+  the gap. The message names the file: put the whole file back, or, where there
+  is none, move that segment and any after it out of the study's folder and
+  resume or extend the study again. A first run that is short is run again in a
+  new folder; one run of a study of several is moved out of `runs`, and
+  `fastmdx resume STUDY` runs it again.
 
 **A joined run has to be read differently** from one that went through in a
 single piece. See
@@ -660,6 +667,8 @@ It is backed by a SQLite file, so it survives the process.
 
 **Long runs go in as chained segments.** A hundred nanoseconds goes in as ten
 ten-nanosecond jobs, each blocked on the one before. A crash costs one segment.
+A study that states no length is split into segments that add up to the default
+2 ns, whatever the timestep.
 You get a decision point every few hours. And a study that has already gone
 wrong can be abandoned at twenty nanoseconds instead of at a hundred:
 
@@ -898,6 +907,15 @@ checkpoint: valid only for the exact system, platform and precision it was
 written from, and refusing rather than proceeding on a mismatch. That is the
 mechanism segments are built on, and the table above says which methods may use
 it.
+
+A checkpoint written during production is carried on only in the prepared
+system it was written for (`setup_from` naming the study that wrote it) and
+with no minimisation or equilibration (`minimize: false`, `nvt_steps: 0`,
+`npt_steps: 0`). With no NPT stage the ensemble is then constant volume unless
+stated, so one written at constant pressure also needs `ensemble: npt`; without
+it the run is refused (`simulation.resume.ensemble_differs`). State the run's
+temperature and pressure again: they are not taken from the checkpoint. Naming
+the study's folder, below, sets all of this itself.
 
 Naming a study directory instead continues that study in place: its next
 segment runs inside it, every segment is joined, and the analyses and report

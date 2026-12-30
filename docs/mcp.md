@@ -113,6 +113,9 @@ determined", "resolved" and a refusal mean) and **the config language**, every
 setting a config can carry with what it does and its default. And each study in
 the workspace, as its record, which most AI apps let you attach to a message.
 
+This server is not the GUI's JSON API. A script that asks that one sends the
+GUI's key in the `X-FastMDX-Key` header ([the GUI](gui.md#the-api-behind-it)).
+
 ### The FastMDXplora Agent, if you ask for it
 
 `ask_agent` is the Agent as the GUI has it: it looks with the software's own
