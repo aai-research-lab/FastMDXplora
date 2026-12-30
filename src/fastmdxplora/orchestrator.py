@@ -865,8 +865,10 @@ class FastMDXplora:
         # Before the expensive part, not after. The setup phase says these
         # things too, and by then the person who would have changed
         # something has walked away -- on a cluster, gone home. Said here
-        # they are still choices.
-        self._say_what_is_worth_knowing(merged_options)
+        # they are still choices; a study analysed or reported again has none
+        # left, and was told at every command.
+        if {"setup", "simulation"} & set(plan):
+            self._say_what_is_worth_knowing(merged_options)
         from contextlib import ExitStack
 
         from fastmdxplora.simulation.runner import writing_how_it_ended

@@ -129,6 +129,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Advice on a study's setup and equilibration is given before it is prepared
+  or simulated, and not again at each `report` and `analyze`. An extension of a
+  membrane study is no longer told that its 0 ns of NPT equilibration is short.
+  The report of a membrane study says, under "To check in this study", where
+  its equilibration was short or its lipid is below its main transition.
 - Runs of a study that swept whole blocks (`metadynamics`) are named in the
   comparison's legends and table by what differs between the blocks, not by
   each block whole. A setting that no run used (`height`, accepted up to 2.6.1

@@ -227,3 +227,72 @@ class TestTheStructureReportNamesItsIons:
         got = count_structure(path)
         assert got["ion_resnames"] == ["NA", "ZN"]
         assert got["ions"] == 2
+
+
+class TestWhereNothingIsLeftToChoose:
+    """A 2.6.1 membrane study was told at every `report`, `analyze` and
+    extension that its equilibration was short, and an extension that its own
+    of 0 ns was."""
+
+    def test_a_piece_carried_on_has_no_equilibration_to_lengthen(self) -> None:
+        from fastmdxplora.advisories import advise
+
+        short = {"membrane": "POPC", "npt_steps": 0}
+        assert any("short for a bilayer" in one.summary for one in advise({}, short))
+        assert not any("short for a bilayer" in one.summary
+                       for one in advise({}, {**short, "resume_from": "study"}))
+
+    def test_a_study_analysed_again_is_not_advised_on_its_setup(self, tmp_path, monkeypatch):
+        import sys
+        from pathlib import Path
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_report_wiring import _make_traj_files
+
+        from fastmdxplora.orchestrator import FastMDXplora
+
+        said = []
+        monkeypatch.setattr(FastMDXplora, "_say_what_is_worth_knowing",
+                            lambda self, options: said.append(options))
+        root = _make_traj_files(tmp_path / "study", n_frames=12)
+        app = FastMDXplora(system=str(root / "simulation" / "topology.pdb"), output_dir=root)
+        app.explore(include_phase=["analysis"], options={"analysis": {"include": ["rg"]}})
+        assert said == []
+
+    def test_the_report_says_what_a_bilayer_s_run_leaves_to_check(self, tmp_path) -> None:
+        import json
+        from fastmdxplora.report.context import PhaseContext
+
+        from fastmdxplora.report.document import _methods_section
+
+        def written(lipid, temperature, steps):
+            for folder, record in (("setup", {"parameters": {"membrane": lipid}}), (
+                    "simulation", {"parameters": {
+                        "temperature_K": temperature, "npt_steps": steps, "timestep_fs": 2.0,
+                        "production_steps": 1000, "nvt_steps": 10}, "resolved": {}})):
+                (tmp_path / folder).mkdir(exist_ok=True)
+                (tmp_path / folder / f"{folder}_parameters.json").write_text(json.dumps(record))
+            return _methods_section(tmp_path, PhaseContext()).replace("\\", "")
+
+        said = written("DPPC", 300.0, 500)
+        assert "### To check in this study" in said
+        assert "DPPC is below its main transition at 300 K" in said
+        assert "0.001 ns of NPT equilibration is short for a bilayer" in said
+        assert "Production began while the membrane was still equilibrating" in said
+        assert "To check in this study" not in written("POPC", 310.0, 2_000_000)
+        assert "To check in this study" not in written(None, 300.0, 0)
+        for name in ("setup", "simulation"):
+            record = tmp_path / name / f"{name}_parameters.json"
+            whole = record.read_text()
+            record.write_text(json.dumps({"parameters": None}))
+            _methods_section(tmp_path, PhaseContext())
+            record.write_text(whole)
+
+    @pytest.mark.parametrize("npt, produced, said", [
+        (0.999999, True, 0), (None, True, 0), (0.2, True, 1), (0.2, False, 1), (3.0, True, 0)])
+    def test_the_length_is_the_recorded_one(self, npt, produced, said) -> None:
+        from fastmdxplora.advisories import of_a_bilayer_that_ran
+
+        found = of_a_bilayer_that_ran("POPC", 310.0, npt, produced)
+        assert len(found) == said
+        assert all(("Production began" in one) is produced for one in found)
