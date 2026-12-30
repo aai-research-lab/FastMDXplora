@@ -343,3 +343,236 @@ def test_the_shortest_copy_is_found_as_the_whole_search_finds_it():
         some = np.linalg.norm(held.shortest(delta, within=near), axis=-1)
         assert np.array_equal(some < near, length < near) and (length < near).any()
         assert some[length < near] == pytest.approx(length[length < near], abs=1e-6)
+
+
+@pytest.mark.parametrize("every", [1, 2, 10])
+def test_a_part_of_a_run_is_not_weighted_with_another_part_s_hills(tmp_path, every) -> None:
+    """The second half of a run, cut to a file of its own, is timed from its
+    first frame, and was weighted with the hills of the first half."""
+    from fastmdxplora.analysis.reweighted_averages import TIMES_NOT_THE_RUN_S
+
+    traj, _torsion = _study(tmp_path, every=every)
+    half = FRAMES // 2
+    late = md.Trajectory(traj.xyz[half:], traj.topology, time=traj.time[:half])
+    analysis = tmp_path / "analysis"
+    weights, said = weights_for_run(analysis, late.time, late, the_run_s_file=False)
+    assert weights is None and said["reason"] == TIMES_NOT_THE_RUN_S
+    # At its true times it is weighted as the whole run's half is.
+    late.time = traj.time[half:]
+    weights, said = weights_for_run(analysis, late.time, late, the_run_s_file=False)
+    whole, _said = weights_for_run(analysis, traj.time, traj)
+    np.testing.assert_allclose(weights.values / weights.values.sum(),
+                               whole.values[half:] / whole.values[half:].sum(), rtol=1e-6)
+
+
+def test_a_part_whose_times_are_not_the_run_s_is_said(tmp_path) -> None:
+    from fastmdxplora.analysis.reweighted_averages import TIMES_NOT_THE_RUN_S, reweight_results
+    from fastmdxplora.report.reweighted import reweighted_section
+
+    traj, _torsion = _study(tmp_path)
+    half = FRAMES // 2
+    late = md.Trajectory(traj.xyz[half:], traj.topology, time=traj.time[:half])
+    record = reweight_results({}, {}, n_frames=half, frame_times_ps=late.time,
+                              output_dir=tmp_path / "analysis", trajectory=late,
+                              the_run_s_file=False)
+    assert record["applies"] is False and record["reason"] == TIMES_NOT_THE_RUN_S
+    assert "`analysis.first`" in reweighted_section(tmp_path)
+
+
+@pytest.mark.parametrize("every", [1, 2, 10])
+def test_a_part_with_atoms_left_out_is_checked_by_those_it_holds(tmp_path, every) -> None:
+    """Its atoms not being the system's, the torsion could not be computed,
+    nothing was checked, and the wrong hills weighted it."""
+    from fastmdxplora.analysis.frame_coordinate import same_frames
+    from fastmdxplora.analysis.reweighted_averages import TIMES_NOT_THE_RUN_S
+
+    traj, _torsion = _study(tmp_path, every=every)
+    fewer = traj.atom_slice([0, 1, 3])
+    half = FRAMES // 2
+    late = md.Trajectory(fewer.xyz[half:], fewer.topology, time=traj.time[:half])
+    weights, said = weights_for_run(tmp_path / "analysis", late.time, late, the_run_s_file=False)
+    assert weights is None and said["reason"] == TIMES_NOT_THE_RUN_S
+    late.time = traj.time[half:]
+    weights, _said = weights_for_run(tmp_path / "analysis", late.time, late, the_run_s_file=False)
+    assert weights is not None
+    # Turned onto a reference, every distance is what it was.
+    turned = late.xyz @ np.array([[0.0, 1, 0], [-1, 0, 0], [0, 0, 1]]) + 3.0
+    assert same_frames(md.Trajectory(turned, late.topology, time=late.time),
+                       tmp_path / "simulation") is True
+
+
+def test_what_cannot_be_checked_is_not_weighted(tmp_path) -> None:
+    from fastmdxplora.analysis.reweighted_averages import TIMES_NOT_CHECKED, TIMES_NOT_THE_RUN_S
+
+    traj, _torsion = _study(tmp_path)
+    analysis, own = tmp_path / "analysis", tmp_path / "simulation" / "production.dcd"
+    # Three atoms whose distances are the same in every frame.
+    rigid = traj.atom_slice([0, 1, 2])
+    weights, said = weights_for_run(analysis, rigid.time, rigid, the_run_s_file=False)
+    assert weights is None and said["reason"] == TIMES_NOT_CHECKED
+    # The run's own gone, PLUMED's rows tell of the whole system's frames alone.
+    own.unlink()
+    weights, _said = weights_for_run(analysis, traj.time, traj, the_run_s_file=False)
+    assert weights is not None
+    fewer = traj.atom_slice([0, 1, 3])
+    weights, said = weights_for_run(analysis, fewer.time, fewer, the_run_s_file=False)
+    assert weights is None and said["reason"] == TIMES_NOT_CHECKED
+    half = FRAMES // 2
+    late = md.Trajectory(traj.xyz[half:], traj.topology, time=traj.time[:half])
+    weights, said = weights_for_run(analysis, late.time, late, the_run_s_file=False)
+    assert weights is None and said["reason"] == TIMES_NOT_THE_RUN_S
+
+
+@pytest.mark.parametrize("own_there", [True, False])
+@pytest.mark.parametrize("atoms", ["all", "fewer"])
+def test_analyze_does_not_weight_a_later_part(tmp_path, own_there, atoms) -> None:
+    """Through the command, the run's own trajectory there and gone."""
+    from fastmdxplora.cli.main import main
+
+    traj, _torsion = _study(tmp_path)
+    late = traj[FRAMES // 2:]
+    if atoms == "fewer":
+        late = late.atom_slice([0, 1, 3])
+    late.save_dcd(str(tmp_path / "late.dcd"))
+    late[0].save_pdb(str(tmp_path / "late.pdb"))
+    if not own_there:
+        (tmp_path / "simulation" / "production.dcd").unlink()
+    assert main(["analyze", "--output", str(tmp_path), "--rerun", "--analyses", "rg",
+                 "--trajectory", str(tmp_path / "late.dcd"),
+                 "--topology", str(tmp_path / "late.pdb"), "--saving-interval-ps", "1"]) == 0
+    record = json.loads((tmp_path / "analysis/reweighted/reweighted_averages.json").read_text())
+    assert record["applies"] is False and "which hills each frame felt" in record["reason"]
+
+
+def _with_ions(root: Path):
+    """The run of :func:`_study` with three ions of one chain after it, each
+    going its own way through a box, as a run saves them."""
+    traj, torsion = _study(root, water=False)
+    rng = np.random.default_rng(8)
+    top = traj.topology.copy()
+    ions = top.add_chain()
+    for i in range(3):
+        top.add_atom("NA", md.element.sodium, top.add_residue("NA", ions, resSeq=i + 1))
+    out = np.cumsum(rng.normal(0, 0.2, (FRAMES, 3, 3)), axis=0)
+    whole = md.Trajectory(np.concatenate([traj.xyz, out], axis=1), top, time=traj.time)
+    whole.unitcell_lengths = np.full((FRAMES, 3), 1.5)
+    whole.unitcell_angles = np.full((FRAMES, 3), 90.0)
+    simulation = root / "simulation"
+    whole.save_dcd(str(simulation / "production.dcd"))
+    whole[0].save_pdb(str(simulation / "topology.pdb"))
+    (simulation / "trajectory_topology.pdb").unlink()
+    return whole, torsion
+
+
+def test_a_copy_with_its_ions_elsewhere_in_the_box_is_the_run_s(tmp_path) -> None:
+    """The analysis puts each molecule back in the box; two ions of one chain
+    then lie another distance apart, and the run's own copy was refused."""
+    from fastmdxplora.analysis.frame_coordinate import same_frames
+
+    whole, _torsion = _with_ions(tmp_path)
+    moved = whole.xyz.copy()
+    moved[:, 4:] %= 1.5
+    assert np.abs(np.diff(moved[:, 4:], axis=1) - np.diff(whole.xyz[:, 4:], axis=1)).max() > 1
+    copy = md.Trajectory(moved, whole.topology, time=whole.time)
+    assert same_frames(copy, tmp_path / "simulation") is True
+    copy.time = np.roll(copy.time, 7)
+    assert same_frames(copy, tmp_path / "simulation") is False
+
+
+@pytest.mark.parametrize("kind", ["whole", "first half", "every second"])
+@pytest.mark.parametrize("own_there", [True, False])
+def test_a_copy_of_the_run_s_frames_is_weighted_through_the_command(
+        tmp_path, kind, own_there) -> None:
+    from fastmdxplora.cli.main import main
+    from fastmdxplora.report.document import _made_from_elsewhere
+    from fastmdxplora.report.reweighted import biased_by, load_reweighted
+
+    root = tmp_path / "study"
+    whole, _torsion = _with_ions(root)
+    chosen, apart = {"whole": (whole, 1), "first half": (whole[:FRAMES // 2], 1),
+                     "every second": (whole[1::2], 2)}[kind]
+    # In the study; or outside it, the run's own no longer there to compare.
+    folder = root if own_there else tmp_path
+    chosen.save_dcd(str(folder / "copy.dcd"))
+    if not own_there:
+        (root / "simulation" / "production.dcd").unlink()
+    assert main(["analyze", "--output", str(root), "--rerun", "--analyses", "rg",
+                 "--trajectory", str(folder / "copy.dcd"),
+                 "--topology", str(root / "simulation" / "topology.pdb"),
+                 "--saving-interval-ps", str(apart)]) == 0
+    record = json.loads((root / "analysis/reweighted/reweighted_averages.json").read_text())
+    assert record.get("applies", True), record.get("reason")
+    assert record["quantities"]
+    # The words beside the table say what was done.
+    assert biased_by(root) == "metadynamics"
+    assert "not known" not in _made_from_elsewhere(root)
+    if not own_there:
+        assert "agree with what this study's run recorded" in _made_from_elsewhere(root)
+    # 2.6.1 weighted whatever it was given, and wrote no word of a check.
+    del record["provenance"]["frames_checked"]
+    (root / "analysis/reweighted/reweighted_averages.json").write_text(json.dumps(record))
+    manifest = root / "analysis" / "analysis_manifest.json"
+    said = json.loads(manifest.read_text())
+    assert "not to be used" in _made_from_elsewhere(root)
+    # As it was typed: the usual way, and all that 2.6.1 wrote, with its
+    # analyses' folders as seen from the same place.
+    said.pop("trajectory_read_at", None)
+    said.pop("analysed_in", None)
+    for wrote, typed, own in (
+            ("study", "copy.dcd", False), ("study", "study/copy.dcd", False),
+            ("study", "study/simulation/production.dcd", True),
+            ("study", "other/simulation/production.dcd", False),
+            ("o/study", "../dis/simulation/production.dcd", False),
+            ("..", "production.dcd", False), ("..", "../simulation/production.dcd", True),
+            (str(root), str(root / "simulation" / "production.dcd"), True)):
+        manifest.write_text(json.dumps({
+            **said, "trajectory_input": typed,
+            "results": {"rg": {"output_dir": f"{wrote}/analysis/rg"}}}))
+        assert ("not to be used" in _made_from_elsewhere(root)) is not own, (wrote, typed)
+        # On every page, all of which read it by this.
+        assert bool(load_reweighted(root)["quantities"]) is own, (wrote, typed)
+    # Moved, and another run's at its old place: not told, and not called another's.
+    was = tmp_path / "was" / "study"
+    (was / "simulation").mkdir(parents=True)
+    (was / "simulation" / "production.dcd").write_bytes(b"another run")
+    (was / "simulation" / "simulation_parameters.json").write_text("{}")
+    manifest.write_text(json.dumps({
+        **said, "trajectory_input": str(was / "simulation" / "production.dcd"),
+        "results": {"rg": {"output_dir": "was/study/analysis/rg"}}}))
+    (root / "manifest.json").write_text(json.dumps({"phases": [
+        {"name": "analysis", "status": "ok", "output_dir": "was/study/analysis"}]}))
+    assert "not to be used" not in _made_from_elsewhere(root)
+
+
+def test_an_earlier_reweighting_does_not_stay_beside_another_run_s_frames(tmp_path) -> None:
+    from fastmdxplora.cli.main import main
+
+    root = tmp_path / "study"
+    whole, _torsion = _with_ions(root)
+    ask = ["analyze", "--output", str(root), "--rerun", "--analyses", "rg"]
+    assert main(ask) == 0
+    record = root / "analysis/reweighted/reweighted_averages.json"
+    assert json.loads(record.read_text())["quantities"]
+    whole.save_dcd(str(tmp_path / "theirs.dcd"))
+    assert main([*ask, "--trajectory", str(tmp_path / "theirs.dcd"), "--topology",
+                 str(root / "simulation" / "topology.pdb"), "--saving-interval-ps", "1"]) == 0
+    assert not record.exists()
+
+
+def test_atoms_numbered_otherwise_are_not_called_another_s(tmp_path) -> None:
+    from fastmdxplora.analysis.frame_coordinate import same_frames
+
+    whole, _torsion = _with_ions(tmp_path)
+    other = whole.topology.copy()
+    for residue in other.residues:
+        residue.resSeq += 1
+    assert same_frames(md.Trajectory(whole.xyz, other, time=whole.time),
+                       tmp_path / "simulation") is None
+    # Rounded to 0.01 nm: too coarse to tell by, and not another's.
+    moved = whole.xyz.copy()
+    moved[:, 3] += (0.005, 0.005, 0.005)
+    rounded = md.Trajectory(moved, whole.topology, time=whole.time)
+    assert same_frames(rounded, tmp_path / "simulation") is None
+    _weights, said = weights_for_run(tmp_path / "analysis", rounded.time, rounded,
+                                     the_run_s_file=False)
+    assert "not those the run saved" not in said.get("reason", "")
