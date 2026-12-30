@@ -39,6 +39,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   were analysed and from what time, the minimizer with where it stops, and
   whether each step of a restraint's release lasted equally long. A mutated protein was
   described as the deposited one.
+- The Methods give the definitions behind the means (what RMSD is fitted on,
+  the surface area's probe, the hydrogen bond's criterion, a native contact),
+  how many of each ion the system holds, that velocities were drawn after the
+  minimization, CHARMM36's water by name, and the papers of the force field,
+  water, PME, integrator and OpenMM where they are known.
 - A comparison of runs says when a setting they differ in was recorded and
   never used (a metadynamics `height` before 2.6.2), instead of listing it as
   a difference.
@@ -124,6 +129,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The Methods name the force field that a ligand was built with. A ligand
+  built with `ligand_forcefield: gaff-2.11` was said to be OpenFF's.
+- `count_multiplier` applies to hydrogen bonds counted by Wernet-Nilsson too.
+  It was logged and recorded there, and the count was not multiplied.
+- A run stopped before its record and carried on, whose next piece was stopped
+  as well, has its pressure in the Methods. Reading ended at the first piece
+  with a record, which had left the pressure empty.
 - Biasing `ligand_rmsd` runs. PLUMED was given the whole system as the
   variable's reference, and refuses a file of more than one chain, so
   metadynamics stopped when its bias went on, after equilibration, and a pull
