@@ -60,8 +60,10 @@ def rows_of_frames(times: np.ndarray, row_times: np.ndarray) -> np.ndarray:
     before = np.clip(after - 1, 0, None)
     nearest = np.where(np.abs(sorted_times[before] - times)
                        <= np.abs(sorted_times[after] - times), before, after)
-    # A trajectory's clock is in single precision.
-    close = np.abs(sorted_times[nearest] - times) <= np.maximum(1e-4, 2e-7 * np.abs(times))
+    # A trajectory's clock is in single precision, and rounds by half a spacing.
+    # More than that would take in, late in a long run, what lies steps away.
+    rounds = 0.6 * np.spacing(np.abs(times).astype(np.float32)).astype(float)
+    close = np.abs(sorted_times[nearest] - times) <= np.maximum(1e-4, rounds)
     return np.where(close, order[nearest], -1)
 
 

@@ -129,6 +129,21 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- The offset c(t) of a reweighted metadynamics run is taken after each hill,
+  and a frame has the value for the hills laid before it. It was taken at 200
+  times and read on the line between them, though it steps at each hill: in
+  two small runs up to 1.4 kJ/mol from what it was at a frame, and weights at
+  0.6 to 1.4 times what they should be, most where the hills are high. Its two
+  integrals now run over exactly the variable's range (a circle's two ends
+  were counted as two points, a few hundredths of a kJ/mol) on a grid that
+  follows the hills' width, up to 20,000 points. Reweighted averages change
+  when a study is analysed again; the free energy surface does not, being made
+  from the hills.
+- A frame saved at the step a hill is laid no longer counts that hill as felt.
+  A trajectory's clock is in single precision, and with a hill every 100, 200
+  or 300 steps of 2 fs up to 40% of such frames in a run of 10 to 40 ns read a
+  little after their own hill, with a weight up to 3.3 times too high in a
+  small run. The default of 500 steps of 2 fs was not affected.
 - Reweighted averages take the biased variable from each frame. Where frames
   were saved between PLUMED's rows of `COLVAR`, theirs was read on the straight
   line between two, on a torsion 0.4 rad off on average and up to 3 where it

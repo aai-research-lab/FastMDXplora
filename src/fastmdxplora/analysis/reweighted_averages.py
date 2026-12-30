@@ -186,7 +186,7 @@ def _configured_cv(output_dir: Path) -> str | None:
 
 
 def before_deposition(hills: Any, times_ps: Any) -> np.ndarray:
-    """Frame times nudged so a hill laid *at* time t is not felt at time t.
+    """Frame times moved so a hill laid *at* time t is not felt at time t.
 
     PLUMED prints the bias for a step before depositing that step's hill, and
     HILLS and COLVAR usually share a stride, so counting a hill as felt at its
@@ -194,17 +194,18 @@ def before_deposition(hills: Any, times_ps: Any) -> np.ndarray:
     reconstruction out by 1.200 kJ/mol against PLUMED's own record -- exactly
     one hill at the configured height, which is what made it identifiable.
 
-    The nudge is a small fraction of the deposition interval, which is the
-    smallest time difference that matters here, so it moves each frame off the
-    boundary without moving it past the previous hill.
+    A trajectory's clock is in single precision, so late in a run a frame
+    saved with a hill can read a little after it. A frame within that
+    precision of a hill is at it, and is put just before; any other is left.
     """
+    from fastmdxplora.analysis.frame_coordinate import rows_of_frames
+
     times = np.asarray(times_ps, dtype=float)
     deposition = np.asarray(hills.time_ps, dtype=float)
-    if times.size == 0 or deposition.size < 2:
+    if times.size == 0 or deposition.size == 0:
         return times
-    gaps = np.diff(np.sort(deposition))
-    interval = float(np.min(gaps[gaps > 0])) if np.any(gaps > 0) else 0.0
-    return times - 1e-6 * interval
+    at = rows_of_frames(times, deposition)
+    return np.where(at >= 0, np.nextafter(deposition[at], -np.inf), times)
 
 
 def biasing_method(output_dir: Path) -> str | None:
@@ -244,14 +245,13 @@ def deposited_heights(hills: Any) -> np.ndarray:
 # ---------------------------------------------------------------------------
 # The time-dependent offset, without which the weights measure the clock
 # ---------------------------------------------------------------------------
-#: How many points the offset is evaluated at before being interpolated onto
-#: the frames. c(t) is smooth in time -- it tracks the filling of the surface,
-#: not the motion of the system -- so a couple of hundred is ample, and
-#: evaluating it per frame would cost a great deal for no change in the answer.
-C_OF_T_CHECKPOINTS = 200
-
-#: Points across the collective variable for the two integrals below.
+#: Points across the collective variable for the two integrals below, at the
+#: least; as many more as put four in the narrowest hill's width.
 C_OF_T_GRID_POINTS = 320
+C_OF_T_POINTS_PER_WIDTH = 4
+#: With several variables, over them all: at the least, and at the most, where
+#: two to a width are wanted.
+C_OF_T_ND_POINTS = (1_600, 20_000)
 
 
 def felt_bias(hills: Any, heights: np.ndarray, *, times: Any, values: Any,
@@ -333,19 +333,43 @@ def c_of_t(hills: Any, times_ps: np.ndarray, temperature_K: float,
         # The whole turn. c(t) integrates over the coordinate's domain, and
         # for a circle that is all of it -- a grid bounded by where hills
         # happened to land would leave out the arc they wrap around.
-        grid = np.linspace(-np.pi, np.pi, C_OF_T_GRID_POINTS)
+        low, width = -np.pi, 2.0 * np.pi
     else:
         span = 3.0 * float(np.max(sigmas))
-        grid = np.linspace(float(np.min(centres)) - span,
-                           float(np.max(centres)) + span,
-                           C_OF_T_GRID_POINTS)
+        low = float(np.min(centres)) - span
+        width = float(np.max(centres)) + span - low
+    points = max(C_OF_T_GRID_POINTS, min(20_000, int(np.ceil(
+        C_OF_T_POINTS_PER_WIDTH * width / float(np.min(sigmas))))))
+    grid = _middles(low, low + width, points)
 
-    checkpoints = np.linspace(float(np.min(times_ps)),
-                              float(np.max(times_ps)),
-                              min(C_OF_T_CHECKPOINTS, max(2, times_ps.size)))
-    # Same boundary as the frames: a hill is not felt at the instant it
-    # is laid. See `before_deposition`.
-    upto = np.searchsorted(hill_times, checkpoints, side="left")
+    def laid_on(start: int, stop: int) -> np.ndarray:
+        block = slice(start, stop)
+        return sum_of_hills(
+            grid[:, None], centres[block, None], sigmas[block, None],
+            heights[block], periodic=(bool(periodic),),
+            kernel=getattr(hills, "kernel", None))
+
+    return _offsets_felt(hills, hill_times, times_ps, kT, grid.size, laid_on)
+
+
+def _middles(low: float, high: float, count: int) -> np.ndarray:
+    """The middles of equal intervals: a plain sum over them is an integral
+    over exactly the domain, with neither end counted twice or too much."""
+    return low + (np.arange(count) + 0.5) * (high - low) / count
+
+
+def _offsets_felt(hills: Any, hill_times: np.ndarray, times_ps: Any, kT: float, points: int,
+                  laid_on: Any) -> np.ndarray:
+    """c(t) for each frame, from the hills laid before it.
+
+    c changes at a hill and nowhere else, by about a hill's height while the
+    landscape fills. It was evaluated at 200 times and read on the line
+    between them, up to 1.4 kJ/mol from what it was at a frame; here it is
+    taken after every count of hills that some frame has before it.
+    ``laid_on(start, stop)`` is the bias of those hills on the grid.
+    """
+    before = np.searchsorted(hill_times, before_deposition(hills, times_ps), side="left")
+    counts, of_frame = np.unique(before, return_inverse=True)
 
     factor = float(hills.bias_factor)
     if factor > 1.0:
@@ -363,22 +387,17 @@ def c_of_t(hills: Any, times_ps: np.ndarray, temperature_K: float,
 
     # Accumulated in place rather than as a hills-by-grid matrix: a long run
     # deposits a hundred thousand hills, and that matrix would be gigabytes.
-    bias = np.zeros_like(grid)
-    offsets = np.empty(checkpoints.size, dtype=float)
-    cursor = 0
-    for index, stop in enumerate(upto):
-        if stop > cursor:
-            block = slice(cursor, stop)
-            bias += sum_of_hills(
-                grid[:, None], centres[block, None], sigmas[block, None],
-                heights[block], periodic=(bool(periodic),),
-                kernel=getattr(hills, "kernel", None))
-            cursor = int(stop)
+    bias = np.zeros(points)
+    offsets = np.empty(counts.size)
+    laid = 0
+    for index, count in enumerate(counts):
+        if count > laid:
+            bias += laid_on(laid, int(count))
+            laid = int(count)
         offsets[index] = kT * (
             log_integral(scale_numerator * bias / kT)
             - log_integral(scale_denominator * bias / kT))
-
-    return np.interp(np.asarray(times_ps, dtype=float), checkpoints, offsets)
+    return offsets[of_frame.reshape(-1)]
 
 
 def _c_of_t_nd(
@@ -409,55 +428,36 @@ def _c_of_t_nd(
     )
     heights = deposited_heights(hills)[order]
 
-    # Keep the integration budget bounded as dimensions grow. Forty points
-    # per axis in 2D gives 1,600 integration points; higher-dimensional runs
-    # retain approximately that total with a floor of eight per axis.
-    points_per_axis = max(8, int(round(1600 ** (1.0 / hills.n_dims))))
-    axes: list[np.ndarray] = []
+    # Each axis over the coordinate's domain.
+    ends: list[tuple[float, float]] = []
+    wanted: list[float] = []
     for dim in range(hills.n_dims):
         centres = ordered.column(dim)
         sigmas = ordered.sigma_column(dim)
-        if periodic[dim]:
-            axes.append(np.linspace(-np.pi, np.pi, points_per_axis))
-        else:
-            span = 3.0 * float(np.max(sigmas))
-            axes.append(np.linspace(float(np.min(centres)) - span,
-                                    float(np.max(centres)) + span,
-                                    points_per_axis))
+        span = 3.0 * float(np.max(sigmas))
+        ends.append((-np.pi, np.pi) if periodic[dim] else (
+            float(np.min(centres)) - span, float(np.max(centres)) + span))
+        wanted.append(max(8.0, 2.0 * (ends[-1][1] - ends[-1][0]) / float(np.min(sigmas))))
+    # Two points to the narrowest hill's width, the whole held between bounds:
+    # a grid coarser than the hills does not see them.
+    least, most = C_OF_T_ND_POINTS
+    whole = float(np.prod(wanted))
+    scale = (min(max(whole, least), most) / whole) ** (1.0 / hills.n_dims)
+    axes = [_middles(low, high, max(8, int(round(scale * count))))
+            for (low, high), count in zip(ends, wanted)]
+    if whole > most:
+        logger.warning(
+            "The offset c(t) is integrated on %d points, coarser than half a hill's width: "
+            "the hills are narrow for %d variables.", int(np.prod([a.size for a in axes])),
+            hills.n_dims)
     mesh = np.meshgrid(*axes, indexing="ij")
     points = np.column_stack([axis.ravel() for axis in mesh])
 
-    times = np.asarray(times_ps, dtype=float)
-    checkpoints = np.linspace(
-        float(np.min(times)), float(np.max(times)),
-        min(C_OF_T_CHECKPOINTS, max(2, times.size)))
-    upto = np.searchsorted(ordered.time_ps, checkpoints, side="left")
+    def laid_on(start: int, stop: int) -> np.ndarray:
+        return bias_from_hills_nd(ordered, points, heights=heights, start=start, upto=stop,
+                                  periodic=periodic)
 
-    factor = float(hills.bias_factor)
-    if factor > 1.0:
-        scale_numerator = factor / (factor - 1.0)
-        scale_denominator = 1.0 / (factor - 1.0)
-    else:
-        scale_numerator, scale_denominator = 1.0, 0.0
-
-    def log_integral(values: np.ndarray) -> float:
-        peak = float(np.max(values))
-        return float(np.log(np.sum(np.exp(values - peak))) + peak)
-
-    bias = np.zeros(points.shape[0], dtype=float)
-    offsets = np.empty(checkpoints.size, dtype=float)
-    cursor = 0
-    for index, stop in enumerate(upto):
-        if stop > cursor:
-            bias += bias_from_hills_nd(
-                ordered, points, heights=heights, start=cursor,
-                upto=int(stop), periodic=periodic)
-            cursor = int(stop)
-        offsets[index] = kT * (
-            log_integral(scale_numerator * bias / kT)
-            - log_integral(scale_denominator * bias / kT))
-
-    return np.interp(times, checkpoints, offsets)
+    return _offsets_felt(hills, ordered.time_ps, times_ps, kT, len(points), laid_on)
 
 
 # ---------------------------------------------------------------------------
@@ -530,6 +530,11 @@ def weights_for_run(
     times = np.asarray(frame_times_ps, dtype=float)
     if times.size == 0:
         provenance["reason"] = "The trajectory holds no frames to weight."
+        return None, provenance
+    if not np.all(np.isfinite(times)):
+        provenance["reason"] = (
+            "The trajectory's frames have no times, so the hills laid before each "
+            "cannot be counted. The averages below are over the biased ensemble.")
         return None, provenance
 
     # A torsion is a circle, and every Gaussian sum below has to measure the

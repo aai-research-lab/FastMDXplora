@@ -629,7 +629,10 @@ all. And without `c(t)` the weights rank frames by *when they were written*
 rather than by where the system was, because the bias grows as hills
 accumulate: on a converged well-tempered test run, the last fifth of the frames
 carried the entire weight and an average over five hundred rested on seven of
-them.
+them. `c(t)` is worked out after each hill, as PLUMED's own `rct` is, and a frame
+has the value for the hills laid before it, the same hills its `V` is of. On a
+circle it equals `rct`; for a distance PLUMED integrates over its whole grid and
+FastMDXplora over the range the hills reach, so the two differ.
 
 The variable is taken where each frame was: from PLUMED's row of `COLVAR` at
 that step, and for a frame saved between two rows from the frame's own atoms,
