@@ -424,7 +424,10 @@ def reweighting_said(record: dict[str, Any] | None, bias: Bias | None = None) ->
             "the hills deposited before it and c(t) the time-dependent offset of "
             f"{OFFSET.split(',')[0]} ({OFFSET.split(', ', 1)[1]})."
             + _between_rows_said(made.get("frame_coordinate"))
-            + (" The bias of a wall is not undone: these are averages of the system within it."
+            + (" No frame averaged was past a wall." if made.get("walls") and all(
+                isinstance(wall, dict) and wall.get("frames_past") == 0 for wall in made["walls"])
+               else
+               " The bias of a wall is not undone: these are averages of the system within it."
                if bias is not None and bias.named("UPPER_WALLS", "LOWER_WALLS") else ""))
 
 

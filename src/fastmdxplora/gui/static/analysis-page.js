@@ -363,7 +363,7 @@
       var notRead = names.length && overview && overview.unreadNode
         ? overview.unreadNode(names, data.unavailable_why || {}) : null;
       summary.textContent = said.join(", ") + (data.biased
-        ? ". The run was biased: means are the reweighted equilibrium values where they were recovered."
+        ? ". The run was biased: means are reweighted for the deposited bias where they could be."
         : ". A mean is determined where the frames hold enough independent samples for its error.") +
         judgedEarlier(data.judged_earlier);
       // The records not read, and a long list of them, under the summary

@@ -129,6 +129,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Reweighted averages of a metadynamics run with a wall or a funnel are no longer
+  headed "equilibrium" where one acted: the weights take away the bias of the
+  hills alone. The report says how many frames were past each wall.
 - A stopping rule with two or more of its parts left out is refused once, with
   all of them and a rule that is accepted; each was refused alone.
 - A stopping rule over `pair_distance` or `coordination_number` is refused where
