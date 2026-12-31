@@ -1321,8 +1321,8 @@ def _across_the_replicas(root: Path) -> list[str]:
     except Exception as exc:  # noqa: BLE001 - the comparison stands without it
         logger.warning("The runs' reports were not written again: %s", exc)
     lines = ["## Across the replicas", "",
-             f"These runs are replicas: {summary.get('why')}. That spread is set "
-             "here against the error each run estimated for itself.", "",
+             f"These runs are {str(summary.get('why')).removeprefix('the members are ')}. That "
+             "spread is set here against the error each run estimated for itself.", "",
              "| Analysis | mean of the means | spread of the means | error each run estimated |",
              "|---|---|---|---|"]
     from fastmdxplora.image_note import replicas_said

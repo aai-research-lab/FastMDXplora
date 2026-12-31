@@ -101,6 +101,13 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   swept.
 - Two entries of a study that give one structure, prepared two ways, are two systems.
   Swept over seeds, their runs were taken for replicas of one another.
+- Words of the reports that contradicted the line beside them. A yes under
+  equilibrated is said to be of that observable alone where the potential energy has
+  a trend; a bias is named only in the report of a biased run; replicas' errors that
+  are too tight are not said to be mended by a spread that is no error yet; a surface
+  refused for one or two reasons is not told of three, nor of a longer run for want of
+  its COLVAR file; a wall has its unit; and an
+  analysis whose bias could not be undone is printed as skipped, not ok.
 
 ## [2.6.2] - 2026-12-31
 

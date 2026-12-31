@@ -144,7 +144,7 @@ class TestTheCalibrationComparison:
         entry = result["analyses"]["rmsd"]
 
         assert entry["qualified_by_their_own_runs"] == ["r0", "r1"]
-        assert "said as much themselves" in entry["calibration"]
+        assert "Nor does the spread take their place. 2 of the " in entry["calibration"]
 
     def test_runs_that_said_nothing_are_not_said_to_have_said_so(self, tmp_path):
         """Two replicas with an error of 0.0005 and one with none, none of
@@ -178,7 +178,7 @@ class TestTheCalibrationComparison:
         assert ("2 of the 3 replicas did not determine their own mean: 1 said its mean is not "
                 "determined, and 1 gave no error of its own, so their spread is not yet "
                 "an error") in said
-        assert "said as much themselves" in said
+        assert "are too tight. Nor does the spread take their place. 2 of the 3" in said
 
 
 class TestWhatItRefuses:

@@ -501,8 +501,7 @@ def aggregate_members(batch_dir: str | Path, *, share: bool = True) -> dict[str,
                     "The single-run estimate reads the correlation time off "
                     "a trajectory too short to contain it, so the error bars "
                     "printed for this observable are too tight"
-                    # "The runs said as much" only of runs that said it.
-                    + ((". The runs said as much themselves. " if said_so else ". ")
+                    + (". Nor does the spread take their place. "
                        + entry["spread_not_an_error"]
                        if qualified else " and the replicas are the honest figure.")
                 )

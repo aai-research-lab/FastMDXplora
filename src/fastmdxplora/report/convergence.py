@@ -475,6 +475,7 @@ def assess_run(
     duration_ns: float | None = None,
     n_atoms: int | None = None,
     target_temperature_K: float | None = None,
+    biased: bool = False,
 ) -> dict[str, Any]:
     """Everything the run says about whether it can be interpreted.
 
@@ -486,7 +487,7 @@ def assess_run(
     :func:`fastmdxplora.analysis.joining.joins_beside` reads it from the
     record the joiner leaves, so a caller with a trajectory path does not
     have to carry it separately. Absent for a run that went through in one
-    piece, which is most of them.
+    piece, which is most of them. ``biased``: a bias acted on the frames.
     """
     from fastmdxplora.statistics import independent_samples_said
 
@@ -537,10 +538,11 @@ def assess_run(
             findings.append(
                 f"The potential energy's trend moved it by {moved:,.0f} kJ/mol over "
                 f"{duration_ns:.3g} ns, which is {drift:.2g} kJ/mol per ns "
-                f"per atom. Under a thermostat, as every stage now runs, energy lost by "
+                f"per atom. Under a thermostat, energy lost by "
                 "the integration does not show there: a trend above about "
-                f"{_ENERGY_DRIFT_LIMIT} is the system still relaxing, or, in a biased run, "
-                "being moved. Look at the density and the structure over the same time."
+                f"{_ENERGY_DRIFT_LIMIT} is the system relaxing in some part of the run"
+                + (", or being moved by the bias" if biased else "")
+                + ". Look at the density and the structure over the same time."
             )
 
     temperature = assessments.get("temperature")

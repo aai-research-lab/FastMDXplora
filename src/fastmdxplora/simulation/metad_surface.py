@@ -1226,9 +1226,8 @@ def compute_surface(
             "refused": (
                 "This run does not support a free energy surface: "
                 + "; ".join(reasons) + ".\n\n"
-                "Sampling for longer is the remedy for all three. The hills "
-                "and the trajectory are on disk, so the check can be made "
-                "again on a longer run without repeating this one."
+                + _what_mends(len(reasons), no_trajectory=crossed is None,
+                              one_state=crossed is not None and two_basins is None)
             ),
         }
 
@@ -1239,6 +1238,26 @@ def compute_surface(
         "evidence": evidence,
         "refused": None,
     }
+
+
+def _what_mends(reasons: int, *, no_trajectory: bool, one_state: bool) -> str:
+    """What mends the reasons a surface is refused for: a longer run each but
+    the want of the variable's trajectory, which is given last."""
+    longer = reasons - no_trajectory
+    said = []
+    if longer:
+        said.append("Sampling for longer is the remedy" + (
+            f" for the first{' two' if longer == 2 else ''}" if no_trajectory
+            else {2: " for both", 3: " for all three"}.get(longer, "")) + "." + (
+            " Where the system has one state alone along this coordinate, no length gives a "
+            "barrier." if one_state else ""))
+    if no_trajectory:
+        said.append("Whether it crossed is told from the COLVAR file that PLUMED writes beside "
+                    "the hills: with that file in place, the check can be made again.")
+    else:
+        said.append("The hills and the trajectory are on disk, so the check can be made again on "
+                    "a longer run without repeating this one.")
+    return " ".join(said)
 
 
 @dataclass(frozen=True)
