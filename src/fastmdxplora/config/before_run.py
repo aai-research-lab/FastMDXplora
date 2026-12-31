@@ -250,7 +250,8 @@ def _refuse_ligands_setup_refuses(config: dict[str, Any], base: Path | None,
                                   may_open: Callable[[str], Any] | None = None) -> None:
     """Refuse a structure's file whose ligand setup refuses as it starts: one
     with no chemistry given for it, and a supplied one named for no residue
-    there. New study said "Checks pass" of both, and the run failed within a
+    there; or whose chains hold a residue that the repair refuses (a
+    phosphoserine that no setting decides on). New study said "Checks pass" of both, and the run failed within a
     second.
 
     Asked of setup's own steps, on a copy, so that chains, an assembly or a
@@ -271,6 +272,8 @@ def _refuse_ligands_setup_refuses(config: dict[str, Any], base: Path | None,
             continue
         settings = over("setup", *(one.get("setup") if isinstance(one.get("setup"), dict) else {}
                                    for one in (config, holder)))
+        # One left empty is not stated: its default runs.
+        settings = {key: value for key, value in settings.items() if value is not None}
         given = settings.get("ligand")
         files = [str(Path(base) / Path(str(file)).expanduser())
                  for file in (given if isinstance(given, (list, tuple)) else [given]) if file]
@@ -288,7 +291,9 @@ def _refuse_ligands_setup_refuses(config: dict[str, Any], base: Path | None,
 #: The setup settings that decide whether a structure's ligand is refused.
 _LIGANDS_REST_ON = {
     "heterogens", "keep_heterogens", "keep_water", "chains", "model", "fixed_pdb", "ph",
-    "ligand_name", "ligand_resname", "ligand_pose"}
+    "ligand_name", "ligand_resname", "ligand_pose",
+    # And those that decide whether a residue of its chains is.
+    "replace_nonstandard_residues", "mutations"}
 
 
 def _seen(files: "list[Any]") -> "tuple[Any, ...]":
@@ -314,14 +319,16 @@ def _as_setup_starts(system: str, ligands: "tuple[str, ...]", _files: "tuple[Any
     from fastmdxplora.refusals import CodedError
     from fastmdxplora.setup import assembly, heterogens, pipeline  # noqa: F401 - their words
     from fastmdxplora.setup.ligand import expand_ligand_files
+    from fastmdxplora.setup.pdbfix import refuse_before_the_repair
     from fastmdxplora.setup.prepare import _resolve_ligand_names
 
     params = {**pipeline.DEFAULTS, **json.loads(given)}
+    params["_replace_nonstandard_stated"] = "replace_nonstandard_residues" in json.loads(given)
     if params.get("ligand_resname") and "ligand_name" not in json.loads(given):
         params["ligand_name"] = params["ligand_resname"]
     policy = ("keep" if params.get("keep_heterogens")
               else str(params.get("heterogens") or "auto").strip().lower())
-    if params.get("fixed_pdb") or policy == "keep" or (policy != "auto" and not ligands):
+    if params.get("fixed_pdb") or (policy == "keep" and ligands):
         return None
     study = SimpleNamespace(system=system)
     try:
@@ -334,7 +341,9 @@ def _as_setup_starts(system: str, ligands: "tuple[str, ...]", _files: "tuple[Any
                 return None  # Minutes, and setup's to do: no check waits for it.
             structure = pipeline._the_chains_to_simulate(study, structure, "pdb_file", params)
             if not ligands:
-                pipeline._auto_ligands(params, structure, at, None)
+                if policy == "auto":
+                    pipeline._auto_ligands(params, structure, at, None)
+                refuse_before_the_repair(**pipeline._repair_arguments(params, structure))
                 return None
             files = list(ligands)
             if len(files) > 1 or expand_ligand_files(files, at / "ligands") is not files:
@@ -342,6 +351,11 @@ def _as_setup_starts(system: str, ligands: "tuple[str, ...]", _files: "tuple[Any
             pipeline._refuse_a_ligand_with_no_place(
                 _resolve_ligand_names(files, params.get("ligand_name")), files, structure,
                 params.get("ligand_pose"), shown=Path(system).name)
+            params["ligand"] = files
+            params["_reinstated_heterogens"] = pipeline._explicit_ligand_resnames(params)
+            if policy == "auto":
+                pipeline._ions_beside_a_supplied_ligand(params, structure, at)
+            refuse_before_the_repair(**pipeline._repair_arguments(params, structure))
     except CodedError as exc:
         code = str(exc.code or "")
         if code.startswith("setup."):

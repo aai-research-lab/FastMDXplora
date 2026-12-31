@@ -1046,6 +1046,57 @@ def _a_seed_openmm_reads_as_one(seed: int | None) -> int | None:
     return int(seed) or SEED_FOR_ZERO
 
 
+def _refuse_the_chains_residues(fixer, *, around: "frozenset[str]",
+                                explained: "tuple[str, ...]", keep_heterogens: bool,
+                                keep_water: bool, replace_nonstandard: bool,
+                                replace_stated: bool) -> list:
+    """Refuse a residue of the chains that can be neither simulated as it is
+    nor replaced as asked; the modified residues to replace, else."""
+    _refuse_one_written_away_from_its_chain(fixer)
+    # Before anything is removed: these are the residues of the chains, and
+    # the removal is what used to take them.
+    in_the_chain = _modified_in_the_chain(fixer)
+    modified: list = in_the_chain if replace_nonstandard else []
+    # Asked of every residue that would be replaced: the chains' always, and
+    # a free one (a phosphoserine as a ligand) where the heterogens are kept
+    # and it is not removed first.
+    if replace_nonstandard:
+        _refuse_a_modification_the_study_did_not_choose(
+            _replaceable(fixer) if keep_heterogens else in_the_chain,
+            stated=replace_stated)
+    else:
+        _refuse_a_modification_left_as_it_is(in_the_chain,
+                                             keep_heterogens=keep_heterogens)
+    _refuse_a_chain_s_residue_as_the_ligand(
+        _unreplaceable_in_the_chain(fixer, modified, around, described=True))
+    if not keep_heterogens:
+        _refuse_what_cannot_be_replaced(
+            _unreplaceable_in_the_chain(fixer, modified, around, explained),
+            keep_water=keep_water)
+    return modified
+
+
+def refuse_before_the_repair(input_pdb: str, *, keep_heterogens: bool, keep_water: bool,
+                             reinstated: "tuple[str, ...]", explained: "tuple[str, ...]",
+                             replace_nonstandard: bool, replace_stated: bool,
+                             mutations: "tuple[str, ...]" = (), **_rest: Any) -> None:
+    """The repair's own refusals of a chain's residues, over the structure as
+    it is read, with nothing built or written: under a second, where the repair
+    can take minutes. Nothing is said without PDBFixer, nor where a mutation
+    changes the residues first."""
+    if mutations:
+        return
+    try:
+        from pdbfixer import PDBFixer
+    except ImportError:
+        return
+    _refuse_the_chains_residues(
+        PDBFixer(filename=str(input_pdb)),
+        around=frozenset(str(name).upper() for name in reinstated), explained=explained,
+        keep_heterogens=keep_heterogens, keep_water=keep_water,
+        replace_nonstandard=replace_nonstandard, replace_stated=replace_stated)
+
+
 def fix_pdb_with_pdbfixer(
     input_pdb: str,
     output_pdb: str,
@@ -1188,27 +1239,11 @@ def fix_pdb_with_pdbfixer(
                       {"chain": chain_id, "applied": applied})
 
     around = frozenset(str(name).upper() for name in reinstated)
-    _refuse_one_written_away_from_its_chain(fixer)
-    # Before anything is removed: these are the residues of the chains, and
-    # the removal is what used to take them.
-    in_the_chain = _modified_in_the_chain(fixer)
-    modified: list = in_the_chain if replace_nonstandard else []
-    # Asked of every residue that would be replaced: the chains' always, and
-    # a free one (a phosphoserine as a ligand) where the heterogens are kept
-    # and it is not removed first.
-    if replace_nonstandard:
-        _refuse_a_modification_the_study_did_not_choose(
-            _replaceable(fixer) if keep_heterogens else in_the_chain,
-            stated=replace_stated)
-    if not replace_nonstandard:
-        _refuse_a_modification_left_as_it_is(in_the_chain,
-                                             keep_heterogens=keep_heterogens)
-    _refuse_a_chain_s_residue_as_the_ligand(
-        _unreplaceable_in_the_chain(fixer, modified, around, described=True))
+    modified = _refuse_the_chains_residues(
+        fixer, around=around, explained=explained, keep_heterogens=keep_heterogens,
+        keep_water=keep_water, replace_nonstandard=replace_nonstandard,
+        replace_stated=replace_stated)
     if not keep_heterogens:
-        _refuse_what_cannot_be_replaced(
-            _unreplaceable_in_the_chain(fixer, modified, around, explained),
-            keep_water=keep_water)
         removed = _heterogen_residue_counts(fixer.topology, modified)
         with _protect_capping_groups(fixer.topology) as caps:
             _remove_heterogens(fixer, keep_water=keep_water, sparing=around,

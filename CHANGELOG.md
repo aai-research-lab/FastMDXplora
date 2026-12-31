@@ -79,6 +79,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   thinned or without its water too: its frames say whose they are. 2.6.1
   reweighted any file. What is not the run's, or cannot be told, is not, and the
   warning says what to give.
+- A structure whose chain holds a residue that setup refuses (a phosphoserine that no
+  setting decides on, one written after its chain, a chromophore) is refused by
+  `--dry-run`, **Check it** and before a run is sent, in setup's words, where PDBFixer
+  is installed. The check passed it, and setup refused it within a second. Where
+  mutations are asked for as well, it is still left to setup.
 
 ## [2.6.2] - 2026-12-31
 
