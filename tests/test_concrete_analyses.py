@@ -2058,7 +2058,7 @@ class TestATransitionRateNeedsTransitions:
         barely = [["a"]] * 200 + [["b"]] * 200 + [["a"]] * 200
         out = mode_transitions(barely)
         assert out["counts"], "the observations should still be reported"
-        assert "uncertainty larger than itself" in out["reason"]
+        assert "uncertainty of a third of itself or more" in out["reason"]
 
     def test_a_trajectory_that_switches_often_gets_one(self) -> None:
         from fastmdxplora.analysis.interaction_summary import mode_transitions
@@ -2069,6 +2069,42 @@ class TestATransitionRateNeedsTransitions:
         assert out["probabilities"]
         rows = list(out["probabilities"].values())
         assert all(abs(sum(row.values()) - 1.0) < 1e-6 for row in rows)
+
+    def test_a_mode_left_a_few_times_has_none(self) -> None:
+        """One frame of a mode, and its probability of leaving it was 1."""
+        from fastmdxplora.analysis.interaction_summary import mode_transitions
+        from fastmdxplora.report.document import _findings_notes
+
+        often = [["a"] if (f // 7) % 2 == 0 else ["b"] for f in range(600)]
+        out = mode_transitions([*often[:300], ["c"], *often[300:]])
+        assert list(out["probabilities"]) == ["('a',)", "('b',)"]
+        assert (out["modes_with_probabilities"], out["modes_seen"]) == (2, 3)
+        # "a" was left 44 times: 43 of them to "b", once to "c".
+        assert out["times_left"]["('a',)"] == 44
+        assert set(out["probabilities"]["('a',)"]) == {"('a',)", "('b',)", "elsewhere"}
+        assert sum(out["probabilities"]["('a',)"].values()) == pytest.approx(1.0, abs=1e-3)
+        [said] = _findings_notes({"mode_transitions": out})
+        assert "enough to give transition probabilities out of 2 of the 3 modes, from one saved " in said
+        # By the times it was left and not by its frames; ten are enough.
+        for times, kept in ((9, []), (10, ["('a',)"])):
+            seen = [["a"]] * 20
+            for k in range(times):
+                seen += [[f"m{k}"], ["a"]]
+            assert list((mode_transitions(seen)["probabilities"] or {})) == kept
+        # Frames with no interaction are no binding mode.
+        gone = mode_transitions([["a"] if f % 2 else [] for f in range(60)])
+        assert (gone["modes_with_probabilities"], gone["modes_seen"]) == (1, 1)
+        # Coming and going between rare modes supports none of them.
+        rare = mode_transitions([[f"m{f}"] if f % 2 else [] for f in range(60)])
+        assert not rare["supported"] and rare["probabilities"] is None and rare["reason"]
+        assert "transition probabilities (in" in _findings_notes({"mode_transitions": {
+            "observed_transitions": 96, "supported": True}})[0]
+        # Many changes, and none out of any one mode often.
+        rare = mode_transitions([[f"m{f}"] for f in range(40)])
+        assert not rare["supported"] and rare["probabilities"] is None
+        [said] = _findings_notes({"mode_transitions": rare})
+        assert "39 change(s) of binding mode were seen, too few out of any one mode for a rate." \
+            in said
 
     def test_one_frame_cannot_show_a_transition(self) -> None:
         from fastmdxplora.analysis.interaction_summary import mode_transitions

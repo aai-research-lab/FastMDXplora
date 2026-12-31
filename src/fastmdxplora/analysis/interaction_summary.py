@@ -340,7 +340,8 @@ def mode_transitions(
     A transition matrix from a handful of observed switches is arithmetic
     rather than kinetics: three switches give a probability with an
     uncertainty larger than itself. So the switches are counted first, and the
-    probabilities are reported only where there were enough of them.
+    probabilities are reported only where there were enough of them: for each
+    mode, out of it. A mode seen in one frame had been given a probability of 1.
 
     This is the check other tools do not make. Computing the matrix is easy;
     knowing whether the trajectory supports it is the part that decides
@@ -367,7 +368,7 @@ def mode_transitions(
             "reason": (
                 f"only {observed} change(s) of mode were seen, and a rate "
                 f"estimated from fewer than {minimum_transitions} carries an "
-                "uncertainty larger than itself. The counts are given; the "
+                "uncertainty of a third of itself or more. The changes are counted; the "
                 "probabilities are not, because they would read as an "
                 "estimate of kinetics that this trajectory cannot support."
             ),
@@ -376,17 +377,35 @@ def mode_transitions(
             "probabilities": None,
         }
 
-    probabilities = {}
+    # Out of each mode left often enough, from one saved frame to the next: the
+    # chance to stay, and to go to each mode it went to as often. The rest is one
+    # figure: most targets of a mode left ten times were gone to once.
+    probabilities, left = {}, {}
     for before, targets in switches.items():
         total = sum(targets.values())
-        probabilities[str(before)] = {
-            str(after): round(count / total, 4) for after, count in targets.items()
-        }
+        changes = total - targets.get(before, 0)
+        if changes < minimum_transitions:
+            continue
+        row = {str(after): round(count / total, 4) for after, count in targets.items()
+               if after == before or count >= minimum_transitions}
+        others = sum(count for after, count in targets.items()
+                     if after != before and count < minimum_transitions)
+        if others:
+            row["elsewhere"] = round(others / total, 4)
+        probabilities[str(before)], left[str(before)] = row, changes
+    supported = any(state and str(state) in left for state in switches)
     return {
         "observed_transitions": observed,
-        "supported": True,
-        "reason": None,
+        "supported": supported,
+        # Of the binding modes, which frames with no interaction are not.
+        "modes_with_probabilities": sum(1 for state in switches if state and str(state) in left),
+        "modes_seen": sum(1 for state in set(states) if state),
+        "times_left": left,
+        "reason": None if supported else (
+            f"{observed} changes of mode were seen, but no one mode was left "
+            f"{minimum_transitions} times, so none has a probability that this trajectory "
+            "supports."),
         "counts": {str(k): {str(kk): vv for kk, vv in v.items()}
                    for k, v in switches.items()},
-        "probabilities": probabilities,
+        "probabilities": probabilities if supported else None,
     }

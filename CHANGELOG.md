@@ -118,6 +118,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   counted in frames, went by with no word. The frames that `--first` and `--last` take
   are what is judged, and one frame in hundreds is not worth a word. A biased run's
   frames are weighted at the times the file gives.
+- A binding mode has transition probabilities only where it was left ten times or
+  more, and to another mode only where it went there ten times or more; the rest is
+  given together. Ten changes in the whole run were enough, so a mode seen in one frame
+  had a probability of 1, and most of the others rested on one change. The report says
+  for how many modes, and no longer names counts that `options.json` does not hold.
 
 ## [2.6.2] - 2026-12-31
 

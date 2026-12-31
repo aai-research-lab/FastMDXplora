@@ -176,12 +176,12 @@ set are in the same mode, and the modes are what a ligand moves between.
 Interactions below `minimum_occupancy` are dropped before grouping, because
 otherwise a single fleeting contact splits one arrangement into two.
 
-Transitions between modes are **counted always** and given as probabilities
-**only where enough were seen**. A matrix built from three observed switches is
-arithmetic rather than kinetics: the uncertainty on such a rate is larger than
-the rate. Below ten observed transitions the counts are reported and the
-probabilities are not, with the reason stated. What is withheld is the claim,
-not the observation.
+Transitions between modes are **counted always**. A mode has probabilities, from
+one saved frame to the next, only where it was left ten times or more: to stay,
+to each mode it went to ten times or more, and to all the others together (`elsewhere`). A
+chance read from ten changes is good to about a third, one read from one change
+to nothing. They depend on the interval between the frames, and a contact that
+flickers about its cutoff makes changes that are not independent.
 
 ## What a run looks like
 
