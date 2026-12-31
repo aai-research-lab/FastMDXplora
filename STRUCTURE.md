@@ -113,6 +113,7 @@ FastMDXplora/
 │       │   ├── orchestrator.py    # Analysis-phase orchestrator + auto-detection
 │       │   ├── analyze.py         # Top-level analyze() entry point
 │       │   ├── base.py            # Analysis base class and shared I/O
+│       │   ├── elements.py        # The elements of a file that gives none, by the atoms' names
 │       │   ├── connectivity.py    # The bonds of residues a force field names its own way, and where a chain ends
 │       │   ├── loading.py         # Trajectory/topology loading, scope and selection
 │       │   ├── imaging.py         # Molecules made whole, MDTraj's imaging for every frame at once
