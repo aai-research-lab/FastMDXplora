@@ -75,6 +75,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   is refused.
 - Two copies of FastMDXplora that were never installed, with no commit and no
   version known, are no longer taken for the same code on another machine.
+- A copy of a biased run's own frames kept outside its study's folder is reweighted,
+  thinned or without its water too: its frames say whose they are. 2.6.1
+  reweighted any file. What is not the run's, or cannot be told, is not, and the
+  warning says what to give.
 
 ## [2.6.2] - 2026-12-31
 

@@ -445,10 +445,25 @@ class AnalysisOrchestrator:
         methods text already calls them.
         """
         if self.frames_of_another_run:
-            logger.warning(
-                "Not reweighted: the frames analysed are from outside this study, and whether "
-                "the bias recorded here acted on them is not known.")
-            return
+            from fastmdxplora.analysis.frame_coordinate import same_frames
+            from fastmdxplora.analysis.reweighted_averages import biasing_method
+
+            simulation = Path(self.output_dir).parent / "simulation"
+            if not biasing_method(self.output_dir) and not (simulation / "HILLS").is_file():
+                return  # Nothing to undo.
+            theirs = same_frames(self.traj, simulation)
+            if theirs is not True:
+                # A copy of the run's own, thinned or without its water, is
+                # told by its frames; what is not is left as it is.
+                logger.warning(
+                    "Not reweighted: the frames analysed are from outside this study, and %s. "
+                    "If they are this run's, give a file with the run's own times (an XTC, TRR "
+                    "or NetCDF holds them; for a DCD, `analysis.saving_interval_ps`), or "
+                    "analyse the study's own trajectory: leave `analysis.trajectory` out.",
+                    "they are not this run's at the times they are read with"
+                    if theirs is False else
+                    "whether the bias recorded here acted on them cannot be told")
+                return
         from fastmdxplora.analysis.reweighted_averages import reweight_results
 
         try:
