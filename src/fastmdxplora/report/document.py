@@ -1156,7 +1156,7 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
         # 20-residue peptide reads as 27. Say what the trajectory holds.
         others = int(n_residues) - int(n_protein) if n_residues is not None else 0
         tail = (f" and {others} other residue{'s' if others != 1 else ''} "
-                f"(ions and any cofactors kept by the save selection)") if others else ""
+                f"(a ligand, ions, cofactors or water)") if others else ""
         lines.append(
             f"Analysis was performed on a trajectory of {n_frames} frames: "
             f"{n_protein} protein residues{tail}.")
@@ -2095,12 +2095,16 @@ def _findings_notes(findings: dict[str, Any], *, biased: str | None = None) -> l
         if transitions.get("supported"):
             notes.append(
                 f"{seen} changes of binding mode were seen{counted}, enough to give "
-                "transition probabilities (in `options.json`)."
+                "transition probabilities" + (
+                    f" out of {transitions['modes_with_probabilities']} of the "
+                    f"{transitions['modes_seen']} mode{'' if transitions['modes_seen'] == 1 else 's'}"
+                    ", from one saved frame to the next"
+                    if transitions.get("modes_seen") else "") + " (in `options.json`)."
             )
         elif seen is not None:
             notes.append(
-                f"{seen} change(s) of binding mode were seen{counted}, too few for a "
-                "rate; the counts are in `options.json`."
+                f"{seen} change(s) of binding mode were seen{counted}, too few "
+                + ("out of any one mode " if seen >= 10 else "") + "for a rate."
             )
     return notes
 
