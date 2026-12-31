@@ -9,6 +9,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A file with a residue's hydrogens apart from it (after a TER): the sequence
+  strip showed each residue twice.
 - A study opened in another window: its name showed over the study left for a
   few seconds on Analysis, Report and Files, and its runs compared and report
   date could stay. The pages say it is being read.
