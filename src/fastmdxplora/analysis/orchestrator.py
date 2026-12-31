@@ -38,9 +38,11 @@ from fastmdxplora.analysis.base import Analysis, AnalysisResult, carry_wholeness
 from fastmdxplora.analysis.plotting import settle_figure_colours, settle_figure_width
 from fastmdxplora.config.schema import ANALYSIS
 from fastmdxplora.analysis.loading import (
-    FITTED,
+    AS_IN_THE_FILE,
     CENTRE_STILL,
+    FITTED,
     MAYBE_FITTED,
+    UNEVEN_CLOCK,
     PathLike,
     TrajectoryInput,
     load_trajectory,
@@ -444,6 +446,19 @@ class AnalysisOrchestrator:
         disk, and correct as biased-ensemble averages, which is what the
         methods text already calls them.
         """
+        # The bias acted at the times the file gives, whatever axis the figures
+        # were given (`loading._going_forward`).
+        held = getattr(self.traj, AS_IN_THE_FILE, None)
+        if held is not None:
+            forward, self.traj.time = self.traj.time, held
+            try:
+                self._reweight_at_its_times(solute_image, image_series)
+            finally:
+                self.traj.time = forward
+            return
+        self._reweight_at_its_times(solute_image, image_series)
+
+    def _reweight_at_its_times(self, solute_image: Any, image_series: Any) -> None:
         if self.frames_of_another_run:
             from fastmdxplora.analysis.frame_coordinate import same_frames
             from fastmdxplora.analysis.reweighted_averages import biasing_method
@@ -1118,6 +1133,7 @@ class AnalysisOrchestrator:
             "clock": self._clock(),
             **({"fitted_before": True} if getattr(self.traj, FITTED, False) else {}),
             **({"may_be_fitted": said} if (said := getattr(self.traj, MAYBE_FITTED, None)) else {}),
+            **({"uneven_clock": said} if (said := getattr(self.traj, UNEVEN_CLOCK, None)) else {}),
             **self._frame_times_where_strided_across_files(),
             "figure_colours": self.figure_colours,
             "figure_width": self.figure_width,

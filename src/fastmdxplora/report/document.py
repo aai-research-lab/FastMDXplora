@@ -481,6 +481,9 @@ def _summary_section(phase_context: PhaseContext, project_root: Path) -> str:
     if isinstance(analysed, dict) and isinstance(analysed.get("may_be_fitted"), str):
         said.append(f"**{analysed['may_be_fitted'].split(': ', 1)[0]}:** "
                     + analysed["may_be_fitted"].split(": ", 1)[-1])
+    if isinstance(analysed, dict) and isinstance(analysed.get("uneven_clock"), str):
+        said.append(f"**{analysed['uneven_clock'].split(': ', 1)[0]}:** "
+                    + analysed["uneven_clock"].split(": ", 1)[-1])
     if isinstance(analysed, dict) and analysed.get("fitted_before"):
         said.append(
             "The frames look fitted onto a reference before they were analysed (or centred, of a "

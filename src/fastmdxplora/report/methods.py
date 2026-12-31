@@ -1077,7 +1077,8 @@ def _frames_said(project_root: Any, record: dict[str, Any], extended: Any) -> st
     clock = manifest.get("clock") if isinstance(manifest.get("clock"), dict) else {}
     given = ""
     if clock.get("from") == "file" and clock.get("interval_ps"):
-        given = (f"The frames written are {float(clock['interval_ps']):g} ps apart by the "
+        mostly = " mostly" if manifest.get("uneven_clock") else ""
+        given = (f"The frames written are{mostly} {float(clock['interval_ps']):g} ps apart by the "
                  "trajectory file's own clock.")
     if clock.get("from") == "given" and asked.get("saving_interval_ps"):
         each = float(asked["saving_interval_ps"])
