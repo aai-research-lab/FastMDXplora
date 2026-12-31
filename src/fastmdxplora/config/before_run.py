@@ -98,13 +98,14 @@ def refuse_a_file_outside(config: dict[str, Any], base: Path | None,
     names something there, is absolute, starts from a home folder or climbs
     out with ``..``. ``output`` is held where the folder is made: a study
     carried on names the folder it was begun in. ``decisions`` is what was
-    said of the settings, which names your defaults' file, and a title or an
-    author is words.
+    said of the settings, which names your defaults' file, and a title, an
+    author or a system's id is words.
     """
     def walk(value: Any, where: str) -> None:
         if isinstance(value, dict):
             for key, one in value.items():
-                if (where, key) not in (("report", "title"), ("report", "author")):
+                if key != "id" and (where, key) not in (("report", "title"),
+                                                        ("report", "author")):
                     walk(one, f"{where}.{key}" if where else str(key))
             return
         if isinstance(value, (list, tuple)):
@@ -424,7 +425,7 @@ def _option_default(name: str, key: str) -> Any:
 
 def _is_selection_key(key: str) -> bool:
     return key in ("select_atoms", "selection") or key.endswith("_selection") \
-        or key.startswith("selection_")
+        or key.startswith(("selection_", "select_atoms_"))
 
 
 def selections_in(config: dict[str, Any]) -> list[tuple[str, str]]:
@@ -720,13 +721,12 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
     refuse_another_s_trajectory(config)
     refuse_a_pull_for_nothing(config, may_open=may_open)
     _refuse_analyses_with_nothing_to_read(config)
+    _refuse_names_read_as_numbers(config)
 
     found = selections_in(config)
     if not found:
         return
     import mdtraj as md
-
-    from fastmdxplora.ligand_detection import misread_said
 
     empty = md.Topology()
     for setting, selection in found:
@@ -742,11 +742,39 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
                 "'protein and name CA'; `fastmdx select` shows what one matches.",
                 code="config.option.not_permitted", option=setting,
                 given=selection) from exc
-        misread = misread_said(selection)
-        if misread:
-            raise ConfigError(f"{setting}: in {selection!r}, {misread}",
-                              code="config.option.not_permitted", option=setting,
-                              given=selection)
+
+
+def _refuse_names_read_as_numbers(config: dict[str, Any]) -> None:
+    """Refuse `resname 1N1` in any selection of the study, those that say what
+    is biased among them: with another selection beside it (`name CA or
+    resname 1N1`) the run biased, held or analysed that one alone. Nothing is
+    said of a study whose report alone is written: it selects nothing."""
+    from fastmdxplora.ligand_detection import misread_said
+
+    if phases_planned(config) == ["report"]:
+        return
+
+    def walk(value: Any, where: str, selection: bool) -> None:
+        if isinstance(value, dict):
+            for key, one in value.items():
+                if key == "restrain":
+                    continue  # Below, each by the name the check has for it.
+                walk(one, f"{where}.{key}" if where else str(key),
+                     _is_selection_key(str(key).rpartition(".")[2]))
+        elif isinstance(value, (list, tuple)):
+            for index, one in enumerate(value):
+                walk(one, f"{where}[{index}]", selection)
+        elif isinstance(value, str) and selection:
+            misread = misread_said(value)
+            if misread:
+                raise ConfigError(f"{where}: in {value!r}, {misread}",
+                                  code="config.option.not_permitted", option=where,
+                                  given=value)
+
+    walk({key: value for key, value in config.items() if key != "decisions"}, "", False)
+    # A restraint's too: its short form is a selection under no such name.
+    for setting, given in selections_in(config):
+        walk(given, setting, True)
 
 
 def refused_before_a_run(config: dict[str, Any], filled: dict[str, Any], defaults: Any,

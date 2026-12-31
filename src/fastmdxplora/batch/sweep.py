@@ -144,7 +144,8 @@ def _slug(value: Any) -> str:
     """Make a value safe for a directory-name fragment."""
     s = str(value)
     s = _SLUG_CLEAN.sub("-", s).strip("-")
-    return s or "x"
+    # Dots alone are no name of a folder: `runs/..` is the study itself.
+    return s if s.strip(".") else "x"
 
 
 def _split_dotted(key: str) -> tuple[str, str]:

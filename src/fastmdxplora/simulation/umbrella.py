@@ -1392,7 +1392,7 @@ def said_of_other_systems(record: Any, study: Any) -> str:
             f"another system, of {' and '.join(f'{number:,}' for number in held)} atoms, than "
             f"the rest, of {int(found['study_atoms']):,}, so the free energy mixes them. ")
     if not found.get("shared_setup"):
-        return said + "Run the study again: its windows now share one system."
+        return said + "Run the study again with one system for every window."
     again = shlex.join(["fastmdx", "explore", "-c", f"{study}/resolved_config.yml", "--output",
                         str(study), "--rerun-window", *map(str, odd)])
     return said + f"`{again}` runs {'it' if len(odd) == 1 else 'them'} again in the study's own."

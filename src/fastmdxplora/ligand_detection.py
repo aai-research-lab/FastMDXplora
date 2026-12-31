@@ -173,7 +173,8 @@ def names_read_as_numbers(selection: str) -> list[str]:
     """The residue names in an MDTraj selection that start with a digit and are
     not in quotes (`resname 1N1`): each is read as a number, and matches nothing."""
     found, after = [], False
-    for word in re.findall(r"'[^']*'|\"[^\"]*\"|[^\s()]+", str(selection)):
+    for word in re.findall(r"'[^']*'|\"[^\"]*\"|&&|\|\||[=!<>]=|=~|[!<>]|[^\s()&|=!<>~]+",
+                           str(selection)):
         if word in ("resname", "resn"):
             after = True
         elif word.lower() in ("and", "or", "not") or word in ("&&", "||", "!"):

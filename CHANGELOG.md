@@ -188,7 +188,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   analyses of the solute left it out without a word. Analyze such a study again.
 - A selection that names such a residue without quotes (`resname 1N1`) is refused before a
   run, with what to write (`resname '1N1'`). MDTraj reads the name as a number and matches
-  nothing. `fastmdx select` and the Agent say the same.
+  nothing, and a run could bias or hold the rest of such a selection alone. `fastmdx select`,
+  the Viewer and the Agent say the same.
+- PCA takes the `random_state` that its record gives. On a large trajectory two runs of the
+  same frames could differ in the last digits.
 - `fastmdx analyze --rerun` and `report --rerun` of a study that named no analyses exit 0
   where one that the study had planned by itself cannot be made. They exited 1.
 

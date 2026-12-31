@@ -109,7 +109,7 @@ def _from_the_frames(out: Path) -> dict[str, Any]:
         if not np.any(coords.var(axis=0) > 0):
             return {"ok": False, "reason": "The frames do not move: there is no motion."}
         count = min(3, frames.n_frames - 1)
-        model = PCA(n_components=count).fit(coords)
+        model = PCA(n_components=count, random_state=42).fit(coords)
         modes = {"atoms": np.asarray(atoms, dtype=np.int64),
                  "mean": aligned.xyz[:, atoms, :].mean(axis=0).astype(np.float64),
                  "vectors": model.components_.reshape(count, len(atoms), 3),

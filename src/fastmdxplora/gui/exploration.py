@@ -2169,7 +2169,8 @@ class DashboardRuntime:
         checked = check_config_file(config_path, to_run=True,
                                     defaults=_defaults_found_from(output_dir),
                                     base=self.exploration_root,
-                                    may_open=self.hosting.inside if self.hosting is not None else None)
+                                    may_open=self.hosting.inside if self.hosting is not None else None,
+                                    output=str(output_dir))
         if not checked["ok"]:
             return {**checked, "refused_for": "config"}
 

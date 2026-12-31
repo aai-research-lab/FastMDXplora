@@ -154,8 +154,13 @@ def pytest_configure(config):
     point somewhere of the suite's own, set before any fixture reads them.
     """
     import os
+    import signal
     import tempfile
 
+    if signal.getsignal(signal.SIGINT) is signal.SIG_IGN:
+        # Started in the background by a shell, which has it ignored: the tests
+        # that press Ctrl+C failed there and nowhere else.
+        signal.signal(signal.SIGINT, signal.default_int_handler)
     root = tempfile.mkdtemp(prefix="fastmdx-suite-")
     os.environ["FASTMDXPLORA_CONFIG_DIR"] = os.path.join(root, "settings")
     os.environ["FASTMDXPLORA_CACHE_DIR"] = os.path.join(root, "cache")

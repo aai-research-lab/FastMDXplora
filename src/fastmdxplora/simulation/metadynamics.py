@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, Iterable
-from fastmdxplora.ligand_detection import resname_selection
+from fastmdxplora.ligand_detection import misread_said, resname_selection
 from fastmdxplora.protein_names import BY_ITS_ATOMS, NOT_PROTEIN, PROTEIN_VARIANTS
 from fastmdxplora.refusals import StudyError
 
@@ -1010,7 +1010,7 @@ def plan_from_config(
         if not found:
             raise StudyError(
                 f"The {label} selection {expression!r} matched no atoms, so "
-                "there is nothing to bias."
+                f"there is nothing to bias. {misread_said(expression)}".rstrip()
             , code="simulation.cv.selection_empty")
         return found
 

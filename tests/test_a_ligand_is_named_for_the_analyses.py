@@ -76,7 +76,8 @@ def test_only_a_name_that_needs_it_is_quoted() -> None:
 @pytest.mark.parametrize("selection, numbers", [
     ("resname 1N1", ["1N1"]), ("protein or (resname BEN 7VF)", ["7VF"]),
     ("protein or resname '1N1'", []), ("resname BEN and resSeq 7", []), ("resSeq 1 to 20", []),
-    ('resname "123" or resSeq 4', [])])
+    ('resname "123" or resSeq 4', []), ("resname BEN&&resSeq 900", []),
+    ("resname 1N1&&resSeq 900", ["1N1"]), ("resname BEN||resname 7VF", ["7VF"])])
 def test_a_selection_that_names_it_without_quotes_is_refused(selection, numbers) -> None:
     from fastmdxplora.config.before_run import refuse_what_can_be_seen
     from fastmdxplora.config.loader import ConfigError
@@ -94,3 +95,35 @@ def test_select_says_why_it_matched_nothing(tmp_path, capsys) -> None:
     given = _written(tmp_path, "1N1")
     assert main(["select", "resname 1N1", "--structure", given[3]]) == 1
     assert "write `resname '1N1'`" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("simulation", [
+    {"umbrella": {"collective_variable": "distance", "selection_a": "name CA or resname 1N1",
+                  "selection_b": "resSeq 1", "centres": [0.4, 0.5], "force_constant": 1000}},
+    {"metadynamics": {"collective_variable": "distance", "selection_b": "resname 1N1"}},
+    {"steered": {"site_selection": "protein or resname 1N1"}},
+    {"steered": {"collective_variable": "distance", "select_atoms_a": "name CA or resname 1N1"}},
+    {"metadynamics": {"variables": [{"collective_variable": "distance",
+                                     "select_atoms_b": "name CA or resname 1N1"}]}},
+    {"restrain": ["protein or resname 1N1"]}, {"save_selection": "protein or resname 1N1"}])
+def test_no_selection_of_a_run_leaves_it_out(simulation) -> None:
+    """Two groups were biased, one of them without the ligand it named."""
+    from fastmdxplora.config.before_run import refuse_what_can_be_seen
+    from fastmdxplora.config.loader import ConfigError
+
+    for config in ({"simulation": simulation},
+                   {"systems": [{"system": "1L2Y", "simulation": simulation}]},
+                   {"sweep": {f"simulation.{key}": [value] for key, value in simulation.items()}}):
+        with pytest.raises(ConfigError, match="1N1 without quotes"):
+            refuse_what_can_be_seen({"system": "1L2Y", **config})
+    # A report alone selects nothing: one of an older study is written.
+    refuse_what_can_be_seen({"system": "1L2Y", "simulation": simulation,
+                             "include_phase": ["report"]})
+
+
+def test_the_viewer_says_why_it_selected_nothing(tmp_path) -> None:
+    from fastmdxplora.gui.viewer_selections import atoms_selected
+
+    pdb = Path(_written(tmp_path, "1N1")[3])
+    said = atoms_selected(pdb.read_bytes(), "protein or resname 1N1", key=(str(pdb), 1, 1))
+    assert not said["ok"] and "write `resname '1N1'`" in said["reason"]

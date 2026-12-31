@@ -177,5 +177,24 @@ def test_the_check_holds_the_output_folder_as_the_start_does(tmp_path, monkeypat
 def test_a_title_is_words(tmp_path, monkeypatch):
     """"/ 300 K" was refused as a file outside the workspace."""
     runtime = _runtime(tmp_path, monkeypatch)
-    written = {"systems": ["1L2Y"], "report": {"title": "/ 300 K", "author": "../A"}}
+    written = {"systems": [{"id": "/a", "system": "1L2Y"}], "report": {"title": "/ 300 K", "author": "../A"}}
     assert _file_outside(written, runtime.exploration_root, runtime.hosting) is None
+
+
+def test_a_config_s_own_folder_is_not_judged_where_another_is_given(tmp_path, monkeypatch):
+    runtime = _runtime(tmp_path, monkeypatch)
+    config = tmp_path / "workspace" / "study.yml"
+    config.write_text(f"systems:\n  - system: 1L2Y\noutput: {tmp_path / 'elsewhere'}\n",
+                      encoding="utf-8")
+    monkeypatch.setattr(runtime, "_spawn", lambda *a, **k: {"ok": True}, raising=False)
+    monkeypatch.setattr("fastmdxplora.gui.exploration.exploration_environment_error",
+                        lambda *a: None)
+    assert runtime.launch_existing_config(str(config), output="new")["ok"] is True
+    assert runtime.launch_existing_config(str(config))["refused_for"] == "folder"
+
+
+def test_a_name_of_dots_makes_no_folder_above_the_runs():
+    from fastmdxplora.batch.sweep import _slug
+
+    assert [_slug(name) for name in ("..", ".", "/a", "../../x", "1.5")] == [
+        "x", "x", "a", "..-..-x", "1.5"]

@@ -288,7 +288,7 @@ class DimRed(Analysis):
                     aligned: md.Trajectory, atom_idx: np.ndarray) -> np.ndarray:
         """One method's projection of the frames."""
         if method == "pca":
-            model = PCA(n_components=self.n_components)
+            model = PCA(n_components=self.n_components, random_state=self.random_state)
             embedding = model.fit_transform(coords)
             # Stash variance ratios for the plot annotation
             self._explained_variance = getattr(model, "explained_variance_ratio_", None)
