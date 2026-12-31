@@ -146,6 +146,12 @@ def _hydrogen_bonds(frames: Any, protein: np.ndarray, chain_of: dict[int, int],
     return found, None
 
 
+def _charge_said(atom: Any, sign: str) -> str:
+    """A charged group by its residue, a chain's end told from a side chain."""
+    end = {"N": "first N", "O": "last COO", "OXT": "last COO"}.get(atom.name)
+    return f"{atom.residue.name}{f' {end}' if end else ''}{sign}"
+
+
 def _salt_bridges(frames: Any, protein: np.ndarray, chain_of: dict[int, int],
                   periodic: bool) -> list[dict[str, Any]]:
     from fastmdxplora.analysis.interactions import (
@@ -173,7 +179,7 @@ def _salt_bridges(frames: Any, protein: np.ndarray, chain_of: dict[int, int],
             a, b = topology.atom(plus[0]), topology.atom(minus[0])
             found.append({"kind": "salt_bridge", "said": "Salt bridge",
                           "residues": [_residue(a), _residue(b)],
-                          "atoms_said": f"{a.residue.name}+ {b.residue.name}−",
+                          "atoms_said": f"{_charge_said(a, '+')} {_charge_said(b, '−')}",
                           "atoms": [int(plus[0]), int(minus[0])], "present": here})
     return found
 
@@ -187,6 +193,11 @@ def _computed(simulation: Path) -> dict[str, Any]:
     with suppress_native_output():
         frames = md.load_dcd(str(simulation / FRAMES_FILE),
                              top=str(simulation / FRAMES_TOPOLOGY))
+    from fastmdxplora.analysis.connectivity import complete_protein_bonds
+
+    # As the analyses have them: a chain's end is told by its bonds.
+    complete_protein_bonds(frames.topology, frames.xyz[0], None if frames.unitcell_vectors is None
+                           else frames.unitcell_vectors[0])
     topology = frames.topology
     protein = topology.select("protein")
     chain_of = {int(atom.index): int(atom.residue.chain.index) for atom in topology.atoms}

@@ -100,7 +100,10 @@ a neutral lysine LYS. A histidine is a cation only with both HD1 and HE2, an
 aspartate or glutamate an anion only without a hydrogen on its carboxylate,
 a lysine a cation only with HZ1, HZ2 and HZ3, and an arginine a cation unless
 a guanidinium hydrogen is missing. A residue carrying no hydrogens at all
-falls back to its name.
+falls back to its name. The two ends of a chain are charged groups as well: the
+first nitrogen with three hydrogens (two on a proline), the last carboxylate with
+none. A chain that is capped, or cut with no last oxygen, has no charge there;
+without hydrogens, the first nitrogen in the file is taken for the chain's first.
 
 Which route succeeded is recorded in `options.json` and stated in the report,
 because an interaction computed from inferred bond orders is a weaker claim
