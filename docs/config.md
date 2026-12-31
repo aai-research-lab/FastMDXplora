@@ -162,6 +162,7 @@ between their frames (`analysis.trajectory`,
 starting coordinates come from (`setup.ligand_pose`), and every setting
 that names one structure's parts: a ligand's charge and name
 (`setup.ligand_net_charge`, `ligand_name`, `ligand_resname`,
+`analysis.ligand_resname`,
 `simulation.dashboard_ligand_resname`), residues by their numbers
 (`setup.residue_states`, `report.region_highlights`), the chain mutated
 (`setup.mutation_chain`), the bilayer's place in the structure's frame

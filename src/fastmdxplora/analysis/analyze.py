@@ -332,6 +332,8 @@ def run(
         figure_width=figure_width,
     )
 
+    if ligand_resname:
+        _refuse_a_ligand_not_there(ao.traj.topology, ligand_resname)
     ao.interval_given = given
     # The run's own gone, a part of it beside it is not taken for the whole.
     ao.the_run_s_file = not trajectory or (
@@ -560,6 +562,25 @@ def _saving_interval_ps(project_root: Path | None, *, trajectory: str | Path | N
     except (TypeError, ValueError, ZeroDivisionError):
         pass
     return None
+
+
+def _refuse_a_ligand_not_there(topology: Any, given: str) -> None:
+    """Refuse a ligand named that the trajectory does not hold: the analyses
+    that take their atoms from `scope` left it out without a word."""
+    from fastmdxplora.ligand_detection import detect_ligands
+    from fastmdxplora.refusals import StudyError
+
+    missing = set(str(given).split()) - {str(residue.name) for residue in topology.residues}
+    if not missing:
+        return
+    found = detect_ligands([(str(r.chain.index), str(r.name), str(r.resSeq))
+                            for r in topology.residues], include_cofactors=True)["resnames"]
+    raise StudyError(
+        f"`analysis.ligand_resname` names {' and '.join(sorted(missing))}, which "
+        "this trajectory does not hold. "
+        + (f"What it holds that could be a ligand: {', '.join(found)}." if found else
+           "It holds nothing that could be a ligand."),
+        code="analysis.selection.empty", expression=str(given), role="ligand")
 
 
 def _detect_ligand_resname(project_root: Path) -> str | None:

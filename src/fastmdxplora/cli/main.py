@@ -162,7 +162,8 @@ _ANALYSIS_OPTIONS: list[tuple[str, str, dict[str, Any]]] = [
         "help": "Simulated time between two frames of a --trajectory of your own, in ps, "
                 "for a file that does not give it (DCD)."}),
     ("ligand-resname", "ligand_resname", {"type": str, "metavar": "NAME",
-        "help": "Ligand residue name for ligand-aware analyses."}),
+        "help": "Residue name of the ligand in a --trajectory of your own, for the "
+                "analyses of a ligand and for --scope (default: the ligand setup placed)."}),
     ("analyses", "include", {"nargs": "+", "metavar": "NAME",
         "help": "Subset of analyses to run (e.g. rmsd rmsf rg). Default: all."}),
     ("exclude-analyses", "exclude", {"nargs": "+", "metavar": "NAME",
@@ -3350,11 +3351,18 @@ def _cmd_select(args: argparse.Namespace) -> int:
 
     print(f"{args.expression!r} against {structure.name}")
     print(f"  {len(indices)} of {topology.n_atoms} atoms")
+    from fastmdxplora.ligand_detection import misread_said
+
+    misread = misread_said(args.expression)
+    if misread:
+        print(f"  {misread}")
 
     if len(indices) == 0:
         # Said here rather than left for the reader to infer, because an
         # empty match is the one case where the next step is obvious.
         print()
+        if misread:
+            return 1
         print("  Nothing matched. If you are naming residues from a paper, a")
         print("  figure or a PDB entry, the number in them is `resSeq`;")
         print("  `resid` counts residues from zero in file order.")

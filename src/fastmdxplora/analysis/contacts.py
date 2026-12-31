@@ -35,6 +35,7 @@ import pandas as pd
 from fastmdxplora.analysis.plotting import colour
 from fastmdxplora.analysis.base import a_setting_that_is, Analysis
 from fastmdxplora.analysis.orchestrator import register_analysis
+from fastmdxplora.ligand_detection import resname_selection
 from fastmdxplora.refusals import StudyError
 
 
@@ -120,7 +121,7 @@ class Contacts(Analysis):
             Columns ``frame, n_contacts`` (one row per frame).
         """
         ligand_idx = traj.topology.select(
-            f"resname {self.ligand_resname} and not element H")
+            f"{resname_selection(self.ligand_resname)} and not element H")
         if len(ligand_idx) == 0:
             raise StudyError(
                 f"No heavy atoms matched ligand resname {self.ligand_resname!r}; "

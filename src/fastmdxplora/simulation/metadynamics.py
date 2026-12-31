@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
 from typing import Any, Iterable
+from fastmdxplora.ligand_detection import resname_selection
 from fastmdxplora.protein_names import BY_ITS_ATOMS, NOT_PROTEIN, PROTEIN_VARIANTS
 from fastmdxplora.refusals import StudyError
 
@@ -1027,7 +1028,7 @@ def plan_from_config(
                 "one -- which is a question the topology cannot answer. Give "
                 "`ligand_resname`."
             , code="simulation.cv.missing_companion")
-        atoms["ligand"] = select(f"resname {resname}", "ligand")
+        atoms["ligand"] = select(resname_selection(resname), "ligand")
         if variable == "ligand_rmsd":
             # As the ligand RMSD analysis has it: fitted on the protein's
             # alpha carbons, measured on the ligand's heavy atoms.
@@ -1070,7 +1071,7 @@ def plan_from_config(
             atoms[name] = select(str(expression), name)
     elif variable == "membrane_depth":
         molecule = spec.get("selection") or (
-            f"resname {spec.get('ligand_resname') or ligand_resname}"
+            resname_selection(spec.get("ligand_resname") or ligand_resname)
             if (spec.get("ligand_resname") or ligand_resname) else None)
         if not molecule:
             raise StudyError(

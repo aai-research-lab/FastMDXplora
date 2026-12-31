@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from fastmdxplora.ligand_detection import resname_selection
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.refusals import BackendUnavailable
 from fastmdxplora.refusals import MissingResultError
@@ -202,11 +203,11 @@ def the_two_groups(topology: Any, ligand_resname: str,
             "measure from. Give the umbrella block `ligand_name` (or "
             "`ligand_resname`), for example `ligand_name: BEN`."
         , code="simulation.cv.selection_empty")
-    ligand = topology.select(f"resname {ligand_resname}")
+    ligand = topology.select(resname_selection(ligand_resname))
     site = topology.select(site_selection)
     if ligand.size == 0:
         raise StudyError(
-            f"No atom matches `resname {ligand_resname}` in the pull's "
+            f"No atom matches `{resname_selection(ligand_resname)}` in the pull's "
             "topology, so there is no ligand to measure from."
         , code="simulation.cv.selection_empty")
     if site.size == 0:

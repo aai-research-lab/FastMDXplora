@@ -47,6 +47,7 @@ from fastmdxplora.analysis.loading import (
     TrajectoryInput,
     load_trajectory,
 )
+from fastmdxplora.ligand_detection import resname_selection
 from fastmdxplora.utils.logging import get_logger
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.refusals import CodedKeyError
@@ -93,10 +94,10 @@ def _resolve_scope(scope: str, ligand_resname: str | None) -> str | None:
                 "scope='ligand' requires a ligand to be present, but no "
                 "ligand residue name is known for this run."
             , code="analysis.option.missing_companion")
-        return f"resname {ligand_resname}"
+        return resname_selection(ligand_resname)
     # solute: protein + ligand if present, else protein.
     if ligand_resname:
-        return f"protein or resname {ligand_resname}"
+        return f"protein or {resname_selection(ligand_resname)}"
     return "protein"
 
 

@@ -170,6 +170,15 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   these is one group over all its oxygens now. Analyze such a study again.
 - A structure given as `~/protein.pdb` is read from the home folder when it is run, as
   the check before a run read it. A hosted GUI's file picker writes paths so.
+- `fastmdx analyze --ligand-resname BEN`, and `analysis.ligand_resname` in a config, name the
+  ligand of a trajectory of your own. The flag was in the documentation and refused each time.
+  A name that the trajectory does not hold is refused, with those that it does.
+- A ligand whose name starts with a digit (1N1, 7VF), as many of the Protein Data Bank's do, is
+  found. Its own analyses failed, and the radius of gyration, the surface and the other
+  analyses of the solute left it out without a word. Analyze such a study again.
+- A selection that names such a residue without quotes (`resname 1N1`) is refused before a
+  run, with what to write (`resname '1N1'`). MDTraj reads the name as a number and matches
+  nothing. `fastmdx select` and the Agent say the same.
 - `fastmdx analyze --rerun` and `report --rerun` of a study that named no analyses exit 0
   where one that the study had planned by itself cannot be made. They exited 1.
 

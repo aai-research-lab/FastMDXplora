@@ -720,6 +720,8 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
         return
     import mdtraj as md
 
+    from fastmdxplora.ligand_detection import misread_said
+
     empty = md.Topology()
     for setting, selection in found:
         try:
@@ -734,6 +736,11 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
                 "'protein and name CA'; `fastmdx select` shows what one matches.",
                 code="config.option.not_permitted", option=setting,
                 given=selection) from exc
+        misread = misread_said(selection)
+        if misread:
+            raise ConfigError(f"{setting}: in {selection!r}, {misread}",
+                              code="config.option.not_permitted", option=setting,
+                              given=selection)
 
 
 def refused_before_a_run(config: dict[str, Any], filled: dict[str, Any], defaults: Any,

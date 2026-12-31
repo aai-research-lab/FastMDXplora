@@ -12,6 +12,7 @@ that :func:`structure_info.count_structure` can re-use them.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from typing import Any, Iterable
 
@@ -158,6 +159,38 @@ def detect_ligands(
         "resname_counts": dict(by_resname),
         "cofactors": sorted(cofactors_found),
     }
+
+
+def resname_selection(names: str) -> str:
+    """The atom selection of the residues named ``names``, several apart by
+    spaces. A name that starts with a digit (1N1, 7VF), or holds a sign, is
+    quoted: MDTraj reads it as a number otherwise, and selects nothing."""
+    return "resname " + " ".join(
+        name if re.fullmatch(r"[A-Za-z_]\w*", name) else f"'{name}'" for name in str(names).split())
+
+
+def names_read_as_numbers(selection: str) -> list[str]:
+    """The residue names in an MDTraj selection that start with a digit and are
+    not in quotes (`resname 1N1`): each is read as a number, and matches nothing."""
+    found, after = [], False
+    for word in re.findall(r"'[^']*'|\"[^\"]*\"|[^\s()]+", str(selection)):
+        if word in ("resname", "resn"):
+            after = True
+        elif word.lower() in ("and", "or", "not") or word in ("&&", "||", "!"):
+            after = False
+        elif after and word[0].isdigit():
+            found.append(word)
+    return found
+
+
+def misread_said(selection: str) -> str:
+    """That names in ``selection`` match nothing for want of quotes, and what
+    to write (:func:`names_read_as_numbers`); empty for none."""
+    names = names_read_as_numbers(selection)
+    if not names:
+        return ""
+    return (f"{' and '.join(names)} without quotes is read as a number and matches no "
+            f"residue: write `{resname_selection(' '.join(names))}`.")
 
 
 def normalise_ligand_resname(value: str | None) -> str | None:

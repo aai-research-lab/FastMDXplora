@@ -29,6 +29,7 @@ import pandas as pd
 from fastmdxplora.analysis.plotting import colour
 from fastmdxplora.analysis.base import Analysis
 from fastmdxplora.analysis.orchestrator import register_analysis
+from fastmdxplora.ligand_detection import resname_selection
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.utils.logging import get_logger
 
@@ -102,7 +103,7 @@ class ProteinLigandHBonds(Analysis):
             Columns ``frame, n_hbonds`` (one row per frame).
         """
         ligand_idx = set(
-            int(i) for i in traj.topology.select(f"resname {self.ligand_resname}")
+            int(i) for i in traj.topology.select(resname_selection(self.ligand_resname))
         )
         if not ligand_idx:
             raise StudyError(

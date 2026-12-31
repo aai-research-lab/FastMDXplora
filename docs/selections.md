@@ -60,6 +60,19 @@ beside a trajectory.
 An expression matching nothing says so and exits non-zero, so it can gate a
 script.
 
+### A name that starts with a digit needs quotes
+
+Many ligands of the Protein Data Bank have one: 1N1, 7VF. Without quotes the
+name is read as a number, and matches nothing:
+
+```yaml
+analysis:
+  select_atoms: "protein or resname '1N1'"
+```
+
+`resname 1N1` is refused before a run. Where the ligand is named by
+`ligand_name` or `ligand_resname`, as `1N1`, the quotes are not needed.
+
 ## Where selections appear
 
 ### What an analysis reads
