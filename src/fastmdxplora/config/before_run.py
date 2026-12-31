@@ -115,7 +115,7 @@ def refuse_a_file_outside(config: dict[str, Any], base: Path | None,
         if not given or "\n" in given:
             return  # Text, a script written out among it.
         try:
-            path = Path(given).expanduser()
+            path = Path(os.path.expanduser(given))
             there = path if path.is_absolute() or base is None else Path(base) / path
             named = (path.is_absolute() or given.startswith("~") or ".." in path.parts
                      or os.path.lexists(there))
@@ -147,7 +147,7 @@ def _system_refused(system: str, base: Path | None) -> ConfigError | None:
     from fastmdxplora.refusals import CodedError
     from fastmdxplora.setup.pipeline import _classify_input
 
-    path = Path(system).expanduser()
+    path = Path(os.path.expanduser(str(system)))
     if path.suffix.lower() in _STRUCTURE_SUFFIXES:
         if path.is_absolute():
             there = path
@@ -266,7 +266,7 @@ def _refuse_ligands_setup_refuses(config: dict[str, Any], base: Path | None,
         return
     for entry in _entries(config):
         holder = entry if isinstance(entry, dict) else {"system": entry}
-        system = Path(str(holder.get("system") or "")).expanduser()
+        system = Path(os.path.expanduser(str(holder.get("system") or "")))
         if (system.suffix.lower() not in _STRUCTURE_SUFFIXES
                 or not setup_reads_the_system(config, holder)):
             continue
