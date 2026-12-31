@@ -156,6 +156,15 @@ of its own.
 - A side panel opened by its keyboard shortcut stays open when the study's first
   status arrives after it (on a slow machine it shut), and one opened by the
   shortcut or from the status bar stays open when its run finishes.
+- The comparison of a sweep reads the runs at each value together where a sweep of
+  seeds gives several. It set one run of the lowest value against one of the highest,
+  so two equal sets of three runs could be reported as a change of many times its
+  error, and a real change missed. The error of each end now comes from how far
+  apart its runs lie, widened for a few runs, or from their own errors where those are
+  larger; none is given where a run did not determine its mean. A table gives the mean
+  at each value, and the trend figure joins these means, with each run's behind them.
+  Sweeps of one run for each value read as before.
+- The comparison plots the total surface (SASA). Its section was a heading alone.
 - A protein is measured whole whatever force field named its residues. GROMACS's
   LYSH, CYSH, HISA, HISB and HIS1 and CHARMM's ASPP, GLUP, LSN and the like were
   left out of `protein`, with no word (two LYSH: a radius of gyration of 1.217 nm

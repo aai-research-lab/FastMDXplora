@@ -611,3 +611,200 @@ class TestTheOverlaysClock:
         assert _times(root / "runs" / "r-300", 3) is None
         self._manifest(root, "r-300", saving_interval_ps=0)
         assert _times(root / "runs" / "r-300", 3) is None
+
+
+def _seeded_batch(tmp_path: Path, means: dict[int, list[float]], *, noise=0.002,
+                  analysis="rmsd") -> Path:
+    """Runs of several seeds at each temperature, on the means given."""
+    axis, seed = "setup.temperature_K", "simulation.random_seed"
+    root = tmp_path / "batch"
+    runs, rng = [], np.random.default_rng(5)
+    for value, given in means.items():
+        for k, mean in enumerate(given):
+            rid = f"r-{value}-{k}"
+            folder = root / "runs" / rid / "analysis" / analysis
+            folder.mkdir(parents=True, exist_ok=True)
+            series = mean + noise * rng.standard_normal(400)
+            if analysis == "sasa":
+                lines = [f"{i},{v:.6f}" for i, v in enumerate(series)]
+                (folder / "sasa.dat").write_text("\n".join(["frame,sasa_nm2", *lines]))
+                from fastmdxplora.statistics import mean_record
+                (folder / "options.json").write_text(json.dumps(
+                    {"analysis": "sasa", "findings": {"mean": mean_record(series)}}))
+            else:
+                np.savetxt(folder / f"{analysis}.dat", series, fmt="%.8e")
+            runs.append({"run_id": rid, "system": "p.pdb", "status": "ok",
+                         "output_dir": str(root / "runs" / rid),
+                         "sweep_values": {axis: value, seed: k}, "phases": [], "message": ""})
+    (root / "batch_manifest.json").write_text(json.dumps(
+        {"sweep": {axis: list(means), seed: list(range(max(map(len, means.values()))))},
+         "runs": runs}), encoding="utf-8")
+    if analysis != "sasa":
+        _record_findings(root)
+    return root
+
+
+def _report(root: Path) -> str:
+    return (build_comparison_report(root) / "comparison_report.md").read_text()
+
+
+class TestTheRunsAtOneValueAreReadTogether:
+    """One run of the lowest value was set against one of the highest."""
+
+    def test_two_equal_sets_are_not_told_apart(self, tmp_path):
+        # The first of the one and the last of the other are 0.12 apart.
+        md = _report(_seeded_batch(tmp_path, {300: [1.50, 1.56, 1.62], 350: [1.50, 1.56, 1.62]}))
+        assert "do not tell the two ends apart" in md
+        assert "increases" not in md and "of the 3 runs at each goes from 1.56" in md
+        assert md.count("are repeats of one measurement") == 1
+        assert "| temperature_K | runs | mean of the runs (nm) |" in md
+        assert "| 300 | 3 | 1.560 ± 0.046 |" in md
+
+    def test_a_change_between_the_sets_is_found(self, tmp_path):
+        # The first of the one and the last of the other are alike.
+        md = _report(_seeded_batch(tmp_path, {300: [1.54, 1.50, 1.52], 350: [1.60, 1.58, 1.54]}))
+        md_far = _report(_seeded_batch(tmp_path / "far", {
+            300: [1.54, 1.50, 1.52], 350: [1.66, 1.68, 1.64]}))
+        assert "increases from 1.52" in md_far and "a change of 0.14" in md_far
+        assert "goes from 1.52" in md  # 0.053 with an error of 0.028
+
+    def test_one_run_at_an_end_is_said(self, tmp_path):
+        md = _report(_seeded_batch(tmp_path, {300: [1.50], 350: [1.62, 1.64]}))
+        assert "of the runs at each (1 and 2)" in md
+
+    def test_one_run_at_each_value_reads_as_before(self, tmp_path):
+        md = _report(_seeded_batch(tmp_path, {300: [1.50], 350: [1.62]}))
+        assert "the mean RMSD increases from" in md
+        assert "repeats of one measurement" not in md and "| runs |" not in md
+
+    def test_one_value_alone_has_no_trend(self, tmp_path):
+        root = _seeded_batch(tmp_path, {300: [1.50, 1.62]})
+        assert "From `temperature_K`" not in _report(root)
+        assert not (root / "comparison" / "trend_rmsd.png").exists()
+
+    def test_the_error_is_the_larger_and_a_few_runs_are_widened(self):
+        from fastmdxplora.batch.compare import _at_each_value
+
+        def error(means, *own):
+            return _at_each_value([(1.0, m, own[i % len(own)], False)
+                                   for i, m in enumerate(means)])[0].error
+
+        # Student's t at one standard error: 1.84 for two, 1.32 for three.
+        assert error([0.0, 2 ** 0.5], 0.1) == pytest.approx(1.837 / 2 ** 0.5, rel=1e-3)
+        assert error([-1.0, 0.0, 1.0], 0.1) == pytest.approx(1.321 / 3 ** 0.5, rel=1e-3)
+        assert error([1.0, 1.0], 0.1) == pytest.approx(0.1 / 2 ** 0.5)
+        assert error([1.0, 1.0], 0.1, 0.7) == pytest.approx(0.5 / 2 ** 0.5)
+        assert error([1.0], 0.1) == pytest.approx(0.1)
+        assert error([1.0], None) is None
+
+    def test_a_run_alone_takes_the_spread_of_the_others(self):
+        from fastmdxplora.batch.compare import _at_each_value
+
+        alone, *others = _at_each_value([
+            (2.0, 1.0, 0.1, False), (2.0, -1.0, 0.1, False),
+            (3.0, 0.0, 0.1, False), (3.0, 1.0, 0.1, False), (3.0, 2.0, 0.1, False),
+            (1.0, 5.0, 0.1, True)])
+        # sqrt((2 + 2) / 3) over three degrees of freedom, where t is 1.197.
+        assert (alone.x, alone.runs, alone.noted) == (1.0, 1, True)
+        assert alone.error == pytest.approx(1.197 * (4 / 3) ** 0.5, rel=1e-3)
+        assert [at.runs for at in others] == [2, 3] and not any(at.noted for at in others)
+
+    def test_no_error_where_a_run_determined_none(self, tmp_path):
+        from fastmdxplora.batch.compare import _at_each_value
+
+        one, other = _at_each_value([
+            (1.0, 0.0, None, False), (1.0, 1.0, 0.1, False),
+            (2.0, 0.0, 0.1, False), (2.0, float("nan"), None, False)])
+        assert one.error is None and one.undetermined == 1
+        # The mean that is no number is left out, and gives no spread.
+        assert (other.runs, other.mean, other.error) == (1, 0.0, 0.1)
+        root = _seeded_batch(tmp_path, {300: [1.50, 1.52], 350: [1.70, 1.72]})
+        record = root / "runs" / "r-300-1" / "analysis" / "rmsd" / "options.json"
+        data = json.loads(record.read_text())
+        data["findings"]["mean"]["not_a_measurement"] = "too few independent samples"
+        record.write_text(json.dumps(data))
+        md = _report(root)
+        assert "1 of the 4 runs did not determine its mean, so the change is not judged" in md
+        assert "increases" not in md and "(1 of 2 not determined)" in md
+
+    def test_a_run_s_image_note_is_said_of_its_end(self):
+        from fastmdxplora.batch.compare import _trend_takeaway
+
+        runs = [{"run_id": str(i), "sweep_values": {"a": x}} for i, x in enumerate((2, 1, 1, 2))]
+        means = {str(i): {"rmsd": {"mean": m, "error": 0.01, "noted": i == 1}}
+                 for i, m in enumerate((2.0, 1.0, 1.01, 2.01))}
+        said = _trend_takeaway("rmsd", "RMSD", "mean", "nm", "a", runs, means)
+        assert "the mean RMSD of the 2 runs at each increases from 1.0" in said
+        assert "One end's mean may be biased" in said
+
+    def test_twice_the_error_is_seldom_passed_by_chance(self):
+        from fastmdxplora.batch.compare import _at_each_value
+
+        rng = np.random.default_rng(2)
+        for n in (2, 3, 5):
+            passed = 0
+            for _ in range(600):
+                one, other = _at_each_value([
+                    (x, rng.normal(), 0.3, False) for x in (0.0, 1.0) for _ in range(n)])
+                passed += abs(one.mean - other.mean) > 2 * np.hypot(one.error, other.error)
+            assert passed / 600 < 0.11, n
+        # One run against three, beside a value of three: 31% on its own error.
+        passed = 0
+        for _ in range(600):
+            at = _at_each_value([(x, rng.normal(), 0.1, False)
+                                 for x, n in ((0.0, 1), (1.0, 3), (2.0, 3)) for _ in range(n)])
+            passed += abs(at[0].mean - at[-1].mean) > 2 * np.hypot(at[0].error, at[-1].error)
+        assert passed / 600 < 0.14
+
+    def test_the_figure_s_line_joins_the_values_and_not_the_runs(self, tmp_path, monkeypatch):
+        from fastmdxplora.batch import compare
+
+        lines, bars, named = {}, {}, {}
+
+        def read(fig, path):
+            lines[path.stem] = [np.asarray(line.get_xydata()) for line in fig.axes[0].lines]
+            bars[path.stem] = [c for c in fig.axes[0].collections if hasattr(c, "get_segments")]
+            named[path.stem] = fig.axes[0].get_xlabel()
+            return path
+
+        monkeypatch.setattr(compare, "save_figure", read)
+        build_comparison_report(_seeded_batch(
+            tmp_path, {300: [1.50, 1.62], 350: [1.70, 1.80]}))
+        joined, runs = lines["trend_rmsd"][0], lines["trend_rmsd"][-1]
+        assert joined[:, 0].tolist() == [300.0, 350.0]
+        assert joined[:, 1] == pytest.approx([1.56, 1.75], abs=1e-3)
+        assert len(runs) == 4
+        up_and_down = bars["trend_rmsd"][0].get_segments()[0]
+        assert np.ptp(up_and_down[:, 1]) == pytest.approx(2 * 1.837 * 0.12 / 2, rel=0.02)
+        assert "pale: each run" in named["trend_rmsd"]
+
+
+class TestTheSurfaceIsCompared:
+    """Its table has a header and commas, which the loader could not read, so
+    its section was a heading with nothing under it."""
+
+    def test_its_figures_and_its_change_are_there(self, tmp_path):
+        root = _seeded_batch(tmp_path, {300: [70.0], 350: [80.0]}, noise=0.5, analysis="sasa")
+        md = _report(root)
+        assert "![Total SASA overlay]" in md and "![Total SASA trend]" in md
+        assert "the mean total SASA increases from 69.99" in md
+
+    def test_a_surface_by_residue_adds_up_to_its_frame(self, tmp_path):
+        from fastmdxplora.batch.compare import _load_series
+
+        table = tmp_path / "sasa.dat"
+        table.write_text("frame,chain,residue,sasa_nm2\n0,A,1,1.0\n0,A,2,2.0\n1,A,1,1.5\n1,A,2,2.5\n")
+        assert _load_series(table).tolist() == [3.0, 4.0]
+        table.write_text("residue,mean_sasa_nm2\n1,1.0\n2,2.0\n")
+        assert _load_series(table) is None
+
+    def test_what_has_no_figure_has_no_heading(self, tmp_path):
+        root = _seeded_batch(tmp_path, {300: [1.5], 350: [1.6]})
+        for run in root.glob("runs/*"):
+            folder = run / "analysis" / "sasa"
+            folder.mkdir()
+            (folder / "sasa.dat").write_text("residue,mean_sasa_nm2\n1,1.0\n2,2.0\n")
+            (folder / "options.json").write_text(json.dumps(
+                {"analysis": "sasa", "findings": {"mean": {"mean": 3.0, "standard_error": 0.1}}}))
+        md = _report(root)
+        assert "mean Total SASA (nm²)" in md and "## Total SASA" not in md

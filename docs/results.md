@@ -254,7 +254,11 @@ Runs are compared on the means their own analyses recorded: over the frames
 after equilibration, each with its standard error, and a mean the run said is
 not determined is marked as such. The trend plots carry those errors as
 bars, and the report calls a difference between the ends of a sweep a trend
-only where it is more than twice its error. `comparison_summary.csv` gives
+only where it is more than twice its error. Where a sweep of seeds
+gives several runs at one value, they are repeats of one measurement: the
+report and the line of the trend plot take the mean of their means, with an
+error from how far apart they lie (or from their own errors where those are
+larger), and give none where a run did not determine its mean. `comparison_summary.csv` gives
 each mean with its standard error, the frames discarded before it and what it
 is over. A run whose analyses recorded no mean is given the mean of every
 frame, marked so. The overlays are plotted against time where every run
