@@ -779,7 +779,7 @@ def _several_runs(base: Path) -> str:
         parts.insert(0, f"{ended.said} {ended.carry_on_on_a_page}")
     energy = _free_energy(base)
     if energy:
-        parts.insert(0, energy)
+        parts.insert(0, energy + _windows_mixed(base))
     return MARK + "\n\n" + "\n\n".join(parts)
 
 
@@ -817,6 +817,21 @@ def _the_binding_s_interval(binding: dict[str, Any], error: float | None) -> str
     if not reason:
         return ""
     return ", with no interval: " + reason.removeprefix("There is no interval: ")
+
+
+def _windows_mixed(base: Path) -> str:
+    """That windows of the study simulated another system than the rest, as
+    its record says (:func:`umbrella.said_of_other_systems`)."""
+    import json
+
+    from fastmdxplora.simulation.umbrella import said_of_other_systems
+
+    try:
+        said = said_of_other_systems(
+            json.loads((base / "pmf.json").read_text(encoding="utf-8")), base)
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return f" {said}" if said else ""
 
 
 def _free_energy(base: Path) -> str:

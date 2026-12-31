@@ -87,6 +87,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   also where it stopped before its production and where another study has
   since been made under the old name. Where the two cannot be told apart, it
   is refused.
+- An umbrella study whose windows did not all simulate one system says so: the terminal, the
+  report and the Agent name the windows whose number of atoms is another, and the command
+  that runs them again in the study's own. Their free energy was given with no word.
 - A window run again with `--rerun-window` shares the system that its study prepared,
   also after the study was analyzed again. Moved, with another study made at its old
   place, it took that one's.

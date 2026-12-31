@@ -102,7 +102,9 @@ yours: `fastmdx analyze --output STUDY --rerun`, then
   another study stood at its old path:** a run that had not finished could be run in the
   other study's system, with no word. For umbrella windows,
   `fastmdx explore -c STUDY/resolved_config.yml --output STUDY --rerun-window 1 2`, with
-  the numbers of the windows run after the move. Make any other such study again.
+  the numbers of the windows run after the move. Where the two systems have different
+  numbers of atoms, `fastmdx report --output STUDY --rerun` names them, with this command.
+  Make any other such study again.
 
 **A study with a ligand**
 

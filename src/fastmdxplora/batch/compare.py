@@ -847,8 +847,14 @@ def _write_markdown(
         lines.extend(_umbrella_preamble(*umbrella,
                                         radial=_umbrella_is_radial(md_path),
                                         barrier=_umbrella_barrier(md_path)))
-        from fastmdxplora.simulation.umbrella import said_of_starts_not_used
+        from fastmdxplora.simulation.umbrella import (
+            said_of_other_systems,
+            said_of_starts_not_used,
+        )
 
+        systems = said_of_other_systems(_free_energy_record(md_path), md_path.parent.parent)
+        if systems:
+            lines += [f"**Windows of two systems.** {systems}", ""]
         starts = said_of_starts_not_used(_free_energy_record(md_path), md_path.parent.parent)
         if starts and "did not begin from the starts" not in str(umbrella[1]):
             lines += [f"**Where the windows began.** {starts}", ""]

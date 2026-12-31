@@ -3964,6 +3964,7 @@ class BatchExplorer:
             design_from_a_pilot,
             several_window_sets,
             windows_not_from_their_seeds,
+            windows_of_other_systems,
             windows_run_otherwise,
         )
 
@@ -4160,6 +4161,10 @@ class BatchExplorer:
                   if shared.get("steered") or window.get("seed_from") else [])
         if astray:
             payload["not_from_their_seeds"] = astray
+        others = None if several else windows_of_other_systems(
+            directories, self.output_dir / "shared_setup" / "setup")
+        if others:
+            payload["other_systems"] = others
         if astray and several:
             payload["refused"] += (
                 " Its windows did not begin from the starts its pull made (a fault of "
@@ -4197,8 +4202,14 @@ class BatchExplorer:
             barrier_line = the_barrier_in_a_line(payload)
             if barrier_line:
                 print(f"Barrier:        {barrier_line}")
-        from fastmdxplora.simulation.umbrella import said_of_starts_not_used
+        from fastmdxplora.simulation.umbrella import (
+            said_of_other_systems,
+            said_of_starts_not_used,
+        )
 
+        systems = said_of_other_systems(payload, self.output_dir)
+        if systems:
+            print("Systems:        " + systems)
         starts = "" if several else said_of_starts_not_used(payload, self.output_dir)
         if starts:
             print("Starts:         " + starts)
