@@ -274,6 +274,11 @@
     say("Analyzed again. What it replaced is in " + ((offered && offered.previous) || "previous") + "/.");
   }
 
+  // A question about the study left is not answered on the one opened.
+  window.addEventListener("dashboard:run-changed", function (event) {
+    if (!(event.detail && event.detail.first)) close();
+  });
+
   document.addEventListener("DOMContentLoaded", function () {
     var box = panel();
     if (box) {

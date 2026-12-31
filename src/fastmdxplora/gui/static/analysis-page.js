@@ -889,6 +889,9 @@
   window.addEventListener("dashboard:results-updated", function (event) { refreshOverview(event.detail || {}); });
   window.addEventListener("dashboard:run-changed", function () {
     overviewKey = ""; overview = null; convergence = {};
+    // Its table is asked for after the results: the last study's goes now.
+    var table = byId("analysis-results");
+    if (table) table.hidden = true;
   });
 
   /* For the Agent: the section of the Analysis page being read, the last

@@ -751,6 +751,9 @@
         state.apiErrors[name] = String(result.reason || "request failed");
         if (result.reason?.keyNeeded) setKeyNeeded(true);
         console.warn(`dashboard ${name} request failed`, result.reason);
+        if (name === "results") {
+          document.querySelector('.page[data-page="analysis"]')?.classList.add("study-read-failed");
+        }
         return;
       }
       delete state.apiErrors[name];
@@ -771,7 +774,10 @@
         // the run writes something new (problems.js).
         emit("events-read", {events: Array.isArray(payload.events) ? payload.events : []});
       }
-      if (name === "results") safeApply(name, () => applyResults(payload));
+      if (name === "results") {
+        safeApply(name, () => applyResults(payload));
+        sayBeingRead(false, "analysis");
+      }
       if (name === "structure") safeApply(name, () => applyStructure(payload));
       if (name === "playback") safeApply(name, () => applyPlayback(payload));
     }
@@ -819,6 +825,8 @@
     if (runChanged) {
       resetRunDependentState();
       emit("run-changed", {previousRun, activeRun, first: firstAppState});
+      // After it: a page notes where the keyboard is before it is put away.
+      if (!firstAppState) sayBeingRead(true);
     }
     if (activeRun) state.outputDir = activeRun;
     renderAnalysisMeta();
@@ -970,6 +978,19 @@
     renderStructureTab({valid: false, reason: "missing"});
     renderLigandTab({});
     renderSimulationTab({});
+  }
+
+  /* The study open changed (in another window, by an AI app, or by a run):
+   * its name is shown at once, and each page that is read on its own says
+   * it is being read until it holds the new study's, where the study left
+   * stood under the new name for a few seconds. Each takes the mark off as
+   * it is drawn (here, report-page.js, files-page.js). */
+  function sayBeingRead(on, only) {
+    (only ? [only] : ["analysis", "report", "files"]).forEach((name) => {
+      const page = document.querySelector(`.page[data-page="${name}"]`);
+      page?.classList.toggle("study-being-read", on);
+      page?.classList.remove("study-read-failed");
+    });
   }
 
   function safeApply(name, callback) {
