@@ -236,3 +236,53 @@ def test_the_free_energy_is_at_the_temperature_its_windows_ran_at(tmp_path, monk
     config.write_text(text, encoding="utf-8")
     BatchExplorer(config=config, output_dir=str(tmp_path / "out")).run()
     assert json.loads((tmp_path / "out" / "pmf.json").read_text("utf-8"))["temperature_K"] == 330
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_a_window_run_again_shares_the_study_s_own_system(study, recorded) -> None:
+    """A study moved, another made at its old place: `analyze --rerun` had
+    written each window's start by its path there, and the window run again took
+    the other study's system. One the config names otherwise is left as given."""
+    import yaml
+
+    theirs = study.root / "prepared"
+    own = study.out / "shared_setup" / "setup"
+    own.mkdir(parents=True)
+    for name in ("system.xml", "state.xml", "topology.pdb"):
+        (own / name).write_text("x", encoding="utf-8")
+    config = _config(study.root, [2000] * 5)
+    config.write_text(config.read_text(encoding="utf-8").replace(
+        f"  setup_from: {theirs}\n", ""), encoding="utf-8")
+    again = BatchExplorer(config=config, output_dir=str(study.out), rerun_windows=[1])
+    named = {"setup_from": str(theirs), "prepared_from": str(theirs)}
+    for spec, entry in zip(again.run_specs, again._raw["systems"]):
+        spec.options["simulation"] = {**spec.options["simulation"], **named}
+        entry["simulation"] = {**entry["simulation"], **named}
+        (again._run_output_dir(spec) / "resolved_config.yml").write_text(yaml.safe_dump(
+            {"simulation": named if recorded else {}}), encoding="utf-8")
+
+    again._start_from_the_study_s_own_system()
+
+    assert bool(again._windows_share().get("setup_from")) is not recorded
+    assert [bool(again._named_prepared_system(s)) for s in again.run_specs] == [not recorded] * 5
+
+
+def test_a_system_given_to_every_window_stays_theirs(study) -> None:
+    """Beside one the study had prepared before: that one, of other settings,
+    was asked about, and the window refused for it."""
+    import yaml
+
+    own = study.out / "shared_setup" / "setup"
+    own.mkdir(parents=True)
+    for name in ("system.xml", "state.xml", "topology.pdb"):
+        (own / name).write_text("x", encoding="utf-8")
+    again = BatchExplorer(config=_config(study.root, [2000] * 5), output_dir=str(study.out),
+                          rerun_windows=[1])
+    given = str(study.root / "prepared")
+    for spec in again.run_specs:
+        (again._run_output_dir(spec) / "resolved_config.yml").write_text(yaml.safe_dump(
+            {"simulation": {"setup_from": given}}), encoding="utf-8")
+
+    again._start_from_the_study_s_own_system()
+
+    assert {again._named_prepared_system(spec) for spec in again.run_specs} == {given}
