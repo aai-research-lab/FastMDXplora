@@ -554,11 +554,13 @@ def refuse_another_s_trajectory(config: dict[str, Any], *,
 
 def refuse_a_pull_for_nothing(config: dict[str, Any], *, output: Any = None,
                               phases: list[str] | None = None,
-                              again: bool = False) -> None:
+                              again: bool = False,
+                              may_open: Callable[[str], Any] | None = None) -> None:
     """Refuse an umbrella whose pull could not give its windows their starts,
     where it would be pulled: not of a study that simulates nothing now, nor
     of one whose windows have their starts (in ``output``, else the folder
-    the Config names), unless they are all made ``again``."""
+    the Config names), unless they are all made ``again``. ``may_open``: as
+    :func:`refuse_what_can_be_seen` has it."""
     from fastmdxplora.config.loader import _rewrapped
     from fastmdxplora.simulation.umbrella import refuse_a_pull_that_cannot_seed
 
@@ -566,7 +568,7 @@ def refuse_a_pull_for_nothing(config: dict[str, Any], *, output: Any = None,
         return
     where = output or config.get("output")
     try:
-        if where and not again and (
+        if where and not again and (may_open is None or may_open(str(where)) is not None) and (
                 Path(str(where)).expanduser() / "seeds" / "seeds.json").is_file():
             return
     except (OSError, ValueError, RuntimeError):
@@ -638,7 +640,7 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
     refuse_a_ligand_file_not_there(config, base)
     _refuse_ligands_setup_refuses(config, base, may_open)
     refuse_another_s_trajectory(config)
-    refuse_a_pull_for_nothing(config)
+    refuse_a_pull_for_nothing(config, may_open=may_open)
     _refuse_analyses_with_nothing_to_read(config)
 
     found = selections_in(config)
