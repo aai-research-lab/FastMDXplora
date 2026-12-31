@@ -326,6 +326,29 @@ def _solute_molecules(topology: md.Topology) -> tuple[list[list[int]], list[list
              if m not in chains and m not in left_out and len(atoms) >= 6])
 
 
+def _without_false_bonds(trajectory: md.Trajectory) -> md.Topology:
+    """The topology without the bonds over a gap in the residue numbers that no
+    frame holds at a bond's length: over a loop that the structure lacks, or
+    from the end of one chain to the start of the next in a file with no mark
+    between them."""
+    topology = trajectory.topology
+    kept = []
+    for bond in topology.bonds:
+        one, other = bond
+        if abs(one.residue.resSeq - other.residue.resSeq) <= 1 or np.linalg.norm(
+                trajectory.xyz[:, one.index] - trajectory.xyz[:, other.index],
+                axis=1).min() < 0.25:
+            kept.append((one.index, other.index))
+    if len(kept) == topology.n_bonds:
+        return topology
+    topology = topology.copy()
+    atoms = list(topology.atoms)
+    topology._bonds = []
+    for one, other in kept:
+        topology.add_bond(atoms[one], atoms[other])
+    return topology
+
+
 def is_fitted(trajectory: md.Trajectory) -> bool | None:
     """Whether the frames were fitted onto a reference before they were given;
     None where they may have been (:func:`_in_place`)."""
@@ -351,8 +374,16 @@ def _in_place(trajectory: md.Trajectory) -> str | None:
     if not molecules:
         return None
     groups = [sorted(i for m in molecules for i in m)]
-    if len(molecules) > 1:
-        groups += sorted(molecules, key=len, reverse=True)[:8]
+    solute = set(groups[0])
+    # What a person may have fitted by: a molecule, one that the file bonds to
+    # the next, or a chain that is one by its number and not by its bonds.
+    apart = _without_false_bonds(trajectory)
+    for found in (molecules,
+                  [] if apart is trajectory.topology else _solute_molecules(apart)[0],
+                  [[a.index for a in chain.atoms if a.index in solute]
+                   for chain in trajectory.topology.chains]):
+        groups += [one for one in map(sorted, sorted(found, key=len, reverse=True)[:8])
+                   if one and one not in groups]
     if not any(residue.is_water for residue in trajectory.topology.residues):
         # With its ligand and its ions, as a dry trajectory is fitted by every atom.
         groups.append(list(range(trajectory.n_atoms)))
@@ -448,14 +479,16 @@ def _in_other_copies(trajectory: md.Trajectory) -> str | None:
     put in another."""
     from fastmdxplora.analysis.base import _bonds_and_widths, _split_frames, narrowest_width
 
-    molecules, others = _solute_molecules(trajectory.topology)
+    topology = _without_false_bonds(trajectory)
+    whole = trajectory if topology is trajectory.topology else md.Trajectory(
+        trajectory.xyz, topology, trajectory.time, trajectory.unitcell_lengths,
+        trajectory.unitcell_angles)
+    bonds, widths = _bonds_and_widths(whole)
+    molecules, others = _solute_molecules(topology)
     solute = np.zeros(trajectory.n_atoms, dtype=bool)
     solute[[i for m in (*molecules, *others) for i in m]] = True
-    bonds, widths = _bonds_and_widths(trajectory)
     if bonds is not None:
-        # Not those written over a loop that the structure lacks.
-        at = np.array([a.residue.resSeq for a in trajectory.topology.atoms])
-        bonds = bonds[solute[bonds[:, 0]] & (np.abs(at[bonds[:, 0]] - at[bonds[:, 1]]) <= 1)]
+        bonds = bonds[solute[bonds[:, 0]]]
         if len(bonds) and (broken := _split_frames(trajectory, bonds, widths)).any():
             return f"a molecule is broken across the box in frame {int(np.argmax(broken))}"
     half = 0.5 * np.asarray(narrowest_width(trajectory), dtype=np.float64)
