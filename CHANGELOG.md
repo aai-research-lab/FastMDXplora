@@ -112,6 +112,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   chain as well: the first nitrogen where it is an ammonium, the last carboxylate
   where it is one. They were left out, with no word. So are those between chains in
   the Viewer.
+- One trajectory file whose own times go back, or skip, is warned of, and the report
+  says so: two runs written into one file, a part of a run there twice, or frames
+  missing. Its time axis folded back on itself, and its correlation times and errors,
+  counted in frames, went by with no word. The frames that `--first` and `--last` take
+  are what is judged, and one frame in hundreds is not worth a word. A biased run's
+  frames are weighted at the times the file gives.
 
 ## [2.6.2] - 2026-12-31
 

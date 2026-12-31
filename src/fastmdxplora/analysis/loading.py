@@ -76,6 +76,13 @@ MAYBE_FITTED = "_fastmdxplora_maybe_fitted"
 # Or that it matters only to what needs the box: what to say where one is
 # computed, with a place for their names.
 CENTRE_STILL = "_fastmdxplora_centre_still"
+#: On a trajectory whose file's times go back or skip: what is said of it.
+UNEVEN_CLOCK = "_fastmdxplora_uneven_clock"
+#: And, where they went back, the times as the file has them.
+AS_IN_THE_FILE = "_fastmdxplora_times_as_in_the_file"
+#: The share of a trajectory that has to be there twice, missing or saved at
+#: another interval to be worth a word: under it no number changes that is read.
+WORTH_A_WORD = 0.01
 #: Of a fitted trajectory: the fit atoms' centre stays where it is to within
 #: this, in nm, or to what rounding each place to 0.001 nm leaves of so many
 #: atoms, and turning a frame best onto the first moves them by no more than
@@ -611,6 +618,84 @@ def _nearest_copies(trajectory: md.Trajectory, anchors: list, others: list) -> N
         xyz[:, atoms, :] += move[:, None, :].astype(xyz.dtype)
 
 
+def _clock_breaks(times: np.ndarray, paths: list[Path]) -> str | None:
+    """What is said of the times a file holds where its frames are not one run
+    saved at one interval, or None. A run written twice into one file, or with
+    a part missing, was read as one even series: its axis folded back, and its
+    correlation times and errors, counted in frames, went by with no word."""
+    if (times.ndim != 1 or times.size < 3 or not np.all(np.isfinite(times))
+            or not {path.suffix.lower() for path in paths} <= FORMATS_THAT_CARRY_A_CLOCK):
+        return None
+    steps = np.diff(times)
+    if not np.any(steps):
+        return None
+    usual = float(np.median(np.abs(steps[steps != 0])))
+    if np.spacing(np.float32(np.abs(times).max())) > 0.1 * usual:
+        # So far along that a file in single precision cannot hold the interval.
+        return None
+
+    def ps(value: float) -> str:
+        return f"{value:,.6g} ps"
+
+    whose = f"The times in {paths[0].name}" if len(paths) == 1 else "The files' times"
+    counted = ("Correlation times, independent samples and errors are counted in frames, as if "
+               "these were evenly spaced")
+    back = np.flatnonzero(steps <= 0)
+    # Each of several files may have a clock of its own (`_with_one_clock`).
+    if back.size > len(paths) - 1:
+        at = int(back[0])
+        repeated = int(np.count_nonzero(times[1:] <= np.maximum.accumulate(times)[:-1]))
+        if repeated < WORTH_A_WORD * times.size:
+            logger.info("%s hold %d frames of times already past, as after a restart.", whose,
+                        repeated)
+            return None
+        more = (f", and back again in {back.size - 1} more place{'' if back.size == 2 else 's'}"
+                if back.size > 1 else "")
+        return (f"{whose} do not go forward: they go from {ps(times[at])} back to "
+                f"{ps(times[at + 1])}{more}. Two runs, or a part of a run a second time, are in "
+                "one file. The frames are taken in the order they are in; what is there twice "
+                "counts twice, and two runs are read as one that went on. Analyze each run alone "
+                "(`--first` and `--last`), or write the file again with its frames once.")
+    off = np.where(steps > 0, steps - usual, 0.0)
+    if len(paths) > 1:
+        # Each is strided from its own first frame: a short step where one ends.
+        off = np.maximum(off, 0.0)
+    uneven = np.flatnonzero(np.abs(off) > 0.25 * usual)
+    if not uneven.size or max(float(np.abs(off[uneven]).sum()) / (usual * steps.size),
+                              uneven.size / steps.size) < WORTH_A_WORD:
+        return None
+    at = int(uneven[np.argmax(np.abs(off[uneven]))])
+    return (f"{whose} are not evenly spaced: the usual step is {ps(usual)}, and {uneven.size:,} "
+            f"of the {steps.size:,} steps between frames "
+            + ("is another, " if uneven.size == 1 else "are others, the furthest off ")
+            + f"from {ps(times[at])} to {ps(times[at + 1])}. {counted}, so they are off by as much "
+            "as frames are missing or were saved at another interval. Give a file with evenly "
+            "spaced frames, or analyze each part alone (`--first` and `--last`).")
+
+
+def _going_forward(times: np.ndarray) -> np.ndarray:
+    """Times that went back, for an axis: a run that begins again goes on at
+    the usual interval after the one before it; a part that is there a second
+    time is set between the frames on either side, which keep their times."""
+    usual = float(np.median(np.abs(np.diff(times)[np.diff(times) != 0]))) or 1.0
+    laid = np.array(times, dtype=float)
+    began, i = 0, 1
+    while i < laid.size:
+        if laid[i] > laid[i - 1]:
+            i += 1
+            continue
+        later = np.flatnonzero(laid[i:] > laid[i - 1])
+        if later.size and (laid[i] == laid[i - 1] or laid[i] > laid[began] + 0.5 * usual):
+            on = i + int(later[0])
+            laid[i:on] = np.linspace(laid[i - 1], laid[on], on - i + 2)[1:-1]
+            i = on
+        else:
+            laid[i:] += laid[i - 1] - laid[i] + usual
+            began = i
+        i += 1
+    return laid
+
+
 def _with_one_clock(trajectory: md.Trajectory, n_files: int) -> md.Trajectory:
     """One time axis across files, rather than each shot keeping its own.
 
@@ -921,6 +1006,7 @@ def load_trajectory(
     fitted = {name: getattr(trajectory, name) for name in (FITTED, MAYBE_FITTED, CENTRE_STILL)
               if hasattr(trajectory, name)}
     trajectory = _made_whole(trajectory)
+    held = np.array(trajectory.time, dtype=float)
     trajectory = _with_one_clock(trajectory, len(traj_paths))
     # Last, so it wins: where the interval is known it supersedes both what
     # the file said and what the seam-mender inferred, and where it is not
@@ -942,8 +1028,19 @@ def load_trajectory(
             raise TrajectoryLoadError(
                 f"Invalid frame slice [{f}:{l}] for trajectory with {n} frames."
             , code="analysis.option.out_of_range")
-        trajectory = trajectory[f:l]
+        trajectory, held = trajectory[f:l], held[f:l]
         joins = tuple(j - f for j in joins if f < j < l)
+
+    # Of the frames taken: a sound part of a file that breaks is sound.
+    if its_own and not as_simulated and trajectory.n_frames:
+        if uneven := _clock_breaks(held, traj_paths):
+            logger.warning(uneven)
+            setattr(trajectory, UNEVEN_CLOCK, uneven)
+        steps = np.diff(held)
+        if len(traj_paths) == 1 and np.all(np.isfinite(held)) and np.any(steps) \
+                and np.any(steps <= 0):
+            trajectory.time = _going_forward(held)
+            setattr(trajectory, AS_IN_THE_FILE, held)
 
     setattr(trajectory, SEGMENT_JOINS, joins)
     setattr(trajectory, THE_FILE_S_CLOCK, its_own)
