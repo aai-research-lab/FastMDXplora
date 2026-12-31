@@ -613,12 +613,13 @@ class CoordinationNumber(Analysis):
 
     def compute(self, traj: md.Trajectory) -> np.ndarray:
         if traj.unitcell_lengths is None:
+            from fastmdxplora.analysis.loading import no_box, why_no_box
+
             raise StudyError(
-                "This trajectory carries no unit cell, so neighbours cannot "
+                f"{no_box(traj)}, so neighbours cannot "
                 "be counted under the minimum-image convention and a shell "
                 "reaching past the box edge would be counted from the wrong "
-                "image. A trajectory stripped of its box, or one built in "
-                "vacuum, does this.",
+                "image." + why_no_box(traj),
                 code="analysis.system.inapplicable",
             )
 

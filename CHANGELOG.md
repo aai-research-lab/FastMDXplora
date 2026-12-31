@@ -37,8 +37,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   box, which a fit does not turn. Its chains and its ligand were moved by that box and torn
   apart, so that a radius of gyration came out at 0.56 nm for 0.47. One fitted while a
   molecule was broken or lay in another copy of the box is refused, and one that may have
-  been fitted onto a part of the structure is warned of where that would matter.
-- A study of several runs that was stopped, then moved or renamed, resumes: a
+  been fitted onto another structure is warned of, in the report too. A fit onto a part
+  of a molecule cannot always be told from a short run.
+- A study of several runs that was stopped in production, then moved or renamed, resumes: a
   run that names the study's shared system or its window's seed by the old
   path finds it in the study.
 - `fastmdx report --rerun` on a study of several runs no longer counts a run

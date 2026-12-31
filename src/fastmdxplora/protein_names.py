@@ -43,7 +43,7 @@ from typing import Any
 #: it carries name a residue by its protons (HISD, HISE, HISH, HISA, HISB, HIS1,
 #: HIS2, CYS1, CYS2, CYSH, CYSS, LYSH, LYSN, ASPH, GLUH). A residue
 #: missing here is left out of `protein`: with two LYSH a radius of gyration
-#: read 1.22 nm for 1.25.
+#: read 1.217 nm for 1.265.
 VARIANT_CODES: dict[str, str | None] = {
     "CYX": "C", "ASH": "D", "HID": "H", "HIE": "H", "HSP": "H", "HSD": "H",
     "NHE": None, "NH2": None,

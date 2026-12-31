@@ -979,11 +979,12 @@ class RadialDistribution(Analysis):
 
     def compute(self, traj: md.Trajectory) -> np.ndarray:
         if traj.unitcell_lengths is None:
+            from fastmdxplora.analysis.loading import no_box, why_no_box
+
             raise StudyError(
-                "This trajectory carries no unit cell, so there is no volume "
+                f"{no_box(traj)}, so there is no volume "
                 "to take a bulk density from and no g(r) to normalise "
-                "against it. A trajectory stripped of its box, or one built "
-                "in vacuum, does this."
+                "against it." + why_no_box(traj)
             , code="analysis.system.inapplicable")
 
         a = traj.topology.select(self.selection_a)

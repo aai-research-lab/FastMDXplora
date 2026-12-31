@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import glob as _glob
 from pathlib import Path
-from typing import Sequence, Union
+from typing import Any, Sequence, Union
 
 import mdtraj as md
 import numpy as np
@@ -73,6 +73,9 @@ THE_FILE_S_CLOCK = "_fastmdxplora_the_file_s_clock"
 FITTED = "_fastmdxplora_fitted"
 # Or that this cannot be told, where it matters: what is said of it.
 MAYBE_FITTED = "_fastmdxplora_maybe_fitted"
+# Or that it matters only to what needs the box: what to say where one is
+# computed, with a place for their names.
+CENTRE_STILL = "_fastmdxplora_centre_still"
 #: Of a fitted trajectory: the fit atoms' centre stays where it is to within
 #: this, in nm, or to what rounding each place to 0.001 nm leaves of so many
 #: atoms, and turning a frame best onto the first moves them by no more than
@@ -325,34 +328,44 @@ def _solute_molecules(topology: md.Topology) -> tuple[list[list[int]], list[list
 
 def is_fitted(trajectory: md.Trajectory) -> bool | None:
     """Whether the frames were fitted onto a reference before they were given;
-    None where they may have been.
+    None where they may have been (:func:`_in_place`)."""
+    return {"fitted": True, None: False}.get(_in_place(trajectory))
+
+
+def _in_place(trajectory: md.Trajectory) -> str | None:
+    """How the structure stays in place: "fitted", its centre "still" and no
+    more, or "near" where it was; None where it moves.
 
     In a run a molecule moves and turns; in a fitted trajectory the atoms it
     was fitted by keep their centre and do not turn, in every frame. Looked
     for with the selections programs fit by (alpha carbons, the backbone, all
-    but hydrogen, all), by mass and not, for each molecule and for all. Where
-    their centre is still and they turn, the frames were fitted onto another
-    structure, or centred and no more. A fit onto a part (a domain, a pocket)
-    leaves the whole of the molecule nearly in place, as a short run does."""
+    but hydrogen, all), by mass and not, for each molecule and for all of the
+    solute. Where their centre is still and they turn, the frames were fitted
+    onto another structure, or centred and no more. A fit onto a part (a
+    domain, a pocket) leaves the whole of the molecule nearly in place, as a
+    short run does. Not asked of every atom with the water: an engine takes
+    out the drift of the whole, so its centre is still in a sound run too."""
     if trajectory.unitcell_vectors is None or trajectory.n_frames < 3:
-        return False
+        return None
     molecules, _others = _solute_molecules(trajectory.topology)
     if not molecules:
-        return False
+        return None
     groups = [sorted(i for m in molecules for i in m)]
     if len(molecules) > 1:
         groups += sorted(molecules, key=len, reverse=True)[:8]
+    if not any(residue.is_water for residue in trajectory.topology.residues):
+        # With its ligand and its ions, as a dry trajectory is fitted by every atom.
+        groups.append(list(range(trajectory.n_atoms)))
     frames = np.unique(np.linspace(0, trajectory.n_frames - 1, FITTED_FRAMES_READ).astype(int))
     atoms = list(trajectory.topology.atoms)
     by_name = ({"CA", "P"}, {"N", "CA", "C"}, {"N", "CA", "C", "O"},
                {"P", "O5'", "C5'", "C4'", "C3'", "O3'"})
-    everything = list(range(trajectory.n_atoms))
     still = False
-    for group in [*groups, everything]:
+    for group in groups:
         chosen = [[i for i in group if atoms[i].name in names] for names in by_name]
         chosen += [[i for i in group if atoms[i].element is not None
                     and atoms[i].element.symbol != "H"], group]
-        for of in chosen if group is not everything else [group]:
+        for of in chosen:
             if len(of) < 4:
                 continue
             xyz = np.asarray(trajectory.xyz[np.ix_(frames, of)], dtype=np.float64)
@@ -362,14 +375,14 @@ def is_fitted(trajectory: md.Trajectory) -> bool | None:
                 if weights.sum() <= 0:
                     continue
                 if _stays_put(xyz, weights / weights.sum()):
-                    return True
+                    return "fitted"
                 still = still or _stays_put(xyz, weights / weights.sum(), turn=np.inf)
     if still:
-        return None
+        return "still"
     largest = max(molecules, key=len)
     xyz = np.asarray(trajectory.xyz[np.ix_(frames, largest)], dtype=np.float64)
     even = np.full(len(largest), 1.0 / len(largest))
-    return None if _stays_put(xyz, even, MAYBE_CENTRE_NM, MAYBE_TURN) else False
+    return "near" if _stays_put(xyz, even, MAYBE_CENTRE_NM, MAYBE_TURN) else None
 
 
 def _stays_put(xyz: np.ndarray, weights: np.ndarray, centre: float | None = None,
@@ -399,6 +412,30 @@ def _in_contact(xyz: np.ndarray, one: list[int], other: list[int], within: float
     from scipy.spatial import cKDTree
 
     return bool(np.min(cKDTree(xyz[one]).query(xyz[other])[0]) <= within)
+
+
+def _named_in_its_chain(residue: Any) -> str:
+    return f"{residue} (chain {residue.chain.index + 1})"
+
+
+def _of_a_study(path: Path) -> bool:
+    """Whether the file is a study's own production, as its run wrote it."""
+    from fastmdxplora.config.recorded import the_study_that_ran
+
+    study = the_study_that_ran(path)
+    return study is not None and (study / "simulation" / "simulation_parameters.json").is_file()
+
+
+def no_box(trajectory: md.Trajectory) -> str:
+    """Why there is no box, as the start of a refusal."""
+    return ("The box of this trajectory was put aside, as its frames look fitted onto a reference"
+            if getattr(trajectory, FITTED, False) else "This trajectory carries no unit cell")
+
+
+def why_no_box(trajectory: md.Trajectory) -> str:
+    """And its end: how that comes, or what to do."""
+    return (" Give the trajectory as it was before the fit." if getattr(trajectory, FITTED, False)
+            else " A trajectory stripped of its box, or one built in vacuum, does this.")
 
 
 def _in_other_copies(trajectory: md.Trajectory) -> str | None:
@@ -442,8 +479,9 @@ def _in_other_copies(trajectory: md.Trajectory) -> str | None:
             at = int(np.argmax(jumps)) + 1
         else:
             continue
-        return (f"{named(molecule[0]).residue} and the rest of its molecule lie in another copy "
-                f"of the box than {named(first[0]).residue}'s in frame {at}")
+        return (f"{_named_in_its_chain(named(molecule[0]).residue)} and the rest of its molecule "
+                "lie in another copy of the box than that of "
+                f"{_named_in_its_chain(named(first[0]).residue)} in frame {at}")
     return None
 
 
@@ -454,8 +492,8 @@ def _without_a_box_that_no_longer_fits(trajectory: md.Trajectory) -> md.Trajecto
     A fit turns the atoms and not the box, so the box no longer says where
     their copies are. Molecules moved by it were torn apart: the radius of
     gyration of a peptide's four chains came out at 0.56 nm for 0.47."""
-    fitted = is_fitted(trajectory)
-    if fitted is False:
+    in_place = _in_place(trajectory)
+    if in_place is None:
         return trajectory
     from fastmdxplora.analysis.base import _mark
 
@@ -463,7 +501,7 @@ def _without_a_box_that_no_longer_fits(trajectory: md.Trajectory) -> md.Trajecto
     instead = ("Give the trajectory as it was before the fit, as each analysis makes the fit it "
                "needs itself; or make its molecules whole and bring them together first, and fit "
                "it then.")
-    if fitted is None:
+    if in_place != "fitted":
         if apart is not None:
             said = ("It cannot be told whether the frames of this trajectory were fitted onto a "
                     "reference before they were given: the structure stays in place as a fit "
@@ -473,10 +511,19 @@ def _without_a_box_that_no_longer_fits(trajectory: md.Trajectory) -> md.Trajecto
                     f"contacts and distances between molecules are wrong. {instead}")
             logger.warning(said)
             _mark(trajectory, MAYBE_FITTED, said)
+        elif in_place == "still":
+            _mark(trajectory, CENTRE_STILL,
+                  "It cannot be told whether the frames of this trajectory were fitted onto a "
+                  "reference before they were given: the centre of the structure stays where it is, "
+                  "as a fit onto another structure leaves it, and centring too. If they were "
+                  "fitted, the box was not turned with them, and what needs it is wrong ({}): give "
+                  "the trajectory as it was before the fit. If they were only centred, nothing is.")
+            logger.info("The centre of the structure stays where it is in this trajectory, as "
+                        "centring or a fit leaves it.")
         else:
             logger.info(
-                "The structure stays in place in this trajectory, as a fit leaves it, and as "
-                "centring or a short run does too. If it was fitted, what needs its box (the "
+                "The structure stays nearly in place in this trajectory, as a fit onto a part of it "
+                "leaves it, and as a short run does too. If it was fitted, what needs its box (the "
                 "image check, radial distributions, coordination numbers, water sites) is "
                 "wrong, as a fit does not turn the box.")
         return trajectory
@@ -836,9 +883,9 @@ def load_trajectory(
         complete_protein_bonds(
             trajectory.topology, trajectory.xyz[0],
             None if trajectory.unitcell_vectors is None else trajectory.unitcell_vectors[0])
-    if not as_simulated:
+    if not as_simulated and not all(_of_a_study(path) for path in traj_paths):
         trajectory = _without_a_box_that_no_longer_fits(trajectory)
-    fitted = {name: getattr(trajectory, name) for name in (FITTED, MAYBE_FITTED)
+    fitted = {name: getattr(trajectory, name) for name in (FITTED, MAYBE_FITTED, CENTRE_STILL)
               if hasattr(trajectory, name)}
     trajectory = _made_whole(trajectory)
     trajectory = _with_one_clock(trajectory, len(traj_paths))

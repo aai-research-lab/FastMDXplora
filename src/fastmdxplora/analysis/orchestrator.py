@@ -39,6 +39,7 @@ from fastmdxplora.analysis.plotting import settle_figure_colours, settle_figure_
 from fastmdxplora.config.schema import ANALYSIS
 from fastmdxplora.analysis.loading import (
     FITTED,
+    CENTRE_STILL,
     MAYBE_FITTED,
     PathLike,
     TrajectoryInput,
@@ -333,6 +334,7 @@ class AnalysisOrchestrator:
 
         plan = self._build_plan(include, exclude, options)
         self.default_plan = self._build_plan(None, None)
+        self._say_what_a_fit_would_spoil(plan)
         # The image check first, so its finding is there for every analysis
         # of the same frames after it.
         plan.sort(key=lambda name: name != _IMAGE_CHECK)
@@ -1058,6 +1060,17 @@ class AnalysisOrchestrator:
                  / (self._load_kwargs.get("stride") or 1) if self.traj.n_frames > 1 else None)
         return {"from": "file", "first_frame_ps": round(first, 6),
                 "interval_ps": None if apart is None else float(f"{apart:.4g}")}
+
+    def _say_what_a_fit_would_spoil(self, plan: list[str]) -> None:
+        """Where the frames may have been fitted, or only centred, and an
+        analysis of ``plan`` needs the box."""
+        said = getattr(self.traj, CENTRE_STILL, None)
+        of_the_box = [name for name in plan if name == "water_sites"
+                      or getattr(_REGISTRY[name], "requires_periodic_box", False)]
+        if said and of_the_box:
+            said = said.format(", ".join(of_the_box))
+            logger.warning(said)
+            setattr(self.traj, MAYBE_FITTED, said)
 
     def _write_manifest(self) -> None:
         """Write the phase-level analysis manifest.

@@ -377,13 +377,15 @@ def _trend_plot(
         xlabel=_short_axis(axis),
         ylabel=ylabel,
     )
-    several = False
+    several = given = False
     for name, line in lines.items():
         pooled = _at_each_value([(p[0], p[1], p[2], False) for p in line])
         several = several or any(at.runs > 1 for at in pooled)
-        errors = [at.error or 0.0 for at in pooled]
+        # No bar where there is no error: one of no length read as a small one.
+        errors = [np.nan if at.error is None else at.error for at in pooled]
+        given = given or bool(np.isfinite(errors).any())
         bars = ax.errorbar([at.x for at in pooled], [at.mean for at in pooled],
-                           yerr=errors if any(errors) else None, marker="o",
+                           yerr=errors if np.isfinite(errors).any() else None, marker="o",
                            linewidth=1.4, capsize=3, label=name or None)
         if any(at.runs > 1 for at in pooled):
             ax.plot([p[0] for p in line], [p[1] for p in line], linestyle="none", marker="o",
@@ -392,8 +394,8 @@ def _trend_plot(
         ax.legend(fontsize=8)
     if several:
         # Under the axes' name, where no legend covers a point.
-        ax.set_xlabel(f"{_short_axis(axis)}\n(line: mean of the runs and its standard error; "
-                      "pale: each run)")
+        ax.set_xlabel(f"{_short_axis(axis)}\n(line: mean of the runs"
+                      + (" and its standard error" if given else "") + "; pale: each run)")
     return save_figure(fig, out_path)
 
 

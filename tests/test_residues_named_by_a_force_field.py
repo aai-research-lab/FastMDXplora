@@ -113,6 +113,31 @@ def test_two_chains_that_the_file_gives_as_one_are_two(tmp_path: Path) -> None:
     assert np.allclose(np.asarray(measured)[0], [0.76, 0.76], atol=0.03)
 
 
+@pytest.mark.parametrize(("selection", "found"), [
+    ("name CA", 2), ("protein and not resSeq 2", 2), ("resSeq 1 or resSeq 5", 2)])
+def test_a_selection_that_leaves_residues_out_splits_no_chain(tmp_path: Path, selection, found) -> None:
+    """Split once cut out, each residue left out was a chain's end, and by
+    ``name CA`` two chains given as one were not seen."""
+    from fastmdxplora.analysis.end_to_end import EndToEndDistance
+
+    two = _peptide(["GLY"] * 5, chains=2)
+    one = load_trajectory(*_saved(tmp_path, two, "gro"))
+    measured = np.asarray(EndToEndDistance(
+        output_dir=str(tmp_path / "e"), selection=selection).compute(one))
+    assert np.allclose(measured[0], [1.52] * found, atol=0.03)
+
+
+def test_end_to_end_reads_what_mdtraj_loaded(tmp_path: Path) -> None:
+    """From Python, with no loader of ours before it: a residue with no bonds
+    was a chain's end."""
+    from fastmdxplora.analysis.end_to_end import EndToEndDistance
+
+    _peptide(["GLY", "HISE", "LYSH", "GLY"]).save_gro(str(tmp_path / "a.gro"))
+    frames = md.load(str(tmp_path / "a.gro"))
+    measured = EndToEndDistance(output_dir=str(tmp_path / "e")).compute(md.join([frames] * 3))
+    assert np.allclose(measured, 1.14, atol=0.03)
+
+
 def test_a_chain_with_its_bonds_is_left_as_it_is() -> None:
     frames = _peptide(["GLY", "ASP", "GLY"])
     frames.topology.create_standard_bonds()

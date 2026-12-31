@@ -239,8 +239,10 @@ class PairDistance(Analysis):
         self, traj: md.Trajectory, distances: np.ndarray
     ) -> None:
         if traj.unitcell_lengths is None:
+            from fastmdxplora.analysis.loading import no_box
+
             self.findings["periodic"] = (
-                "This trajectory carries no unit cell, so distances are taken "
+                f"{no_box(traj)}, so distances are taken "
                 "as written. Two groups on opposite faces of a cell that was "
                 "stripped read as a box apart."
             )

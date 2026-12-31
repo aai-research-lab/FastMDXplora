@@ -226,8 +226,10 @@ class EndToEndDistance(Analysis):
         check found it: handed to this analysis with the frames, or, run on
         its own, found here by the same check of the chain measured."""
         if traj.unitcell_vectors is None:
+            from fastmdxplora.analysis.loading import no_box
+
             self.findings["periodic"] = (
-                "This trajectory carries no unit cell, so distances are taken "
+                f"{no_box(traj)}, so distances are taken "
                 "as written. A chain wrapped across a periodic boundary in a "
                 "run whose box was stripped would read as fully extended."
             )
@@ -320,16 +322,26 @@ class EndToEndDistance(Analysis):
 
     def compute(self, traj: md.Trajectory) -> np.ndarray:
         atom_idx = self.select_atoms(traj)
-        sub = traj.atom_slice(atom_idx) if len(atom_idx) < traj.n_atoms else traj
-        # Two chains that the file gives as one: from the start of the first to
-        # the end of the last was no chain's distance.
-        from fastmdxplora.analysis.connectivity import split_at_chain_ends
+        from fastmdxplora.analysis.base import _mark
+        from fastmdxplora.analysis.loading import FITTED
+        from fastmdxplora.analysis.connectivity import (
+            complete_protein_bonds, split_at_chain_ends)
 
-        split = split_at_chain_ends(sub.topology)
-        if split is not sub.topology:
-            sub = md.Trajectory(sub.xyz, split, time=sub.time,
-                                unitcell_lengths=sub.unitcell_lengths,
-                                unitcell_angles=sub.unitcell_angles)
+        # One straight from `md.load` lacks the bonds its residues' names kept from it.
+        complete_protein_bonds(
+            traj.topology, traj.xyz[0] if traj.n_frames else None,
+            None if traj.unitcell_vectors is None else traj.unitcell_vectors[0])
+
+        # Two chains that the file gives as one: from the start of the first to
+        # the end of the last was no chain's distance. Before the selection is
+        # cut out, where a residue left out is not taken for a chain's end.
+        split = split_at_chain_ends(traj.topology)
+        whole = traj if split is traj.topology else md.Trajectory(
+            traj.xyz, split, time=traj.time, unitcell_lengths=traj.unitcell_lengths,
+            unitcell_angles=traj.unitcell_angles)
+        sub = whole.atom_slice(atom_idx) if len(atom_idx) < traj.n_atoms else whole
+        if getattr(traj, FITTED, False):
+            _mark(sub, FITTED)
 
         n_chains = sub.topology.n_chains
         if n_chains == 0:

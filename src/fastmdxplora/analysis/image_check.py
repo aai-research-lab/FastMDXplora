@@ -633,8 +633,10 @@ def solute_image_record(traj: md.Trajectory, atoms: np.ndarray, *,
     of these frames is qualified by.
     """
     if traj.unitcell_vectors is None:
+        from fastmdxplora.analysis.loading import no_box
+
         raise StudyError(
-            "This trajectory carries no unit cell, so the solute has no "
+            f"{no_box(traj)}, so the solute has no "
             "periodic images to come near.",
             code="analysis.system.inapplicable", analysis="image_check",
             reason="no unit cell")

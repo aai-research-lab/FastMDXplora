@@ -6,6 +6,8 @@ by the box as it stood: the chains of a peptide were torn apart, with no word.
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 
@@ -110,7 +112,7 @@ def test_one_fitted_while_its_chains_lay_apart_is_refused(tmp_path, which) -> No
     # As it was, it is put together by its box.
     np.testing.assert_allclose(md.compute_rg(_loaded(tmp_path, split)), md.compute_rg(whole),
                                atol=1e-3)
-    _refused(tmp_path, _fitted(split, _ca(split, 0)), "in another copy of the box")
+    _refused(tmp_path, _fitted(split, _ca(split, 0)), "ALA1 (chain 2) and the rest")
 
 
 def test_a_ligand_left_in_another_copy_is_looked_for(tmp_path) -> None:
@@ -176,10 +178,47 @@ def test_a_still_centre_is_warned_of_where_molecules_lie_apart(tmp_path, caplog,
     assert _loaded(tmp_path, made(split)).unitcell_vectors is not None
     assert "It cannot be told whether the frames" in caplog.text
     caplog.clear()
-    # Whole and together, nothing is moved and nothing need be said.
+    # Whole and together, nothing is moved; what needs the box is still wrong.
     np.testing.assert_allclose(md.compute_rg(_loaded(tmp_path, made(whole))),
                                md.compute_rg(whole), atol=1e-3)
     assert "cannot be told" not in caplog.text
+    # Said where an analysis that needs the box runs, by its name.
+    from fastmdxplora.analysis.orchestrator import AnalysisOrchestrator
+
+    ao = AnalysisOrchestrator(str(tmp_path / "t.dcd"), str(tmp_path / "t.pdb"),
+                              saving_interval_ps=10, output_dir=str(tmp_path / "o"))
+    ao._say_what_a_fit_would_spoil(["rg", "rmsd"])
+    assert "cannot be told" not in caplog.text
+    ao.run(include=["image_check"])
+    assert "what needs it is wrong (image_check)" in " ".join(caplog.text.split())
+    assert "may_be_fitted" in json.loads((tmp_path / "o/analysis_manifest.json").read_text())
+
+
+def test_a_run_never_wrapped_keeps_its_box(tmp_path) -> None:
+    """An engine takes out the drift of the whole system: the centre of every
+    atom is still in a sound run, and a box of water does not turn."""
+    _split, run = _run()
+    top, rng = run.topology.copy(), np.random.default_rng(4)
+    waters = top.add_chain()
+    for i in range(1500):
+        top.add_atom("O", md.element.oxygen, top.add_residue("HOH", waters, resSeq=i + 1))
+    walks = rng.uniform(0, SIDE, (1500, 3)) + np.cumsum(rng.normal(0, 0.01, (FRAMES, 1500, 3)), 0)
+    xyz = np.concatenate([run.xyz, walks], axis=1)
+    masses = np.array([a.element.mass for a in top.atoms])
+    xyz = xyz - np.einsum("fai,a->fi", xyz, masses / masses.sum())[:, None]
+    loaded = _loaded(tmp_path, md.Trajectory(
+        xyz, top, time=run.time, unitcell_lengths=run.unitcell_lengths,
+        unitcell_angles=run.unitcell_angles))
+    assert loaded.unitcell_vectors is not None and not getattr(loaded, FITTED, False)
+
+
+def test_a_box_put_aside_is_not_said_to_be_missing(tmp_path) -> None:
+    from fastmdxplora.analysis.rdf import RadialDistribution
+    from fastmdxplora.refusals import StudyError
+
+    _split, whole = _run()
+    with pytest.raises(StudyError, match="was put aside, as its frames look fitted"):
+        RadialDistribution(output_dir=str(tmp_path)).compute(_loaded(tmp_path, _fitted(whole, _ca(whole))))
 
 
 def test_a_loop_that_a_structure_lacks_is_not_a_break(tmp_path) -> None:
@@ -208,6 +247,52 @@ def test_a_study_s_own_frames_are_not_asked(tmp_path) -> None:
     _loaded(tmp_path, _fitted(whole, _ca(whole)))
     own = load_trajectory(tmp_path / "t.dcd", tmp_path / "t.pdb", as_simulated=True)
     assert own.unitcell_vectors is not None
+    # Known by its place in the study too, from Python.
+    (tmp_path / "study" / "simulation").mkdir(parents=True)
+    its = tmp_path / "study" / "simulation" / "production.dcd"
+    (tmp_path / "t.dcd").rename(its)
+    assert load_trajectory(its, tmp_path / "t.pdb").unitcell_vectors is None  # no study's
+    (its.parent / "simulation_parameters.json").write_text("{}")
+    assert load_trajectory(its, tmp_path / "t.pdb").unitcell_vectors is not None
+
+
+def test_a_path_like_a_study_s_is_no_study_on_the_command_line(tmp_path) -> None:
+    from fastmdxplora.cli.main import main
+
+    _split, whole = _run()
+    its = tmp_path / "mine" / "simulation" / "production.dcd"
+    its.parent.mkdir(parents=True)
+    _fitted(whole, _ca(whole)).save_dcd(str(its))
+    whole[0].save_pdb(str(tmp_path / "t.pdb"))
+    assert main(["analyze", "--trajectory", str(its), "--topology", str(tmp_path / "t.pdb"),
+                 "--saving-interval-ps", "10", "--analyses", "rg", "--output",
+                 str(tmp_path / "o")]) == 0
+    assert json.loads((tmp_path / "o/analysis/analysis_manifest.json").read_text())["fitted_before"]
+
+
+def test_a_chain_cut_out_of_a_fitted_one_knows_it(tmp_path) -> None:
+    from fastmdxplora.analysis.end_to_end import EndToEndDistance
+
+    _split, whole = _run()
+    ends = EndToEndDistance(output_dir=str(tmp_path / "e"), selection="chainid 0")
+    ends.compute(_loaded(tmp_path, _fitted(whole, _ca(whole))))
+    assert "was put aside" in ends.findings["periodic"]
+
+
+def test_one_with_its_ligand_and_no_water_fitted_by_every_atom_is_seen(tmp_path) -> None:
+    """MDTraj's plain `superpose()`: neither the protein nor its ligand is
+    still by itself."""
+    _split, run = _run(noise=0.06, chains=1)
+    top, rng = run.topology.copy(), np.random.default_rng(8)
+    ligand = top.add_residue("LIG", top.add_chain(), resSeq=1)
+    for k in range(12):
+        top.add_atom(f"C{k + 1}", md.element.carbon, ligand)
+    beside = run.xyz[:, :12] + rng.normal(0, 0.15, (FRAMES, 1, 3)) + [0, 0, 0.6]
+    ours = md.Trajectory(np.concatenate([run.xyz, beside], axis=1), top, time=run.time,
+                         unitcell_lengths=run.unitcell_lengths,
+                         unitcell_angles=run.unitcell_angles)
+    assert _loaded(tmp_path, ours).unitcell_vectors is not None
+    assert _loaded(tmp_path, _fitted(ours, None)).unitcell_vectors is None
 
 
 @pytest.mark.parametrize("what", ["free", "centred", "held", "frozen", "one frame"])

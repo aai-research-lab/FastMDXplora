@@ -5,7 +5,7 @@ and its templates are of the Protein Data Bank's names. GROMACS writes HISD,
 HISE and CYS2 for ordinary histidines and disulfides, AMBER ASH, GLH and LYN:
 such a residue was counted as protein and had no bonds, so its hydrogens could
 not donate a hydrogen bond, its torsions and its N-H were left out, and its
-hydrogens' surface was of no class. With no word: 14.7 hydrogen bonds for 17.0.
+hydrogens' surface was of no class. With no word: 15.6 hydrogen bonds for 18.0.
 
 Where a file does not say where one chain ends and the next begins, MDTraj also
 bonds the end of one to the start of the other.

@@ -92,13 +92,20 @@ were analyzed, and which residues and ions were kept.
 
 ## Corrected after it
 
-2.6.3 corrects two cases that 2.6.2 shares with 2.6.1. Analyze or compare again
-where one is yours.
+2.6.3 corrects cases that 2.6.2 shares with 2.6.1. Analyze again where one is
+yours.
 
 - **A trajectory of your own in which GROMACS or CHARMM named residues its own
   way** (LYSH, CYSH, HISA, HISB, ASPP, GLUP, LSN): those residues were not
   counted as protein, so the radius of gyration, the surface and the hydrogen
-  bonds left them out.
+  bonds left them out. HISD, HISE, HISH, CYS2, ASH and GLH were counted, with no
+  bonds, so their hydrogen bonds and torsions were left out.
+- **A trajectory of your own written without its hydrogens:** 0 hydrogen bonds was
+  given as a result.
+- **A trajectory fitted onto a reference before you gave it:** its chains and its
+  ligand could be moved apart by a box that no longer fitted them.
+- **Two chains with no mark between them in the file:** one end-to-end distance was
+  given for both.
 - **A sweep with several runs at one value, such as seeds:** the report's sentence
   on the trend compared one run at the lowest value with one at the highest.
 

@@ -777,6 +777,22 @@ class TestTheRunsAtOneValueAreReadTogether:
         up_and_down = bars["trend_rmsd"][0].get_segments()[0]
         assert np.ptp(up_and_down[:, 1]) == pytest.approx(2 * 1.837 * 0.12 / 2, rel=0.02)
         assert "pale: each run" in named["trend_rmsd"]
+        assert "and its standard error" in named["trend_rmsd"]
+        # A value whose run did not determine its mean has no bar, and not one
+        # of no length.
+        root = _seeded_batch(tmp_path / "less", {300: [1.50, 1.52], 330: [1.6, 1.61],
+                                                 350: [1.70, 1.72]})
+        for undetermined, bars_there in (("r-330-1",), 2), (("r-300-0", "r-350-0"), 0):
+            for run in undetermined:
+                record = root / "runs" / run / "analysis" / "rmsd" / "options.json"
+                data = json.loads(record.read_text())
+                data["findings"]["mean"]["not_a_measurement"] = "too few independent samples"
+                record.write_text(json.dumps(data))
+            build_comparison_report(root)
+            there = [one for c in bars["trend_rmsd"] for one in c.get_segments()
+                     if len(one) and np.isfinite(one).all()]
+            assert len(there) == bars_there
+        assert "standard error" not in named["trend_rmsd"]
 
 
 class TestTheSurfaceIsCompared:
