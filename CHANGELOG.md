@@ -91,6 +91,16 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - The figure of an umbrella study over an arc of a torsion that crosses 180 degrees
   plots the arc in one piece, each window's line on it. What lay past 180 degrees was
   plotted at the other end of the axis, and its windows off the curve.
+- The Analysis page's table of runs, the Compare page and the Agent read the runs at
+  one setting of a sweep of seeds as the written comparison does. Each set one run
+  against another on the errors the two estimated for themselves, and said "resolved"
+  of a difference that repeats of the same run show too. Two repeats at one setting
+  are set against the spread of the runs there, by the Agent too, and where a run did
+  not determine its mean its setting is not judged. A run alone at its setting takes
+  the spread of its system's others in the written comparison as well, whatever is
+  swept.
+- Two entries of a study that give one structure, prepared two ways, are two systems.
+  Swept over seeds, their runs were taken for replicas of one another.
 
 ## [2.6.2] - 2026-12-31
 

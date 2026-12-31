@@ -38,6 +38,8 @@ __all__ = [
     "SEED_AXES",
     "aggregate_members",
     "batch_manifest",
+    "entry_of",
+    "runs_are_replicas",
     "finished_members",
     "how_replicas_differ",
     "member_directory",
@@ -234,14 +236,26 @@ def how_replicas_differ(axes: Any, *, models: Any = None,
     return "differing only by random seed" if as_participle else "that differ only by random seed"
 
 
+def entry_of(run: dict[str, Any]) -> str | None:
+    """The system a run is of, by its entry in the study: two entries may give
+    one structure, prepared two ways. Its run is named by it (`acid__seed-1`)."""
+    entry, named, _swept = str(run.get("run_id") or "").partition("__")
+    return entry if named else run.get("system") or run.get("structure")
+
+
+def runs_are_replicas(runs: list[dict[str, Any]], axes: Any) -> bool:
+    """Whether a study's runs repeat one estimate: swept over nothing but
+    seeds, or the models of an ensemble, and all of one system."""
+    return (bool(axes) and set(axes) <= SEED_AXES
+            and len({entry_of(run) for run in runs if isinstance(run, dict)} - {None}) <= 1)
+
+
 def _members_are_replicas(manifest: dict[str, Any]) -> tuple[bool, str]:
     """Whether the campaign repeated one study or compared several."""
     sweep = manifest.get("sweep") or {}
     axes = set(sweep)
-    systems = {
-        (run.get("system") or run.get("structure"))
-        for run in manifest.get("runs", [])
-    }
+    # Those it plans, where it says: a run not yet made is not in its `runs`.
+    systems = {entry_of(run) for run in manifest.get("planned") or manifest.get("runs") or []}
     systems.discard(None)
 
     if len(systems) > 1:

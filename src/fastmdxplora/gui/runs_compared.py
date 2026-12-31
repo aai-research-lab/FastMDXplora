@@ -7,7 +7,9 @@ table, the settings that differ between them beside the means each recorded
 (with its error, or marked where the analysis said it is not a measurement),
 and marks a difference only where the code judges it resolved: more than
 twice the two runs' combined standard error, the rule the written comparison
-uses for a trend. Replicas, which differ only by seed or by the model of an
+uses for a trend. Runs that differ by their seed alone at one setting of a
+sweep are read together first, as repeats of one measurement, and one setting
+is set against another (`batch.repeats`). Replicas, which differ only by seed or by the model of an
 ensemble they start from, are not compared run
 against run; their spread is set against the error each run estimated for
 itself.
@@ -51,9 +53,9 @@ def runs_compared(root: Path | str) -> dict[str, Any]:
         return {"ok": False, "reason": "not a study of several runs"}
 
     axes = axes_that_differ(runs)
-    from fastmdxplora.batch.aggregate import SEED_AXES, how_replicas_differ
+    from fastmdxplora.batch.aggregate import how_replicas_differ, runs_are_replicas
 
-    replicas = bool(axes) and set(axes) <= SEED_AXES
+    replicas = runs_are_replicas(runs, axes)
     # With the runs a study still extends in rounds, as their pieces so far
     # say them: what the study judges, between its rounds.
     completed = [run for run in runs if run["state"] == "completed" or run.get("so_far")]
@@ -72,7 +74,8 @@ def runs_compared(root: Path | str) -> dict[str, Any]:
     names.sort(key=_order)
 
     labels = {run["run_id"]: run.get("label") or run["run_id"] for run in runs}
-    measures = [_measure(name, runs, found, replicas, labels) for name in names]
+    at_settings = [] if replicas else _settings_of(runs, axes)
+    measures = [_measure(name, runs, found, at_settings, labels) for name in names]
     if summary is not None:
         _with_the_replica_spread(summary, measures, of=len(runs))
     return {
@@ -100,6 +103,73 @@ def runs_compared(root: Path | str) -> dict[str, Any]:
     }
 
 
+def _settings_of(runs: list[dict[str, Any]], axes: list[str]) -> list[dict[str, Any]]:
+    """The runs at each setting of a sweep, with the setting's name: each run
+    alone, by its own, where the study repeats none."""
+    from fastmdxplora.batch.aggregate import SEED_AXES, entry_of
+    from fastmdxplora.batch.repeats import sets_of_repeats
+    from fastmdxplora.gui.exploration import run_label
+
+    sets = sets_of_repeats(runs, values="values")
+    several = len({entry_of(run) for run in runs}) > 1
+    found = []
+    for made in sets:
+        said = run_label(made[0].get("values") or {}, [a for a in axes if a not in SEED_AXES])
+        if several and any(len(one) > 1 for one in sets):
+            said = ", ".join(part for part in (str(entry_of(made[0]) or ""), said) if part)
+        found.append({"said": said if len(sets) < len(runs) and said
+                      else made[0].get("label") or made[0]["run_id"],
+                      "system": str(entry_of(made[0])),
+                      "runs": [run["run_id"] for run in made]})
+    return found
+
+
+def _set_against_the_first(cells: list[dict[str, Any]],
+                           settings: list[dict[str, Any]],
+                           without: "set[str] | frozenset[str]" = frozenset()) -> dict[str, Any]:
+    """Each setting's mean against that of the first whose runs all determined
+    theirs, each with the error that `batch.compare` gives it: the larger of
+    the runs' spread and their own errors, over the square root of their
+    number. The verdict is put on the cells of the setting's runs. ``without``:
+    the runs that count as ones that did not determine it, with no mean at all
+    (`batch.repeats.analysed_without_a_mean`)."""
+    from fastmdxplora.batch.repeats import spread_of_one_run
+
+    held = [[c for c in cells if c["run_id"] in one["runs"]
+             and (c.get("mean") is not None or c["run_id"] in without and len(one["runs"]) > 1)]
+            for one in settings]
+    # A run alone at its setting takes the spread of its own system's others.
+    spreads: dict[int, float | None] = {}
+    for system in dict.fromkeys(one["system"] for one in settings):
+        of = [i for i, one in enumerate(settings) if one["system"] == system and held[i]]
+        spreads.update(zip(of, spread_of_one_run(
+            [[(c["mean"], c.get("error")) for c in held[i]] for i in of])))
+    judged = []
+    for i, one in enumerate(settings):
+        runs, spread = held[i], spreads.get(i)
+        if spread is None:
+            continue
+        own = math.sqrt(sum(c["error"] ** 2 for c in runs) / len(runs))
+        judged.append({"said": one["said"], "cells": runs,
+                       "mean": sum(c["mean"] for c in runs) / len(runs),
+                       "error": max(spread, own) / math.sqrt(len(runs))})
+    left_out = sum(1 for runs in held
+                   if len(runs) > 1 and any(c.get("error") is None for c in runs))
+    answer = {"judged": len(judged), "left_out": left_out, "resolved": 0, "noted_resolved": 0,
+              "first": judged[0] if judged else None}
+    for one in judged[1:]:
+        first = judged[0]
+        difference, error = one["mean"] - first["mean"], math.hypot(one["error"], first["error"])
+        marked = error > 0 and abs(difference) > RESOLVED_AT * error
+        answer["resolved"] += marked
+        answer["noted_resolved"] += bool(marked and any(
+            c.get("noted") for c in (*one["cells"], *first["cells"])))
+        for cell in one["cells"]:
+            cell["versus"] = {"difference": difference, "error": error, "resolved": marked,
+                              "runs": len(one["cells"])}
+    return answer
+
+
 def _order(name: str) -> tuple[int, str]:
     from fastmdxplora.gui.series import SERIES
 
@@ -108,7 +178,7 @@ def _order(name: str) -> tuple[int, str]:
 
 
 def _measure(name: str, runs: list[dict[str, Any]], found: dict[str, dict[str, Any]],
-             replicas: bool, labels: dict[str, str]) -> dict[str, Any]:
+             settings: list[dict[str, Any]], labels: dict[str, str]) -> dict[str, Any]:
     from fastmdxplora.gui.report_dashboard import unit_of
     from fastmdxplora.image_note import note_of, said_short
     from fastmdxplora.statistics import drift_unseen_said, withheld_reason
@@ -143,27 +213,33 @@ def _measure(name: str, runs: list[dict[str, Any]], found: dict[str, dict[str, A
             "unseen": drift_unseen_said(mean, unit_of(name, mean) or None) or None,
         })
 
-    measured = [c for c in cells if c.get("mean") is not None and c.get("error") is not None]
-    reference = measured[0]["run_id"] if measured and not replicas else None
-    resolved = noted_resolved = 0
-    if reference is not None:
-        first = measured[0]
-        for cell in measured[1:]:
-            difference = cell["mean"] - first["mean"]
-            error = math.hypot(cell["error"], first["error"])
-            marked = error > 0 and abs(difference) > RESOLVED_AT * error
-            resolved += marked
-            noted_resolved += bool(marked and (cell.get("noted") or first.get("noted")))
-            cell["versus"] = {"difference": difference, "error": error, "resolved": marked}
+    against: dict[str, Any] = {"first": None}
+    if settings:
+        from fastmdxplora.batch.repeats import analysed_without_a_mean
+
+        against = _set_against_the_first(cells, settings, {
+            run["run_id"] for run, cell in zip(runs, cells) if cell["mean"] is None
+            and (run["state"] == "completed" or run.get("so_far"))
+            and analysed_without_a_mean(Path(run["path"]), name)})
+    first = against["first"]
+    together = len(settings) < len(runs) if settings else False
+    reference = [c["run_id"] for c in first["cells"]] if first else []
     return {
         "analysis": name,
         "label": _named(name),
         "unit": unit,
         "cells": cells,
-        "reference": reference,
-        "said": _said(cells, labels.get(reference or "", reference), resolved,
-                      len(measured), replicas, noted_resolved=noted_resolved),
+        "reference": reference[0] if reference else None,
+        "reference_runs": reference,
+        "reference_said": (_runs_at(first) if together else labels.get(reference[0], reference[0]))
+        if first else None,
+        "said": _said(cells, against, together, not settings),
     }
+
+
+def _runs_at(setting: dict[str, Any]) -> str:
+    n = len(setting["cells"])
+    return f"the {'run' if n == 1 else f'{n} runs'} at {setting['said']}"
 
 
 def _named(name: str) -> str:
@@ -178,24 +254,47 @@ def _named(name: str) -> str:
     return headings.get(name) or name.replace("_", " ").capitalize()
 
 
-def _said(cells: list[dict[str, Any]], reference: str | None, resolved: int,
-          measured: int, replicas: bool, *, noted_resolved: int = 0) -> str:
+def _said(cells: list[dict[str, Any]], against: dict[str, Any], together: bool,
+          replicas: bool) -> str:
     withheld = sum(1 for c in cells if c.get("withheld"))
     noted = sum(1 for c in cells if c.get("noted"))
     missing = sum(1 for c in cells if c.get("mean") is None)
+    resolved, noted_resolved = against.get("resolved", 0), against.get("noted_resolved", 0)
+    measured, first = against.get("judged", 0), against["first"]
+    past = f"by more than {RESOLVED_AT:g} times their combined error."
     parts: list[str] = []
     if replicas:
         parts.append(REPLICAS_SAID)
-    elif reference is None:
+    elif together:
+        parts.append("The runs at one setting are repeats of one measurement and are read "
+                     "together.")
+        if first is None:
+            parts.append("At no setting did every run determine its mean, so none is compared.")
+        elif measured < 2:
+            parts.append(f"Only {_runs_at(first)} all determined their mean, so nothing is "
+                         "compared." if len(first["cells"]) > 1 else
+                         f"Only {_runs_at(first)} has a mean with an error; nothing to compare it "
+                         "with.")
+        elif resolved == 0:
+            parts.append(f"No setting's mean differs from that of {_runs_at(first)} {past}")
+        else:
+            parts.append(("The other setting's mean differs" if measured == 2 else
+                          f"The means at {resolved} of the {measured - 1} other settings differ")
+                         + f" from that of {_runs_at(first)} {past}")
+            if measured > 3:
+                parts.append(f"Of {measured - 1} comparisons, one may pass by chance.")
+        if measured > 1 and (left_out := against.get("left_out")):
+            parts.append(f"At {left_out} setting{'' if left_out == 1 else 's'} a run did not "
+                         f"determine its mean, so {'it is' if left_out == 1 else 'they are'} not "
+                         "compared.")
+    elif first is None:
         parts.append("No run has a mean with an error to compare against.")
     elif measured < 2:
-        parts.append(f"Only {reference} has a mean with an error; nothing to compare it with.")
+        parts.append(f"Only {first['said']} has a mean with an error; nothing to compare it with.")
     elif resolved == 0:
-        parts.append(f"No run differs from {reference} by more than {RESOLVED_AT:g} times "
-                     "their combined error.")
+        parts.append(f"No run differs from {first['said']} {past}")
     else:
-        parts.append(f"{resolved} of {measured - 1} differ from {reference} by more than "
-                     f"{RESOLVED_AT:g} times their combined error.")
+        parts.append(f"{resolved} of {measured - 1} differ from {first['said']} {past}")
     if noted_resolved:
         parts.append(f"Where either mean may be biased by the solute's own image ("
                      f"{noted_resolved} of these), the difference may be that bias and not "
