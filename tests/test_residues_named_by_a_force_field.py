@@ -531,3 +531,26 @@ def test_counting_leaves_the_chains_as_they_were() -> None:
     complete_protein_bonds(topology, topology.xyz)
     HBonds().compute(frames)
     assert not _is_joined(frames.topology)
+
+
+@pytest.mark.parametrize("named, code", [(None, 0), (["rg", "hbonds"], 1)])
+def test_analyzed_again_it_fails_only_for_what_was_asked(tmp_path: Path, named, code) -> None:
+    """2.6.2 planned hydrogen bonds by itself, and its record names its whole plan:
+    analyzed again, as the upgrade page asks, such a study exited 1."""
+    import yaml
+
+    from fastmdxplora.cli.main import main
+
+    whole = _peptide(["GLY", "ASP", "GLY"])
+    heavy = whole.atom_slice(whole.topology.select("not element H"))
+    traj, top = _saved(tmp_path, heavy, "pdb")
+    study = tmp_path / "study"
+    given = ["--analyses", *named] if named else []
+    main(["analyze", "--output", str(study), "--trajectory", str(traj), "--topology", str(top),
+          "--saving-interval-ps", "1", *given])
+    record = study / "resolved_config.yml"
+    config = yaml.safe_load(record.read_text(encoding="utf-8"))
+    if "hbonds" not in config["analysis"]["include"]:
+        config["analysis"]["include"].append("hbonds")
+        record.write_text(yaml.safe_dump(config), encoding="utf-8")
+    assert main(["analyze", "--output", str(study), "--rerun"]) == code

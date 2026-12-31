@@ -583,6 +583,7 @@ class AnalysisOrchestrator:
         recorded beside the one that runs: what it leaves out is not said."""
         all_names = list(_REGISTRY.keys())
         without_hydrogens: dict[str, str] = {}
+        fitted: list[str] = []
         has_ligand = bool(self.ligand_resname)
 
         has_water = any(
@@ -775,6 +776,8 @@ class AnalysisOrchestrator:
             return False
 
         def _planned(names: list[str]) -> list[str]:
+            if not said:
+                self.default_left_out = list(without_hydrogens) + fitted
             if without_hydrogens and said:
                 left, of = list(without_hydrogens), next(iter(without_hydrogens.values()))
                 self.hydrogens_left_out = (
@@ -813,12 +816,17 @@ class AnalysisOrchestrator:
             cls = _REGISTRY[name]
             traj = getattr(self, "traj", None)
             if name == "water_sites" and getattr(traj, FITTED, False):
+                fitted.append(name)
                 return False  # its waters lie in the copies of another box
             if not getattr(cls, "requires_periodic_box", False):
                 return True
             if traj is None:
                 return True
-            return getattr(traj, "unitcell_lengths", None) is not None
+            if getattr(traj, "unitcell_lengths", None) is not None:
+                return True
+            if getattr(traj, FITTED, False):
+                fitted.append(name)
+            return False
 
         def _state_ok(name: str) -> bool:
             """Thermodynamics needs the state record, which only a FastMDXplora
@@ -1166,6 +1174,9 @@ class AnalysisOrchestrator:
             # lists its plan, and this tells whether anybody asked for it.
             **({"default_plan": self.default_plan}
                if getattr(self, "default_plan", None) else {}),
+            # Of the default set for a trajectory with its hydrogens, not fitted.
+            **({"default_left_out": self.default_left_out}
+               if getattr(self, "default_left_out", None) else {}),
             **({"image_check_left_out": self.image_check_left_out}
                if getattr(self, "image_check_left_out", None) else {}),
             **({"hydrogens_left_out": self.hydrogens_left_out}

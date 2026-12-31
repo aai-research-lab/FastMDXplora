@@ -393,3 +393,33 @@ def test_the_report_says_where_it_cannot_be_told(tmp_path) -> None:
     assert main(["report", "--output", str(out)]) == 0
     said = " ".join((out / "report/report.md").read_text().split())
     assert "**It cannot be told whether the frames" in said and "If these were fitted" in said
+
+
+@pytest.mark.parametrize("fitted, left_out", [(True, {"rdf", "water_sites"}), (False, set())])
+def test_what_a_fit_leaves_out_of_the_default_plan_is_recorded(fitted, left_out) -> None:
+    """2.6.2 planned them by itself: analyzed again, its study of a fitted
+    trajectory exited 1 for analyses nobody had asked for."""
+    from fastmdxplora.analysis.orchestrator import AnalysisOrchestrator
+
+    planner = AnalysisOrchestrator.__new__(AnalysisOrchestrator)
+    planner.traj, planner.output_dir, planner.ligand_resname = _water_box(), ".", None
+    if fitted:
+        planner.traj.unitcell_vectors = None
+        setattr(planner.traj, FITTED, True)
+    planner._build_plan(None, None, said=False)
+    assert left_out <= set(planner.default_left_out) and (fitted or not planner.default_left_out)
+
+
+def _water_box():
+    import mdtraj as md
+    import numpy as np
+
+    top = md.Topology()
+    chain = top.add_chain()
+    for _ in range(4):
+        water = top.add_residue("HOH", chain)
+        for name, element in (("O", "O"), ("H1", "H"), ("H2", "H")):
+            top.add_atom(name, md.element.get_by_symbol(element), water)
+    return md.Trajectory(np.random.default_rng(0).random((2, top.n_atoms, 3)), top,
+                         unitcell_lengths=np.full((2, 3), 3.0),
+                         unitcell_angles=np.full((2, 3), 90.0))
