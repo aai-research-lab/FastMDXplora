@@ -113,6 +113,7 @@ FastMDXplora/
 │       │   ├── orchestrator.py    # Analysis-phase orchestrator + auto-detection
 │       │   ├── analyze.py         # Top-level analyze() entry point
 │       │   ├── base.py            # Analysis base class and shared I/O
+│       │   ├── connectivity.py    # The bonds of residues a force field names its own way, and where a chain ends
 │       │   ├── loading.py         # Trajectory/topology loading, scope and selection
 │       │   ├── imaging.py         # Molecules made whole, MDTraj's imaging for every frame at once
 │       │   ├── water_names.py     # The one set of water residue names every module uses

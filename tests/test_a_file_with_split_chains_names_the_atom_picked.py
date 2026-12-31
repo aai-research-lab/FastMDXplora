@@ -17,7 +17,7 @@ from tests import viewer_hooks as hooks  # noqa: E402
 def _write_split(root: Path) -> list[tuple[str, int, str]]:
     """Chains A and B, then A's and B's molecules; (chain, resi, atom) of
     each atom, in the file's order."""
-    atoms, lines, ter = [], [], []
+    atoms, lines = [], []
 
     def atom(record, name, resname, chain, resi, x, y):
         atoms.append((chain, resi, name))
