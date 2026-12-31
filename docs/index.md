@@ -113,6 +113,7 @@ support.
 :caption: Start here
 
 installation
+upgrading
 first_study
 how_it_works
 ```

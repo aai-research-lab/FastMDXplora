@@ -324,6 +324,7 @@ FastMDXplora/
 │   ├── gpu_shakedown.py           # What only a real GPU can answer: cost, segments, resuming
 │   ├── make_mark.py               # FastMDXplora's mark: the tab's icon and ICONS["mark"]
 │   ├── make_demo.py               # A finished 3PTB study packaged as the demo study
+│   ├── check_261.py               # Finds, in studies made by 2.6.1, what 2.6.2 corrects
 │   ├── cla_co_authors.py          # A pull request's co-authors sign the contributor agreement
 │   ├── ask_for_a_runner_again.py  # A CI job never given a runner is asked for again
 │   └── make_benzene.py, compare_*.py, name_refusal*.py, measure_nli.py

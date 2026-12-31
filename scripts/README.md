@@ -2,6 +2,8 @@
 
 Helper scripts for development, benchmarking, and release engineering.
 
+- `check_261.py` looks through a folder of studies made by 2.6.1 for what
+  2.6.2 corrects (`docs/upgrading.md`). It needs PyYAML and nothing else.
 - `make_mark.py` makes FastMDXplora's mark, a three-atom molecule going
   right with each atom's trail behind it, from its atoms, bonds and trails.
   It writes the tab's icon (`src/fastmdxplora/gui/static/fastmdx-mark.svg`),

@@ -132,7 +132,7 @@ Giving both `--include` and `--exclude` exits **2** with a message.
 
 | Flag | What it does |
 |---|---|
-| `--dry-run` | Validate everything, print the plan, run nothing. Creates no output directory. Also refuses a system setup could not read (a structure file that is not there, a name that is no PDB identifier, a sequence), a selection MDTraj cannot parse and an `--output` folder that already holds the output of a phase it would run (without `--force-overwrite` or `--rerun`), and says what is worth knowing before the run, as the GUI's Check it does. Of a study carried on (`simulation.resume_from`), says how much would be added to it and which settings given are not used, or why it would be refused, as the run is (a setting the study does not have, a length with no frame in it) |
+| `--dry-run` | Validate everything, print the plan, run nothing. Creates no output directory. Also refuses a system setup could not read (a structure file that is not there, a name that is no PDB identifier, a sequence), a selection MDTraj cannot parse, a ligand setup would refuse as it starts (no chemistry given for it, or a file named for no residue of the structure), a pull that could not start an umbrella's windows and an `--output` folder that already holds the output of a phase it would run (without `--force-overwrite` or `--rerun`), and says what is worth knowing before the run, as the GUI's Check it does. Of a study carried on (`simulation.resume_from`), says how much would be added to it and which settings given are not used, or why it would be refused, as the run is (a setting the study does not have, a length with no frame in it) |
 | `--force-overwrite`, `--force` | Run phases whose output the folder already holds, removing that output first |
 | `--rerun` | As `--force-overwrite`, keeping what it replaces in the study's `previous/<phase>` |
 | `--rerun-window N [N ...]` | Umbrella studies: run these windows again in place, keep the rest, recombine |
@@ -357,6 +357,10 @@ Six per-analysis settings have convenience flags of their own:
 Anything else goes under `analysis.options`, in a Config or as `--options YAML`
 (`--analyze-options` on `explore`): `--options '{cluster: {methods: [kmeans], n_clusters: 5}}'`.
 
+A study of several runs that is still running is refused, and nothing is
+written: each of its runs is analyzed and reported as it ends. Run the command
+once the study has stopped.
+
 ---
 
 ## `report`
@@ -392,6 +396,8 @@ fastmdx report --output runs/study --share study.zip --share-author "A. Research
 | `--share-license ID` | `CC-BY-4.0` | The licence, as an SPDX identifier |
 | `--share-author NAME` | the report's `--author` | An author, given once for each; `"NAME;ORCID"` adds an ORCID iD |
 | `--share-to SITE` | none | Also make a draft on `zenodo` or `zenodo-sandbox`, with the token in `ZENODO_TOKEN` or `ZENODO_SANDBOX_TOKEN`; you publish it |
+
+As with `analyze`, a study of several runs that is still running is refused.
 
 ---
 
@@ -442,7 +448,7 @@ fastmdx gui --output runs/study    # open a run, live or finished
 | `--host` | `127.0.0.1` | What to bind to |
 | `--port` | `8765` | Which port. If busy, the next free one is used and reported |
 | `--no-browser` | opens a tab | Print the URL instead |
-| `--demo [DIR]` | off | Copy the demo study (3PTB, finished) into DIR and open it; fetched the first time (about 11 MB) and saved in the cache, once it is published (not yet for 2.6.1) |
+| `--demo [DIR]` | off | Copy the demo study (3PTB, finished) into DIR and open it; fetched the first time (about 11 MB) and saved in the cache, once it is published (not yet for 2.6.2) |
 | `--open SOURCE` | off | Open a shared study from its DOI, its Zenodo address or its zip, every file checked against its SHA-256 first ([Sharing a study](sharing.md)) |
 | `--open-into DIR` | current directory | Where `--open` unpacks it |
 | `--open-most-gb GB` | `2` | The largest archive `--open` downloads and opens |

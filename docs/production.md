@@ -716,6 +716,8 @@ about stopping.
 about the next, and a worker that stopped on the first would turn a campaign of
 forty candidates into however many came before the first awkward structure.
 
+Several workers can share one queue: each job is given to one of them.
+
 A study whose setup, simulation or stopping rule's round fails is recorded the
 same way, and the segments waiting on it are not run. A study asked to stop
 (Ctrl+C, or a scheduler's SIGTERM) before those finish is recorded and ends the

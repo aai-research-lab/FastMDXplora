@@ -8,6 +8,9 @@ conda activate fastmdxplora
 fastmdx info
 ```
 
+Coming from 2.6.1, read [what 2.6.2 corrects](upgrading.md): a script there
+finds the studies of yours that it concerns.
+
 That gives you everything: the simulation engine, the ligand chemistry stack,
 the PDF report, enhanced sampling. `fastmdx info` confirms it.
 

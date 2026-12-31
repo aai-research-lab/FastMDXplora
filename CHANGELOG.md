@@ -7,6 +7,18 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [2.6.2] - 2026-12-31
+
+This release corrects cases where 2.6.1 ran, recorded or reported something
+other than what was asked for. No setting's default changed.
+`docs/upgrading.md` says which studies made by 2.6.1 to run, analyze or report
+again, and `scripts/check_261.py` finds most of them in a folder. Reweighted
+averages and the surface of a metadynamics run change when a study is analyzed
+again, and so does an umbrella's free energy, in its zero and where its
+windows' temperature was given for one system. A run at constant pressure does
+not follow the same run of 2.6.1 step by step, since the barostat has a seed
+of its own.
+
 ### Added
 
 - The Agent knows where you are on three more pages, as where to look and
@@ -1536,22 +1548,6 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   error, and the others are analysed.
 - A run of a study stopped as it was being cleared is not extended: the study
   is resumed first.
-- The analyses read a ligand's chemistry from the file setup recorded for
-  it, whatever the file is called. `--ligand hit1.sdf --ligand-name BEN` was
-  set up rightly, and `pl_interactions` then looked for `BEN*.sdf`, guessed a
-  charge of -1 for +1 and left the salt bridges out. Several ligands, and
-  several copies of one, are each read from their own file. A recorded file that has
-  changed since is not used, and the report says so. A guess saved by an
-  earlier analysis is no longer read back as setup's own answer. Analyse such
-  a study again (`fastmdx analyze --rerun --output STUDY`) to have its salt
-  bridges.
-- The report says "resolved during setup, protonated for pH ..." only of a
-  ligand setup fetched and protonated. It said it of any file found there,
-  one you gave included, which is used with the protonation it has.
-- The report says when the ligand touched no protein atom in the reference
-  frame, and frames with none of the interactions are no longer counted as a
-  binding mode ("1 binding mode(s) seen; the most common held 100%" was said
-  of a ligand in the solvent).
 - The Agent page says that a server answered with a web page, or with
   nothing, and what to check, as the command line does. It asked three times
   and said "The reply was not a YAML mapping." A server that sends its reply
@@ -1562,46 +1558,6 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - An umbrella study's free energy is computed at the temperature its windows
   ran at. One given in the system's own `simulation` block was not read, and
   the windows were recombined at 300 K.
-- A figure gives no error where the report gives none. A mean withheld for too
-  few independent samples kept its computed error in its record, and the figure
-  drew the band and "93.13 ± 0.14" beside a report that said no error is given.
-  A mean still drifting is said so, not said to have too few samples.
-- The report says a ligand's net charge, how its partial charges were made and
-  where it started, from what setup now records (`net_charge` and
-  `partial_charges` in `ligand_poses`). Only the log said them.
-- The report says that a metal in a protein site is held by charge and
-  Lennard-Jones terms alone, gives the log's advice to check it, and counts the
-  crystal waters at the metal that were not kept (two at trypsin's calcium in
-  3PTB). What setup keeps and removes has not changed.
-- "Missing heavy atoms were built" was said of every structure. The report says
-  what was built, what was left unbuilt at chain ends and which residues were
-  replaced; of an older study, that any missing atoms were built.
-- One saved temperature is not judged as a mean. The list of every setting used
-  gives what setup worked out in place of `None`, and says where a precision
-  was asked for on a platform that has none. The report names the inputs the
-  study keeps, and what the structure's header says it is.
-- The analyses read the chemistry of a ligand given as a MOL2. They read SDF
-  alone, so its charge was guessed from the coordinates. Setup now saves the
-  molecule it simulates as an SDF beside the MOL2. In a study set up before,
-  the MOL2 is read, and used only where the charges worked out from its atom
-  types sum to the net charge that setup recorded.
-- A file given as `ligand_chemistry` that is not the ligand simulated (without
-  its hydrogens, say) was passed over with nothing said. The report says why.
-  It also gives the net charge of the chemistry that was read.
-- **A modified residue of a chain is replaced where it is.** Where a structure
-  had no ion to keep, setup removed selenomethionine, phosphoserine and the
-  like with the heterogens before it looked for them. Each was rebuilt from the
-  sequence without its deposited coordinates, left out at a chain's end, or
-  gone where the file has no sequence. A system prepared by an earlier version
-  from such a structure is worth preparing again. One that is bonded to no
-  neighbour is still a heterogen where the whole structure is stripped, and a
-  selenomethionine removed as one is now said; beside a kept ion it is kept, as
-  before, and replaced.
-- Replacing a modified residue is said as a warning, with what each loses (the
-  phosphate of a phosphoserine, the pyridoxal of an LLP lysine), in the log and
-  in the Methods. It was a note that named the replacement alone. Where a
-  chain's declared sequence does not match the residues modelled in it, so that
-  nothing unresolved can be built there, the Methods says so.
 - **A study run again from its record, or copied, is analysed from its own
   frames.** `resolved_config.yml` named the study's own trajectory by its
   absolute path. Fed back as it says to be, it simulated a new study and then
@@ -1640,21 +1596,6 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   the net charge each file states are counted, with the ions that balance it, and a
   ligand named for no residue of the structure is said so. The Agent's plan names a
   list of ligand files by their names, not as Python writes the list.
-- A residue the chain carries on past on both sides that no force field here
-  describes and that PDBFixer cannot replace (a chromophore, a modified residue
-  the file declares nothing about) is refused by name, with the ways on and
-  what each needs. It was removed, and the study simulated a protein with a
-  hole in its chain. A glycan, however many sugars it holds, and a covalent
-  ligand hanging off a side chain are removed and reported as before, and so is
-  anything `heterogens: auto` has already decided on.
-- Replacing a modification that carries a charge or a cofactor (a phosphate, a
-  carbamate, pyridoxal phosphate) is refused where the study has not said what
-  to do: `setup.replace_nonstandard_residues` decides it either way, and the
-  record then carries the answer. A selenomethionine and an oxidised cysteine
-  are replaced with a warning, as before.
-- `setup.replace_nonstandard_residues: false` is refused where the removal
-  would then take the residue anyway and leave a hole in the chain; it is kept
-  only beside `setup.keep_heterogens: true`.
 - **A GPU-hour budget prices each run by its own settings.** Where a study
   makes one run, a length given in its system's own block, or by a sweep of
   one value, was not seen: a 19-hour run started under `budget_hours: 0.01`.
@@ -1680,34 +1621,6 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - A results folder `../x` that leads out of the workspace is refused, with why. It
   was written to a folder of another name inside it.
 - A study started at the moment a page asks whether one may start is not refused.
-- A metadynamics or steered setting the block does not have is refused where
-  the file is read, as an umbrella setting already was. `height: 2.0` was
-  accepted, never used, and then written into `simulation_parameters.json`,
-  `resolved_config.yml` and the report as though it had been, while PLUMED
-  was given the default 1.2: a paper written from that report states a number
-  no run simulated. The names people write for a setting that exists under
-  another (`height`, `pace`, `biasfactor`, `kappa`) are named in the refusal
-  with the setting they meant. A record of a study that already ran is still
-  read and reported on. A metadynamics block with no `sigma` is refused in
-  the same place; it used to pass the dry run and stop after setup had done
-  its work. A setting given one level out is named where it belongs, since
-  its spelling is right and its place is not: `upper: 2.0` beside the
-  variable did nothing and belongs inside `walls`. The settings inside
-  `walls` and `funnel` are held to their own lists for the same reason.
-  `variables`, which a two-variable block has always carried, and the
-  settings each variable's own definition takes (`q_cutoff`, `q_beta`,
-  `q_lambda`, `q_min_seq_separation`, `coordination_r0`) were missing from
-  the list of accepted settings and are now in it; a test reads the lists
-  off what the planners read, rather than trusting a list kept by hand.
-  A study run before this that carries such a setting is read, reported on,
-  analysed and carried on as before: the setting is left out of what is run
-  again, said in the study's log, and the report now names it as recorded by
-  a release that accepted it and used by no run. What is taken out is the
-  setting itself, never what holds it, and an umbrella block in a record is
-  read the same way. A block being built up in
-  the Config Builder, or a config opened there for editing, is not asked for
-  its hill width; a study about to run is.
-
 - **`fastmdx resume` no longer runs a finished metadynamics or steered
   production again.** Stopped in its analyses or report, such a study was
   read as not begun: its trajectory and hills were replaced, and "Production
