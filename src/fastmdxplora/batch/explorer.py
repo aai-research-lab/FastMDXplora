@@ -4997,6 +4997,12 @@ class BatchExplorer:
         part-way. A study of one run is its own run's file, at the root.
         """
         from fastmdxplora.config import write_resolved_config
+        from fastmdxplora.config.before_run import phases_planned
+        from fastmdxplora.simulation.pipeline import say_where_the_study_was_begun
+
+        say_where_the_study_was_begun(self.output_dir, anew=(
+            not (self.resume or self.rerun_windows)
+            and "simulation" in phases_planned(self._raw)))
 
         write_resolved_config(self._study_as_recorded(), self.output_dir)
 

@@ -1217,6 +1217,9 @@ def _looked_for(root: Path, manifest: dict[str, Any]) -> dict[str, Any]:
                     pipeline.where_a_prepared_system_sits(_full(n))
                     for n in recorded if _full(n) is not None]
                 simulated = next((c for c in candidates if (c / "system.xml").is_file()), None)
+                if recorded:
+                    # A moved study's own, whatever stands at the old path.
+                    simulated = pipeline.the_system_a_study_simulated(folder) or simulated
         except CodedError as exc:
             changed.setdefault(str(exc), []).append(run)
             continue
