@@ -782,6 +782,9 @@ def test_a_study_that_ran_with_such_a_pull_is_still_reported_and_analyzed(tmp_pa
     _before_a_run(config, output=tmp_path)
     with pytest.raises(ConfigError, match="radius_of_gyration"):
         _before_a_run(config, output=tmp_path, again=True)
+    # Nor looked for outside a hosted GUI's workspace.
+    with pytest.raises(ConfigError, match="radius_of_gyration"):
+        _before_a_run(config, output=tmp_path, may_open=lambda path: None)
 
 
 def test_every_way_to_start_such_a_study_refuses_it_before_anything_is_written(
