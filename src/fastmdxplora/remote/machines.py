@@ -213,6 +213,8 @@ def readiness(machine: Machine, code: CodeIdentity) -> Readiness:
         return Readiness(False, "this computer's checkout has uncommitted "
                                 "changes, so nothing elsewhere can be shown "
                                 "to hold the same code")
+    if code.unknown:
+        return Readiness(False, code.unknown)
     holding = machine.inspection.holding(code)
     if not holding:
         held = [f"{env.path.rsplit('/', 1)[-1]} ({env.identity.describe()})"

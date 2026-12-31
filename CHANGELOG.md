@@ -61,6 +61,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   also where it stopped before its production and where another study has
   since been made under the old name. Where the two cannot be told apart, it
   is refused.
+- Two copies of FastMDXplora that were never installed, with no commit and no
+  version known, are no longer taken for the same code on another machine.
 
 ## [2.6.2] - 2026-12-31
 

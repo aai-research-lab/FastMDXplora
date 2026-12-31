@@ -27,6 +27,11 @@ from dataclasses import dataclass
 __all__ = ["CodeIdentity", "same_code", "this_code"]
 
 
+#: What a copy that was never installed gives as its version (`__init__.py`,
+#: and `fallback_version` in `pyproject.toml`): no version at all.
+_NO_VERSION = ("", "0.1.0", "0.0.0+unknown-version")
+
+
 @dataclass(frozen=True)
 class CodeIdentity:
     """The code an installation holds."""
@@ -44,12 +49,26 @@ class CodeIdentity:
     def is_checkout(self) -> bool:
         return bool(self.commit)
 
+    @property
+    def unknown(self) -> str:
+        """For the computer that sends: why nothing elsewhere can be matched
+        with its code, or "" where something says what it is."""
+        if self.is_checkout or self.version not in _NO_VERSION:
+            return ""
+        return ("Which code this computer runs is not known: no commit and no "
+                "version is known of it. Install FastMDXplora here with pip or "
+                "conda, or run it from a git clone, then inspect again")
+
     def describe(self) -> str:
         if not self.is_checkout:
-            return f"release {self.version or '(version unknown)'}"
+            return f"release {_said(self.version)}"
         state = {True: ", with uncommitted changes",
                  None: ", tree state unknown"}.get(self.dirty, "")
         return f"checkout at {self.commit}{state}"
+
+
+def _said(version: str) -> str:
+    return "(version unknown)" if version in _NO_VERSION else version
 
 
 def _commits_match(a: str, b: str) -> bool:
@@ -62,9 +81,14 @@ def same_code(here: CodeIdentity, there: CodeIdentity) -> tuple[bool, str]:
     if here.is_checkout != there.is_checkout:
         return False, "one is a release and the other a source checkout"
     if not here.is_checkout:
-        if here.version and here.version == there.version:
+        if here.version in _NO_VERSION or there.version in _NO_VERSION:
+            return False, ("whether they are the same code is not known: no commit "
+                           "and no version is known of "
+                           + ("either" if {here.version, there.version} <= set(_NO_VERSION)
+                              else "one of them"))
+        if here.version == there.version:
             return True, ""
-        return False, f"{there.version or 'an unknown version'}, not {here.version}"
+        return False, f"{there.version}, not {here.version}"
     if not _commits_match(here.commit, there.commit):
         return False, f"at {there.commit}, not {here.commit}"
     if here.dirty is not False:
