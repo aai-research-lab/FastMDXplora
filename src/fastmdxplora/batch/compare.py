@@ -977,9 +977,10 @@ def _write_markdown(
         # Said of a mean its run called determined as this version's verdict:
         # "the run's analysis found the series too short" was said of it.
         if False in qualified:
-            lines += ["", "\\* Not determined: the run's analysis found the series too "
-                          "short, or with too few independent samples, for its mean to be "
-                          "determined."]
+            from fastmdxplora.statistics import NOT_DETERMINED
+
+            lines += ["", f"\\* Not determined, as the run's analysis found: {NOT_DETERMINED}. "
+                          "The run's own report says which."]
         if True in qualified:
             lines += ["", f"\u2021 Not determined: its run called it determined on fewer "
                           f"than the {MINIMUM_EFFECTIVE_SAMPLES:g} independent samples this "

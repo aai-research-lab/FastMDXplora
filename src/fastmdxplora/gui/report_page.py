@@ -659,8 +659,9 @@ def _so_far(base: Path, runs: list[dict[str, Any]], completed: list[dict[str, An
         said += " " + WITHIN_ONE_RUN
     lines += ["", said]
     if qualified:
-        lines += ["", "\\* Not determined: the analysis found the series too short, or "
-                  "with too few independent samples, for its mean to be determined."]
+        from fastmdxplora.statistics import NOT_DETERMINED
+
+        lines += ["", f"\\* Not determined: {NOT_DETERMINED}. The run's own report says which."]
     for line in noted:
         lines += ["", f"\u2020 {line}"]
     return "\n".join(lines) + "\n"

@@ -380,9 +380,12 @@ def _how_many_equilibrated(project_root: Path) -> str | None:
     # Of those that equilibrated only: one not judged, or not equilibrated,
     # has no mean already, and counting it again said "3 could not be
     # judged, the mean of 6 more is not determined" of six in all.
-    thin = sum(1 for r in records
+    thinned = [r for r in records
                if r.get("equilibrated", r.get("settled")) is True
-               and not r.get("determined", r.get("sampled_enough", True)))
+               and not r.get("determined", r.get("sampled_enough", True))]
+    thin = len(thinned)
+    # Nor of one that has its samples, and was somewhere else before them.
+    changed = sum(1 for r in thinned if r.get("changed_state"))
 
     what = "observable" if total == 1 else "observables"
     if equilibrated == total and not thin:
@@ -391,11 +394,21 @@ def _how_many_equilibrated(project_root: Path) -> str | None:
     if equilibrated == total:
         whose = ("its mean" if total == 1 else "their means" if thin == total else
                  f"the {'mean' if thin == 1 else 'means'} of {thin}")
+        of = "it" if thin == 1 else "them"
+        because = []
+        if thin > changed:
+            if changed:
+                of = f"{thin - changed} of them"
+            because.append(f"the run holds too few independent samples of {of}, or does not resolve "
+                           + ("its correlation time" if thin - changed == 1 else
+                              "their correlation times"))
+        if changed:
+            because.append(("it" if thin == 1 else "they" if changed == thin else
+                            f"{changed}")
+                           + (" was" if changed == 1 else " were")
+                           + " somewhere else until just before the frames averaged")
         return (f"All {total} {what} assessed had equilibrated, but {whose} "
-                + ("is not determined: the run holds too few independent samples of it, "
-                   "or does not resolve its correlation time; see " if thin == 1 else
-                   "are not determined: the run holds too few independent samples of them, "
-                   "or does not resolve their correlation times; see ") +
+                f"{'is' if thin == 1 else 'are'} not determined: {', and '.join(because)}; see "
                 "[Convergence](#convergence).")
 
     parts = []

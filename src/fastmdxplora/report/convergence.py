@@ -247,6 +247,7 @@ class Assessment:
             "constant": self.is_constant,
             "drift_in_noise": round(self.drift_in_noise, 2),
             "drifting_between_segments": self.drifts_between_segments,
+            "changed_state": self.changed_state,
         }
 
 

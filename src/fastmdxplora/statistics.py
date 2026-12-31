@@ -177,6 +177,10 @@ MEAN_RULES = 6
 #: it costs, in ``preregistration/stopping-calibration.md``, "A fifth remedy".
 #: It is judged on a run's own series, not on the segments of a joined one.
 ARRIVED_WITHIN = 8.0
+#: What is said, under a table, of the means it marks as not determined: why
+#: a mean can be so, whichever of its rows are.
+NOT_DETERMINED = ("the series is too short, holds too few independent samples, or was somewhere "
+                  "else until just before the frames averaged")
 #: Fewer frames left out than this have no quarter with a mean.
 ARRIVAL_LEAST_LEFT_OUT = 8
 
