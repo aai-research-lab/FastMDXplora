@@ -28,6 +28,13 @@ if TYPE_CHECKING:
 logger = get_logger("analysis")
 
 
+def _row_status(result: Any) -> str:
+    """How an analysis's row says it ended. A bias that could not be undone has
+    a record that says so, and was printed "ok" beneath "Not reweighted"."""
+    undone = isinstance(result.data, dict) and result.data.get("applies") is False
+    return "skipped" if undone and result.status == "ok" else str(result.status)
+
+
 def __getattr__(name: str):
     """Lazy module-level attributes.
 
@@ -372,9 +379,10 @@ def run(
                 r.output_dir.relative_to(orchestrator.output_dir).as_posix()
                 if r.output_dir else f"analysis/{name}/"
             )
+            status = _row_status(r)
             presenter.analysis_table_row(
-                name, r.status, path + "/", elapsed, name_width=name_width,
-                reason=r.message if r.status != "ok" else None,
+                name, status, path + "/", elapsed, name_width=name_width,
+                reason=r.message if status != "ok" else None,
             )
         # Why the figures say how many independent samples a mean rests on,
         # and why interactions are typed rather than counted.

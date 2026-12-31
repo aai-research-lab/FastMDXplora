@@ -20,7 +20,7 @@ from fastmdxplora import record_access
 from fastmdxplora.refusals import OutsideWorkspace
 
 __all__ = ["Bias", "bias_of", "metadynamics_said", "pull_said", "supplied_said",
-           "variable_said", "window_said", "windows_method_said"]
+           "unit_of", "variable_said", "window_said", "windows_method_said"]
 
 PLUMED = "Tribello et al., Comput. Phys. Commun. 2014, 185, 604"
 METADYNAMICS = "Laio & Parrinello, Proc. Natl. Acad. Sci. USA 2002, 99, 12562"
@@ -228,6 +228,19 @@ def _fitted_and_measured(action: Action, bias: Bias) -> tuple[int, int, str] | N
     if not fit or not measured or set(fit) & set(measured):
         return None
     return len(fit), len(measured), _listed(sorted({line[17:20].strip() for line in measured}))
+
+
+def unit_of(label: str, bias: Bias) -> str | None:
+    """The unit of a variable by what PLUMED computes for it: None where that
+    is not known, the script sets units of its own, or it asks for another
+    measure (a cosine, a square)."""
+    action = bias.by_label(label)
+    if action is None or bias.named("UNITS") or action.words.keys() & {
+            "COSINE", "SQUARED", "COMPONENTS", "SCALED_COMPONENTS"} or (
+            action.name == "GYRATION" and action.words.get("TYPE", "RADIUS") != "RADIUS"):
+        return None
+    return {"DISTANCE": "nm", "GYRATION": "nm", "RMSD": "nm", "TORSION": "rad",
+            "ANGLE": "rad"}.get(action.name)
 
 
 def variable_said(label: str, bias: Bias) -> tuple[str, str] | None:

@@ -30,6 +30,7 @@ from urllib.parse import quote
 from fastmdxplora.report.context import PhaseContext, load_phase_context
 from fastmdxplora.report.reweighted import (
     biased_by,
+    its_run_was_biased,
     load_reweighted,
     reweighted_line,
     reweighted_section,
@@ -388,16 +389,22 @@ def _how_many_equilibrated(project_root: Path) -> str | None:
         return (f"All {total} {what} assessed had equilibrated, and each mean is "
                 "determined.")
     if equilibrated == total:
-        return (f"All {total} {what} assessed had equilibrated, but the mean of {thin} "
-                "is not determined: the run holds too few independent samples of it, "
-                "or does not resolve its correlation time; see "
+        whose = ("its mean" if total == 1 else "their means" if thin == total else
+                 f"the {'mean' if thin == 1 else 'means'} of {thin}")
+        return (f"All {total} {what} assessed had equilibrated, but {whose} "
+                + ("is not determined: the run holds too few independent samples of it, "
+                   "or does not resolve its correlation time; see " if thin == 1 else
+                   "are not determined: the run holds too few independent samples of them, "
+                   "or does not resolve their correlation times; see ") +
                 "[Convergence](#convergence).")
 
     parts = []
     if equilibrated:
         parts.append(f"{equilibrated} had equilibrated"
-                     + (f" (the mean of {thin} of {'it' if equilibrated == 1 else 'them'} "
-                        "not determined)" if thin else ""))
+                     + ((f" ({'its mean' if equilibrated == 1 else 'their means'} not determined)"
+                         if thin == equilibrated else
+                         f" (the {'mean' if thin == 1 else 'means'} of {thin} of them not "
+                         "determined)") if thin else ""))
     if drifting:
         parts.append(f"{drifting} had not")
     if constant:
@@ -1572,6 +1579,7 @@ def _assess_this_run(project_root: Path) -> dict[str, Any] | None:
         records=records,
         duration_ns=duration_ns,
         n_atoms=setup.get("n_atoms_solvated"),
+        biased=its_run_was_biased(project_root),
         target_temperature_K=(sim.get("parameters") or {}).get("temperature_K"),
     )
 
@@ -1597,11 +1605,13 @@ def _convergence_section(project_root: Path) -> str:
         "count the former."
     )
     lines.append("")
-    from fastmdxplora.report.reweighted import A_YES_SAYS, OF_BIASED_FRAMES, STRUCTURAL
+    from fastmdxplora.report.reweighted import (A_YES_IS_OF_ITS_OWN, A_YES_SAYS, OF_BIASED_FRAMES,
+                                                STRUCTURAL)
 
     of_a_bias = biased_by(project_root) in ("metadynamics", "steered")
     if said := OF_BIASED_FRAMES.get(biased_by(project_root) or ""):
         lines.extend([f"**{said}** {A_YES_SAYS}", ""])
+    said_of_a_bias = bool(said)
     lines.append(
         "| observable | frames | discarded | independent | mean | uncertainty "
         "| equilibrated |"
@@ -1609,6 +1619,7 @@ def _convergence_section(project_root: Path) -> str:
     lines.append("|---|---|---|---|---|---|---|")
     from fastmdxplora.image_note import share_said
     from fastmdxplora.report.convergence import said_as
+    from fastmdxplora.simulation.sampling_ask import made_elsewhere
     from fastmdxplora.statistics import four_figures, with_its_error
 
     # Read from the analyses' records, as written, where they hold it: the
@@ -1658,6 +1669,13 @@ def _convergence_section(project_root: Path) -> str:
         from fastmdxplora.statistics import WITHIN_ONE_RUN
 
         lines += [WITHIN_ONE_RUN, ""]
+    energy = next((check["passed"] for check in assessed.get("checks") or ()
+                   if check.get("check") == "energy"), None)
+    if energy is False and not said_of_a_bias and not made_elsewhere(project_root) and any(
+            record.get("equilibrated", record.get("settled")) is True
+            and record["observable"] != "potential_energy"
+            for record in assessed["observables"].values()):
+        lines += [A_YES_IS_OF_ITS_OWN, ""]
     # Beside the verdicts: on three or four segments, how large a drift
     # could go unseen.
     if assessed.get("drift_unseen"):

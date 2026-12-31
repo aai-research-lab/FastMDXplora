@@ -55,6 +55,12 @@ STRUCTURAL = frozenset({"rmsd", "rg", "sasa"})
 #: Beside a table with that column.
 A_YES_SAYS = "A yes under equilibrated says that the frames averaged show no trend, and no more."
 
+#: Beside a yes where the potential energy's check failed.
+A_YES_IS_OF_ITS_OWN = (
+    "A yes under equilibrated is said of that observable alone, over the frames averaged. The "
+    "potential energy's trend among the checks below is over the whole run, the frames "
+    "discarded included.")
+
 
 #: The reason given for a record of another file's frames made before 2.6.2.
 NOT_CHECKED_WHOSE = (
@@ -144,6 +150,26 @@ def biased_by(project_root: Path | str) -> str | None:
             "metadynamics" if record_access.is_file(root / "simulation" / "HILLS") else None)
     except (OSError, ValueError):
         return None
+
+
+#: Actions that lay a bias as the run goes.
+_LAID = ("METAD", "PBMETAD", "OPES_METAD", "OPES_METAD_EXPLORE", "OPES_EXPANDED", "EDS",
+         "LOGMFD", "PIECEWISE")
+
+
+def its_run_was_biased(project_root: Path | str) -> bool:
+    """Whether a force that is not the force field's acted in the study's own
+    production, whose energy the report gives whatever frames were analysed."""
+    from fastmdxplora.analysis.reweighted_averages import biasing_method
+    from fastmdxplora.report.biasing import _BIASES, bias_of
+
+    root = Path(project_root)
+    try:
+        bias = bias_of(root / "simulation")
+        return bool(biasing_method(root / "analysis")
+                    or bias is not None and bias.named(*_BIASES, *_LAID))
+    except (OSError, ValueError):
+        return False
 
 
 def _record_path(project_root: Path) -> Path:
@@ -241,7 +267,7 @@ def still_held(project_root: Path | None, record: dict[str, Any]) -> str | None:
     undo the hills alone. The wall that no frame was past is not named."""
     made = record.get("provenance") if isinstance(record.get("provenance"), dict) else {}
     walls = made.get("walls")
-    from fastmdxplora.report.biasing import _BIASES, bias_of
+    from fastmdxplora.report.biasing import _BIASES, bias_of, unit_of
 
     bias = None if project_root is None else bias_of(Path(project_root) / "simulation")
     # A spring, or whatever else a script of one's own put beside the hills.
@@ -264,7 +290,8 @@ def still_held(project_root: Path | None, record: dict[str, Any]) -> str | None:
             side = "above" if wall.get("side") == "upper" else "below"
             of = f"{past:,} of the {frames:,} frames" if isinstance(frames, int) else (
                 f"{past:,} frames")
-            at = f"{wall['at']:g}{' ' + wall['unit'] if wall.get('unit') else ''}"
+            unit = wall.get("unit") or (None if bias is None else unit_of(str(name), bias))
+            at = f"{wall['at']:g}{f' {unit}' if unit else ''}"
             said.append(f"{of} were {side} the wall at {at} on `{wall.get('variable') or name}`")
         else:
             said.append(f"the run had a wall on `{name}`" if name else "the run had a wall")
@@ -314,8 +341,9 @@ def reweighted_line(record: dict[str, Any] | None, analysis: str,
             + (" from too few independent samples to rely on,"
                if isinstance(independent, (int, float))
                and independent < THIN_INDEPENDENT_SAMPLES else "")
-            + " recovered from the deposited bias on "
-            f"{_rests_on(record)}. "
+            # The table's section gives the counts, and the refusal its own.
+            + (" recovered from the deposited bias. " if withheld else
+               f" recovered from the deposited bias on {_rests_on(record)}. ")
             + (f"No error is given: {withheld} " if withheld else "")
             + f"The average over the biased frames themselves is "
             f"{_number(item.get('raw_mean'))}"
@@ -388,7 +416,7 @@ def reweighted_section(project_root: Path,
         "unbiased system. Each frame is weighted by exp((V − c(t))/RT), where V is the "
         "bias it was actually sampled under and c(t) is the Tiwary-Parrinello "
         "offset, which takes the deposited bias away. **The reweighted column "
-        "is the result; the biased column is shown so the size of the "
+        "is the corrected one; the biased column is shown so the size of the "
         "correction is visible.**")
     lines.append("")
 

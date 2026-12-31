@@ -42,7 +42,7 @@ def test_the_frames_past_a_wall_are_counted_and_said(tmp_path) -> None:
         {"side": "upper", "along": "cv", "at": 0.9, "frames_past": past},
         {"side": "lower", "along": "cv", "at": -2.0, "frames_past": 0}]
     section, line = _said(tmp_path, made)
-    assert f"**{past} of the 200 frames were above the wall at 0.9 on `cv`, and" in section
+    assert f"**{past} of the 200 frames were above the wall at 0.9 nm on `cv`, and" in section
     assert "Reweighted (as held)" in section and "equilibrium" not in section
     assert "-2" not in section and "unbiased average" not in section
     assert "the average of the system as it was held (see the table)" in line

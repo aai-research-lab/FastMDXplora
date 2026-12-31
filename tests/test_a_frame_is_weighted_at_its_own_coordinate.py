@@ -425,7 +425,7 @@ def test_what_cannot_be_checked_is_not_weighted(tmp_path) -> None:
 
 @pytest.mark.parametrize("own_there", [True, False])
 @pytest.mark.parametrize("atoms", ["all", "fewer"])
-def test_analyze_does_not_weight_a_later_part(tmp_path, own_there, atoms) -> None:
+def test_analyze_does_not_weight_a_later_part(tmp_path, own_there, atoms, capfd) -> None:
     """Through the command, the run's own trajectory there and gone."""
     from fastmdxplora.cli.main import main
 
@@ -442,6 +442,8 @@ def test_analyze_does_not_weight_a_later_part(tmp_path, own_there, atoms) -> Non
                  "--topology", str(tmp_path / "late.pdb"), "--saving-interval-ps", "1"]) == 0
     record = json.loads((tmp_path / "analysis/reweighted/reweighted_averages.json").read_text())
     assert record["applies"] is False and "which hills each frame felt" in record["reason"]
+    [row] = [line for line in capfd.readouterr().out.splitlines() if "analysis/reweighted/" in line]
+    assert "skipped" in row and " ok " not in row
 
 
 def _with_ions(root: Path):
