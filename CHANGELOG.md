@@ -17,7 +17,7 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   run, loses its error as well, since one run cannot tell the two apart; runs from
   different starting structures can. Registered before it was counted, and counted on two
   sets (`preregistration/stopping-calibration.md`, "A fifth remedy"). A study
-  analysed before keeps what its record says until it is analysed again.
+  analyzed before keeps what its record says until it is analyzed again.
 
 ### Fixed
 
@@ -55,7 +55,7 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   dashboard and by a bias on a ligand), and their rings and charges are looked for
   in interactions. A study prepared here changes only where its topology gives two
   chains as one: each now has its own end-to-end distance.
-- A trajectory that looks fitted onto a reference before it is given is analysed without its
+- A trajectory that looks fitted onto a reference before it is given is analyzed without its
   box, which a fit does not turn. Its chains and its ligand were moved by that box and torn
   apart, so that a radius of gyration came out at 0.56 nm for 0.47. One fitted while a
   molecule was broken or lay in another copy of the box is refused, and one that may have
@@ -66,7 +66,7 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   path finds it in the study.
 - `fastmdx report --rerun` on a study of several runs no longer counts a run
   killed during its analysis as "ok": it is said unfinished, and `fastmdx
-  resume` analyses it.
+  resume` analyzes it.
 - A study opened in another window or by an AI app while this one was
   reading: an answer read before it was shown on the study after it, its
   title, results and log with it, until the next read, and the notice could
