@@ -294,6 +294,9 @@ def install_plan(inspection: Inspection, code: CodeIdentity,
     version = code.version
     plan = InstallPlan(version=version)
     name = environment_name(version)
+    if code.unknown:
+        plan.blocked = f"{code.unknown}."
+        return plan
     if not is_release(version):
         plan.blocked = (
             f"This computer runs {version}, which is not a release, and "

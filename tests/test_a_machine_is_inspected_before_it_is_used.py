@@ -16,6 +16,7 @@ import shutil
 import stat
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -503,3 +504,29 @@ def test_info_speaks_json_without_a_banner(capsys):
     assert set(record["phases"]) == {"setup", "simulation", "analysis", "report"}
     assert record["backends"]["openmm"]["state"] in ("installed", "missing",
                                                      "broken")
+
+
+@pytest.mark.parametrize("version", ["", "0.1.0", "0.0.0+unknown-version"])
+def test_two_copies_never_installed_are_not_known_to_be_the_same_code(version):
+    """No commit and no version: nothing says what either of them holds."""
+    agreed, why = same_code(CodeIdentity(version), CodeIdentity(version))
+
+    assert not agreed
+    assert "not known" in why
+    assert "not known" in same_code(RELEASE, CodeIdentity(version))[1]
+    assert CodeIdentity(version).describe() == "release (version unknown)"
+
+
+@pytest.mark.parametrize("version", ["0.1.0", "0.0.0+unknown-version"])
+def test_a_computer_whose_code_is_not_known_is_told_what_to_do_here(version):
+    """Nothing installed on the machine would be matched with it."""
+    machine = SimpleNamespace(inspection=Inspection())
+    code = CodeIdentity(version)
+
+    ready = readiness(machine, code)
+    plan = install_plan(Inspection(), code, "there")
+
+    assert not ready.ready
+    assert "this computer" in ready.summary and "git clone" in ready.summary
+    assert plan.blocked == f"{ready.summary}." and not plan.steps
+    assert not ready.summary.endswith(".")
