@@ -16,6 +16,7 @@ dependencies); the Markdown source is always produced.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from fastmdxplora.utils.logging import get_logger
@@ -200,6 +201,21 @@ def _simulated_with(project_root: Path) -> dict:
                     "parameters": {key: value for key, value in record["parameters"].items()
                                    if key not in lengths}}
     return {}
+
+
+def _simulation_asked_for(project_root: Path) -> dict:
+    """The simulation settings that the study's Config gives, those with a
+    value: what is known of a run killed before it recorded its own."""
+    import yaml
+
+    try:
+        config = yaml.safe_load((project_root / "resolved_config.yml").read_text(
+            encoding="utf-8"))
+        given = config.get("simulation")
+    except (OSError, yaml.YAMLError, AttributeError):
+        return {}
+    return ({key: value for key, value in given.items() if value is not None}
+            if isinstance(given, dict) else {})
 
 
 #: What a piece that carries a study on has of its own: it does not minimise or
@@ -823,7 +839,11 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
             platform_used=sim.get("platform_used")))
     else:
         lines.append("")
-        if phase_context.simulation_present:
+        asked = _simulation_asked_for(project_root)
+        if phase_context.simulation_present and asked:
+            lines += ["The simulation was stopped before it recorded what it ran with. Its Config "
+                      "gave:", "", *_settings_listed(asked, project_root)]
+        elif phase_context.simulation_present:
             lines.append(
                 "Simulation ran in this workflow, but parameters were not recorded."
             )
@@ -1513,6 +1533,7 @@ def _assess_this_run(project_root: Path) -> dict[str, Any] | None:
     except Exception:  # noqa: BLE001 - the thermodynamics says why
         pieces, unreadable = None, True
     energy_csv = project_root / "simulation" / "energy.csv"
+    clock: list[float] = []
     if pieces:
         try:
             table = read_pieces_state_table(pieces)
@@ -1534,6 +1555,8 @@ def _assess_this_run(project_root: Path) -> dict[str, Any] | None:
         try:
             with energy_csv.open(encoding="utf-8", newline="") as handle:
                 for row in csv.DictReader(handle):
+                    with contextlib.suppress(TypeError, ValueError):
+                        clock.append(float(row.get("Time (ps)")))
                     for column, name in wanted.items():
                         value = row.get(column) or row.get(f"#\"{column}\"")
                         if value:
@@ -1593,13 +1616,20 @@ def _assess_this_run(project_root: Path) -> dict[str, Any] | None:
         times = table.get("Time (ps)")
         if times is not None and times.size:
             duration_ns = float(times[-1]) / 1000.0
+    target = (sim.get("parameters") or {}).get("temperature_K")
+    if not sim:
+        # Killed in production: its record is written as it ends. The rows it
+        # wrote have its length, and its Config the temperature asked for.
+        if not pieces and len(clock) > 1:
+            duration_ns = (clock[-1] - clock[0]) / 1000.0
+        target = _simulation_asked_for(project_root).get("temperature_K")
     return assess_run(
         series,
         records=records,
         duration_ns=duration_ns,
         n_atoms=setup.get("n_atoms_solvated"),
         biased=its_run_was_biased(project_root),
-        target_temperature_K=(sim.get("parameters") or {}).get("temperature_K"),
+        target_temperature_K=target,
     )
 
 

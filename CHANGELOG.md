@@ -173,6 +173,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   these is one group over all its oxygens now. Analyze such a study again.
 - A structure given as `~/protein.pdb` is read from the home folder when it is run, as
   the check before a run read it. A hosted GUI's file picker writes paths so.
+- The report of a run killed in production gives the settings its Config asked for, and
+  judges its energy and its temperature by the length it ran and the target it had. It
+  said that none of them was recorded.
 - `fastmdx analyze --ligand-resname BEN`, and `analysis.ligand_resname` in a config, name the
   ligand of a trajectory of your own. The flag was in the documentation and refused each time.
   A name that the trajectory does not hold is refused, with those that it does.
