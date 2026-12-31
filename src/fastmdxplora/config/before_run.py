@@ -757,7 +757,7 @@ def _refuse_names_read_as_numbers(config: dict[str, Any]) -> None:
     def walk(value: Any, where: str, selection: bool) -> None:
         if isinstance(value, dict):
             for key, one in value.items():
-                if key == "restrain":
+                if str(key).rpartition(".")[2] == "restrain":
                     continue  # Below, each by the name the check has for it.
                 walk(one, f"{where}.{key}" if where else str(key),
                      _is_selection_key(str(key).rpartition(".")[2]))

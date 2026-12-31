@@ -175,7 +175,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   the check before a run read it. A hosted GUI's file picker writes paths so.
 - The report of a run killed in production gives the settings its Config asked for, and
   judges its energy and its temperature by the length it ran and the target it had. It
-  said that none of them was recorded.
+  said that none of them was recorded. The convergence of a study whose
+  pieces are not joined says that it is of the first one alone.
 - On a hosted GUI, Check refuses an output folder outside the workspace, as Run does, and
   takes a report title that starts with a slash for words, not for a file.
 - The comparison of a study's runs no longer says that their settings differ where one run

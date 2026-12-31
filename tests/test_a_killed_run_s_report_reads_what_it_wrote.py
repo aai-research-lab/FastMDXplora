@@ -35,3 +35,17 @@ def test_its_settings_are_its_config_s(tmp_path) -> None:
     assert "stopped before it recorded what it ran with. Its Config gave:" in said
     assert "**temperature_K**: `310.0`" in said and "plumed" not in said
     assert "parameters were not recorded" not in said
+    # What the Config leaves to the run, as a run that ended lists it.
+    assert "**ensemble**: `npt`" in said and "**pressure_bar**: `1.0`" in said
+
+
+def test_the_first_piece_s_energies_are_said_to_be_its_own(tmp_path, monkeypatch) -> None:
+    """Killed, carried on and killed again: "16 ps in 2 pieces" stood beside a
+    convergence of the first piece's 12."""
+    from fastmdxplora.simulation import resume
+
+    root = _killed(tmp_path)
+    assert "of the first piece alone" not in document._convergence_section(root)
+    monkeypatch.setattr(resume, "extended_production", lambda study: (0.016, 2))
+    said = document._convergence_section(root)
+    assert "ran in 2 pieces" in said and "of the first piece alone" in said

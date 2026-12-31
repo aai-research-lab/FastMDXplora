@@ -218,6 +218,19 @@ def _simulation_asked_for(project_root: Path) -> dict:
             if isinstance(given, dict) else {})
 
 
+def _with_what_the_run_takes(asked: dict, project_root: Path) -> tuple[dict, Path, dict]:
+    """``asked`` with the ensemble and the pressure where the Config leaves
+    them unset, as :func:`_settings_listed` takes a value worked out."""
+    from fastmdxplora.simulation.ensembles import NPT, resolve_ensemble
+    from fastmdxplora.simulation.runner import DEFAULT_PRESSURE_BAR
+
+    ensemble = resolve_ensemble(asked)
+    worked_out: dict[str, Any] = {} if "ensemble" in asked else {"ensemble": ensemble}
+    if ensemble == NPT and not {"pressure_bar", "pressure_atm"} & set(asked):
+        worked_out["pressure_bar"] = DEFAULT_PRESSURE_BAR
+    return {**asked, **dict.fromkeys(worked_out)}, project_root, worked_out
+
+
 #: What a piece that carries a study on has of its own: it does not minimise or
 #: equilibrate again, and names what it carries on.
 _A_PIECE_S_OWN = frozenset({
@@ -842,7 +855,8 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
         asked = _simulation_asked_for(project_root)
         if phase_context.simulation_present and asked:
             lines += ["The simulation was stopped before it recorded what it ran with. Its Config "
-                      "gave:", "", *_settings_listed(asked, project_root)]
+                      "gave:", "",
+                      *_settings_listed(*_with_what_the_run_takes(asked, project_root))]
         elif phase_context.simulation_present:
             lines.append(
                 "Simulation ran in this workflow, but parameters were not recorded."
@@ -1633,6 +1647,22 @@ def _assess_this_run(project_root: Path) -> dict[str, Any] | None:
     )
 
 
+def _of_the_first_piece_alone(project_root: Path) -> str:
+    """Said where a study ran in pieces that are not joined: the energies are
+    the first one's, beside a length that is all of theirs."""
+    from fastmdxplora.analysis.thermodynamics import state_record_pieces
+    from fastmdxplora.simulation.resume import extended_production
+
+    try:
+        extended = extended_production(project_root)
+        if extended is None or extended[1] < 2 or state_record_pieces(project_root):
+            return ""
+    except Exception:  # noqa: BLE001 - said where the pieces are read
+        return ""
+    return (f"The study ran in {extended[1]} pieces, which are joined once it is carried on to "
+            "its end. Until then what follows is of the first piece alone.")
+
+
 def _convergence_section(project_root: Path) -> str:
     """How much independent information the trajectory holds.
 
@@ -1654,6 +1684,8 @@ def _convergence_section(project_root: Path) -> str:
         "count the former."
     )
     lines.append("")
+    if said := _of_the_first_piece_alone(project_root):
+        lines.extend([said, ""])
     from fastmdxplora.report.reweighted import (A_YES_IS_OF_ITS_OWN, A_YES_SAYS, OF_BIASED_FRAMES,
                                                 STRUCTURAL)
 
