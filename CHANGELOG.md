@@ -137,6 +137,12 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   be named as the ligand.
 - Where a trajectory has no hydrogens, that hydrogen bonds are left out is said once, not
   twice, not at all where other analyses are asked for, and in the report too.
+- A chlorine or a bromine of a GRO file is one. MDTraj reads CL1 there as carbon and BR1 as
+  boron, so a ligand's halogen bonds were missed with no word. Sodium was read as nitrogen,
+  chloride as carbon, and magnesium and zinc had no mass: a selection that holds the ions
+  had another radius of gyration (1.108 nm for 1.190) and more hydrogen bonds, or no
+  surface at all. Likewise where the atoms of a PDB file with no elements are misplaced in
+  their columns. A file that gives its elements is read as it says.
 
 ## [2.6.2] - 2026-12-31
 

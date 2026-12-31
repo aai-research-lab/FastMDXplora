@@ -994,6 +994,11 @@ def load_trajectory(
     if isinstance(trajectory, list):
         trajectory = md.join(trajectory)
 
+    # The elements that a file without them left to be guessed.
+    from fastmdxplora.analysis.elements import elements_are_guessed, name_the_elements
+
+    if elements_are_guessed(top_path if top_path is not None else traj_paths[0]):
+        name_the_elements(trajectory.topology)
     # The bonds a residue's own name kept from it, before anything reads them.
     from fastmdxplora.analysis.connectivity import complete_protein_bonds
 
