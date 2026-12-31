@@ -94,7 +94,7 @@ were analyzed, and which residues and ions were kept.
 
 2.6.3 corrects cases that 2.6.2 shares with 2.6.1. Analyze again where one is
 yours: `fastmdx analyze --output STUDY --rerun`, then
-`fastmdx report --output STUDY --rerun`. One case has to be run again.
+`fastmdx report --output STUDY --rerun`. The first two cases have to be run again.
 
 **Run again**
 
@@ -105,9 +105,15 @@ yours: `fastmdx analyze --output STUDY --rerun`, then
   the numbers of the windows run after the move. Where the two systems have different
   numbers of atoms, `fastmdx report --output STUDY --rerun` names them, with this command.
   Make any other such study again.
+- **A selection of a bias or a restraint names a residue that starts with a digit,
+  without quotes, beside something else** (`name CA or resname 1N1`): the residue was
+  left out, and the bias or the restraint acted on the rest alone. Write
+  `resname '1N1'`. A bias on a ligand named by `ligand_name` stopped the run instead.
 
 **A study with a ligand**
 
+- **Its ligand's name starts with a digit** (1N1, 7VF): its own analyses failed, and the
+  radius of gyration and the other analyses of the solute left it out, with no word.
 - **Its ligand has a charged group,** a phosphate or a sulfate above all: the group
   was counted once as a whole and again for each of its charged atoms. A salt bridge
   had two or three rows, and beside an arginine its occupancy could be up to six
