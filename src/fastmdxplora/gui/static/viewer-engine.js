@@ -660,7 +660,7 @@
         const residue = `${unit.id}:${unit.model.atomicHierarchy.residueAtomSegments.index[location.element]}`;
         let atoms = residues.get(residue);
         if (!atoms) residues.set(residue, atoms = {indices: [], heavy: []});
-        atoms.indices.push(location.element);
+        atoms.indices.push(SP.atom.sourceIndex(location));
         if (SP.atom.type_symbol(location) !== "H") {
           atoms.heavy.push([SP.atom.x(location), SP.atom.y(location), SP.atom.z(location)]);
         }
@@ -745,7 +745,7 @@
           + `${SP.residue.auth_seq_id(location)}|`
           + `${String(SP.residue.pdbx_PDB_ins_code(location) || "").trim()}|`
           + `${SP.atom.auth_comp_id(location)}`;
-        if (wanted.has(key)) found.push(location.element);
+        if (wanted.has(key)) found.push(SP.atom.sourceIndex(location));
       });
       return found;
     }
@@ -1822,11 +1822,14 @@
     /* Atoms                                                            */
     /* -------------------------------------------------------------- */
 
-    /** An atom as the page reads it, its index the topology's. */
+    /** An atom as the page reads it, its index the topology file's, which
+     * `lociOf` takes and the server numbers by. Not `location.element`:
+     * the atoms are grouped by molecule as the file is read, and where a
+     * file writes a chain's molecules apart the two differ. */
     record(location) {
       const SP = this.lib.structure.StructureProperties;
       return {
-        index: location.element,
+        index: SP.atom.sourceIndex(location),
         chain: SP.chain.auth_asym_id(location),
         resi: SP.residue.auth_seq_id(location),
         icode: (SP.residue.pdbx_PDB_ins_code(location) || "").trim(),
@@ -1933,7 +1936,10 @@
           const element = unit.elements[i];
           const index = h.residueAtomSegments.index[element];
           if (index === last) {
-            if (residue) residue.last = element;
+            if (residue) {
+              location.element = element;
+              residue.last = SP.atom.sourceIndex(location);
+            }
             continue;
           }
           last = index;
@@ -1947,7 +1953,8 @@
           const flag = ss ? ss.type[ss.getIndex(index)] : 0;
           residue = {resi: SP.residue.auth_seq_id(location),
             icode: String(SP.residue.pdbx_PDB_ins_code(location) || "").trim(),
-            resn: SP.atom.auth_comp_id(location), first: element, last: element,
+            resn: SP.atom.auth_comp_id(location),
+            first: SP.atom.sourceIndex(location), last: SP.atom.sourceIndex(location),
             ss: (flag & 0x2) ? "h" : ((flag & 0x4) ? "s" : "c")};
           chain.residues.push(residue);
         }
