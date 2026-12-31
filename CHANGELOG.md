@@ -53,6 +53,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   picking or selecting some ligands named, marked or showed another atom,
   and on a file that writes a residue's atoms in two places the sequence
   strip selected others with them.
+- New study, Run refused: the status said "Checks pass" beside the refusal
+  until the form was checked again, which takes seconds on a slow machine.
 - A clone that was never installed gives its version as `0.0.0+unknown-version`. It said
   0.1.0, and a study run from it recorded that.
 - A shared study that was extended, or killed and resumed, opens at the length

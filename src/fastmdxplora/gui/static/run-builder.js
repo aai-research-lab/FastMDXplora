@@ -3026,7 +3026,10 @@
   function sayStartRefused(which, words, about, asked, folder) {
     // The side that asked, whichever is shown as the answer comes.
     startsRefused[which] = { words, about, asked, folder, needs: phasesAsked(which) };
-    renderNote();
+    // The status too, at once: it said "Checks pass" beside the refusal
+    // until the form was checked again, seconds on a slow machine.
+    if (which === "form" && which === side() && state.built) sayChecked();
+    else renderNote();
     if (about === "others") {
       clearTimeout(waitsTimer);
       waitsTimer = setTimeout(askWhetherItWaits, WAITS_ASKED_MS);
