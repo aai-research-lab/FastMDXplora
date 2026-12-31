@@ -386,8 +386,11 @@ def test_a_study_changed_without_a_sound_sends_nothing(session) -> None:
         page.wait_for_selector("#run-remote-plan:not([disabled])")
         page.click("#run-remote-plan")
         page.wait_for_selector(".remote-plan-title")
-        page.evaluate("() => { document.getElementById('run-config-path').value = '/elsewhere.yml'; }")
-        page.click("#run-remote-planned .primary-btn")
+        # Changed and Send pressed in one step: the page looks for a quiet
+        # change twice a second and takes the plan away itself, and Send
+        # pressed a step later was then not there to press.
+        page.evaluate("""() => { document.getElementById('run-config-path').value = '/elsewhere.yml';
+            document.querySelector('#run-remote-planned .primary-btn').click(); }""")
         said = page.text_content("#run-remote-note")
         gone = page.is_hidden("#run-remote-planned")
         browser.close()
