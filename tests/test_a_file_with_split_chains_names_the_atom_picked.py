@@ -81,12 +81,12 @@ def test_every_atom_is_numbered_as_the_file_has_it(tmp_path):
     assert string == "chainid 2 and resSeq 101 and name C2", string
 
 
-def _write_hydrogens_last(root: Path) -> dict[tuple[str, int], list[int]]:
+def _write_hydrogens_last(root: Path, chains=(("A", 0.0), ("B", 8.0)), ter=False) -> dict[tuple[str, int], list[int]]:
     """Two chains and a ligand, each residue's hydrogen written after
     everything else, as some tools that add hydrogens write them; the file's
     indices of each protein residue's atoms."""
     heavy, hydrogens, residues = [], [], {}
-    for chain, y in (("A", 0.0), ("B", 8.0)):
+    for chain, y in chains:
         for resi in (1, 2, 3):
             for n, name in enumerate(("N", "CA", "C", "O")):
                 heavy.append(("ATOM", name, "ALA", chain, resi, 3.6 * resi + 0.9 * n, y + 0.3 * n))
@@ -99,6 +99,8 @@ def _write_hydrogens_last(root: Path) -> dict[tuple[str, int], list[int]]:
                      f"{x:8.3f}{y:8.3f}{0.0:8.3f}  1.00  0.00           {name[0]}")
         if resname == "ALA":
             residues.setdefault((chain, resi), []).append(i)
+    if ter:
+        lines.insert(len(heavy), "TER")
     (root / "setup").mkdir(parents=True)
     (root / "setup" / "topology.pdb").write_text("\n".join(lines) + "\nEND\n", encoding="utf-8")
     return residues
@@ -136,3 +138,104 @@ def test_a_residue_written_in_two_places_is_its_own_atoms(tmp_path):
         session.server.shutdown()
     assert sorted(chosen) == residues[("A", 1)], chosen
     assert marked == "2"
+
+
+@pytest.mark.parametrize("ter", [False, True])
+@pytest.mark.parametrize("chains", [(("A", 0.0),), (("A", 0.0), ("B", 8.0))])
+def test_the_strip_shows_each_residue_once_where_hydrogens_are_written_last(tmp_path, chains, ter):
+    """A file with a TER before its hydrogens showed its sequence twice."""
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+
+    state = "window.FastMDXMoleculeViewer.STATE"
+    residues = _write_hydrogens_last(tmp_path / "study", chains, ter)
+    session = start_dashboard_session(output=str(tmp_path / "study"), host="127.0.0.1", port=0)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.set_default_timeout(60000)
+            page.goto(session.url + "#viewer", wait_until="domcontentloaded")
+            if not page.evaluate("() => !!document.createElement('canvas').getContext('webgl')"):
+                pytest.skip("this browser has no WebGL, so the viewer cannot render")
+            page.wait_for_function(f"() => window.FastMDXMoleculeViewer && {state}.model")
+            page.click("#sequence-strip > summary")
+            page.wait_for_selector("#seq-0")
+            shown = page.locator("#seq-scroll .seq-res").count()
+            sequence = page.evaluate(f"() => {state}.engine.sequence().flatMap((c) => "
+                                     "c.residues.map((r) => [c.chain, r.resi, r.atoms]))")
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert shown == len(residues), sequence
+    assert {(c, r): sorted(atoms) for c, r, atoms in sequence} == residues
+
+
+def _write(root: Path, atoms: list) -> None:
+    lines, number = [], 0
+    for atom in atoms:
+        if atom == "TER":
+            lines.append("TER")
+            continue
+        name, resi, x = atom
+        number += 1
+        lines.append(f"ATOM  {number:>5}  {name:<3} ALA A{resi:>4}    "
+                     f"{x:8.3f}{0.3 * number % 3:8.3f}{0.0:8.3f}  1.00  0.00           {name[0]}")
+    (root / "setup").mkdir(parents=True)
+    (root / "setup" / "topology.pdb").write_text("\n".join(lines) + "\nEND\n", encoding="utf-8")
+
+
+def _layout(kind: str):
+    """Three residues, their hydrogens written as ``kind`` says; the atoms of
+    each residue shown, in order, as indices of the file."""
+    def heavy(start):
+        return [(n, r, start + 3.3 * r + 0.6 * k)
+                for r in (1, 2, 3) for k, n in enumerate(("N", "CA", "C", "O"))]
+
+    def hydrogens(start, names=("H",)):
+        return [(n, r, start + 3.3 * r + 0.2) for r in (1, 2, 3) for n in names]
+
+    if kind == "before":
+        atoms = hydrogens(0) + ["TER"] + heavy(0)
+    elif kind == "two blocks":
+        atoms = heavy(0) + ["TER"] + hydrogens(0) + ["TER"] + hydrogens(0, ("HA",))
+    else:  # a chain name twice: the first copy's hydrogens with its residues
+        first = []
+        for r in (1, 2, 3):
+            first += [a for a in heavy(0) if a[1] == r] + [a for a in hydrogens(0) if a[1] == r]
+        atoms = first + ["TER"] + heavy(20) + ["TER"] + hydrogens(20)
+    written = [a for a in atoms if a != "TER"]
+    shown = {}
+    for i, (_name, resi, x) in enumerate(written):
+        shown.setdefault((int(x >= 20), resi), []).append(i)
+    return atoms, [shown[key] for key in sorted(shown)]
+
+
+@pytest.mark.parametrize("kind", ["before", "two blocks", "a chain name twice"])
+def test_hydrogens_written_apart_go_to_their_own_residue(tmp_path, kind):
+    pytest.importorskip("playwright.sync_api")
+    from playwright.sync_api import sync_playwright
+
+    from fastmdxplora.gui.server import start_dashboard_session
+
+    state = "window.FastMDXMoleculeViewer.STATE"
+    atoms, expected = _layout(kind)
+    _write(tmp_path / "study", atoms)
+    session = start_dashboard_session(output=str(tmp_path / "study"), host="127.0.0.1", port=0)
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(args=["--enable-unsafe-swiftshader"])
+            page = browser.new_page(viewport={"width": 1400, "height": 900})
+            page.set_default_timeout(60000)
+            page.goto(session.url + "#viewer", wait_until="domcontentloaded")
+            if not page.evaluate("() => !!document.createElement('canvas').getContext('webgl')"):
+                pytest.skip("this browser has no WebGL, so the viewer cannot render")
+            page.wait_for_function(f"() => window.FastMDXMoleculeViewer && {state}.model")
+            sequence = page.evaluate(f"() => {state}.engine.sequence().flatMap((c) => "
+                                     "c.residues.map((r) => r.atoms))")
+            browser.close()
+    finally:
+        session.server.shutdown()
+    assert sorted(sorted(a) for a in sequence) == sorted(expected), sequence
