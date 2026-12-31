@@ -354,7 +354,7 @@ Nothing leaves the machine: these are files in the run directory that the
 
 ---
 
-## `analysis`: 15 settings
+## `analysis`: 16 settings
 
 ### How this phase was written
 
