@@ -288,6 +288,9 @@ class TestTheEstimateIsWhatTheMethodsMake:
     def test_the_peak_is_within_the_estimate(self, options):
         n = 700
         traj = _chain(n)
+        # Once before it is traced: what a method loads the first time is not
+        # of n, and Ward's was counted (0.5 MB, over the estimate on macOS).
+        Cluster(**options).compute(_chain(50))
         analysis = Cluster(**options)
         tracemalloc.start()
         try:

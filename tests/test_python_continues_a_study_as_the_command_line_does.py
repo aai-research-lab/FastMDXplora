@@ -57,7 +57,8 @@ class TestFromPython:
             "joined": {"segments": [0, 1]}, "analysed": False})
         results = FastMDXplora(config_data={
             "simulation": {"resume_from": str(root), **lengths}}).explore()
-        assert asked == [(root.resolve(), *expected)]
+        # As it was named: `extend_study` finds the folder, and a linked piece.
+        assert asked == [(root, *expected)]
         [result] = results
         assert result.status == "ok"
         assert result.output_dir == root.resolve()
