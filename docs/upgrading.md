@@ -94,16 +94,26 @@ were analyzed, and which residues and ions were kept.
 
 2.6.3 corrects cases that 2.6.2 shares with 2.6.1. Analyze again where one is
 yours: `fastmdx analyze --output STUDY --rerun`, then
-`fastmdx report --output STUDY --rerun`.
+`fastmdx report --output STUDY --rerun`. One case has to be run again.
+
+**Run again**
+
+- **A study of several runs that was stopped, moved or renamed, and resumed while
+  another study stood at its old path:** a run that had not finished could be run in the
+  other study's system, with no word. For umbrella windows,
+  `fastmdx explore -c STUDY/resolved_config.yml --output STUDY --rerun-window 1 2`, with
+  the numbers of the windows run after the move. Make any other such study again.
 
 **A study with a ligand**
 
 - **Its ligand has a charged group,** a phosphate or a sulfate above all: the group
   was counted once as a whole and again for each of its charged atoms. A salt bridge
   had two or three rows, and beside an arginine its occupancy could be up to six
-  times too high. An amidinium's or a carboxylate's was hardly changed.
+  times too high. An amidinium's was hardly changed.
 - **The ligand lies near the first or the last residue of a chain:** the charge at a
   chain's end was not looked for in salt bridges and cation-pi contacts.
+- **You quoted a probability of going from one binding mode to another:** most rested
+  on one change. It is given now only where the mode was left ten times or more.
 
 **Several runs**
 
@@ -114,27 +124,35 @@ yours: `fastmdx analyze --output STUDY --rerun`, then
 - **One structure prepared two ways in one study, each run with several seeds:** all
   of the runs were taken for replicas of one another and averaged.
 
+**DNA or RNA**
+
+- **Prepared here, in a box not much larger than the strand:** the strand could be
+  torn apart as it was made whole, and its radius of gyration was wrong.
+- **From a file of your own whose first and last residues are named DA5 or RA3, or as
+  CHARMM names them (ADE):** hydrogen bonds were missed too.
+
 **A trajectory of your own**
 
+- **Two chains with no mark between them, as in every GRO file:** they were read as one
+  chain. Where they lay in different copies of the box, the radius of gyration, the RMSD
+  and the surface could be of the two apart (1.45 nm for 1.11 in one case). One end-to-end
+  distance was given for both.
 - **GROMACS or CHARMM named its residues its own way** (LYSH, CYSH, HISA, HISB, ASPP,
   GLUP, LSN): those residues were not counted as protein, so the radius of gyration,
   the surface and the hydrogen bonds left them out. HISD, HISE, HISH, CYS2, ASH and
   GLH were counted, with no bonds, so their hydrogen bonds and torsions were left
   out. Without 2.6.3, give a topology that has the usual names (LYS, CYS, HIS).
-- **DNA or RNA:** hydrogen bonds were missed where the first and last residues are
-  named DA5 or RA3, or as CHARMM names them (ADE). In a box not much larger than the
-  strand, it was torn apart.
 - **A GRO file with a ligand that holds chlorine or bromine, or with ions in the
   selection:** the halogens were read as carbon and boron, and sodium as nitrogen.
 - **It was written without its hydrogens:** 0 hydrogen bonds was given as a result.
 - **It was fitted onto a reference before you gave it:** its chains and its ligand
   could be moved apart by a box that no longer fitted them.
-- **Two chains with no mark between them in the file:** one end-to-end distance was
-  given for both.
+- **Its own times go back or skip,** two runs in one file for example: the errors were
+  counted as if it were one even run, with no word. 2.6.3 warns.
 
 **A mean that loses its error.** Where the run was somewhere else until just before
 the frames averaged, 2.6.3 gives the mean and no error, and says why. The error given
 before was many times too small in runs that change state once or twice.
 
 Everything that changed is in the
-[CHANGELOG](https://github.com/aai-research-lab/FastMDXplora/blob/v2.6.2/CHANGELOG.md).
+[CHANGELOG](https://github.com/aai-research-lab/FastMDXplora/blob/main/CHANGELOG.md).

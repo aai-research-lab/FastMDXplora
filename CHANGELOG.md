@@ -14,7 +14,7 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   after a change, and their error was many times too small: of two-state runs that
   form one state twice, about a third were given one, always wrong; now about 6%. A
   run that reaches its state late, by a jump or by a climb over a third or more of the
-  run, loses its error as well, since one run cannot tell the two apart; runs from
+  run, can lose its error as well, since one run cannot tell the two apart; runs from
   different starting structures can. Registered before it was counted, and counted on two
   sets (`preregistration/stopping-calibration.md`, "A fifth remedy"). A study
   analyzed before keeps what its record says until it is analyzed again.
@@ -47,8 +47,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   GRO file named HISD, HISE, HISH, CYS2, ASH, GLH, LYN, CYM or SEP had no bonds, so
   its hydrogens gave no hydrogen bond (15.6 for 18.0) and its torsions were left
   out: the bonds that are missing are now made from the residue's own kind. Two
-  chains that a file gives as one are told apart by the ends they have, so
-  each has its end-to-end distance. A trajectory whose hydrogens were not written
+  chains that a file gives as one, as every GRO file does, are told apart by the ends
+  they have: in different copies of the box, they could be measured apart (a radius of
+  gyration of 1.452 nm for 1.106), and they had one end-to-end distance. A trajectory
+  whose hydrogens were not written
   is no longer given 0 hydrogen bonds: the count is left out, with a warning, and
   refused where it is asked for; one whose ligand alone has none is warned of. None
   of these names is taken for a ligand any more (LYSH, HISB and CAL were, by the
@@ -85,6 +87,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   also where it stopped before its production and where another study has
   since been made under the old name. Where the two cannot be told apart, it
   is refused.
+- A window run again with `--rerun-window` shares the system that its study prepared,
+  also after the study was analyzed again. Moved, with another study made at its old
+  place, it took that one's.
 - Two copies of FastMDXplora that were never installed, with no commit and no
   version known, are no longer taken for the same code on another machine.
 - A copy of a biased run's own frames kept outside its study's folder is reweighted,
@@ -163,6 +168,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   should be. A residue's occupancy was hardly too high for an amidinium, and by up to
   a factor of six for a phosphate, a sulfate or a sulfonate beside an arginine. Each of
   these is one group over all its oxygens now. Analyze such a study again.
+- A structure given as `~/protein.pdb` is read from the home folder when it is run, as
+  the check before a run read it. A hosted GUI's file picker writes paths so.
+- `fastmdx analyze --rerun` and `report --rerun` of a study that named no analyses exit 0
+  where one that the study had planned by itself cannot be made. They exited 1.
 
 ## [2.6.2] - 2026-12-31
 
