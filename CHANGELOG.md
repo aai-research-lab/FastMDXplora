@@ -88,6 +88,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   production was cut short, how much of it was kept, and that `fastmdx resume` carries
   it on; so it does of one whose resume was killed too. It read as if the run had
   ended, and "What would support it" gave a Config that extends it.
+- The figure of an umbrella study over an arc of a torsion that crosses 180 degrees
+  plots the arc in one piece, each window's line on it. What lay past 180 degrees was
+  plotted at the other end of the axis, and its windows off the curve.
 
 ## [2.6.2] - 2026-12-31
 

@@ -168,6 +168,8 @@ class PMF(Analysis):
                 "summary": summary}
 
     def plot(self, result: dict[str, Any], ax: plt.Axes) -> None:
+        from fastmdxplora.simulation.umbrella import PERIODIC_VARIABLES
+
         coordinate = result["coordinate"]
         # Along a distance, W(r): the curve a reader means by a potential of
         # mean force, flat once the two centres no longer interact. The
@@ -180,6 +182,20 @@ class PMF(Analysis):
         covered = (result.get("summary") or {}).get("covered")
         label = "W(r) = A(r) + 2kT ln r" if radial else None
         between = getattr(self, "_among", None)
+        turn, self._counted_on = 0.0, False
+        if (getattr(self, "_variable", None) in PERIODIC_VARIABLES
+                and coordinate.size > 1):
+            turn = 2.0 * np.pi
+            if (between is not None and between.shape == coordinate.shape
+                    and between[0] and between[-1] and not between.all()):
+                # An arc across the seam, plotted in one piece, the axis cut in
+                # the middle of what no window holds: cut at 180 degrees, the
+                # part past it stood at the other end, away from its windows.
+                outside = np.flatnonzero(~between)
+                first = int(outside[len(outside) // 2])
+                coordinate = np.concatenate([coordinate[first:], coordinate[:first] + turn])
+                energy, between = np.roll(energy, -first), np.roll(between, -first)
+                self._counted_on = True
         if covered and between is not None and between.shape == coordinate.shape:
             # Between the outermost windows' centres, plotted in full; beyond
             # them a bin is read from one window's tail and the end bin
@@ -213,9 +229,20 @@ class PMF(Analysis):
 
         # The windows, so a reader can see where the curve came from and
         # judge a feature sitting on a seam between two of them.
+        middle = 0.0
+        if turn:
+            # The middle of the stretch the windows hold: each is on the turn
+            # nearest it, whatever the samples' extremes left of the grid's ends.
+            held = (coordinate[between] if between is not None
+                    and between.shape == coordinate.shape and between.any() else coordinate)
+            middle = float(held.min() + held.max()) / 2.0
         for overlap in getattr(self, "_overlaps", []):
             for centre in overlap.get("centres", []):
-                ax.axvline(float(centre), color=colour("FAINT"), linewidth=0.6,
+                at = float(centre)
+                if turn:
+                    # On the axis as it is plotted, whichever turn it was asked on.
+                    at = middle + (at - middle + turn / 2.0) % turn - turn / 2.0
+                ax.axvline(at, color=colour("FAINT"), linewidth=0.6,
                            zorder=0)
 
         if getattr(self, "_unsampled", 0):
@@ -236,7 +263,9 @@ class PMF(Analysis):
             return "r, distance between the centres (nm)"
         unit = variable_unit(variable)
         if isinstance(variable, str) and variable:
-            return f"{variable.replace('_', ' ').capitalize()}" + (f" ({unit})" if unit else "")
+            return (f"{variable.replace('_', ' ').capitalize()}" + (f" ({unit})" if unit else "")
+                    + ("; past \u03c0, the angle + 2\u03c0"
+                       if getattr(self, "_counted_on", False) else ""))
         return "Collective variable"
 
     def save_data(self, result: dict[str, Any], path: Path) -> Path:
