@@ -1157,6 +1157,32 @@ class TestInTheBuilder:
         page.unroute_all(behavior="ignoreErrors")
         page.context.close()
 
+    def test_a_refused_start_is_said_in_the_status_before_the_form_is_checked_again(
+            self, browser, home_gui) -> None:
+        """Run refused: the status said "Checks pass" until the form's next
+        check answered, beside the words of the refusal."""
+        _, studies, url = home_gui
+        (studies / "small.pdb").write_text(_peptide(), encoding="utf-8")
+        page = _builder(browser, url, system="small.pdb")
+        status = "document.getElementById('run-status').dataset.state"
+        page.wait_for_function(f"() => ['ok', 'costed'].includes({status})")
+        page.wait_for_timeout(1500)
+        held = []
+        page.route("**/api/config", lambda route: held.append(route))
+        page.route("**/api/run", lambda route: route.fulfill(json={
+            "ok": False, "error": "OpenMM is missing.", "refused_for": "software"}))
+        page.evaluate("() => document.getElementById('run-start-button').click()")
+        page.wait_for_function("() => document.getElementById('run-note').textContent"
+                               " === 'OpenMM is missing.'")
+        page.wait_for_timeout(1000)
+        said = page.text_content("#run-status")
+        page.unroute("**/api/config")
+        for route in held:
+            route.continue_()
+        assert said == "Not started: OpenMM is missing."
+        assert not page.errors
+        page.context.close()
+
     def test_a_file_checked_is_not_given_the_form_s_advice(self, browser, home_gui) -> None:
         """A sound file read "one thing worth knowing", which was the form's
         10 fs timestep; and back at a refused form, "Checks pass" was the
