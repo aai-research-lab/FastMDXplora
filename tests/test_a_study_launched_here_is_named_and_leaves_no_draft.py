@@ -36,8 +36,16 @@ def test_a_launched_draft_is_not_written_back_on_reload(browser, site):  # noqa:
         page.route("**/api/run", lambda route: route.fulfill(
             status=200, content_type="application/json",
             body=json.dumps({"ok": True, "output": out, "config_path": out + "/config.yml"})))
+        # Kept as they are said: no run was started, so the server's next answer
+        # takes "Running" away, 70 ms after it on an idle machine.
+        page.evaluate("""() => {
+            const note = document.getElementById('run-note');
+            window.__said = [];
+            new MutationObserver(() => window.__said.push(note.textContent))
+                .observe(note, {childList: true, characterData: true, subtree: true});
+        }""")
         page.click("#run-start-button")
-        page.wait_for_function("() => /Running/.test(document.getElementById('run-note').textContent)")
+        page.wait_for_function("() => window.__said.some((words) => /Running/.test(words))")
         page.reload()
         page.wait_for_function("() => window.FastMDXRun && window.FastMDXRun.state.schema")
         page.wait_for_timeout(1000)
