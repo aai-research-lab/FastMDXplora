@@ -1939,6 +1939,7 @@
             if (residue) {
               location.element = element;
               residue.last = SP.atom.sourceIndex(location);
+              residue.atoms.push(residue.last);
             }
             continue;
           }
@@ -1955,6 +1956,8 @@
             icode: String(SP.residue.pdbx_PDB_ins_code(location) || "").trim(),
             resn: SP.atom.auth_comp_id(location),
             first: SP.atom.sourceIndex(location), last: SP.atom.sourceIndex(location),
+            // Each of them: a file may write a residue's hydrogens apart.
+            atoms: [SP.atom.sourceIndex(location)],
             ss: (flag & 0x2) ? "h" : ((flag & 0x4) ? "s" : "c")};
           chain.residues.push(residue);
         }

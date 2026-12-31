@@ -45,6 +45,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 - `fastmdx report --rerun` on a study of several runs no longer counts a run
   killed during its analysis as "ok": it is said unfinished, and `fastmdx
   resume` analyses it.
+- A study opened in another window or by an AI app while this one was
+  reading: an answer read before it was shown on the study after it, its
+  title, results and log with it, until the next read, and the notice could
+  name the study left.
+- The Viewer on a file that writes a chain's molecules apart (2HHB, 1HHO):
+  picking or selecting some ligands named, marked or showed another atom,
+  and on a file that writes a residue's atoms in two places the sequence
+  strip selected others with them.
 - A clone that was never installed gives its version as `0.0.0+unknown-version`. It said
   0.1.0, and a study run from it recorded that.
 

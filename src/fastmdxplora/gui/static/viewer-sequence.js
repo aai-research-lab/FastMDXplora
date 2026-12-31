@@ -124,7 +124,8 @@
         node.textContent = codeOf(r.resn);
         fragment.appendChild(node);
         state.residues.push({ chain: c.chain, row: state.rows.length, resi: r.resi,
-          icode: r.icode, resn: r.resn, first: r.first, last: r.last, ss: r.ss, node: node });
+          icode: r.icode, resn: r.resn, first: r.first, last: r.last, atoms: r.atoms,
+          ss: r.ss, node: node });
         previous = r;
         shown += 1;
       });
@@ -218,8 +219,7 @@
   function atomsOf(ks) {
     var atoms = [];
     ks.forEach(function (k) {
-      var r = state.residues[k];
-      for (var i = r.first; i <= r.last; i += 1) atoms.push(i);
+      state.residues[k].atoms.forEach(function (i) { atoms.push(i); });
     });
     return atoms;
   }
@@ -319,19 +319,13 @@
   /** The residue of an atom of the structure, or null. */
   function residueOfAtom(index) {
     var list = state.residues;
-    var lo = 0;
-    var hi = list.length - 1;
-    while (lo <= hi) {
-      var mid = (lo + hi) >> 1;
-      if (index < list[mid].first) hi = mid - 1;
-      else if (index > list[mid].last) lo = mid + 1;
-      else return mid;
+    if (state.residueByAtom?.of !== list || state.residueByAtom.size !== list.length) {
+      var map = new Map();
+      list.forEach(function (r, k) { r.atoms.forEach(function (i) { map.set(i, k); }); });
+      state.residueByAtom = { of: list, size: list.length, map: map };
     }
-    // Residues out of the atoms' order: looked for one by one.
-    for (var k = 0; k < list.length; k += 1) {
-      if (index >= list[k].first && index <= list[k].last) return k;
-    }
-    return null;
+    var found = state.residueByAtom.map.get(index);
+    return found === undefined ? null : found;
   }
 
   /* ---------------------------------------------------------------- */
