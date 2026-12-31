@@ -344,7 +344,12 @@ study's manifest places outside the study is named and left out, not looked
 for. Where one of the two did not finish, the spread is not its error: each
 difference is set against the runs' own errors, and the page says why;
 where the study's record of its runs was not read, whether they are
-replicas is said not known. **Play them beside in the Viewer**
+replicas is said not known. In a sweep of a setting and of seeds, two runs at one
+setting are repeats among the runs there, and two at different settings are set
+each against the spread of the runs at its own (`batch/repeats.py`); where one of
+those has no determined mean the difference is not judged. The table of runs on
+the Analysis page and the written comparison read all the runs at a setting
+together, which tells a smaller difference apart. **Play them beside in the Viewer**
 opens the first in the Viewer with the second played beside it (Compare
 study, below). It opens from All studies (two chosen), from a study of
 several runs (two of its runs ticked on its Overview) and from ⌘K
@@ -1207,7 +1212,7 @@ follow a link at the record itself.
 | `GET /api/stream` | Server-sent events: one `change` event each time the study's files or the run's state change, and nothing about what changed; the page then asks the routes here |
 | `GET /api/stopping` | For a study run until it is determined: the rule, each quantity's error and mean after each round with the replicas' own means, where the error would reach the target at the rate it has fallen, and the piece now running with its time here |
 | `GET /api/study-timeline` | What happened to the study on screen, newest first: each phase as it last ran, one replaced or set aside, each piece it was carried on in, with what each changed; loopback only |
-| `GET /api/runs-compared` | For a study of several runs: each run, the settings that differ, and each quantity's recorded mean with its error and whether it differs from the first run's by more than twice their combined error |
+| `GET /api/runs-compared` | For a study of several runs: each run, the settings that differ, and each quantity's recorded mean with its error and whether it differs from the first run's by more than twice their combined error; the runs at one setting of a sweep of seeds are read together (`reference_runs`, `reference_said`) |
 | `GET /artifacts/<path>` | Any file under the run root, `?download=1` to attach |
 | `POST /api/open-shared` | A shared study, `{"source": DOI, Zenodo address or zip path}`, checked file by file and opened; refused on a hosted GUI |
 | `GET /structure/topology.pdb`, `/structure/live-frame.pdb` | Structures for the viewer |

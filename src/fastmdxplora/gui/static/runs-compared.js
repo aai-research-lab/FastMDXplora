@@ -119,12 +119,15 @@
           td.title = "Not determined: " + cell.withheld;
         } else {
           td.textContent = withError(cell.mean, cell.error);
-          if (m.reference === run.run_id) {
+          if ((m.reference_runs || []).indexOf(run.run_id) >= 0) {
             td.appendChild(el("span", "runs-compared-mark is-reference", "reference"));
           } else if (cell.versus && cell.versus.resolved) {
             td.className += " is-resolved";
             var mark = el("span", "runs-compared-mark", "differs");
-            mark.title = "Differs from " + labels[m.reference] + " by " +
+            // Runs at one setting are read together (batch/repeats.py).
+            mark.title = (cell.versus.runs > 1 ? "The mean of the " + cell.versus.runs +
+              " runs at this setting differs" : "Differs") + " from " +
+              (m.reference_runs.length > 1 ? "that of " : "") + m.reference_said + " by " +
               signed(cell.versus.difference, cell.versus.error) + (m.unit ? " " + m.unit : "") +
               ", more than " + data.resolved_at + " times their combined error.";
             td.appendChild(mark);

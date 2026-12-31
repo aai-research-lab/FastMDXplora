@@ -290,6 +290,7 @@ FastMDXplora/
 │       │   ├── explorer.py        # Multi-run driver (sequential/parallel)
 │       │   ├── sweep.py           # Parameter cross-product expansion
 │       │   ├── compare.py         # Cross-run comparison report
+│       │   ├── repeats.py         # Which runs are repeats of one measurement, and the error their spread gives
 │       │   └── aggregate.py       # One table from a campaign's members, and what their spread means
 │       ├── config/
 │       │   ├── schema.py          # Config schema (single source of truth for options)

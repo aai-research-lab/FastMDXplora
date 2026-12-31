@@ -117,6 +117,8 @@ def mean_said(side: dict[str, Any] | None) -> str:
 
 def why_not(row: dict[str, Any]) -> str:
     """Why two means were not compared, so an AI model does not compare them."""
+    if why := (row.get("versus") or {}).get("why"):
+        return str(why)
     for side, name in ((row.get("first"), "the first"), (row.get("second"), "the second")):
         if not side or side.get("mean") is None:
             return f"{name} recorded no mean"
@@ -200,15 +202,38 @@ def compared(first: Path, second: Path,
             said = (f"  {row.get('label')}: {mean_said(row.get('first'))} | "
                     f"{mean_said(row.get('second'))}")
             versus = row.get("versus")
-            if versus and versus.get("error"):
+            if versus and versus.get("error_of") == "alone":
+                check = versus.get("spread_against_own") or {}
+                said += ("; two repeats of one measurement, not said to differ"
+                         + (f": their spread is {check['ratio_said']} times their own errors, "
+                            "which are too tight" if check.get("too_tight") else ""))
+            elif versus and versus.get("error"):
                 said += (f"; second minus first "
                          f"{with_error(versus['difference'], versus['error'], sign=True)} "
                          f"{row.get('unit') or ''}".rstrip()
-                         + (", resolved" if versus.get("resolved") else ", not resolved"))
+                         + (", resolved" if versus.get("resolved") else ", not resolved")
+                         + _ERROR_OF.get(str(versus.get("error_of") or ""), ""))
             else:
                 said += "; the difference is not assessed: " + why_not(row)
             lines.append(said)
+    replicas = found.get("replicas") or {}
+    if replicas:
+        also = replicas.get("also_differ") or []
+        n, of = replicas["runs"], replicas.get("of") or replicas["runs"]
+        lines.append(f"They are two of {f'the {n} finished of ' if of > n else ''}{of} runs "
+                     f"{replicas['differ']}: repeats of "
+                     "one measurement" + (f", which also differ in {', '.join(also)}" if also
+                                          else "") + ".")
+    lines += [str(found[key]) for key in ("replicas_not_used", "replicas_unknown",
+                                          "among_repeats") if found.get(key)]
     return "\n".join(lines), True
+
+
+#: Which error a difference between two runs of one study was set against.
+_ERROR_OF = {"replicas": " (against the spread of the repeated runs' means)",
+             "own": " (against the runs' own errors, larger than their repeats' spread)",
+             "mixed": " (against the spread of the repeated runs' means, or a run's own error "
+                      "where larger)"}
 
 
 class _Viewed:
