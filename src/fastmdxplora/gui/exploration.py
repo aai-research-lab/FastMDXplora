@@ -1943,7 +1943,9 @@ class DashboardRuntime:
 
         checked = check_config_file(prepared["config_path"], to_run=True,
                                     defaults=_defaults_found_from(output_dir),
-                                    base=self.exploration_root)
+                                    base=self.exploration_root,
+                                    # Hosted, nothing outside the workspace is opened.
+                                    may_open=self.hosting.inside if self.hosting is not None else None)
         if not checked["ok"]:
             _taken_back(Path(prepared["config_path"]), output_dir, made)
             # Its code at the top, as the other refusals here carry it; the
@@ -2145,7 +2147,8 @@ class DashboardRuntime:
         # defaults the run will find where it writes.
         checked = check_config_file(config_path, to_run=True,
                                     defaults=_defaults_found_from(output_dir),
-                                    base=self.exploration_root)
+                                    base=self.exploration_root,
+                                    may_open=self.hosting.inside if self.hosting is not None else None)
         if not checked["ok"]:
             return {**checked, "refused_for": "config"}
 

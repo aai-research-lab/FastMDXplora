@@ -797,7 +797,7 @@ def render_config(config: dict[str, Any], *, full: bool = False,
 
 
 def check_config_file(path: str, *, to_run: bool = False, defaults: Any = None,
-                      base: Any = None, read_structures: bool = True) -> dict[str, Any]:
+                      base: Any = None, may_open: Any = None) -> dict[str, Any]:
     """Read a config someone already has and say whether it will run.
 
     The point of writing a config is that it goes elsewhere -- edited by hand,
@@ -812,8 +812,9 @@ def check_config_file(path: str, *, to_run: bool = False, defaults: Any = None,
     required and the stopping rule checked against them, and with your
     defaults (``defaults``) filled in. Without it, as a file to open in the
     form, which may have no systems yet. ``base``: the folder the run starts
-    in, which a relative structure path is read from. ``read_structures``
-    False opens no structure it names (`before_run.refuse_what_can_be_seen`).
+    in, which a relative structure path is read from. ``may_open``
+    says of a file it names whether it may be opened
+    (`before_run.refuse_what_can_be_seen`).
     """
     import yaml
 
@@ -853,7 +854,7 @@ def check_config_file(path: str, *, to_run: bool = False, defaults: Any = None,
         except ConfigError as exc:
             return {"ok": False, "error": str(exc), **refused(exc), "path": str(target)}
     return {**check_config(data, to_run=to_run, defaults=defaults, base=base,
-                           read_structures=read_structures),
+                           may_open=may_open),
             "path": str(target)}
 
 
@@ -913,7 +914,7 @@ def _sound_with_yours(config: dict[str, Any], defaults: Any) -> bool:
 
 def check_config(data: dict[str, Any], *, to_run: bool = False,
                  defaults: Any = None, base: Any = None,
-                 read_structures: bool = True) -> dict[str, Any]:
+                 may_open: Any = None) -> dict[str, Any]:
     """The same verdict, for a config that is not on disk.
 
     Split out of :func:`check_config_file` so a config that never had a
@@ -972,7 +973,7 @@ def check_config(data: dict[str, Any], *, to_run: bool = False,
         caught = refused_before_a_run(
             data, judged if judged is not None else data,
             defaults if judged is not None else None,
-            base=Path(base) if base is not None else None, read_structures=read_structures)
+            base=Path(base) if base is not None else None, may_open=may_open)
         if caught is not None:
             return {"ok": False, "error": str(caught), **refused(caught)}
 
