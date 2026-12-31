@@ -2502,6 +2502,12 @@ def _cmd_explore(args: argparse.Namespace) -> int:
     # Single run -> flat layout; point at the project manifest.
     rc, ended = _the_study_s_exit(results, fmdx.output_dir, args)
     failed = _analyses_asked_for_that_failed(config, results)
+    if failed and kept is not None and not _analyses_asked(args):
+        # The study's record names its whole plan: what 2.6.2 planned by itself
+        # and this version leaves out was counted as asked for, exit 1.
+        failed = _asked_for_that_failed(fmdx.output_dir, failed)
+        if not failed:
+            _say_analyses_that_failed(fmdx.output_dir)
     if failed:
         # The analysis phase finishes when one of its analyses fails, and
         # the run did, with exit 0: a study whose RMSD selection could not be
@@ -2748,8 +2754,8 @@ _TOO_FEW_FRAMES = re.compile(
     r"|\b(at least|needs|only)\b.*\bframes?\b", re.IGNORECASE | re.DOTALL)
 
 
-def _analyses_asked_for_that_failed(config: dict[str, Any],
-                                    results: list[Any]) -> list[str]:
+def _analyses_asked_for_that_failed(config: dict[str, Any], results: list[Any], *,
+                                    several: bool | None = None) -> list[str]:
     """Each analysis the study asked for that ran and failed, with why.
 
     Asked for: named in `analysis.include` or given options in
@@ -2787,7 +2793,8 @@ def _analyses_asked_for_that_failed(config: dict[str, Any],
             why = str(result.get("message") or "").removeprefix(f"{name}: ").strip()
             if _TOO_FEW_FRAMES.search(why):
                 continue
-            where = f" in {run.run_id}" if len(results) > 1 else ""
+            where = (f" in {run.run_id}"
+                     if (len(results) > 1 if several is None else several) else "")
             failed.append(f"{name}{where} ({why})" if why else f"{name}{where}")
     return failed
 
@@ -2803,9 +2810,8 @@ def _analyses_that_failed(study: str | Path) -> list[str]:
         _runs_in(Path(study).expanduser()))
 
 
-def _asked_for_that_failed(study: str | Path, failed: list[str]) -> bool:
-    """Whether one of the analyses of ``study`` that failed is one it asked
-    for, as `_analyses_asked_for_that_failed` counts them of a study run
+def _asked_for_that_failed(study: str | Path, failed: list[str]) -> list[str]:
+    """Those of the analyses of ``study`` that ``failed`` that it asked for, as `_analyses_asked_for_that_failed` counts them of a study run
     whole. A run's record lists every analysis of its plan: where that is
     the plan of a run that names none (`default_plan`), only what is beside
     it, or has options, was asked for."""
@@ -2814,28 +2820,32 @@ def _asked_for_that_failed(study: str | Path, failed: list[str]) -> bool:
     import yaml
 
     if not failed:
-        return False
-    for run in _runs_in(Path(study).expanduser()):
+        return []
+    asked: list[str] = []
+    runs = _runs_in(Path(study).expanduser())
+    for run in runs:
         try:
             block = yaml.safe_load((run.output_dir / "resolved_config.yml").read_text(
                 encoding="utf-8")).get("analysis") or {}
             named = {str(name) for name in block.get("include") or []}
             left_out = {str(name) for name in block.get("exclude") or []}
             options = {name: given for name, given in (block.get("options") or {}).items() if given}
-            default = {str(name) for name in json.loads(
-                (run.output_dir / "analysis" / "analysis_manifest.json").read_text(
-                    encoding="utf-8")).get("default_plan") or named}
+            made = json.loads((run.output_dir / "analysis" / "analysis_manifest.json").read_text(
+                encoding="utf-8"))
+            default = {str(name) for name in made.get("default_plan") or named}
+            # Of an older version's default plan, where this one leaves it out.
+            older = {str(name) for name in made.get("default_left_out") or []}
         except (OSError, ValueError, AttributeError, TypeError, yaml.YAMLError):
             continue
         # The study's free energy is there only once every window has run.
         if default - left_out - {"pmf"} <= named:
-            named -= default
+            named -= default | older
         # Made of every run with a box, whatever is named.
         named.discard("image_check")
-        if _analyses_asked_for_that_failed(
-                {"analysis": {"include": sorted(named), "options": options}}, [run]):
-            return True
-    return False
+        asked += _analyses_asked_for_that_failed(
+            {"analysis": {"include": sorted(named), "options": options}}, [run],
+            several=len(runs) > 1)
+    return asked
 
 
 def _carried_nothing_on(answer: dict[str, Any]) -> bool:
