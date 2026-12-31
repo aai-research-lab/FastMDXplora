@@ -123,6 +123,20 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   given together. Ten changes in the whole run were enough, so a mode seen in one frame
   had a probability of 1, and most of the others rested on one change. The report says
   for how many modes, and no longer names counts that `options.json` does not hold.
+- A nucleic acid has its bonds, whatever force field named it. No nucleotide was bonded to
+  the next, in one prepared here too, so in a box not much larger a strand was torn apart
+  as it was made whole (a radius of gyration of 1.285 nm for 1.036). In a PDB or GRO file
+  AMBER's first and last nucleotides (DA5, RA3), CHARMM's ADE and modified ones had few
+  bonds or none, and the 2'-hydroxyl of CHARMM's RNA a wrong one, so hydrogen bonds were
+  missed (14.1 for 20.2). The primed atoms of a GRO file (C1', O5') had no mass and no
+  element. `nucleic` selects CHARMM's names as well, and where `protein` finds nothing in
+  a nucleic acid, the refusal says so.
+- LSN, TYM and QLN are a protein's residue only where their atoms are one's, and ADE a
+  nucleotide's only with its sugar or phosphate: each is a ligand's name too. A ligand of
+  the first three was counted in `protein`, and a bound adenine was called A and could not
+  be named as the ligand.
+- Where a trajectory has no hydrogens, that hydrogen bonds are left out is said once, not
+  twice, not at all where other analyses are asked for, and in the report too.
 
 ## [2.6.2] - 2026-12-31
 

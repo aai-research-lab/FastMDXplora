@@ -972,6 +972,10 @@ class Analysis(ABC):
             raise StudyError(
                 f"Atom selection {self.selection!r} matched zero atoms in "
                 f"this trajectory."
+                + (" It holds no protein; `nucleic` selects its nucleic acid."
+                   if "protein" in self.selection and any(
+                       r.is_nucleic for r in traj.topology.residues) and not any(
+                       r.is_protein for r in traj.topology.residues) else "")
             , code="analysis.selection.empty")
         return idx
 

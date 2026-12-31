@@ -175,6 +175,28 @@ def test_no_hydrogens_is_no_count_of_hydrogen_bonds(tmp_path: Path, in_water: bo
     assert "hbonds is left out" in caplog.text
 
 
+def test_what_is_left_out_for_want_of_hydrogens_is_said_once_and_in_the_report(
+        tmp_path: Path, caplog) -> None:
+    from fastmdxplora.analysis.orchestrator import AnalysisOrchestrator, available_analyses
+    from fastmdxplora.report.document import _results_section
+
+    whole = _peptide(["GLY", "ASP", "GLY"])
+    heavy = whole.atom_slice(whole.topology.select("not element H"))
+    traj, top = _saved(tmp_path, heavy, "pdb")
+    for asked, times in ((None, 1), (["rg"], 0)):
+        study = tmp_path / f"study{times}"
+        caplog.clear()
+        left = [n for n in available_analyses() if n not in ("rg", "hbonds")]
+        planner = AnalysisOrchestrator(traj, top, output_dir=str(study / "analysis"))
+        planner.run(include=asked, exclude=None if asked else left)
+        assert caplog.text.count("hbonds is left out") == times
+        (study / "report").mkdir()
+        assert _results_section(study).count("hbonds is left out") == times
+    planner.run(exclude=left)
+    planner.run(include=["rg"])
+    assert "hbonds is left out" not in _results_section(study)
+
+
 # --- where one chain ends and the next begins --------------------------------
 
 def _joined(first: list[str], second: list[str], *, names: tuple[str, str] = ("GLY", "GLY"),
@@ -280,6 +302,36 @@ def test_an_alanine_cut_to_cal_is_protein() -> None:
     complete_protein_bonds(topology)
     assert len(topology.select("protein")) == 5
     assert topology.n_bonds == 4
+
+
+_OWN = {"LSN": "CB CG CD CE NZ", "TYM": "CB CG CD1 CD2 CE1 CE2 CZ OH", "QLN": "CB CG CD OE1 NE2"}
+
+
+@pytest.mark.parametrize(("name", "called"), [("LSN", "LYS"), ("TYM", "TYR"), ("QLN", "GLN")])
+@pytest.mark.parametrize(("atoms", "in_a_chain"), [
+    ("N CA C O {own}", True), ("CA", True),
+    # A ligand that carries an amino acid, and one that does not.
+    ("N CA C O {own} P O1P C1' N9", False), ("N1 C2 C3 O4", False)])
+def test_a_name_of_a_residue_and_of_a_ligand_is_read_by_the_atoms(
+        name: str, called: str, atoms: str, in_a_chain: bool) -> None:
+    from fastmdxplora.ligand_detection import detect_ligands
+    from fastmdxplora.protein_names import standard_name
+    from fastmdxplora.simulation.metadynamics import detect_ligand
+
+    topology = md.Topology()
+    residue = topology.add_residue(name, topology.add_chain(), 1)
+    for atom in atoms.format(own=_OWN[name]).split():
+        topology.add_atom(atom, md.element.get_by_symbol(atom[0]), residue)
+    assert detect_ligand(topology) == (None if in_a_chain else name)
+    # Of a chain or not is told there before it is asked (`part_of_a_chain`).
+    assert detect_ligands([("A", name, "1")])["resnames"] == [name]
+    assert len(topology.select("protein")) == (topology.n_atoms if in_a_chain else 0)
+    complete_protein_bonds(topology)
+    assert len(topology.select(f"resname {name}")) == topology.n_atoms
+    assert standard_name(name) == called
+    if in_a_chain:
+        assert residue.code == {"LYS": "K", "TYR": "Y", "GLN": "Q"}[called]
+        assert topology.n_bonds >= topology.n_atoms - 1
 
 
 @pytest.mark.parametrize(("atoms", "cap"), [

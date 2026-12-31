@@ -294,6 +294,8 @@ class AnalysisOrchestrator:
         self.results: dict[str, AnalysisResult] = {}
         #: Said where the plan leaves the image check out by name.
         self.image_check_left_out: str | None = None
+        #: Said where it leaves hydrogen bonds out, for want of hydrogens.
+        self.hydrogens_left_out: str | None = None
 
     # ------------------------------------------------------------------
     # Public entry point
@@ -334,8 +336,9 @@ class AnalysisOrchestrator:
             residues._INSERTION_CODES.clear()
             residues._INSERTION_CODES.update(codes)
 
+        self.hydrogens_left_out = None
         plan = self._build_plan(include, exclude, options)
-        self.default_plan = self._build_plan(None, None)
+        self.default_plan = self._build_plan(None, None, said=False)
         self._say_what_a_fit_would_spoil(plan)
         # The image check first, so its finding is there for every analysis
         # of the same frames after it.
@@ -573,8 +576,13 @@ class AnalysisOrchestrator:
         include: list[str] | None,
         exclude: list[str] | None,
         options: dict[str, dict[str, Any]] | None = None,
+        *,
+        said: bool = True,
     ) -> list[str]:
+        """The analyses to run, in order. ``said=False`` for a plan that is only
+        recorded beside the one that runs: what it leaves out is not said."""
         all_names = list(_REGISTRY.keys())
+        without_hydrogens: dict[str, str] = {}
         has_ligand = bool(self.ligand_resname)
 
         has_water = any(
@@ -763,12 +771,19 @@ class AnalysisOrchestrator:
             protein = traj.topology.select("protein")
             if has_polar_hydrogens(traj.topology, protein if len(protein) else None):
                 return True
-            logger.warning(
-                "%s is left out: no nitrogen or oxygen of the %s has a hydrogen in this "
-                "trajectory, so no hydrogen bond can be seen. A trajectory written without its "
-                "hydrogens does this: give the one that has them.",
-                name, "protein" if len(protein) else "molecules")
+            without_hydrogens[name] = "protein" if len(protein) else "molecules"
             return False
+
+        def _planned(names: list[str]) -> list[str]:
+            if without_hydrogens and said:
+                left, of = list(without_hydrogens), next(iter(without_hydrogens.values()))
+                self.hydrogens_left_out = (
+                    f"{' and '.join(left)} {'is' if len(left) == 1 else 'are'} left out: no "
+                    f"nitrogen or oxygen of the {of} has a hydrogen in this trajectory, so no "
+                    "hydrogen bond can be seen. A trajectory written without its hydrogens does "
+                    "this: give the one that has them.")
+                logger.warning("%s", self.hydrogens_left_out)
+            return names
 
         def _solute_ok(name: str) -> bool:
             """A check of the solute against its own images needs a solute:
@@ -928,7 +943,7 @@ class AnalysisOrchestrator:
                     and _box_ok(_IMAGE_CHECK) and _solute_ok(_IMAGE_CHECK)):
                 self.image_check_left_out = IMAGE_CHECK_EXCLUDED
                 logger.info("%s", IMAGE_CHECK_EXCLUDED)
-            return [
+            return _planned([
                 n for n in all_names
                 if n not in exclude and _ligand_ok(n) and _water_ok(n)
                 and _amide_ok(n) and _polar_ok(n) and _bfactor_ok(n) and _state_ok(n)
@@ -936,16 +951,17 @@ class AnalysisOrchestrator:
                 and _umbrella_ok(n) and _metadynamics_ok(n)
                 and _steered_ok(n) and _fold_ok(n)
                 and _alignable(n) and _solute_ok(n)
-            ]
+            ])
 
         # Default plan: everything except ligand-only analyses when there is
         # no ligand. With a ligand, the ligand analyses run automatically.
-        return [n for n in all_names
-                if _ligand_ok(n) and _water_ok(n) and _amide_ok(n) and _polar_ok(n)
-                and _bfactor_ok(n) and _state_ok(n) and _box_ok(n)
-                and _named_ok(n) and _bilayer_ok(n) and _umbrella_ok(n)
-                and _metadynamics_ok(n) and _steered_ok(n)
-                and _fold_ok(n) and _alignable(n) and _solute_ok(n)]
+        return _planned([
+            n for n in all_names
+            if _ligand_ok(n) and _water_ok(n) and _amide_ok(n) and _polar_ok(n)
+            and _bfactor_ok(n) and _state_ok(n) and _box_ok(n)
+            and _named_ok(n) and _bilayer_ok(n) and _umbrella_ok(n)
+            and _metadynamics_ok(n) and _steered_ok(n)
+            and _fold_ok(n) and _alignable(n) and _solute_ok(n)])
 
     def _merge_options(
         self,
@@ -1152,6 +1168,8 @@ class AnalysisOrchestrator:
                if getattr(self, "default_plan", None) else {}),
             **({"image_check_left_out": self.image_check_left_out}
                if getattr(self, "image_check_left_out", None) else {}),
+            **({"hydrogens_left_out": self.hydrogens_left_out}
+               if getattr(self, "hydrogens_left_out", None) else {}),
             # The same facts under the names a config uses, so the run's
             # resolved config can carry them. `include` is the one that
             # matters: left unset it means "the default set of measures",

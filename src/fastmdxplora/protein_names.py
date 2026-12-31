@@ -28,6 +28,10 @@ beside it (CYX is C, HIE is H; a cap has none), which `Residue.code` and
 `Topology.to_fasta` read and which raised on an unlisted name. One name is
 taken out: CAL, which CHARMM and NAMD give a calcium ion. Counted as protein, it
 was in the radius of gyration, the surface and the first peak of g(r).
+
+A few names are a residue's of a force field and a ligand's of the Protein Data
+Bank as well (TYM, ADE). Whose a residue is, is told by its atoms: `protein` and
+`nucleic` ask :func:`is_protein` and :func:`is_nucleotide` here.
 """
 
 from __future__ import annotations
@@ -39,7 +43,7 @@ from typing import Any
 #: Amino-acid residue names that force fields write and MDTraj does not
 #: count as protein, each with its one-letter code (None for a cap):
 #: AMBER (CYX, ASH, HID, HIE, HSP; the NHE and NH2 caps), CHARMM (HSD in
-#: MDTraj 1.10; ASPP, GLUP, LSN) and GROMACS, whose own force fields and those
+#: MDTraj 1.10; ASPP, GLUP) and GROMACS, whose own force fields and those
 #: it carries name a residue by its protons (HISD, HISE, HISH, HISA, HISB, HIS1,
 #: HIS2, CYS1, CYS2, CYSH, CYSS, LYSH, LYSN, ASPH, GLUH). A residue
 #: missing here is left out of `protein`: with two LYSH a radius of gyration
@@ -51,7 +55,7 @@ VARIANT_CODES: dict[str, str | None] = {
     "LYSN": "K", "ASPH": "D", "GLUH": "E",
     "HISA": "H", "HISB": "H", "HIS1": "H", "HIS2": "H", "HISP": "H",
     "CYSH": "C", "CYSS": "C", "LYSH": "K", "ARGN": "R",
-    "ASPP": "D", "GLUP": "E", "LSN": "K", "TYM": "Y", "QLN": "Q",
+    "ASPP": "D", "GLUP": "E",
 }
 
 _THREE_LETTERS = {
@@ -66,6 +70,31 @@ VARIANT_CODES.update({end + name: code for code, name in _THREE_LETTERS.items()
 VARIANT_CODES.update({end + name: code for end in ("N", "C") for name, code in (
     ("CYX", "C"), ("HID", "H"), ("HIE", "H"), ("HIP", "H"))})
 
+#: A neutral lysine, a tyrosine's anion and a second glutamine of force
+#: fields, which are ligands of the Protein Data Bank as well: a residue of a
+#: protein only where it has no heavy atom that such a residue lacks.
+BY_ITS_ATOMS = {"LSN": "LYS", "TYM": "TYR", "QLN": "GLN"}
+_OF_ANY_RESIDUE = frozenset("N CA C O CB OXT OT1 OT2 OC1 OC2 O1 O2".split())
+_HEAVY_ATOMS = {
+    "LSN": _OF_ANY_RESIDUE | {"CG", "CD", "CE", "NZ"},
+    "TYM": _OF_ANY_RESIDUE | {"CG", "CD1", "CD2", "CE1", "CE2", "CZ", "OH"},
+    "QLN": _OF_ANY_RESIDUE | {"CG", "CD", "OE1", "NE2"},
+}
+
+#: Nucleotides: MDTraj 1.11's names, AMBER's for the first, the last and one
+#: alone among them, with the names that it lacks, CHARMM's (ADE) and AMBER's
+#: older ones. MDTraj 1.10 and before know none.
+_NUCLEOTIDES = {
+    **{first + base + end: base for first in ("", "D", "R") for base in "ACGU"
+       for end in ("", "3", "5", "N")},
+    **{"DT" + end: "T" for end in ("", "3", "5", "N")},
+    "T": "T", "I": "I", "DI": "I", "DAP": "A", "DCP": "C",
+    "ADE": "A", "CYT": "C", "GUA": "G", "THY": "T", "URA": "U",
+}
+#: A base alone is a ligand by these names; MDTraj calls it A on reading a file.
+BASES = {"A": "ADE", "C": "CYT", "G": "GUA", "U": "URA", "DA": "ADE", "DC": "CYT",
+         "DG": "GUA", "DT": "THY"}
+
 #: The other names MDTraj itself counts, whose residue is one of the twenty.
 _ALSO = {"CYM": "CYS", "HIP": "HIS", "HSE": "HIS", "GLH": "GLU", "LYN": "LYS"}
 
@@ -79,10 +108,51 @@ def standard_name(name: str) -> str | None:
     name = str(name).strip().upper()
     if name in _ALSO:
         return _ALSO[name]
+    if name in BY_ITS_ATOMS:
+        return BY_ITS_ATOMS[name]
     code = VARIANT_CODES.get(name)
     if code is not None:
         return _THREE_LETTERS[code]
     return name if name in _THREE_LETTERS.values() else None
+
+
+def _symbol(atom: Any) -> str:
+    return getattr(atom.element, "symbol", "") or ""
+
+
+def is_protein(residue: Any) -> bool:
+    """MDTraj's answer by the name, and by the atoms where a ligand has it too."""
+    import mdtraj.core.topology as topology
+
+    if residue.name in topology._PROTEIN_RESIDUES:
+        return True
+    of = _HEAVY_ATOMS.get(residue.name)
+    if of is None:
+        return False
+    heavy = {atom.name for atom in residue.atoms if _symbol(atom) != "H"}
+    return bool(heavy) and heavy <= of
+
+
+def is_base_alone(residue: Any) -> bool:
+    """The atoms of a base (four carbons, two nitrogens or more) and nothing of a
+    sugar or a phosphate: a bound adenine."""
+    if any("'" in atom.name or "*" in atom.name or atom.name == "P" for atom in residue.atoms):
+        return False
+    symbols = [_symbol(atom) for atom in residue.atoms]
+    return symbols.count("C") >= 4 and symbols.count("N") >= 2
+
+
+def is_nucleotide(residue: Any) -> bool:
+    """A nucleotide by its name and by what it holds: ADE is adenine as well, IN
+    and I are ions. CHARMM's names count where the sugar or the phosphate is."""
+    name = str(getattr(residue, "name", "")).strip().upper()
+    if name not in _NUCLEOTIDES:
+        return False
+    names = {atom.name for atom in residue.atoms}
+    if any("'" in one or "*" in one or one == "P" for one in names):
+        return True
+    return name not in ("ADE", "CYT", "GUA", "THY", "URA") and name not in names \
+        and not is_base_alone(residue)
 
 PROTEIN_VARIANTS: frozenset[str] = frozenset(VARIANT_CODES)
 
@@ -96,7 +166,8 @@ _TOPOLOGY = "mdtraj.core.topology"
 
 
 def recognise_variants() -> None:
-    """Add :data:`VARIANT_CODES` to MDTraj's protein residues and codes.
+    """Add :data:`VARIANT_CODES` to MDTraj's protein residues and codes, and
+    have `protein` and `nucleic` ask the atoms where a name does not say.
 
     Idempotent. `Residue.is_protein` reads `_PROTEIN_RESIDUES` from
     `mdtraj.core.topology`'s namespace at each call, which is where the
@@ -109,6 +180,15 @@ def recognise_variants() -> None:
 
     for name, code in VARIANT_CODES.items():
         names._AMINO_ACID_CODES.setdefault(name, code)
+    for name, called in BY_ITS_ATOMS.items():
+        names._AMINO_ACID_CODES[name] = next(
+            code for code, three in _THREE_LETTERS.items() if three == called)
+    nucleic = getattr(names, "_NUCLEIC_ACID_CODES", None)
+    if nucleic is not None:
+        for name, code in _NUCLEOTIDES.items():
+            nucleic.setdefault(name, code)
+    topology.Residue.is_protein = property(is_protein)
+    topology.Residue.is_nucleic = property(is_nucleotide)
     wanted = (frozenset(topology._PROTEIN_RESIDUES) | PROTEIN_VARIANTS) - NOT_PROTEIN
     if wanted != topology._PROTEIN_RESIDUES:
         topology._PROTEIN_RESIDUES = wanted
