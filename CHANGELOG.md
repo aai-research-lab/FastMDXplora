@@ -178,6 +178,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   said that none of them was recorded.
 - On a hosted GUI, Check refuses an output folder outside the workspace, as Run does, and
   takes a report title that starts with a slash for words, not for a file.
+- The comparison of a study's runs no longer says that their settings differ where one run
+  only does not list the image check, which every plan has.
 - `fastmdx analyze --ligand-resname BEN`, and `analysis.ligand_resname` in a config, name the
   ligand of a trajectory of your own. The flag was in the documentation and refused each time.
   A name that the trajectory does not hold is refused, with those that it does.

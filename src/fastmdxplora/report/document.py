@@ -1800,6 +1800,10 @@ def _convergence_section(project_root: Path) -> str:
             "Every observable equilibrated and carries enough independent observation "
             "to average. That is a statement about sampling, not about whether "
             "the force field describes the system."
+            + (" It takes each frame for one of its own time: the Summary says where this "
+               "trajectory's times go back or skip."
+               if (_load_json_safely(project_root / "analysis" / "analysis_manifest.json")
+                   or {}).get("uneven_clock") else "")
         )
         lines.append("")
     return "\n".join(lines)

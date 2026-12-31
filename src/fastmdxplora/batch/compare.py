@@ -1227,6 +1227,10 @@ def _settings_that_differ(root: Path, runs: list[dict[str, Any]], axis: str | No
            for _label, one in flat):
         # Filled from the run's own temperature, which is said.
         named = [name for name in named if name != "setup.temperature_K"]
+    if len({frozenset(map(str, one.get("analysis.include") or ())) - {"image_check"}
+            for _label, one in flat}) == 1:
+        # The image check joins any plan, so a run carried on may not list it.
+        named = [name for name in named if name != "analysis.include"]
     # Written, and never given to PLUMED: a study before 2.6.2 whose runs were
     # to differ in a hill's height had `height: 2.0` and `3.0`, and all at 1.2.
     unused = [name for name in dict.fromkeys([*map(str, sweep), *named])

@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import yaml
 
 ATOMS = "ATOM      1  N   ALA A   1       0.0     0.0     0.0  1.00  0.00           N\n"
@@ -152,3 +153,21 @@ def test_a_setting_no_run_used_is_not_a_difference_between_them(tmp_path) -> Non
                                           "high": block(3.0, pace_steps=500)})
     assert "never used" in said and "| `simulation.metadynamics.pace_steps` | " in said
     assert "| `simulation.metadynamics.height` |" not in said
+
+
+@pytest.mark.parametrize("other, differ", [(["rg", "rmsd"], False), (["rg"], True)])
+def test_the_image_check_in_one_run_s_list_is_no_other_setting(tmp_path, other, differ) -> None:
+    """It joins any plan, and a run carried on did not list it: the comparison
+    said that the runs did not have the same settings."""
+
+    from fastmdxplora.batch.compare import _settings_that_differ
+
+    runs = []
+    for name, include in (("a", ["image_check", "rg", "rmsd"]), ("b", other)):
+        folder = tmp_path / "runs" / name
+        folder.mkdir(parents=True)
+        (folder / "resolved_config.yml").write_text(yaml.safe_dump(
+            {"system": "1L2Y", "analysis": {"include": include}}), encoding="utf-8")
+        runs.append({"run_id": name, "output_dir": str(folder)})
+    said = "\n".join(_settings_that_differ(tmp_path, runs, None, {}))
+    assert ("analysis.include" in said) is differ
