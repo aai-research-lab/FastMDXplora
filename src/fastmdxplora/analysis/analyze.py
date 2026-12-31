@@ -120,6 +120,16 @@ def own_frames(project_root: Path) -> tuple[Path, Path]:
     return joined or root / "simulation" / "production.dcd", topology
 
 
+def _a_copy_of(trajectory: Path, own: Path) -> bool:
+    """Whether the one file is a copy of the other, byte for byte."""
+    import filecmp
+
+    try:
+        return filecmp.cmp(trajectory, own, shallow=False)
+    except OSError:
+        return False
+
+
 def _another_study_s(topology: Path, root: Path) -> bool:
     """Whether ``topology`` is one another study's simulation wrote."""
     from fastmdxplora.config.recorded import the_study_that_ran
@@ -228,8 +238,14 @@ def run(
             top_path = _topology_of_ones_own(traj_path)
     else:
         top_path = own_topology
+    a_copy = False
     if trajectory and own_path.is_file() and Path(traj_path).is_file():
-        if not Path(traj_path).samefile(own_path):
+        if not Path(traj_path).samefile(own_path) and _a_copy_of(traj_path, own_path):
+            # Read by the run's own clock, which a DCD does not hold.
+            a_copy = True
+            logger.info("%s is a copy of this study's own trajectory, and is read as it.",
+                        traj_path)
+        elif not Path(traj_path).samefile(own_path):
             within = Path(traj_path).resolve().is_relative_to(project_root.resolve())
             logger.warning(
                 "The analyses read %s, which is %s. To go back to its own: "
@@ -245,7 +261,7 @@ def run(
 
     presenter = getattr(orchestrator, "_presenter", None)
     interval, given = _interval_to_read_with(
-        project_root, traj_path, own_path, saving_interval_ps)
+        project_root, own_path if a_copy else traj_path, own_path, saving_interval_ps)
     _refuse_an_interval_the_file_denies(traj_path, top_path, saving_interval_ps)
 
     # A study that asked for no production (`duration_ns: 0`) has nothing to
