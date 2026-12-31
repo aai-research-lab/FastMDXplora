@@ -1141,26 +1141,52 @@ def last_segment(study: str | Path) -> Path:
 
 def _stopped_in_production(folder: Path) -> bool:
     """Whether a piece reached a checkpoint of its production, which is as far
-    as it counts (`production_done_ns`)."""
+    as it counts (`production_done_ns`). A share leaves the checkpoint out
+    and keeps its record."""
+    from fastmdxplora.analysis.joining import opened_from_a_share
     from fastmdxplora.simulation.runner import read_checkpoint_sidecar
 
     checkpoint = folder / "simulation" / "checkpoint.chk"
-    return _records.is_file(checkpoint) and str(
+    return (_records.is_file(checkpoint) or opened_from_a_share(folder)) and str(
         (read_checkpoint_sidecar(checkpoint) or {}).get("stage") or "") == "production"
 
 
 def _pieces_that_ran(root: Path) -> list[Any]:
     """The study's pieces, its first run among them where its trajectory was
-    converted and deleted: gone from the folder, it still ran."""
-    from fastmdxplora.analysis.joining import SegmentPiece, _finished, survey_segments
+    converted and deleted, or left out of a share: gone from the folder, it
+    still ran."""
+    from fastmdxplora.analysis.joining import (
+        SegmentPiece,
+        _finished,
+        opened_from_a_share,
+        survey_segments,
+    )
 
     pieces = survey_segments(root)
     own = root / "simulation"
     if (pieces and pieces[0].index > 0 and not _records.is_dir(root / "segment-000")
-            and _records.is_file(own / "checkpoint.chk")):
+            and (_records.is_file(own / "checkpoint.chk")
+                 or (opened_from_a_share(root)
+                     and (_finished(own) or _records.is_file(own / "checkpoint.chk.json"))))):
         pieces.insert(0, SegmentPiece(index=0, directory=root, trajectory=None,
                                       finished=_finished(own), config_digest=""))
     return pieces
+
+
+def _a_piece_no_record_counts(root: Path) -> bool:
+    """Whether a share packed before checkpoints' records went in holds a
+    piece that says nothing of what it ran, one that was stopped: a sum
+    without it is short, so none is made."""
+    from fastmdxplora.analysis.joining import opened_from_a_share
+
+    if not opened_from_a_share(root):
+        return False
+    folders = [root, *(folder for folder in _records.glob(root, "segment-*")
+                       if folder.name[8:].isdigit())]
+    ran = [folder for folder in folders if _records.is_dir(folder / "simulation")]
+    if any(_records.is_file(folder / "simulation" / "checkpoint.chk.json") for folder in ran):
+        return False
+    return any(not _ran_by_its_records(folder, {}, {}) for folder in ran)
 
 
 def extended_production(study: str | Path) -> tuple[float, int] | None:
@@ -1188,6 +1214,8 @@ def extended_production(study: str | Path) -> tuple[float, int] | None:
         # A piece's config that does not read: what it ran is not known, so
         # nothing is summed (`production_unreadable` says why).
         if production_unreadable(study) is not None:
+            return None
+        if _a_piece_no_record_counts(Path(study)):
             return None
         ran = [piece for piece in _pieces_that_ran(Path(study))
                if piece.trajectory is not None or piece.finished
@@ -1309,6 +1337,7 @@ def production_done_ns(study: str | Path) -> float:
     """Production across the pieces of this study: each finished piece at
     its length, each stopped one as far as its checkpoint, and a piece
     stopped before its first checkpoint not at all."""
+    from fastmdxplora.analysis.joining import opened_from_a_share
     from fastmdxplora.simulation.runner import read_checkpoint_sidecar
 
     root = Path(study)
@@ -1331,21 +1360,44 @@ def production_done_ns(study: str | Path) -> float:
         # Stopped before its first checkpoint, a piece kept nothing: what it
         # ran is run again from the checkpoint before it. It was counted at
         # the length it was asked for.
-        if not found.finished and not _records.is_file(checkpoint):
+        side = read_checkpoint_sidecar(checkpoint) or {}
+        # A share leaves the checkpoint out and keeps its record.
+        shared = not _records.is_file(checkpoint) and opened_from_a_share(folder)
+        if not found.finished and not _records.is_file(checkpoint) and not (shared and side):
             continue
         # Killed between writing the checkpoint and its record of itself:
         # nothing says how far it got, so it counts nothing, as one killed
         # just before the checkpoint does.
-        if not found.finished and str((read_checkpoint_sidecar(checkpoint) or {})
-                                      .get("stage") or "") != "production":
+        if not found.finished and str(side.get("stage") or "") != "production":
             continue
         config, _why = _read_config(resolved)
         if config is None:
+            continue
+        if shared:
+            # No checkpoint to carry it on from: counted from its records.
+            # The study's own config is no guide, holding the whole study's
+            # length once its pieces are joined.
+            total += _ran_by_its_records(folder, config, side)
             continue
         piece = continuation_of(folder)
         total += piece.production_done_ns if piece.production_done_ns else float(
             (config.get("simulation") or {}).get("duration_ns") or 0.0)
     return round(total, 9)
+
+
+def _ran_by_its_records(folder: Path, config: dict[str, Any],
+                        side: dict[str, Any]) -> float:
+    """What a piece ran, in ns, where there is no checkpoint: the step its
+    checkpoint's record holds, else the length its own record says."""
+    if str(side.get("stage") or "") == "production" and side.get("step"):
+        dt_fs = float((config.get("simulation") or {}).get("timestep_fs") or 2.0)
+        return int(side["step"]) * dt_fs * 1e-6
+    try:
+        record = json.loads(_records.read_text(
+            folder / "simulation" / "simulation_parameters.json", encoding="utf-8"))
+        return float(record.get("duration_ns_actual") or 0.0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0.0
 
 
 def adds_no_frame(named: str, wanted_ns: float, interval: int | None,
@@ -2603,7 +2655,11 @@ ASKED_OF_IT = "asked.yml"
 def _a_segment_never_checkpointed(root: Path) -> Path | None:
     """The study's last extension where it stopped before its first
     checkpoint (`_set_aside_a_segment_never_checkpointed`), else None."""
-    from fastmdxplora.analysis.joining import survey_segments
+    from fastmdxplora.analysis.joining import (
+        _says_how_long_it_ran,
+        opened_from_a_share,
+        survey_segments,
+    )
 
     pieces = survey_segments(root)
     if len(pieces) < 2:
@@ -2622,6 +2678,10 @@ def _a_segment_never_checkpointed(root: Path) -> Path | None:
     said = str((read_checkpoint_sidecar(checkpoint) or {}).get("stage") or "")
     if ((checkpoint.is_file() and said == "production")
             or (simulation / "state_final.xml").is_file()):
+        return None
+    # A share leaves both out: a segment its records say ran is not set aside.
+    if (not checkpoint.is_file() and opened_from_a_share(last.directory)
+            and (said == "production" or _says_how_long_it_ran(simulation))):
         return None
     # Asked again just before it is moved: a run begun since the first ask.
     return None if _still_running(last.directory) else last.directory

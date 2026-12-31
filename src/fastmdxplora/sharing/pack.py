@@ -89,12 +89,14 @@ _NEVER_PHASES = frozenset({"scratch", "previous", "deposit"})
 
 #: Left out unless everything is asked for: what only a run needs (the
 #: solvated system, the force field as OpenMM built it, the states), what
-#: setup made on the way, the report's downloads and the logs.
+#: setup made on the way, the report's downloads and the logs. A checkpoint's
+#: record (`checkpoint.chk.json`) goes in: it says how far a run or a piece
+#: got, and without it an extended study opened shorter than it ran.
 _ONLY_ALL_NAMES = frozenset({
     "system.xml", "state.xml", "integrator.xml", "solvated.pdb", "state_final.xml",
     "state_minimized.xml", "complex_for_pka.pdb", "retained.pdb", "report.pdf",
     "slides.pptx", "dashboard.html", "simulation.log", "fastmdxplora.log",
-    "checkpoint.chk.json", "checkpoint.chk.sha256",
+    "checkpoint.chk.sha256",
     # A checkpoint's set a kill left part moved (`runner._write_checkpoint_set`):
     # its waiting files go with the checkpoint they belong to, never without it.
     "checkpoint.chk.new", "checkpoint.chk.json.new", "checkpoint.chk.sha256.new"})

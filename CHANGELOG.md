@@ -55,6 +55,8 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   strip selected others with them.
 - A clone that was never installed gives its version as `0.0.0+unknown-version`. It said
   0.1.0, and a study run from it recorded that.
+- A shared study that was extended, or killed and resumed, opens at the length
+  it ran. A share now carries each checkpoint's record (not the checkpoint).
 
 ## [2.6.2] - 2026-12-31
 
