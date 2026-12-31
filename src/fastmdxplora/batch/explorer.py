@@ -2404,6 +2404,39 @@ class BatchExplorer:
                 # Not one that is as it was: the disk may be full.
                 _put_in_place(path, text)
 
+    def _start_from_the_study_s_own_system(self) -> None:
+        """Leave out the start of each window that the study's record names,
+        where the study prepared a system of its own: its windows run again
+        share that one. A phase run again (`fastmdx analyze --rerun`) writes
+        each window's start into the record by its path, and in a study moved,
+        with another made at its old place, that path is the other's system.
+        A start the config gives otherwise is left as given."""
+        import yaml
+
+        if not _a_prepared_system_is_there(self.output_dir / "shared_setup" / "setup"):
+            return
+        starts = ("setup_from", "prepared_from")
+        given = (self._raw or {}).get("simulation") or {}
+        if any(given.get(key) for key in starts):
+            return  # Given for every window: the system prepared here is not theirs.
+        for spec in self.run_specs:
+            named = self._named_prepared_system(spec)
+            if not named:
+                continue
+            try:
+                its = (yaml.safe_load((self._run_output_dir(spec) / "resolved_config.yml")
+                                      .read_text(encoding="utf-8")) or {}).get("simulation") or {}
+            except (OSError, yaml.YAMLError, AttributeError):
+                return
+            if named not in [its.get(key) for key in starts]:
+                return
+        for holder in [*((self._raw or {}).get("systems") or []),
+                       *(spec.options for spec in self.run_specs)]:
+            simulation = holder.get("simulation") if isinstance(holder, dict) else None
+            if isinstance(simulation, dict):
+                holder["simulation"] = {key: value for key, value in simulation.items()
+                                        if key not in starts}
+
     def _make_way_for_the_windows_named(self) -> None:
         """Move the windows to be run again aside, once the rest are checked.
 
@@ -2423,6 +2456,7 @@ class BatchExplorer:
             windows_run_otherwise,
         )
 
+        self._start_from_the_study_s_own_system()
         plan = self._window_set()
         if plan is None:
             raise StudyError(
