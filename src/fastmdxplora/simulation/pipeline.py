@@ -425,9 +425,25 @@ def _named_so(place: Path, name: Any) -> bool:
 
 def _places_named(study: Path, name: Any) -> list[Path]:
     given = Path(str(name)).expanduser()
-    if given.is_absolute():
-        return [given]
-    return [base / given for base in (study, *study.resolve().parents, Path.cwd())]
+    places = ([given] if given.is_absolute() else
+              [base / given for base in (study, *study.resolve().parents, Path.cwd())])
+    if any(place.exists() for place in places):
+        return places
+    return places + _moved_with_its_study(study, name)
+
+
+def _moved_with_its_study(run: Path, name: Any) -> list[Path]:
+    """Where a study's own shared system, or a window's seed, is once the
+    study has moved: its runs name it by the path the study had then. Looked
+    at only where nothing is at that path."""
+    run = run.resolve()
+    if run.parent.name != "runs":
+        return []
+    parts = Path(str(name)).expanduser().parts
+    for at in reversed(range(len(parts))):
+        if parts[at] in ("shared_setup", "seeds"):
+            return [run.parent.parent.joinpath(*parts[at:])]
+    return []
 
 
 def _system_in_the_checkpoint(study: Path) -> str | None:
@@ -507,8 +523,11 @@ def setup_records_of(run_dir: str | Path) -> Path | None:
     if taken is not None:
         candidates.append(taken)
     candidates.append(run / "setup")
-    candidates.extend(where_a_prepared_system_sits(_as_named(named))
-                      for named in _setup_from_recorded(run))
+    candidates.extend(where_a_prepared_system_sits(place)
+                      for named in _setup_from_recorded(run)
+                      for place in (_as_named(named), *(
+                          () if _as_named(named).exists()
+                          else _moved_with_its_study(run, named))))
     for candidate in candidates:
         record = candidate / "setup_parameters.json"
         # A record a held read refuses (`_refused`) is not a candidate

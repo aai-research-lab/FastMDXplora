@@ -21,6 +21,9 @@ of its own.
 
 ### Added
 
+- A study of several runs that was stopped, then moved or renamed, resumes: a
+  run that names the study's shared system or its window's seed by the old
+  path finds it in the study.
 - The Agent knows where you are on three more pages, as where to look and
   never as what is so (`current_view`). On the Analysis page, the section
   being read and the analysis it is of, whose record is read first. In the
