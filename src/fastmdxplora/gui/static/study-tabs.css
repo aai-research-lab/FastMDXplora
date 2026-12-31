@@ -70,3 +70,16 @@ body.study-switching .agent-drawer { visibility: hidden; }
 @media (max-width: 600px) { .gui-restarted:not(.is-folded) { flex-direction: column; align-items: flex-start; }
   /* Above the Agent's box, which is at the foot of a phone. */
   .gui-restarted.is-folded { bottom: 124px; } }
+
+/* A page of a study just opened elsewhere, until it holds that study. */
+.page.study-being-read > :not(.page-header) { display: none !important; }
+.page.study-being-read::after {
+  content: "Reading the study\2026";
+  display: block;
+  padding: 32px 0;
+  color: var(--text-muted, #888);
+}
+.page.study-being-read .page-header-actions { visibility: hidden; }
+.page.study-being-read.study-read-failed::after {
+  content: "The study could not be read yet. Trying again.";
+}

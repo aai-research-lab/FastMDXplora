@@ -397,16 +397,25 @@
     }
   }
 
+  var asked = 0;
   function load() {
+    var number = ++asked;
     return fetch("/api/runs-compared")
       .then(function (res) { return res.json(); })
-      .then(function (data) { shown = data; render(data); })
-      .catch(function () { render(null); });
+      .then(function (data) { if (number === asked) { shown = data; render(data); } })
+      .catch(function () { if (number === asked) render(null); });
   }
 
   /* Registered now rather than when the page is parsed: the dashboard
    * opens a page as it boots, and the first opening must not be missed. */
   window.addEventListener("dashboard:results-page-opened", load);
+  // Another study opened: its runs, or none, not the study left's.
+  window.addEventListener("dashboard:run-changed", function (event) {
+    if (event.detail && event.detail.first) return;
+    shown = null;
+    render(null);
+    load();
+  });
   document.addEventListener("DOMContentLoaded", function () {
     var select = document.getElementById("runs-overlay-measure");
     if (select) {

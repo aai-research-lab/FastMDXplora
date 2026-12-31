@@ -9,6 +9,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A study opened in another window: its name showed over the study left for a
+  few seconds on Analysis, Report and Files, and its runs compared and report
+  date could stay. The pages say it is being read.
 - The comparison of a sweep reads the runs at each value together where a sweep of
   seeds gives several. It set one run of the lowest value against one of the highest,
   so two equal sets of three runs could be reported as a change of many times its

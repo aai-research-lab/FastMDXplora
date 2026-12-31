@@ -558,6 +558,7 @@
     }
     askedAt = now;
     stale = false;
+    var of = generation;
     var asked = fetch(source + "?view=" + encodeURIComponent(kept.view), { cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (said) {
@@ -571,6 +572,7 @@
           couldNot((said && (said.error || said.reason)) || "The server could not read them.");
           return;
         }
+        beingRead(false);
         can = said.can || {};
         word = said.reveal_word || "folder";
         if (said.html === shown) return;
@@ -580,14 +582,24 @@
         if (shown && host.querySelector(".fmx-ask")) return;
         var column = document.querySelector(".main");
         var top = column ? column.scrollTop : 0;
+        var caretThen = null;
         var focused = document.activeElement && host.contains(document.activeElement)
           ? document.activeElement.getAttribute("data-find") !== null : false;
         var clearing = document.activeElement && host.contains(document.activeElement)
           && document.activeElement.hasAttribute("data-clear");
         var held = !focused && !clearing ? controlHeld(document.activeElement) : null;
+        // Where the keyboard was when another study was opened, unless it
+        // has been taken elsewhere since.
+        if (keyboard && (!document.activeElement || document.activeElement === document.body)) {
+          focused = keyboard.find;
+          clearing = keyboard.clearing;
+          held = keyboard.held;
+          if (focused) caretThen = keyboard.caret;
+        }
+        keyboard = null;
         var opener = menu ? controlHeld(menu._opener) : null;
         var find = focused ? document.activeElement : null;
-        var caret = find && [find.selectionStart, find.selectionEnd, find.selectionDirection];
+        var caret = caretThen || (find && [find.selectionStart, find.selectionEnd, find.selectionDirection]);
         shown = said.html;
         host.innerHTML = said.html;
         restore();
@@ -604,6 +616,8 @@
         window.dispatchEvent(new CustomEvent("files:rendered", { detail: { can: can } }));
       })
       .catch(function () {
+        // Not a read of a study left. One whose drawing failed is said.
+        if (of !== generation || (asking !== null && asked !== asking)) return;
         asking = null;
         if (again) { again = false; setTimeout(function () { refresh(false); }, 2600); }
         else couldNot("The server did not answer.");
@@ -611,10 +625,27 @@
     asking = asked;
   }
 
+  var generation = 0;
+  var keyboard = null;
+  function keyboardAt() {
+    var at = document.activeElement;
+    if (!at || !host.contains(at)) return null;
+    var find = at.getAttribute("data-find") !== null;
+    var clearing = at.hasAttribute("data-clear");
+    return { find: find, clearing: clearing, held: !find && !clearing ? controlHeld(at) : null,
+             caret: find ? [at.selectionStart, at.selectionEnd, at.selectionDirection] : null };
+  }
+
+  function beingRead(on) {
+    var page = host.closest && host.closest(".page");
+    if (page) page.classList.toggle("study-being-read", on);
+  }
+
   /* Not read: said, with Try again, where nothing was shown yet. A page
    * already drawn stays as it was (the next change asks again); it was
    * left at "Reading the study's files..." for ever. */
   function couldNot(why) {
+    beingRead(false);
     if (shown || !window.FastMDXPageState) return;
     window.FastMDXPageState.show(host, {
       kind: "error", title: "The study's files could not be read", detail: why,
@@ -643,6 +674,13 @@
         kept.run = "*";
         kept.expanded = {};
         stale = true;
+        generation += 1;
+        // A second study before the read answers keeps the first note.
+        keyboard = keyboardAt() || keyboard;
+        // A read still out is of the study left: not waited for.
+        asking = null;
+        again = false;
+        askedAt = 0;
         refresh(false);
       });
       if (active()) refresh(true);
