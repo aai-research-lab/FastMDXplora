@@ -93,21 +93,48 @@ were analyzed, and which residues and ions were kept.
 ## Corrected after it
 
 2.6.3 corrects cases that 2.6.2 shares with 2.6.1. Analyze again where one is
-yours.
+yours: `fastmdx analyze --output STUDY --rerun`, then
+`fastmdx report --output STUDY --rerun`.
 
-- **A trajectory of your own in which GROMACS or CHARMM named residues its own
-  way** (LYSH, CYSH, HISA, HISB, ASPP, GLUP, LSN): those residues were not
-  counted as protein, so the radius of gyration, the surface and the hydrogen
-  bonds left them out. HISD, HISE, HISH, CYS2, ASH and GLH were counted, with no
-  bonds, so their hydrogen bonds and torsions were left out.
-- **A trajectory of your own written without its hydrogens:** 0 hydrogen bonds was
-  given as a result.
-- **A trajectory fitted onto a reference before you gave it:** its chains and its
-  ligand could be moved apart by a box that no longer fitted them.
+**A study with a ligand**
+
+- **Its ligand has a charged group,** a phosphate or a sulfate above all: the group
+  was counted once as a whole and again for each of its charged atoms. A salt bridge
+  had two or three rows, and beside an arginine its occupancy could be up to six
+  times too high. An amidinium's or a carboxylate's was hardly changed.
+- **The ligand lies near the first or the last residue of a chain:** the charge at a
+  chain's end was not looked for in salt bridges and cation-pi contacts.
+
+**Several runs**
+
+- **A sweep with several runs at one value, such as seeds:** the report's sentence
+  on the trend compared one run at the lowest value with one at the highest, and the
+  pages set one run against another. Without 2.6.3, compare the means of the runs at
+  each value by hand.
+- **One structure prepared two ways in one study, each run with several seeds:** all
+  of the runs were taken for replicas of one another and averaged.
+
+**A trajectory of your own**
+
+- **GROMACS or CHARMM named its residues its own way** (LYSH, CYSH, HISA, HISB, ASPP,
+  GLUP, LSN): those residues were not counted as protein, so the radius of gyration,
+  the surface and the hydrogen bonds left them out. HISD, HISE, HISH, CYS2, ASH and
+  GLH were counted, with no bonds, so their hydrogen bonds and torsions were left
+  out. Without 2.6.3, give a topology that has the usual names (LYS, CYS, HIS).
+- **DNA or RNA:** hydrogen bonds were missed where the first and last residues are
+  named DA5 or RA3, or as CHARMM names them (ADE). In a box not much larger than the
+  strand, it was torn apart.
+- **A GRO file with a ligand that holds chlorine or bromine, or with ions in the
+  selection:** the halogens were read as carbon and boron, and sodium as nitrogen.
+- **It was written without its hydrogens:** 0 hydrogen bonds was given as a result.
+- **It was fitted onto a reference before you gave it:** its chains and its ligand
+  could be moved apart by a box that no longer fitted them.
 - **Two chains with no mark between them in the file:** one end-to-end distance was
   given for both.
-- **A sweep with several runs at one value, such as seeds:** the report's sentence
-  on the trend compared one run at the lowest value with one at the highest.
+
+**A mean that loses its error.** Where the run was somewhere else until just before
+the frames averaged, 2.6.3 gives the mean and no error, and says why. The error given
+before was many times too small in runs that change state once or twice.
 
 Everything that changed is in the
 [CHANGELOG](https://github.com/aai-research-lab/FastMDXplora/blob/v2.6.2/CHANGELOG.md).
