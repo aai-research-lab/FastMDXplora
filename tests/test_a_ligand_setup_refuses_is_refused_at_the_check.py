@@ -8,6 +8,7 @@ failed in under a second. The words are setup's own.
 from __future__ import annotations
 
 import gzip
+import json
 import logging
 from pathlib import Path
 
@@ -105,14 +106,91 @@ def test_no_folder_to_check_in_refuses_nothing(folder, monkeypatch) -> None:
     assert _refused(folder, folder) is None
 
 
-def test_a_hosted_check_opens_no_structure(folder) -> None:
-    """Its refusal would say what a file outside the workspace holds."""
+def _within(workspace: Path):
+    """A hosted GUI's rule for a path: it, inside the workspace, or None."""
+    def inside(given):
+        path = (workspace / str(given)).resolve()
+        return path if workspace.resolve() in path.parents else None
+    return inside
+
+
+def test_a_hosted_check_opens_nothing_outside_its_workspace(folder, tmp_path_factory) -> None:
+    """Its refusal would say what that file holds."""
     from fastmdxplora.gui.config_builder import check_config_file
 
+    elsewhere = _within(tmp_path_factory.mktemp("workspace"))
     (folder / "study.yml").write_text("systems: [{system: 3PTB.pdb}]\n")
     asked = {"to_run": True, "base": folder}
     assert not check_config_file(str(folder / "study.yml"), **asked)["ok"]
-    assert check_config_file(str(folder / "study.yml"), read_structures=False, **asked)["ok"]
+    assert check_config_file(str(folder / "study.yml"), may_open=elsewhere, **asked)["ok"]
+    assert not check_config_file(str(folder / "study.yml"),
+                                 may_open=_within(folder), **asked)["ok"]
+    # Nor a ligand's file outside it, for a structure inside.
+    outside = tmp_path_factory.mktemp("outside") / "other.sdf"
+    outside.write_bytes(BEN.read_bytes())
+    (folder / "study.yml").write_text(json.dumps(
+        {"systems": [{"id": "a", "system": "3PTB.pdb"}], "setup": {"ligand": str(outside)}}))
+    assert check_config_file(str(folder / "study.yml"),
+                             may_open=_within(folder), **asked)["ok"]
+
+
+def test_the_hosted_agent_s_check_opens_nothing_outside_its_workspace(
+        folder, tmp_path_factory) -> None:
+    from fastmdxplora.agent.tools import Toolbox, checked_config
+
+    config = {"systems": [{"id": "a", "system": str(folder / "3PTB.pdb")}]}
+    with pytest.raises(Exception, match="chemistry"):
+        checked_config(Toolbox(), config)
+    elsewhere = _within(tmp_path_factory.mktemp("workspace"))
+    lines, _ = checked_config(Toolbox(path_for=elsewhere, hosted=True), config)
+    assert "chemistry" not in " ".join(lines)
+    with pytest.raises(Exception, match="chemistry"):
+        checked_config(Toolbox(path_for=_within(folder), hosted=True), config)
+
+
+def _runtime(workspace: Path, monkeypatch):
+    from fastmdxplora.gui.exploration import DashboardRuntime
+
+    # What a run needs installed is not asked here.
+    monkeypatch.setattr("fastmdxplora.gui.exploration._missing_for", lambda *_: [])
+    runtime = DashboardRuntime(workspace_root=workspace, exploration_root=workspace)
+    monkeypatch.setattr(runtime, "_spawn", lambda *a, **k: {"ok": True, "launched": True})
+    return runtime
+
+
+@pytest.mark.parametrize("as_it_stands", [False, True])
+def test_a_hosted_run_opens_nothing_outside_its_workspace(
+        folder, tmp_path_factory, monkeypatch, as_it_stands) -> None:
+    from types import SimpleNamespace
+
+    workspace = tmp_path_factory.mktemp("workspace")
+    runtime = _runtime(workspace, monkeypatch)
+    runtime.hosting = SimpleNamespace(
+        workspace=workspace, inside=_within(workspace), shown=str, scrub=str)
+
+    def run(structure: Path, name: str) -> dict:
+        config = {"systems": [{"id": "a", "system": str(structure)}], "output": name}
+        (workspace / "study.yml").write_text(json.dumps(config))
+        if as_it_stands:
+            return runtime.launch_existing_config(str(workspace / "study.yml"), output=name)
+        return runtime.launch_from_config(None, config=config)
+
+    said = run(folder / "3PTB.pdb", "outside")
+    assert said.get("launched"), said
+    (workspace / "3PTB.pdb").write_bytes((folder / "3PTB.pdb").read_bytes())
+    assert "chemistry" in run(workspace / "3PTB.pdb", "within")["error"]
+
+
+def test_an_ai_app_s_start_checks_the_ligand(folder, monkeypatch) -> None:
+    """Its runtime holds results inside the workspace as a hosted one does."""
+    from fastmdxplora.mcp.tools import _Inside
+    from fastmdxplora.mcp.workspace import Workspace
+
+    runtime = _runtime(folder, monkeypatch)
+    runtime.hosting = _Inside(Workspace(folder))
+    said = runtime.launch_from_config(
+        None, config={"systems": [{"id": "a", "system": "3PTB.pdb"}], "output": "study"})
+    assert "chemistry" in said["error"], said
 
 
 def test_nothing_of_setup_is_said_by_a_check_in_a_new_process(folder) -> None:

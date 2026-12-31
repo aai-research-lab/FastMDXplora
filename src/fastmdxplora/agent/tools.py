@@ -1052,7 +1052,10 @@ def checked_config(box: Toolbox, config: dict[str, Any],
         from fastmdxplora.config.before_run import refused_before_a_run
 
         base = box.workspace.root if box.workspace is not None else Path.cwd()
-        caught = refused_before_a_run(config, filled, defaults, base=Path(base))
+        caught = refused_before_a_run(config, filled, defaults, base=Path(base),
+                                      # Hosted, the refusal would say what a
+                                      # file outside the workspace holds.
+                                      may_open=box.path_for if box.hosted else None)
         if caught is not None:
             raise _Refused(refused_said(caught)) from None
     lines = ["Accepted by the validator. The plan:", *plan_lines(filled, continuing)]

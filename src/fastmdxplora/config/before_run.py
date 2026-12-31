@@ -23,7 +23,7 @@ import inspect
 import json
 import logging
 import threading
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -192,7 +192,8 @@ def _refuse_a_ligand_not_there(file: str, setting: str, base: Path | None) -> No
             code="environment.path.not_found", given=file, option=setting)
 
 
-def _refuse_ligands_setup_refuses(config: dict[str, Any], base: Path | None) -> None:
+def _refuse_ligands_setup_refuses(config: dict[str, Any], base: Path | None,
+                                  may_open: Callable[[str], Any] | None = None) -> None:
     """Refuse a structure's file whose ligand setup refuses as it starts: one
     with no chemistry given for it, and a supplied one named for no residue
     there. New study said "Checks pass" of both, and the run failed within a
@@ -219,6 +220,9 @@ def _refuse_ligands_setup_refuses(config: dict[str, Any], base: Path | None) -> 
         given = settings.get("ligand")
         files = [str(Path(base) / Path(str(file)).expanduser())
                  for file in (given if isinstance(given, (list, tuple)) else [given]) if file]
+        if may_open and any(may_open(file) is None
+                            for file in (str(Path(base) / system), *files)):
+            continue
         refused = _as_setup_starts(
             str(Path(base) / system), tuple(files), _seen([Path(base) / system, *files]),
             json.dumps({key: settings[key] for key in sorted(_LIGANDS_REST_ON & set(settings))},
@@ -604,18 +608,18 @@ def _structure_beside_its_record(source: Path | None, entry: dict[str, Any],
 
 def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
                             source: Path | None = None,
-                            read_structures: bool = True) -> None:
+                            may_open: Callable[[str], Any] | None = None) -> None:
     """Raise, as a Config error, what can be found wrong before anything is
     built: a system setup will read and cannot, a ligand's file that is not
-    there, a pull that could not start an umbrella's windows, an analysis
-    named that would have nothing to read, and a selection MDTraj cannot
-    parse.
+    there, a ligand setup would refuse as it starts, a pull that could not
+    start an umbrella's windows, an analysis named that would have nothing to
+    read, and a selection MDTraj cannot parse.
 
     ``base`` is the folder a run starts in, which a relative structure path
     is read from; with none, only what needs no folder is checked. ``source``
-    is the file the Config was read from. ``read_structures`` False opens no
-    structure's file (a hosted GUI, which would say what a file outside its
-    workspace holds).
+    is the file the Config was read from. ``may_open``, where given, says of
+    a file whether it may be opened to be checked, None for no: a hosted GUI
+    would say what a file outside its workspace holds.
     """
     for position, entry in enumerate(_entries(config), 1):
         holder = entry if isinstance(entry, dict) else {"system": entry}
@@ -632,8 +636,7 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
             raise refusal
 
     refuse_a_ligand_file_not_there(config, base)
-    if read_structures:
-        _refuse_ligands_setup_refuses(config, base)
+    _refuse_ligands_setup_refuses(config, base, may_open)
     refuse_another_s_trajectory(config)
     refuse_a_pull_for_nothing(config)
     _refuse_analyses_with_nothing_to_read(config)
@@ -661,18 +664,18 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
 
 def refused_before_a_run(config: dict[str, Any], filled: dict[str, Any], defaults: Any,
                          *, base: Path | None = None,
-                         read_structures: bool = True) -> ConfigError | None:
+                         may_open: Callable[[str], Any] | None = None) -> ConfigError | None:
     """What :func:`refuse_what_can_be_seen` refuses in ``filled``, the
     study with your defaults (``defaults``) filled in, naming the file where
     the study as written (``config``) is not refused: a selection your file
     gives was said as the Config's own, which the person could not find."""
     try:
-        refuse_what_can_be_seen(filled, base=base, read_structures=read_structures)
+        refuse_what_can_be_seen(filled, base=base, may_open=may_open)
     except ConfigError as exc:
         if defaults is None or getattr(defaults, "path", None) is None:
             return exc
         try:
-            refuse_what_can_be_seen(config, base=base, read_structures=read_structures)
+            refuse_what_can_be_seen(config, base=base, may_open=may_open)
         except ConfigError as own:
             return own
         from fastmdxplora.config.defaults_file import DEFAULTS_FILE
