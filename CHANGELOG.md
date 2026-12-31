@@ -7,6 +7,46 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- The comparison of a sweep reads the runs at each value together where a sweep of
+  seeds gives several. It set one run of the lowest value against one of the highest,
+  so two equal sets of three runs could be reported as a change of many times its
+  error, and a real change missed. The error of each end now comes from how far
+  apart its runs lie, widened for a few runs, or from their own errors where those are
+  larger; none is given where a run did not determine its mean. A table gives the mean
+  at each value, and the trend figure joins these means, with each run's behind them.
+  Sweeps of one run for each value read as before.
+- The comparison plots the total surface (SASA). Its section was a heading alone.
+- A protein is measured whole whatever force field named its residues. GROMACS's
+  LYSH, CYSH, HISA, HISB and HIS1 and CHARMM's ASPP, GLUP, LSN and the like were
+  left out of `protein`, with no word (two LYSH: a radius of gyration of 1.217 nm
+  for 1.265), and CHARMM's calcium, CAL, was counted in it. A residue in a PDB or
+  GRO file named HISD, HISE, HISH, CYS2, ASH, GLH, LYN, CYM or SEP had no bonds, so
+  its hydrogens gave no hydrogen bond (15.6 for 18.0) and its torsions were left
+  out: the bonds that are missing are now made from the residue's own kind. Two
+  chains that a file gives as one are told apart by the ends they have, so
+  each has its end-to-end distance. A trajectory whose hydrogens were not written
+  is no longer given 0 hydrogen bonds: the count is left out, with a warning, and
+  refused where it is asked for; one whose ligand alone has none is warned of. None
+  of these names is taken for a ligand any more (LYSH, HISB and CAL were, by the
+  dashboard and by a bias on a ligand), and their rings and charges are looked for
+  in interactions. A study prepared here changes only where its topology gives two
+  chains as one: each now has its own end-to-end distance.
+- A trajectory that looks fitted onto a reference before it is given is analysed without its
+  box, which a fit does not turn. Its chains and its ligand were moved by that box and torn
+  apart, so that a radius of gyration came out at 0.56 nm for 0.47. One fitted while a
+  molecule was broken or lay in another copy of the box is refused, and one that may have
+  been fitted onto a part of the structure is warned of where that would matter.
+- A study of several runs that was stopped, then moved or renamed, resumes: a
+  run that names the study's shared system or its window's seed by the old
+  path finds it in the study.
+- `fastmdx report --rerun` on a study of several runs no longer counts a run
+  killed during its analysis as "ok": it is said unfinished, and `fastmdx
+  resume` analyses it.
+- A clone that was never installed gives its version as `0.0.0+unknown-version`. It said
+  0.1.0, and a study run from it recorded that.
+
 ## [2.6.2] - 2026-12-31
 
 This release corrects cases where 2.6.1 ran, recorded or reported something
@@ -21,9 +61,6 @@ of its own.
 
 ### Added
 
-- A study of several runs that was stopped, then moved or renamed, resumes: a
-  run that names the study's shared system or its window's seed by the old
-  path finds it in the study.
 - The Agent knows where you are on three more pages, as where to look and
   never as what is so (`current_view`). On the Analysis page, the section
   being read and the analysis it is of, whose record is read first. In the
@@ -148,9 +185,6 @@ of its own.
 
 ### Fixed
 
-- `fastmdx report --rerun` on a study of several runs no longer counts a run
-  killed during its analysis as "ok": it is said unfinished, and `fastmdx
-  resume` analyses it.
 - The Viewer no longer shows the selection string of the residue selected
   before, while the new one is read, once several are selected or after a
   Shift or Ctrl click in the structure: it could be copied as the string of
@@ -162,35 +196,6 @@ of its own.
 - A side panel opened by its keyboard shortcut stays open when the study's first
   status arrives after it (on a slow machine it shut), and one opened by the
   shortcut or from the status bar stays open when its run finishes.
-- The comparison of a sweep reads the runs at each value together where a sweep of
-  seeds gives several. It set one run of the lowest value against one of the highest,
-  so two equal sets of three runs could be reported as a change of many times its
-  error, and a real change missed. The error of each end now comes from how far
-  apart its runs lie, widened for a few runs, or from their own errors where those are
-  larger; none is given where a run did not determine its mean. A table gives the mean
-  at each value, and the trend figure joins these means, with each run's behind them.
-  Sweeps of one run for each value read as before.
-- The comparison plots the total surface (SASA). Its section was a heading alone.
-- A protein is measured whole whatever force field named its residues. GROMACS's
-  LYSH, CYSH, HISA, HISB and HIS1 and CHARMM's ASPP, GLUP, LSN and the like were
-  left out of `protein`, with no word (two LYSH: a radius of gyration of 1.217 nm
-  for 1.265), and CHARMM's calcium, CAL, was counted in it. A residue in a PDB or
-  GRO file named HISD, HISE, HISH, CYS2, ASH, GLH, LYN, CYM or SEP had no bonds, so
-  its hydrogens gave no hydrogen bond (15.6 for 18.0) and its torsions were left
-  out: the bonds that are missing are now made from the residue's own kind. Two
-  chains that a file gives as one are told apart by the ends they have, so
-  each has its end-to-end distance. A trajectory whose hydrogens were not written
-  is no longer given 0 hydrogen bonds: the count is left out, with a warning, and
-  refused where it is asked for; one whose ligand alone has none is warned of. None
-  of these names is taken for a ligand any more (LYSH, HISB and CAL were, by the
-  dashboard and by a bias on a ligand), and their rings and charges are looked for
-  in interactions. A study prepared here changes only where its topology gives two
-  chains as one: each now has its own end-to-end distance.
-- A trajectory that looks fitted onto a reference before it is given is analysed without its
-  box, which a fit does not turn. Its chains and its ligand were moved by that box and torn
-  apart, so that a radius of gyration came out at 0.56 nm for 0.47. One fitted while a
-  molecule was broken or lay in another copy of the box is refused, and one that may have
-  been fitted onto a part of the structure is warned of where that would matter.
 - The barrier of an umbrella study over an arc of a torsion that crosses 180 degrees
   is read among its windows. It was read over the rest of the turn. An older `pmf.json`
   is read so as well.

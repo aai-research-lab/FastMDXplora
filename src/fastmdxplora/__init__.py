@@ -40,7 +40,8 @@ from __future__ import annotations
 try:
     from fastmdxplora._version import version as __version__
 except ImportError:
-    __version__ = "0.1.0"
+    # A clone never installed: as `fallback_version` in pyproject.toml.
+    __version__ = "0.0.0+unknown-version"
 
 __author__ = "Adekunle Aina, Derrick Kwan"
 __license__ = "MIT"

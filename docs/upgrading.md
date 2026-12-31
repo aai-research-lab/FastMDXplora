@@ -90,18 +90,17 @@ were analyzed, and which residues and ions were kept.
 - **An interaction's occupancy** has an error only where the contact was seen to
   form 10 times or more. It was 2.
 
-## Not corrected yet
+## Corrected after it
 
-Both were so in 2.6.1. The next release corrects them.
+2.6.3 corrects two cases that 2.6.2 shares with 2.6.1. Analyze or compare again
+where one is yours.
 
 - **A trajectory of your own in which GROMACS or CHARMM named residues its own
-  way** (LYSH, CYSH, HISA, HISB, ASPP, GLUP, LSN): those residues are not counted
-  as protein, so the radius of gyration, the surface and the hydrogen bonds leave
-  them out. Give them their usual names (LYS, CYS, HIS, ASP, GLU) in the topology
-  file before you analyze.
+  way** (LYSH, CYSH, HISA, HISB, ASPP, GLUP, LSN): those residues were not
+  counted as protein, so the radius of gyration, the surface and the hydrogen
+  bonds left them out.
 - **A sweep with several runs at one value, such as seeds:** the report's sentence
-  on the trend compares one run at the lowest value with one at the highest.
-  Compare the means of the runs at each value instead.
+  on the trend compared one run at the lowest value with one at the highest.
 
 Everything that changed is in the
 [CHANGELOG](https://github.com/aai-research-lab/FastMDXplora/blob/v2.6.2/CHANGELOG.md).

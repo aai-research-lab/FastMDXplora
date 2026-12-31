@@ -101,6 +101,20 @@ class TestTheFallbackDoesNotImpersonateARelease:
             "Give it a local segment -- `0.0.0+unknown-version` -- so a "
             "build that could not find its version is recognisable as one.")
 
+    def test_a_clone_never_installed_says_the_same(self, tmp_path) -> None:
+        """It said 0.1.0, and a study run from it recorded that."""
+        import shutil
+        import subprocess
+        import sys
+
+        source = PYPROJECT.parent / "src" / "fastmdxplora"
+        shutil.copytree(source, tmp_path / "fastmdxplora", ignore=shutil.ignore_patterns(
+            "_version.py", "__pycache__", "static", "templates"))
+        said = subprocess.run(
+            [sys.executable, "-c", "import fastmdxplora; print(fastmdxplora.__version__)"],
+            cwd=tmp_path, capture_output=True, text=True, env={"PYTHONPATH": str(tmp_path)})
+        assert said.stdout.strip() == self.read_fallback(), said.stderr
+
     def test_it_is_a_version_python_packaging_accepts(self) -> None:
         """Recognisable as unknown, and still parseable: a fallback that
         cannot be parsed breaks the build it was meant to rescue."""

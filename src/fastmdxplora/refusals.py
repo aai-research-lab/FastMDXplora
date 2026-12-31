@@ -901,7 +901,7 @@ CODES: tuple[Code, ...] = (
          detail_keys=("step",)),
     Code("analysis.trajectory.fitted_apart",
          "A trajectory was fitted while its molecules lay in different copies of the box.",
-         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.2",
+         Kind.SEMANTIC, Disclosure.ACTION, since="2.6.3",
          detail_keys=("step",)),
     Code("analysis.trajectory.has_its_clock",
          "A time between frames was given for a file that gives another itself.",
