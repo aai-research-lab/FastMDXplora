@@ -1172,6 +1172,9 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
         # What is then not known of every mean below.
         lines.append(_md_with_code(analysis_manifest["image_check_left_out"]))
         lines.append("")
+    if analysis_manifest.get("hydrogens_left_out"):
+        lines.append(_md_text(analysis_manifest["hydrogens_left_out"]))
+        lines.append("")
 
     elsewhere = _made_from_elsewhere(project_root)
     if elsewhere:

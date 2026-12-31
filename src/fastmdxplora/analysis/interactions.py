@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from fastmdxplora.protein_names import VARIANT_CODES, standard_name
+from fastmdxplora.protein_names import BY_ITS_ATOMS, VARIANT_CODES, standard_name
 from fastmdxplora.refusals import StudyError
 
 __all__ = [
@@ -98,7 +98,8 @@ _METALS = frozenset({
 _IMIDAZOLE = (("CG", "ND1", "CD2", "CE1", "NE2"),)
 #: GROMACS and AMBER name a chain's first and last residues, and each form of a
 #: histidine or a lysine, otherwise still (`protein_names.VARIANT_CODES`).
-_CALLED = {name: standard_name(name) for name in VARIANT_CODES if standard_name(name)}
+_CALLED = {name: standard_name(name) for name in (*VARIANT_CODES, *BY_ITS_ATOMS)
+           if standard_name(name)}
 _HISTIDINES = ("HIS", "HIE", "HID", "HIP", "HSD", "HSE", "HSP",
                *(name for name, called in _CALLED.items() if called == "HIS"))
 
@@ -129,7 +130,7 @@ _CHARGE_FAMILIES: dict[str, str] = {
                                 "HSP", "HISD", "HISE", "HISH", "HSH")},
     **{name: "ASP" for name in ("ASP", "ASH", "ASPH", "ASPP")},
     **{name: "GLU" for name in ("GLU", "GLH", "GLUH", "GLUP")},
-    **{name: "LYS" for name in ("LYS", "LYN", "LSN", "LYSN")},
+    **{name: "LYS" for name in ("LYS", "LYN", "LYSN")},
     **{name: "ARG" for name in ("ARG", "ARN")},
     **{name: called for name, called in _CALLED.items()
        if called in ("HIS", "ASP", "GLU", "LYS", "ARG")},

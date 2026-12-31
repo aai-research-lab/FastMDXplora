@@ -31,9 +31,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Iterable
-from fastmdxplora.protein_names import NOT_PROTEIN, PROTEIN_VARIANTS
+from fastmdxplora.protein_names import BY_ITS_ATOMS, NOT_PROTEIN, PROTEIN_VARIANTS
 from fastmdxplora.refusals import StudyError
 
 __all__ = [
@@ -287,11 +288,16 @@ def detect_ligand(topology: Any) -> str | None:
 
     mdtop = (topology if isinstance(topology, md.Topology)
              else md.Topology.from_openmm(topology))
+    # A strand's nucleotides; one alone can be a ligand (DAN, the sialidase's).
+    strands = {i for chain in mdtop.chains for one, other in pairwise(chain.residues)
+               if one.is_nucleic and other.is_nucleic for i in (one.index, other.index)}
     candidates = {r.name.upper() for r in mdtop.residues
                   if r.name.upper() not in _NOT_A_LIGAND
                   # CHARMM's sodium, potassium and chloride; a chlorophyll is
                   # CLA too, of many atoms.
-                  and not (r.n_atoms == 1 and r.name.upper() in ("SOD", "POT", "CLA"))}
+                  and not (r.n_atoms == 1 and r.name.upper() in ("SOD", "POT", "CLA"))
+                  # A name that a ligand has too, on a residue of the chain.
+                  and not (r.index in strands or (r.name in BY_ITS_ATOMS and r.is_protein))}
     return next(iter(candidates)) if len(candidates) == 1 else None
 
 
