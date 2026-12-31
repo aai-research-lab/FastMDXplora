@@ -84,6 +84,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   `--dry-run`, **Check it** and before a run is sent, in setup's words, where PDBFixer
   is installed. The check passed it, and setup refused it within a second. Where
   mutations are asked for as well, it is still left to setup.
+- The report of a run killed in production, or before it, says in its Summary that
+  production was cut short, how much of it was kept, and that `fastmdx resume` carries
+  it on; so it does of one whose resume was killed too. It read as if the run had
+  ended, and "What would support it" gave a Config that extends it.
 
 ## [2.6.2] - 2026-12-31
 

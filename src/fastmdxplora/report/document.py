@@ -409,6 +409,37 @@ def _how_many_equilibrated(project_root: Path) -> str | None:
             + "; see [Convergence](#convergence) before using any average from this run.")
 
 
+def _cut_short_said(project_root: Path) -> str:
+    """That production was cut short, by how much, and what carries it on: a
+    run killed writes no record of its own, and the Summary read as if it had
+    ended."""
+    import shlex
+
+    from fastmdxplora.simulation.resume import cut_short
+    from fastmdxplora.simulation.sampling_ask import length_said
+
+    try:
+        cut = cut_short(project_root)
+    except Exception:  # noqa: BLE001 - a report section must never fail a report
+        return ""
+    if cut is None:
+        return ""
+    began = "**Production was cut short:**"
+    if cut["done_ns"] == 0:
+        began = "**No production was kept:**"
+    kept = ("it was stopped before the end asked for, and is kept to its last checkpoint."
+            if cut["done_ns"] is None else
+            f"the run was stopped before the first checkpoint of the "
+            f"{length_said(cut['planned_ns'])} asked for." if cut["done_ns"] == 0 else
+            f"{length_said(cut['done_ns'])} of the {length_said(cut['planned_ns'])} asked for "
+            "was kept, to its last checkpoint.")
+    if cut["resume"] is None:
+        return f"{began} {kept}"
+    study = shlex.quote(str(Path(cut["resume"]).absolute()))
+    return (f"{began} {kept} `fastmdx resume {study}` carries it on to "
+            "its end.")
+
+
 def _summary_section(phase_context: PhaseContext, project_root: Path) -> str:
     """What this study was, before what the software is."""
     said: list[str] = []
@@ -431,6 +462,10 @@ def _summary_section(phase_context: PhaseContext, project_root: Path) -> str:
         said.append(
             "This report summarizes the FastMDXplora outputs recorded for "
             "this workflow.")
+
+    cut = _cut_short_said(project_root)
+    if cut:
+        said.insert(1 if study else 0, cut)
 
     elsewhere = _made_from_elsewhere(project_root)
     if elsewhere:
@@ -1793,6 +1828,12 @@ def _what_more_sampling_needs(project_root: Path) -> str:
         # The block below was printed all the same, and refused when it was run.
         return (f"**What would support it.** {text[0].upper()}{text[1:]} This run cannot be "
                 f"carried on, so that is a new one, longer by as much. {split.reason}")
+    cut = _cut_short_said(project_root)
+    if "fastmdx resume" in cut:
+        # The rest of what it asked for comes first: an extension would count
+        # from where it was cut.
+        return (f"**What would support it.** {text[0].upper()}{text[1:]} This run has not ended: "
+                f"{cut.split('**')[-1].strip()} Ask again then.")
     config = yaml.safe_dump(ask.config(project_root), sort_keys=False,
                             default_flow_style=False).strip()
     return (f"**What would support it.** {text[0].upper()}{text[1:]} This extends "

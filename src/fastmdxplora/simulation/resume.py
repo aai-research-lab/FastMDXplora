@@ -3964,6 +3964,73 @@ def _carried_on_first(standing: tuple[bool, str | None, bool, Any]) -> bool:
     return not finished or stopped is not None or extended or piece is not None
 
 
+def _asked_ns(folder: Path) -> float | None:
+    """The production a run or a piece was asked for, by its own config."""
+    config, _why = _read_config(folder / "resolved_config.yml")
+    asked = (config or {}).get("simulation")
+    if not isinstance(asked, dict):
+        return None
+    if asked.get("duration_ns") is not None:
+        return float(asked["duration_ns"])
+    steps = asked.get("production_steps")
+    return None if steps is None else int(steps) * float(asked.get("timestep_fs") or 2.0) * 1e-6
+
+
+def cut_short(root: str | Path) -> dict[str, Any] | None:
+    """A run stopped before the production it asked for, as `fastmdx resume`
+    finds it: ``done_ns`` and ``planned_ns`` over all its pieces (None with a
+    step that varies, whose steps give no length), and ``resume``, the study
+    whose resume carries it on, or None where one would not (a method that
+    cannot be split, or a run that stopped with an answer of its own). A
+    resume or an extension that was itself cut is one: a machine that kills a
+    job once often kills its resume. None for a run that ended, one still
+    going, a share, and one not read."""
+    import yaml
+
+    from fastmdxplora.batch.explorer import campaign_of
+    from fastmdxplora.simulation.runner import VARIABLE_STEP_INTEGRATORS
+
+    root = Path(root)
+    try:
+        study = campaign_of(root) or root
+        if (being_carried_on(root) or being_carried_on(study)
+                or not _records.is_dir(root / "simulation")
+                or any(_records.is_file(one / "shared_from.json") for one in (root, study))):
+            return None
+        finished, stopped, extended, piece = _where_it_stands(root, lengths=False)
+        last = last_segment(root)
+        if finished and not extended:
+            return None
+        if last == root:
+            found = continuation_of(root)
+            done, planned = float(found.production_done_ns), float(found.production_planned_ns)
+            if not planned > 0:
+                # Stopped before a checkpoint of its production.
+                done, planned = production_done_ns(root), _asked_ns(root) or 0.0
+        else:
+            its_own = continuation_of(last)
+            asked, ran = its_own.production_planned_ns, its_own.production_done_ns
+            if not asked > 0:
+                asked, ran = _asked_ns(last) or 0.0, 0.0
+            done = float(production_done_ns(root))
+            owed = max(float(asked) - float(ran), 0.0)
+            planned = done + owed
+            found = continuation_of(root, from_segment=last, more_ns=owed)
+        config, _why = _read_config(root / "resolved_config.yml")
+    except (OSError, ValueError, TypeError, StudyError, yaml.YAMLError):
+        return None
+    if not planned > 0 or done >= planned - 1e-9:
+        return None
+    integrator = str(((config or {}).get("simulation") or {}).get("integrator")).lower()
+    if done and integrator in VARIABLE_STEP_INTEGRATORS:
+        # Steps times the timestep is not a length of it.
+        done = planned = None
+    # A piece with no checkpoint is set aside, and run again.
+    carried_on = stopped is None and piece is None and (
+        found.possible or "no checkpoint" in str(found.refusal))
+    return {"done_ns": done, "planned_ns": planned, "resume": study if carried_on else None}
+
+
 def how_a_resume_finds(root: str | Path) -> dict[str, Any] | None:
     """What `fastmdx resume` finds in a study of one run (or one run of
     several), as `_carry_the_run_on` reads it, for `stopping.round_ended`
