@@ -27,6 +27,7 @@ and emits a presenter warning so users see exactly what is missing.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import time
@@ -1718,7 +1719,12 @@ def _run(
     if params.get("ligand"):
         _validate_ligand_forcefield(params)
 
-    input_form = _classify_input(orchestrator.system)
+    # `~/x.pdb`, as the file picker of a hosted GUI writes it, is read from the
+    # home folder, as a ligand's file is and as the check before a run reads it.
+    system = orchestrator.system
+    if str(system or "").startswith("~"):
+        system = os.path.expanduser(str(system))
+    input_form = _classify_input(system)
     logger.debug("setup: input form detected as %s", input_form)
 
     presenter = getattr(orchestrator, "_presenter", None)
@@ -1735,19 +1741,19 @@ def _run(
     try:
         if audit and input_form == "pdb_file":
             audit.capture_file(
-                orchestrator.system,
+                system,
                 "original_supplied_source",
                 details={"input_form": input_form},
                 reason="Supplied structure before existing conversion or selection operations.",
             )
-        input_pdb = _resolve_input(orchestrator.system, input_form, setup_dir)
+        input_pdb = _resolve_input(system, input_form, setup_dir)
 
         # Recorded here rather than at the manifest, because this is the last
         # moment the file is the one that arrived: chain selection rewrites
         # it, and the question being answered is where the structure came
         # from, not what this run then did to it.
         orchestrator._structure_provenance = structure_provenance(
-            orchestrator.system, input_form, input_pdb)
+            system, input_form, input_pdb)
         if audit:
             audit.capture_file(
                 input_pdb,
