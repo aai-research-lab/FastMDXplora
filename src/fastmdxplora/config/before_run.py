@@ -22,6 +22,7 @@ import functools
 import inspect
 import json
 import logging
+import os
 import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -84,6 +85,59 @@ def setup_reads_the_system(config: dict[str, Any], entry: dict[str, Any]) -> boo
     simulation = _simulation(config, entry)
     return not any(simulation.get(key) for key in
                    ("setup_from", "prepared_from", "resume_from"))
+
+
+def refuse_a_file_outside(config: dict[str, Any], base: Path | None,
+                          may_open: Callable[[str], Any]) -> None:
+    """Refuse a study that names a file or folder ``may_open`` answers None
+    for: a hosted GUI's run reads only what is in its workspace.
+
+    Read from the values rather than from a list of the settings that take a
+    path (analysis options, a PLUMED script, a value a sweep gives), so a
+    setting added later is held too. A value is taken for a path where it
+    names something there, is absolute, starts from a home folder or climbs
+    out with ``..``. ``output`` is held where the folder is made, and
+    ``decisions`` is what was said of the settings, which names your
+    defaults' file.
+    """
+    def walk(value: Any, where: str) -> None:
+        if isinstance(value, dict):
+            for key, one in value.items():
+                walk(one, f"{where}.{key}" if where else str(key))
+            return
+        if isinstance(value, (list, tuple)):
+            for index, one in enumerate(value):
+                walk(one, f"{where}[{index}]")
+            return
+        if not isinstance(value, str):
+            return
+        given = value.strip()
+        if not given or "\n" in given:
+            return  # Text, a script written out among it.
+        try:
+            path = Path(given).expanduser()
+            there = path if path.is_absolute() or base is None else Path(base) / path
+            named = (path.is_absolute() or given.startswith("~") or ".." in path.parts
+                     or os.path.lexists(there))
+        except (OSError, ValueError):
+            return  # No file can have the name.
+        except RuntimeError:  # no such person here (`~someone/a.sdf`)
+            there, named = Path(given), True
+        if not named or may_open(str(there)) is not None:
+            return
+        if given.startswith("~"):
+            words = (f"A run does not read ~ as your workspace, and {where} names {given}. "
+                     "Give the path from your workspace without it, for example "
+                     "structures/protein.pdb.")
+        else:
+            words = (f"A hosted GUI opens only files in your workspace, and {where} names one "
+                     f"outside it: {given}. Put the file in your workspace and give its path "
+                     "from there, for example structures/protein.pdb.")
+        raise ConfigError(words, code="environment.workspace.outside", given=given,
+                          option=where)
+
+    walk({key: value for key, value in config.items()
+          if key not in ("output", "decisions")}, "")
 
 
 def _system_refused(system: str, base: Path | None) -> ConfigError | None:
@@ -620,9 +674,13 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
     ``base`` is the folder a run starts in, which a relative structure path
     is read from; with none, only what needs no folder is checked. ``source``
     is the file the Config was read from. ``may_open``, where given, says of
-    a file whether it may be opened to be checked, None for no: a hosted GUI
-    would say what a file outside its workspace holds.
+    a file whether it may be opened, None for no: a hosted GUI opens nothing
+    outside its workspace, and a study that names such a file is refused
+    (:func:`refuse_a_file_outside`).
     """
+    if may_open is not None:
+        refuse_a_file_outside(config, base, may_open)
+
     for position, entry in enumerate(_entries(config), 1):
         holder = entry if isinstance(entry, dict) else {"system": entry}
         system = holder.get("system")

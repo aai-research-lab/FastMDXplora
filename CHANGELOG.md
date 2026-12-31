@@ -9,6 +9,11 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A hosted GUI's Run refuses a study that names a file outside the workspace
+  (a structure, a ligand, a trajectory, a file an analysis or PLUMED reads,
+  an earlier study to start from or carry on), in words that say where the
+  file must be, and begins no folder; Check it says the same. It was handed
+  to the run, which read whatever the machine held.
 - A file with a residue's hydrogens apart from it (after a TER): the sequence
   strip showed each residue twice.
 - A study opened in another window: its name showed over the study left for a

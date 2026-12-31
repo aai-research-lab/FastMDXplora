@@ -122,7 +122,8 @@ def test_a_hosted_check_opens_nothing_outside_its_workspace(folder, tmp_path_fac
     (folder / "study.yml").write_text("systems: [{system: 3PTB.pdb}]\n")
     asked = {"to_run": True, "base": folder}
     assert not check_config_file(str(folder / "study.yml"), **asked)["ok"]
-    assert check_config_file(str(folder / "study.yml"), may_open=elsewhere, **asked)["ok"]
+    said = check_config_file(str(folder / "study.yml"), may_open=elsewhere, **asked)
+    assert "outside it" in said["error"] and "chemistry" not in said["error"], said
     assert not check_config_file(str(folder / "study.yml"),
                                  may_open=_within(folder), **asked)["ok"]
     # Nor a ligand's file outside it, for a structure inside.
@@ -130,8 +131,8 @@ def test_a_hosted_check_opens_nothing_outside_its_workspace(folder, tmp_path_fac
     outside.write_bytes(BEN.read_bytes())
     (folder / "study.yml").write_text(json.dumps(
         {"systems": [{"id": "a", "system": "3PTB.pdb"}], "setup": {"ligand": str(outside)}}))
-    assert check_config_file(str(folder / "study.yml"),
-                             may_open=_within(folder), **asked)["ok"]
+    said = check_config_file(str(folder / "study.yml"), may_open=_within(folder), **asked)
+    assert "setup.ligand names one outside it" in said["error"], said
 
 
 def test_the_hosted_agent_s_check_opens_nothing_outside_its_workspace(
@@ -142,8 +143,9 @@ def test_the_hosted_agent_s_check_opens_nothing_outside_its_workspace(
     with pytest.raises(Exception, match="chemistry"):
         checked_config(Toolbox(), config)
     elsewhere = _within(tmp_path_factory.mktemp("workspace"))
-    lines, _ = checked_config(Toolbox(path_for=elsewhere, hosted=True), config)
-    assert "chemistry" not in " ".join(lines)
+    with pytest.raises(Exception, match="outside it") as refused:
+        checked_config(Toolbox(path_for=elsewhere, hosted=True), config)
+    assert "chemistry" not in str(refused.value)
     with pytest.raises(Exception, match="chemistry"):
         checked_config(Toolbox(path_for=_within(folder), hosted=True), config)
 
@@ -175,8 +177,9 @@ def test_a_hosted_run_opens_nothing_outside_its_workspace(
             return runtime.launch_existing_config(str(workspace / "study.yml"), output=name)
         return runtime.launch_from_config(None, config=config)
 
+    # Refused for where it is, its ligands not read.
     said = run(folder / "3PTB.pdb", "outside")
-    assert said.get("launched"), said
+    assert "outside it" in said["error"] and "chemistry" not in said["error"], said
     (workspace / "3PTB.pdb").write_bytes((folder / "3PTB.pdb").read_bytes())
     assert "chemistry" in run(workspace / "3PTB.pdb", "within")["error"]
 

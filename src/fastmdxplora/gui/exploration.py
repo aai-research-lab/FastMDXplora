@@ -255,6 +255,20 @@ OWN_STOP_REFUSED = ("This run is in this GUI's own process; stopping it here wou
                     "interrupt the notebook's cell).")
 
 
+def _file_outside(written: Mapping[str, Any], base: Path, hosting: Any) -> str | None:
+    """What a hosted GUI says of a file the study names outside the
+    workspace, or None (`before_run.refuse_a_file_outside`): for a study
+    carried on in place, which is started without the check of a new one."""
+    from fastmdxplora.config.before_run import refuse_a_file_outside
+    from fastmdxplora.config.loader import ConfigError
+
+    try:
+        refuse_a_file_outside(dict(written), Path(base), hosting.inside)
+    except ConfigError as exc:
+        return str(exc)
+    return None
+
+
 class _AdoptedProcess:
     """A run this server did not start, held by its PID.
 
@@ -2047,6 +2061,13 @@ class DashboardRuntime:
                                config=dict(config) if config is not None else None)
         if not prepared["ok"]:
             return {**prepared, "refused_for": "config"}
+        outside = (_file_outside(_json_mapping_or_yaml(Path(prepared["config_path"])),
+                                 self.exploration_root, self.hosting)
+                   if self.hosting is not None else None)
+        if outside:
+            _taken_back(Path(prepared["config_path"]), kept, made)
+            return {"ok": False, "error": outside, "config_path": None, "command": None,
+                    "refused_for": "config"}
         self.data_stale = False
         started = self._spawn(prepared["command"], study, dashboard_url,
                               config_path=prepared["config_path"])
