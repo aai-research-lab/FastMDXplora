@@ -96,14 +96,16 @@ def refuse_a_file_outside(config: dict[str, Any], base: Path | None,
     path (analysis options, a PLUMED script, a value a sweep gives), so a
     setting added later is held too. A value is taken for a path where it
     names something there, is absolute, starts from a home folder or climbs
-    out with ``..``. ``output`` is held where the folder is made, and
-    ``decisions`` is what was said of the settings, which names your
-    defaults' file.
+    out with ``..``. ``output`` is held where the folder is made: a study
+    carried on names the folder it was begun in. ``decisions`` is what was
+    said of the settings, which names your defaults' file, and a title or an
+    author is words.
     """
     def walk(value: Any, where: str) -> None:
         if isinstance(value, dict):
             for key, one in value.items():
-                walk(one, f"{where}.{key}" if where else str(key))
+                if (where, key) not in (("report", "title"), ("report", "author")):
+                    walk(one, f"{where}.{key}" if where else str(key))
             return
         if isinstance(value, (list, tuple)):
             for index, one in enumerate(value):
@@ -121,8 +123,6 @@ def refuse_a_file_outside(config: dict[str, Any], base: Path | None,
                      or os.path.lexists(there))
         except (OSError, ValueError):
             return  # No file can have the name.
-        except RuntimeError:  # no such person here (`~someone/a.sdf`)
-            there, named = Path(given), True
         if not named or may_open(str(there)) is not None:
             return
         if given.startswith("~"):
@@ -694,6 +694,12 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
     """
     if may_open is not None:
         refuse_a_file_outside(config, base, may_open)
+        output = config.get("output")
+        if isinstance(output, str) and output.strip() and may_open(output.strip()) is None:
+            raise ConfigError(
+                f"The output folder must be inside your workspace, and output names {output}. Give "
+                "a name, for a folder there, for example my-study.",
+                code="environment.workspace.outside", given=output, option="output")
 
     for position, entry in enumerate(_entries(config), 1):
         holder = entry if isinstance(entry, dict) else {"system": entry}

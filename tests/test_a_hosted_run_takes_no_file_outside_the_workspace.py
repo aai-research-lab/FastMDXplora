@@ -157,3 +157,25 @@ def test_your_defaults_bring_no_file_in_from_outside(tmp_path, monkeypatch):
                         raising=False)
     said = runtime.launch_existing_config(str(root / "study.yml"))
     assert said["ok"] is False and "setup.force_field" in said["error"], said
+
+
+def test_the_check_holds_the_output_folder_as_the_start_does(tmp_path, monkeypatch):
+    """Check passed a study that the start then refused for its folder."""
+    from fastmdxplora.config.before_run import refuse_what_can_be_seen
+    from fastmdxplora.config.loader import ConfigError
+
+    runtime = _runtime(tmp_path, monkeypatch)
+    root, inside = runtime.exploration_root, runtime.hosting.inside
+    for output in ("study", str(root / "study"), "~/study", None):
+        refuse_what_can_be_seen({"system": "1L2Y", "output": output}, base=root, may_open=inside)
+    for output in (str(tmp_path / "elsewhere" / "study"), "../../study"):
+        with pytest.raises(ConfigError, match="output folder must be inside your workspace"):
+            refuse_what_can_be_seen({"system": "1L2Y", "output": output}, base=root,
+                                    may_open=inside)
+
+
+def test_a_title_is_words(tmp_path, monkeypatch):
+    """"/ 300 K" was refused as a file outside the workspace."""
+    runtime = _runtime(tmp_path, monkeypatch)
+    written = {"systems": ["1L2Y"], "report": {"title": "/ 300 K", "author": "../A"}}
+    assert _file_outside(written, runtime.exploration_root, runtime.hosting) is None
