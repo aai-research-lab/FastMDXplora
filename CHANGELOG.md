@@ -143,6 +143,14 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   had another radius of gyration (1.108 nm for 1.190) and more hydrogen bonds, or no
   surface at all. Likewise where the atoms of a PDB file with no elements are misplaced in
   their columns. A file that gives its elements is read as it says.
+- A ligand's charged group counts once in salt bridges and cation-pi contacts. An
+  amidinium, a carboxylate or a phosphate was counted as the group and again for each
+  of its atoms that carries a formal charge, wherever the ligand was not the first
+  molecule in the file: one contact of benzamidine and an aspartate had two rows, one
+  of a phosphate and a lysine three, and there were more binding modes than there
+  should be. A residue's occupancy was hardly too high for an amidinium, and by up to
+  a factor of six for a phosphate, a sulfate or a sulfonate beside an arginine. Each of
+  these is one group over all its oxygens now. Analyze such a study again.
 
 ## [2.6.2] - 2026-12-31
 

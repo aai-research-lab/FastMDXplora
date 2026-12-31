@@ -644,6 +644,13 @@ def ligand_charged_groups(
                 order[i] for i in match
                 if i < len(order) and mol.GetAtomWithIdx(i).GetSymbol() in elements
             ]
+            centre = mol.GetAtomWithIdx(match[0])
+            if centre.GetSymbol() in ("P", "S"):
+                # A phosphate or a sulfonate is one group over all its oxygens:
+                # the pattern's two left the third a charge of its own.
+                group = [order[atom.GetIdx()] for atom in centre.GetNeighbors()
+                         if atom.GetIdx() < len(order) and atom.GetSymbol() == "O"
+                         and atom.GetDegree() == 1 and not atom.GetTotalNumHs()]
             if not group or claimed.intersection(group):
                 continue
             claimed.update(group)
@@ -652,7 +659,9 @@ def ligand_charged_groups(
     # Anything left carrying a formal charge stands on its own.
     for atom in mol.GetAtoms():
         index = atom.GetIdx()
-        if index >= len(order) or index in claimed:
+        # ``claimed`` holds the numbers of the system's atoms. Asked for the
+        # ligand's own, a group's atoms each stood on their own beside it.
+        if index >= len(order) or order[index] in claimed:
             continue
         charge = atom.GetFormalCharge()
         if charge and any(neighbour.GetFormalCharge() * charge < 0
@@ -752,7 +761,9 @@ def salt_bridges(
 ) -> list[Contact]:
     """Salt bridges between ligand and protein, in every frame.
 
-    Opposite charges within 4.5 A, which is ProLIF's threshold; PLIP uses
+    Opposite charges within 4.5 A, from centre to centre. The number is
+    ProLIF's, which measures it from atom to atom and so finds more, above all
+    between an arginine and a phosphate or a sulfate; PLIP uses
     5.5 A. There is no angle: the interaction is electrostatic and has no
     preferred direction, which is why every tool surveyed uses a distance
     alone.

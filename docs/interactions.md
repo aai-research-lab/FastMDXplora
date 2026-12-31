@@ -23,7 +23,7 @@ hydrogen bond's is a common convention rather than one paper's.
 |---|---|---|
 | Hydrogen bond | D···A < 3.5 Å, D-H···A > 120° | A common heavy-atom criterion, with ProLIF's distance |
 | Hydrophobic | C···C < 4.0 Å, both bonded only to carbon or hydrogen | PLIP |
-| Salt bridge | opposite charged groups < 4.5 Å, centre to centre | ProLIF |
+| Salt bridge | opposite charged groups < 4.5 Å, centre to centre | ProLIF's distance, which it measures from atom to atom |
 | π-stacking | ring centres < 5.5 Å, planes within 30° of parallel or perpendicular, offset < 2.0 Å | PLIP |
 | π-cation | charge to ring centre < 6.0 Å, offset < 2.0 Å | PLIP |
 | Halogen bond | X···A < 3.5 Å, C-X···A between 130° and 180°, X···A-R between 80° and 140° for a heavy atom R bonded to the acceptor | ProLIF |
