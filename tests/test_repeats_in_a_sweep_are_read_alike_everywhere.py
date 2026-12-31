@@ -370,3 +370,17 @@ def test_the_pages_say_so(tmp_path) -> None:
     assert ", resolved (replicas' spread)" in said["moved"][0]
     assert ", not judged: 1 of the 3 runs at temperature 360 K" in said["unjudged"][0]
     assert said["moved"][1].startswith("These two are at different settings of a sweep")
+
+
+@pytest.mark.parametrize("means, said", [
+    ({300: [1.2], 340: [None]}, "no standard error was recorded at 340 to judge the change by."),
+    ({300: [None], 340: [1.2]}, "no standard error was recorded at 300 to judge the change by."),
+    ({300: [None], 340: [None]}, "no standard error was recorded to judge the change by.")])
+def test_the_end_without_an_error_is_named(tmp_path, means, said) -> None:
+    from fastmdxplora.batch.compare import build_comparison_report
+
+    study, _runs = _sweep(tmp_path, means)
+    text = (build_comparison_report(study) / "comparison_report.md").read_text(encoding="utf-8")
+    [line] = [one for one in text.splitlines()
+              if one.startswith("From `temperature_K`") and "gyration" in one]
+    assert line.endswith(said), line

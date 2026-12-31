@@ -1083,7 +1083,8 @@ def _trend_takeaway(
         without = low.undetermined + high.undetermined
         why = (f"{without} of the {low.runs + high.runs} runs did not determine "
                + ("its mean" if without == 1 else "their means")
-               if several else "no standard error was recorded")
+               if several else "no standard error was recorded" if without == 2 else
+               f"no standard error was recorded at {(low if e_lo is None else high).x:g}")
         return (f"{where} goes from {y_lo:.3g} to {y_hi:.3g}{unit_str}; {why}"
                 + (", so the change is not judged." if several else " to judge the change by."))
     combined = float(np.hypot(e_lo, e_hi))
