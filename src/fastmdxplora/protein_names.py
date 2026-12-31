@@ -189,11 +189,26 @@ def recognise_variants() -> None:
             nucleic.setdefault(name, code)
     topology.Residue.is_protein = property(is_protein)
     topology.Residue.is_nucleic = property(is_nucleotide)
+    _select_nucleic()
     wanted = (frozenset(topology._PROTEIN_RESIDUES) | PROTEIN_VARIANTS) - NOT_PROTEIN
     if wanted != topology._PROTEIN_RESIDUES:
         topology._PROTEIN_RESIDUES = wanted
     if wanted != names._PROTEIN_RESIDUES:
         names._PROTEIN_RESIDUES = wanted
+
+
+def _select_nucleic() -> None:
+    """Have MDTraj's selections read `nucleic` where they do not: 1.10, which
+    Python 3.10 has, takes it for a residue's name and refuses it."""
+    import mdtraj.core.selection as selection
+
+    words = selection.SelectionKeyword.keyword_aliases
+    if "nucleic" in words:
+        return
+    for word in ("nucleic", "is_nucleic"):
+        words[word] = selection._chain("residue", "is_nucleic")
+    # Its grammar is made of the words at its first use.
+    selection.parse_selection.is_initialized = False
 
 
 class _WhenMDTrajLoads(importlib.abc.MetaPathFinder):

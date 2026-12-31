@@ -149,8 +149,9 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   AMBER's first and last nucleotides (DA5, RA3), CHARMM's ADE and modified ones had few
   bonds or none, and the 2'-hydroxyl of CHARMM's RNA a wrong one, so hydrogen bonds were
   missed (14.1 for 20.2). The primed atoms of a GRO file (C1', O5') had no mass and no
-  element. `nucleic` selects CHARMM's names as well, and where `protein` finds nothing in
-  a nucleic acid, the refusal says so.
+  element. `nucleic` selects CHARMM's names as well, and is read on Python 3.10 too, whose
+  MDTraj does not have it. Where `protein` finds nothing in a nucleic acid, the refusal
+  says so.
 - LSN, TYM and QLN are a protein's residue only where their atoms are one's, and ADE a
   nucleotide's only with its sugar or phosphate: each is a ligand's name too. A ligand of
   the first three was counted in `protein`, and a bound adenine was called A and could not
