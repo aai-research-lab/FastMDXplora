@@ -5079,10 +5079,13 @@ class BatchExplorer:
         self._phases_now = list(phases)
         self._said_before: dict[str, dict[str, Any]] = {}
         self._was_to_simulate = False
+        self._was_to_analyse = False
         try:
             record = yaml.safe_load((self.output_dir / "resolved_config.yml").read_text(
                 encoding="utf-8"))
-            self._was_to_simulate = "simulation" in phases_planned(record)
+            planned = phases_planned(record)
+            self._was_to_simulate = "simulation" in planned
+            self._was_to_analyse = "analysis" in planned
             runs = json.loads((self.output_dir / "batch_manifest.json").read_text(
                 encoding="utf-8")).get("runs")
             self._said_before = {str(run.get("run_id")): run for run in runs or []
@@ -5100,6 +5103,7 @@ class BatchExplorer:
         import dataclasses
 
         from fastmdxplora.orchestrator import _phases_recorded_in
+        from fastmdxplora.replaced import analysis_finished
 
         now = getattr(self, "_phases_now", None)
         if now is None or result.output_dir is None or _was_stopped(result):
@@ -5119,11 +5123,25 @@ class BatchExplorer:
                 result, status="error", error_type=kind if ended_so else "PhaseError",
                 phases=phases, message=str(failed.message or f"Its {failed.name} did not end well."))
         simulated = any(phase.name == "simulation" and phase.status == "ok" for phase in phases)
-        if ended_so and (not simulated or (
+        # A study that simulates nothing has done what was owed once analyzed:
+        # said to have ended with its worker, it stayed so after its resume.
+        done = simulated or (not self._was_to_simulate
+                             and analysis_finished(folder / "analysis") is not None)
+        if ended_so and (not done or (
                 # An error of its own now is said over how its round left it.
                 kind in (STOPPED_IN_THE_ROUNDS, CUT_IN_THE_ROUNDS) and result.status == "ok")):
             return dataclasses.replace(result, status="error", error_type=kind, phases=phases,
                                        message=str(before.get("message") or ""))
+        if (self._was_to_analyse and "analysis" not in now
+                and not any(phase.name == "analysis" and phase.status == "ok" for phase in phases)
+                and analysis_finished(folder / "analysis") is None
+                and (simulated or (folder / "analysis").is_dir())):
+            # Simulated, and killed before its analysis ended: read "ok" once
+            # the report was written again, and "did not complete" by the
+            # comparison beside it.
+            return dataclasses.replace(
+                result, status="error", error_type=kind if ended_so else WORKER_ENDED,
+                phases=phases, message="Its process ended before its analysis did.")
         if not self._was_to_simulate or simulated:
             return result
         if (folder / "simulation").is_dir():

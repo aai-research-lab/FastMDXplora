@@ -41,7 +41,7 @@ def again(tmp_path, monkeypatch):
         ids = [f"s1__random-seed-{i + 1}" for i in range(len(phases))]
         for run_id, had in zip(ids, phases):
             folder = study / "runs" / run_id
-            folder.mkdir(parents=True)
+            folder.mkdir(parents=True, exist_ok=True)
             if any(p["name"] == "simulation" for p in had) or had == [_phase("setup")]:
                 (folder / "simulation").mkdir()
             (folder / "manifest.json").write_text(json.dumps({"phases": had}))
@@ -106,6 +106,37 @@ def test_runs_killed_and_not_begun_are_said_so_and_resumed(again):
     assert [run["state"] for run in runs_of_a_study(study)][2] == "not started"
     [remedy] = remedies_of(study)
     assert "resume" in str(remedy.as_record())
+
+
+@pytest.mark.parametrize("begun", [False, True])
+def test_a_run_killed_in_its_analysis_is_not_made_well_by_its_report(again, tmp_path, begun):
+    """"3 ok", beside a comparison that said the run did not complete."""
+    killed = [_phase("setup"), _phase("simulation")]
+    if begun:
+        (tmp_path / "study" / "runs" / "s1__random-seed-2" / "analysis" / "rg").mkdir(parents=True)
+    _, runs, _ = again([ENDED, killed], [None, None])
+    assert [run["status"] for run in runs] == ["ok", "error"]
+    assert runs[1]["error_type"] == batch.WORKER_ENDED
+    assert runs[1]["message"] == "Its process ended before its analysis did."
+
+
+def test_a_run_whose_analysis_has_its_record_is_well(again, tmp_path):
+    folder = tmp_path / "study" / "runs" / "s1__random-seed-2"
+    (folder / "analysis").mkdir(parents=True)
+    (folder / "analysis" / "analysis_manifest.json").write_text("{}")
+    _, runs, _ = again([ENDED, [_phase("setup"), _phase("simulation")]], [None, None])
+    assert [run["status"] for run in runs] == ["ok", "ok"]
+
+
+def test_an_analysis_alone_that_ended_after_all_is_well(again, tmp_path):
+    """Resumed after its worker was killed: it stayed "error" for good."""
+    folder = tmp_path / "study" / "runs" / "s1__random-seed-1"
+    (folder / "analysis").mkdir(parents=True)
+    (folder / "analysis" / "analysis_manifest.json").write_text("{}")
+    _, runs, _ = again([[_phase("analysis")], [_phase("analysis")]], [
+        {"status": "error", "error_type": batch.WORKER_ENDED, "message": "Ended."}, None],
+        planned=["analysis", "report"])
+    assert [run["status"] for run in runs] == ["ok", "ok"]
 
 
 def test_a_run_with_nothing_to_analyse_is_said_as_it_ended(again, capsys):

@@ -148,6 +148,9 @@ of its own.
 
 ### Fixed
 
+- `fastmdx report --rerun` on a study of several runs no longer counts a run
+  killed during its analysis as "ok": it is said unfinished, and `fastmdx
+  resume` analyses it.
 - The Viewer no longer shows the selection string of the residue selected
   before, while the new one is read, once several are selected or after a
   Shift or Ctrl click in the structure: it could be copied as the string of
