@@ -108,6 +108,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   refused for one or two reasons is not told of three, nor of a longer run for want of
   its COLVAR file; a wall has its unit; and an
   analysis whose bias could not be undone is printed as skipped, not ok.
+- Salt bridges and cation-pi contacts are looked for with the two ends of a protein's
+  chain as well: the first nitrogen where it is an ammonium, the last carboxylate
+  where it is one. They were left out, with no word. So are those between chains in
+  the Viewer.
 
 ## [2.6.2] - 2026-12-31
 
