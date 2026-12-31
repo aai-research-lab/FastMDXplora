@@ -137,3 +137,52 @@ def test_an_arc_s_barrier_is_of_its_windows_wherever_it_lies(shift) -> None:
                         closed=False, among=among_the_windows(x, list(centres), periodic=True))
     off = (said["barrier_at"] - np.radians(shift) + np.pi) % (2 * np.pi) - np.pi
     assert abs(off) < 0.1 and said["barrier_kjmol"] == pytest.approx(8.0, abs=0.2)
+
+
+@pytest.mark.parametrize("centres, crosses", [
+    # Asked past pi, as a study lists them: 143 to 229 degrees.
+    ([2.5, 2.85, 3.2, 3.55, 4.0], True),
+    ([-1.0, -0.5, 0.0, 0.5, 1.0], False),
+    # Its first window on the grid's last bin, 177 degrees, or just past it.
+    (list(np.radians(np.arange(177, 238, 15))), None),
+    # Up to the seam, and from it: the window on it was at the other end.
+    ([2.1, 2.45, 2.8, np.pi], False), ([-np.pi, -2.8, -2.45], False), ([np.pi, 3.5, 3.85], False),
+    # Not across the seam, and asked on the turn after.
+    ([5.3, 5.6, 5.9], False)])
+@pytest.mark.parametrize("short", [0.0, 7e-5, 0.02])
+def test_an_arc_across_the_seam_is_plotted_in_one_piece(centres, crosses, short) -> None:
+    """What lay past 180 degrees was plotted at -3 rad and its windows at 3.55 and 4."""
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    from fastmdxplora.analysis.pmf import PMF
+
+    # The grid's edges are the samples' extremes, a little short of the turn's.
+    edges = np.linspace(-np.pi + short / 2, np.pi - short, 73)
+    x = (edges[1:] + edges[:-1]) / 2
+    middle = float(np.mean(centres))
+    apart = (x - middle + np.pi) % (2 * np.pi) - np.pi
+    energy = 5.0 * apart ** 2
+    among = among_the_windows(x, centres, periodic=True)
+    analysis = PMF()
+    analysis._variable, analysis._among = "torsion", among
+    analysis._overlaps = [{"centres": [a, b]} for a, b in zip(centres, centres[1:])]
+    _figure, ax = plt.subplots()
+    analysis.plot({"coordinate": x, "free_energy_kjmol": energy,
+                   "potential_of_mean_force_kjmol": None,
+                   "summary": {"covered": [min(centres), max(centres)]}}, ax)
+    full = next(line for line in ax.lines if line.get_linewidth() == 1.6)
+    where, height = np.asarray(full.get_xdata()), np.asarray(full.get_ydata())
+    held = where[np.isfinite(height)]
+    # One stretch, as long as the windows', with each window on it.
+    assert np.all(np.diff(where) > 0)
+    assert np.ptp(held) <= np.ptp(centres) + 1e-6
+    at = sorted({float(line.get_xdata()[0]) for line in ax.lines if line.get_linewidth() == 0.6})
+    assert len(at) == len(centres)
+    assert min(at) >= held.min() - 0.12 and max(at) <= held.max() + 0.12
+    # The curve's own values, moved and not changed.
+    turned = (where[np.isfinite(height)] + np.pi) % (2 * np.pi) - np.pi
+    assert np.interp(turned, x, energy) == pytest.approx(height[np.isfinite(height)], abs=0.05)
+    if crosses is not None:
+        assert ("+ 2\u03c0" in analysis.default_xlabel()) is crosses
+    plt.close("all")
