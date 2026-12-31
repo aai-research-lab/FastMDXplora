@@ -43,7 +43,10 @@ def default_output_name(system: Any = None, *, when: datetime | None = None) -> 
     With no system known, ``fastmdxplora_study_<timestamp>``: still a study,
     still timestamped, never a fixed name two runs could collide on.
     """
-    stamp = (when or datetime.now(timezone.utc)).strftime("%Y%m%d%H%M%S")
+    timestamp = when if when is not None else datetime.now(timezone.utc)
+    if timestamp.tzinfo is not None:
+        timestamp = timestamp.astimezone(timezone.utc)
+    stamp = timestamp.strftime("%Y%m%d%H%M%S")
     slug = system_slug(system)
     middle = f"_{slug}" if slug else ""
     return f"{_PREFIX}{middle}_study_{stamp}"
