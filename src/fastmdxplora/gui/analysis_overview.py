@@ -480,6 +480,10 @@ def _recorded(root: Path, name: str, found: dict[str, Any], biased: bool,
         # record's code: the Overview's lead names it with its remedy.
         "drifting": (not determined and not constant and not (biased and timed)
                      and withheld_code(found) == "analysis.sampling.drifting"),
+        # Withheld for where the run was just before the frames averaged:
+        # named with its remedy too, which is not a longer run.
+        "changed_state": (not determined and not constant and not (biased and timed)
+                          and found.get("away_in_errors") is not None),
         # The code it is withheld under, for a reader to branch on, not its
         # words.
         "withheld_code": ("" if determined or constant or (biased and timed)

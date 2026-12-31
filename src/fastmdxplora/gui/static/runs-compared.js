@@ -177,8 +177,8 @@
     });
     if (data.measures.some(function (m) { return m.cells.some(function (c) { return c.withheld; }); })) {
       said.appendChild(el("p", "muted small",
-        "* Not determined: the analysis found the series too short, or with too few " +
-        "independent samples, for its mean to be determined. Point at the value for why."));
+        "* Not determined: the series is too short, holds too few independent samples, or was " +
+        "somewhere else until just before the frames averaged. Point at the value for why."));
     }
 
     var select = document.getElementById("runs-overlay-measure");

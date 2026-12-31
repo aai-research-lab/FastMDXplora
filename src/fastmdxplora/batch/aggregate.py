@@ -282,7 +282,8 @@ def _members_are_replicas(manifest: dict[str, Any]) -> tuple[bool, str]:
 
 
 def _spread_not_an_error(unbacked: int, runs: int, said_so: int = 0, *,
-                         withheld: int = 0, one_structure: bool = True) -> str:
+                         withheld: int = 0, one_structure: bool = True,
+                         changed: int = 0) -> str:
     """Why replicas' spread is not yet their error: ``unbacked`` of the
     ``runs`` did not determine their own mean, ``said_so`` of them by saying
     their mean is not a measurement (an error of their own given or not),
@@ -290,7 +291,8 @@ def _spread_not_an_error(unbacked: int, runs: int, said_so: int = 0, *,
     determined on too few independent samples
     (`statistics.too_few_by_these_rules`), the rest by giving no error of
     their own. "It said its mean is not determined" was said of a run that
-    called its mean determined."""
+    called its mean determined. ``changed`` of those that said so were somewhere
+    else until just before the frames averaged."""
     from fastmdxplora.statistics import MINIMUM_EFFECTIVE_SAMPLES
 
     which = (f"None of the {runs} replicas determined its own mean" if unbacked == runs
@@ -327,9 +329,16 @@ def _spread_not_an_error(unbacked: int, runs: int, said_so: int = 0, *,
         how = ": " + (parts[0] if len(parts) == 1
                       else ", ".join(parts[:-1]) + ", and " + parts[-1])
     begun = "begun from one structure, " if one_structure else ""
+    because = []
+    if unbacked > changed:
+        because.append(f"{begun}runs too short to resolve their correlation time are not yet "
+                       "independent samples")
+    if changed:
+        because.append(("a run that was" if changed == 1 else "runs that were")
+                       + " somewhere else until just before the frames averaged can "
+                       + ("" if changed == 1 else "each ") + "be caught in one state")
     return (f"{which}{how}, so their spread is not yet an "
-            f"error: {begun}runs too short to resolve their "
-            "correlation time are not yet independent samples.")
+            f"error: {'; and '.join(because)}.")
 
 
 def _finite_or_none(value: Any) -> float | None:
@@ -425,6 +434,7 @@ def aggregate_members(batch_dir: str | Path, *, share: bool = True) -> dict[str,
                 # a mean an earlier version called determined on too few
                 # independent samples was counted as backing the spread.
                 "not_a_measurement": withheld,
+                "changed_state": bool(withheld and mean.get("away_in_errors") is not None),
                 # Its image note (`image_note`), for the mean of the means
                 # to say how many of the replicas' means carry one.
                 "solute_image": note_of(mean),
@@ -467,6 +477,7 @@ def aggregate_members(batch_dir: str | Path, *, share: bool = True) -> dict[str,
             entry["qualified_by_their_own_runs"] = unbacked
             entry["spread_not_an_error"] = _spread_not_an_error(
                 len(unbacked), len(rows), len(said_so), withheld=len(withheld),
+                changed=sum(1 for r in rows if r["changed_state"]),
                 one_structure="setup.model" not in (manifest.get("sweep") or {}))
         if replicas and not errors:
             observed = float(np.std(means, ddof=1))

@@ -173,6 +173,8 @@ def _tiles(root: Path) -> dict[str, Any]:
     # name: the lead says so, with the remedy, where it counted them and
     # explained only those withheld for want of sampling.
     drifting: list[str] = []
+    # And those that were somewhere else just before the frames averaged.
+    changed: list[str] = []
     for row in rows:
         name = row.get("analysis")
         if name == "rmsf":
@@ -208,6 +210,8 @@ def _tiles(root: Path) -> dict[str, Any]:
                 since.append(str(quantity.get("label") or row.get("title") or name))
             if quantity.get("drifting"):
                 drifting.append(str(quantity.get("label") or row.get("title") or name))
+            if quantity.get("changed_state"):
+                changed.append(str(quantity.get("label") or row.get("title") or name))
             series = name if (quantity.get("key") == "mean" and name in _SERIES_OF) else None
             tiles.append({
                 "kind": "mean",
@@ -243,7 +247,7 @@ def _tiles(root: Path) -> dict[str, Any]:
             "judged_earlier": list(overview.get("judged_earlier") or []),
             "withheld_since": since,
             "lead": _lead(root, means, determined, not_read, noted, len(since),
-                          drifting)}
+                          drifting, changed)}
 
 
 def means_counted(means: int, determined: int) -> str:
@@ -301,19 +305,35 @@ def drifting_said(names: "list[str]") -> str:
     such a run must be: the drift, not the count of samples, withholds it."""
     if not names:
         return ""
-    # In a list, an ordinary word in lower case; "Rg" and "SASA" as they are.
-    said = [name if index == 0 or len(name.split()[0]) <= 2
-            or not name.split()[0][1:].islower() else name[:1].lower() + name[1:]
-            for index, name in enumerate(names)]
-    listed = said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
-    return (f"{listed} {'is' if len(said) == 1 else 'are'} drifting between the joined "
+    return (f"{_listed(names)} {'is' if len(names) == 1 else 'are'} drifting between the joined "
             "run's segments, so the remedy is a longer run; no record says how much "
             "longer.")
 
 
+def _listed(names: "list[str]") -> str:
+    """Quantities in a list, an ordinary word in lower case; "Rg" and "SASA"
+    as they are."""
+    said = [name if index == 0 or len(name.split()[0]) <= 2
+            or not name.split()[0][1:].islower() else name[:1].lower() + name[1:]
+            for index, name in enumerate(names)]
+    return said[0] if len(said) == 1 else ", ".join(said[:-1]) + " and " + said[-1]
+
+
+def changed_state_said(names: "list[str]") -> str:
+    """The means withheld for where the run was just before the frames
+    averaged (`statistics.ARRIVED_WITHIN`), by name, and their remedy; empty
+    for none. A longer run was named as what would determine them."""
+    if not names:
+        return ""
+    return (f"{_listed(names)} {'was' if len(names) == 1 else 'were'} somewhere else until just "
+            "before the frames averaged, so the remedy is runs from different starting "
+            "structures; a longer run alone may not tell.")
+
+
 def _lead(root: Path, means: int, determined: int, not_read: int = 0,
           noted: int = 0, since: int = 0,
-          drifting: "list[str] | tuple[str, ...]" = ()) -> dict[str, Any] | None:
+          drifting: "list[str] | tuple[str, ...]" = (),
+          changed: "list[str] | tuple[str, ...]" = ()) -> dict[str, Any] | None:
     """The sentence the Overview of one run leads with: how many of its
     means are determined and, where they are not, how much longer the run
     would have to be and what that costs here, as the analyses asked for it
@@ -327,7 +347,8 @@ def _lead(root: Path, means: int, determined: int, not_read: int = 0,
     of the means this version withholds that an earlier version called
     determined (:func:`withheld_since_said`). ``drifting`` names the means
     withheld as drifting between a joined run's segments
-    (:func:`drifting_said`)."""
+    (:func:`drifting_said`), and ``changed`` those the run was somewhere else
+    from just before (:func:`changed_state_said`)."""
     unread = ("" if not not_read else
               f" {not_read} result{' was' if not_read == 1 else 's were'} not read: "
               f"{'it says' if not_read == 1 else 'each says'} why below.")
@@ -357,7 +378,8 @@ def _lead(root: Path, means: int, determined: int, not_read: int = 0,
 
     undetermined = means - determined
     counted = means_counted(means, determined)
-    drift = drifting_said(list(drifting))
+    drift = " ".join(said for said in (drifting_said(list(drifting)),
+                                       changed_state_said(list(changed))) if said)
     drift = f" {drift}" if drift else ""
     analyse = withheld_since_said(since, undetermined)
     if analyse and since >= undetermined:
@@ -366,6 +388,13 @@ def _lead(root: Path, means: int, determined: int, not_read: int = 0,
                 "undetermined": undetermined, "means": means, "more_ns": None,
                 "seconds": None, "platform": "", "lower_bound": False}
     analyse = f" {analyse}" if analyse else ""
+    short = undetermined - since - len(drifting) - len(changed)
+    if (changed or drifting) and short <= 0:
+        # None of the means shown asks for a longer run: what the potential
+        # energy asks for, which is not among them, was said to determine them.
+        return {"said": f"{counted}.{drift}{analyse}{image_noted}{unread}",
+                "undetermined": undetermined, "means": means, "more_ns": None,
+                "seconds": None, "platform": "", "lower_bound": False}
     before = record_access.refused()
     try:
         ask = sampling_asked_for(root)
@@ -395,7 +424,8 @@ def _lead(root: Path, means: int, determined: int, not_read: int = 0,
                 + unread,
                 "undetermined": undetermined, "means": means, "more_ns": None,
                 "seconds": None, "platform": "", "lower_bound": False}
-    asking = len(ask.analyses)
+    # Of the means counted here: what asks for more may be the energy.
+    asking = min(len(ask.analyses), short)
     who = them if asking >= undetermined \
         else f"the {asking} withheld for want of sampling"
     amount = ("at least " if ask.lower_bound else "about ") + length_said(ask.more_ns)
