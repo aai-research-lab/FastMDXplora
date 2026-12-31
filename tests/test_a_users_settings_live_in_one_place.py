@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -43,3 +44,24 @@ def test_the_platform_convention_is_followed(clean_environment, tmp_path):
 @pytest.mark.skipif(os.name == "nt", reason="XDG applies off Windows")
 def test_the_home_directory_is_the_fallback(clean_environment):
     assert user_config_dir() == Path.home() / ".config" / "fastmdxplora"
+
+
+def test_an_empty_xdg_config_home_falls_back_to_the_home_directory(
+    clean_environment, monkeypatch
+):
+    clean_environment.setenv("XDG_CONFIG_HOME", "")
+    monkeypatch.setattr(
+        "fastmdxplora.user_dir.os", SimpleNamespace(name="posix", environ=os.environ)
+    )
+    assert user_config_dir() == Path.home() / ".config" / "fastmdxplora"
+
+
+def test_an_empty_xdg_config_home_keeps_the_override(
+    clean_environment, monkeypatch, tmp_path
+):
+    clean_environment.setenv("XDG_CONFIG_HOME", "")
+    clean_environment.setenv("FASTMDXPLORA_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        "fastmdxplora.user_dir.os", SimpleNamespace(name="posix", environ=os.environ)
+    )
+    assert user_config_dir() == tmp_path
