@@ -296,7 +296,32 @@ def _finished(simulation_dir: Path, *, piece: bool = False) -> bool:
     side = read_checkpoint_sidecar(simulation_dir / "checkpoint.chk") or {}
     if isinstance(side.get("finished"), bool):
         return side["finished"] or (piece and _at_its_last_step(simulation_dir, side))
-    return _records.is_file(simulation_dir / "state_final.xml")
+    return (_records.is_file(simulation_dir / "state_final.xml")
+            or (not side and opened_from_a_share(simulation_dir.parent)
+                and _says_how_long_it_ran(simulation_dir)))
+
+
+def opened_from_a_share(run: Path) -> bool:
+    """Whether ``run``, a study, a run or a piece of one, lies in a study
+    opened from a share, which holds no checkpoint."""
+    run = Path(run).resolve()
+    studies = [run]
+    if run.name.startswith("segment-"):
+        studies.append(run.parent)
+    studies += [study.parent.parent for study in studies if study.parent.name == "runs"]
+    return any(_records.is_file(study / "shared_from.json") for study in studies)
+
+
+def _says_how_long_it_ran(simulation_dir: Path) -> bool:
+    """Whether the run's record says how long its production was, which only
+    a run that ended writes: all a share made before checkpoints' records
+    went in has to say a piece finished."""
+    try:
+        record = json.loads(_records.read_text(
+            simulation_dir / "simulation_parameters.json", encoding="utf-8"))
+        return record.get("duration_ns_actual") is not None
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def piece_finished(simulation_dir: Path) -> bool:
@@ -834,6 +859,11 @@ def _shorter_than_recorded(pieces: list[SegmentPiece],
 
     short = []
     for piece in pieces:
+        if (piece.trajectory is None and opened_from_a_share(piece.directory)
+                and not _records.is_file(piece.directory / "simulation" / "checkpoint.chk")):
+            # Left out of the share, not lost: what an extension of it lacks
+            # is the checkpoint, and that is what is said.
+            continue
         due = limits.get(piece.index)
         if due is None:
             side = read_checkpoint_sidecar(
