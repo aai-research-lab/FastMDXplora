@@ -826,18 +826,33 @@ def _named_from_the_study(root: Path, simulation: Any) -> Any:
     """A simulation block to be run again, its prepared system named where it
     is found from the study: a relative `setup_from` was looked for where the
     resume was run, and the failure was then read as the study's own answer.
-    Raises where different systems are found under the name."""
-    from fastmdxplora.simulation.pipeline import the_system_named_from
+    So was a path the study had before it was moved. Raises where different
+    systems are found under the name."""
+    from fastmdxplora.simulation.pipeline import (
+        _system_in_the_checkpoint,
+        _within_its_study,
+        the_system_a_study_simulated,
+        the_system_named_from,
+        where_a_prepared_system_sits,
+    )
 
     if not isinstance(simulation, dict):
         return simulation
     block = dict(simulation)
     named = block.get("setup_from") or block.get("prepared_from")
-    if named and not Path(str(named)).expanduser().is_absolute():
+    if not named:
+        return block
+    given = Path(str(named)).expanduser()
+    if _system_in_the_checkpoint(root) is not None:
+        found = the_system_a_study_simulated(root)
+    elif not given.is_absolute() or _within_its_study(root, named) is not None:
         found = the_system_named_from(root, named)
-        if found is not None:
-            block.pop("prepared_from", None)
-            block["setup_from"] = str(found)
+    else:
+        return block
+    if found is not None and (not given.is_absolute() or found.resolve()
+                              != where_a_prepared_system_sits(given).resolve()):
+        block.pop("prepared_from", None)
+        block["setup_from"] = str(found)
     return block
 
 
@@ -4561,6 +4576,9 @@ def resume_batch(root: str | Path) -> dict[str, Any]:
 
         # Its record says this resume carries it on, before its work.
         with carried_on_marked(root):
+            from fastmdxplora.simulation.pipeline import say_which_systems_a_resume_takes
+
+            say_which_systems_a_resume_takes(root)
             results = batch.run()
     except Exception as exc:  # noqa: BLE001 - said, not raised, as a resume is
         from fastmdxplora.refusals import refusal_of

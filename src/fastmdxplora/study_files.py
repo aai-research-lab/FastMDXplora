@@ -196,6 +196,8 @@ _LABELS = {
     "simulation/simulation.log": "Simulation log",
     "simulation/simulation_parameters.json": "Settings this simulation used",
     "simulation/cost.json": "How long the run took, and how fast it went",
+    "begun_in.json": "Where the study was as it began",
+    "simulation/begun_in.json": "Where the run was as it began, and the system it began with",
     "simulation/live_status.json": "How the run stood when it last wrote",
     "simulation/live_metrics.csv": "Energies, temperature and speed as the run went",
     "simulation/live_events.log": "What the run reported as it went",

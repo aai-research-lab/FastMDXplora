@@ -57,6 +57,10 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   0.1.0, and a study run from it recorded that.
 - A shared study that was extended, or killed and resumed, opens at the length
   it ran. A share now carries each checkpoint's record (not the checkpoint).
+- A stopped run of a moved study is run again in the system it began with,
+  also where it stopped before its production and where another study has
+  since been made under the old name. Where the two cannot be told apart, it
+  is refused.
 
 ## [2.6.2] - 2026-12-31
 
