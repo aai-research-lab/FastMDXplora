@@ -339,6 +339,7 @@
         fetch("/api/frames-info", { cache: "no-store" })
           .then(function (r) { return r.json(); })
           .then(function (payload) {
+            if (window.FastMDXDashboard?.ofAnotherStudy?.(payload)) return;
             state.playback = ofTheTrajectory(payload) ? payload : null;
             show();
           })

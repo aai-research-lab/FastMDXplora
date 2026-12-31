@@ -617,6 +617,7 @@
   });
   function loadLog() {
     return fetch("/api/events").then(function (r) { return r.json(); }).then(function (d) {
+      if (window.FastMDXDashboard?.ofAnotherStudy?.(d)) return;
       cachedEvents = Array.isArray(d.events) ? d.events : [];
       renderLog(cachedEvents);
       // A refusal written since is saved with the page's notices (notices.js).

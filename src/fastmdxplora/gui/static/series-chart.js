@@ -524,6 +524,8 @@
     fetch("/api/frames-info", { cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (payload) {
+        // Read of a study opened since the frame was clicked.
+        if (window.FastMDXDashboard.ofAnotherStudy?.(payload)) return;
         // Frames of the trajectory only when the viewer plays the
         // trajectory; during a run it plays snapshots, numbered otherwise.
         playback = payload && payload.playback_available

@@ -756,6 +756,7 @@
       delete state.apiErrors[name];
       successes += 1;
       const payload = result.value;
+      if (ofAnotherStudy(payload)) return;
       if (name === "app") safeApply(name, () => applyAppState(payload));
       if (name === "status") {
         state.statusAsked = number;
@@ -1499,6 +1500,23 @@
   /* The studies the runs this page started went to, by key, for the page's
    * life: one not yet a study is a run still starting. */
   const launchedHere = new Set();
+
+  /* Whether an answer read beside the status, not after it, is of another
+   * study than the one shown: it was opened between the two reads. Not
+   * painted on this one; where the GUI is is asked again. */
+  let askedAgainMs = 0;
+  function ofAnotherStudy(payload) {
+    if (!payload?.of_study || !state.studyShown || payload.of_study === state.studyShown) {
+      return false;
+    }
+    // Once in two seconds: a status that cannot be read leaves every answer
+    // differing, and each asked at once was asked without end.
+    if (Date.now() - askedAgainMs >= 2000) {
+      askedAgainMs = Date.now();
+      readStatusNow();
+    }
+    return true;
+  }
 
   function readStatusNow() {
     if (polling) changedWhilePolling = true;
@@ -3505,6 +3523,7 @@
      * paused or not; and whether the one shown was asked once every launch
      * had answered. */
     readStatusNow,
+    ofAnotherStudy,
     studyKnown,
     /* A run this page started went to the study `key`. */
     launchedHere: (key) => launchedHere.has(key),

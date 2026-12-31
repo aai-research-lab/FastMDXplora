@@ -219,6 +219,21 @@ def test_a_study_of_one_run_and_runs_without_frames(replicas, tmp_path):
     assert nothing["reason"] == "No run of this study has a trajectory yet."
 
 
+def test_each_poll_answer_of_a_study_of_several_is_of_the_study_open(replicas):
+    """The structure is read from the run shown, and is still said to be of
+    the study open: said of the run, the page dropped it and asked for ever."""
+    from fastmdxplora.gui.server import start_dashboard_session
+    from fastmdxplora.gui.workspace import study_key
+
+    session = start_dashboard_session(output=str(replicas), host="127.0.0.1", port=0)
+    try:
+        said = {name: json.loads(_get(f"{session.url}/api/{name}")[1]).get("of_study")
+                for name in ("metrics", "events", "results", "structure-info", "frames-info")}
+    finally:
+        session.server.shutdown()
+    assert set(said.values()) == {study_key(replicas)}, said
+
+
 def test_the_server_plays_the_first_run_with_the_others(replicas):
     from fastmdxplora.gui.server import _artifact_label, start_dashboard_session
 

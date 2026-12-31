@@ -1492,6 +1492,140 @@ def test_a_config_builder_launch_makes_send_wait_too(tmp_path, monkeypatch):
     assert errors == []
 
 
+def test_an_answer_read_before_a_switch_is_not_painted_on_the_study_after_it(tmp_path, monkeypatch):
+    """A poll asks its reads side by side: `here`'s results and events are
+    read, another window opens `other`, and the poll's status is read after
+    that. The page shows `other`, and nothing of `here`: not its title, not
+    its results, not its events."""
+    from fastmdxplora.gui.workspace import study_key
+
+    workspace, here, other, made, session = _here_and_other(tmp_path, monkeypatch)
+    held, statuses, later = {}, [], []
+
+    def before(route):
+        name = route.request.url.split("/api/")[1].split("?")[0]
+        if name in held:
+            route.continue_()
+        else:
+            held[name] = (route, route.fetch())
+
+    def status(route):
+        if statuses:
+            route.continue_()
+        else:
+            statuses.append(route)
+
+    page, errors, close = _page_on(session, [])
+    try:
+        _shows(page, study_key(here))
+        page.wait_for_timeout(1500)
+        page.evaluate("""() => { window.__painted = [];
+            const state = window.FastMDXDashboard.state;
+            const note = (what, value) => window.__painted.push(
+                [what, value, state.studyShown]);
+            window.addEventListener('dashboard:results-updated',
+                (e) => note('results', e.detail.output_dir || ''));
+            window.addEventListener('dashboard:events-read', () => note('events', ''));
+        }""")
+        for name in ("results", "events"):
+            page.route(f"**/api/{name}*", before)
+        page.route("**/api/status*", status)
+        page.evaluate("() => document.getElementById('refresh-now').click()")
+        while not (len(held) == 2 and statuses):
+            page.wait_for_timeout(50)
+        _switch_elsewhere(session, other)
+        # The held poll alone: the polls after it, which mend it, wait.
+        page.route("**/api/app-state*", lambda route: later.append(route))
+        statuses[0].continue_()
+        _shows(page, study_key(other))
+        page.evaluate("() => { window.__painted = []; }")
+        for route, answer in held.values():
+            route.fulfill(response=answer)
+        page.wait_for_timeout(1500)
+        title = page.inner_text("#topbar-run-title")
+        painted = page.evaluate("() => window.__painted")
+        page.unroute("**/api/app-state*")
+        for route in later:
+            route.continue_()
+    finally:
+        close()
+        session.server.shutdown()
+    assert title == "other", (title, painted)
+    assert [p for p in painted if p[0] == "events"] == [], painted
+    assert all(p[1].endswith("other") for p in painted), painted
+    assert errors == []
+
+
+def test_the_log_read_before_a_switch_is_not_shown_on_the_study_after_it(tmp_path, monkeypatch):
+    """The side panel's log reads the events by itself: an answer read with
+    `here` open, arriving once the page shows `other`, is not shown there."""
+    from fastmdxplora.gui.telemetry import EVENTS_FILE
+    from fastmdxplora.gui.workspace import study_key
+
+    workspace, here, other, made, session = _here_and_other(tmp_path, monkeypatch)
+    (here / "simulation" / EVENTS_FILE).write_text(
+        "2026-01-01T00:00:00Z\tinfo\tonly of here\n", encoding="utf-8")
+    held = []
+
+    def events(route):
+        # The poll's read and then the log's own: the second is held.
+        held.append(None)
+        if len(held) == 2:
+            held[-1] = (route, route.fetch())
+        else:
+            route.continue_()
+
+    page, errors, close = _page_on(session, [])
+    try:
+        _shows(page, study_key(here))
+        page.wait_for_timeout(1500)
+        page.route("**/api/events*", events)
+        page.evaluate("() => document.getElementById('refresh-now').click()")
+        while not (len(held) > 1 and held[1]):
+            page.wait_for_timeout(50)
+        _switch_elsewhere(session, other)
+        page.evaluate("() => document.getElementById('refresh-now').click()")
+        _shows(page, study_key(other))
+        page.wait_for_timeout(1000)
+        page.evaluate("""() => { window.__logged = [];
+            window.addEventListener('fmx:events',
+                (e) => window.__logged.push(...e.detail.events.map((ev) => ev.message))); }""")
+        held[1][0].fulfill(response=held[1][1])
+        page.wait_for_timeout(1000)
+        logged = page.evaluate("() => window.__logged")
+    finally:
+        close()
+        session.server.shutdown()
+    assert "only of here" not in logged, logged
+    assert errors == []
+
+
+def test_a_status_that_fails_after_a_switch_is_not_asked_without_end(tmp_path, monkeypatch):
+    """`other` opened elsewhere while the status cannot be read: every other
+    answer is of another study than the one shown, and is asked again no
+    faster than every two seconds."""
+    from fastmdxplora.gui.workspace import study_key
+
+    workspace, here, other, made, session = _here_and_other(tmp_path, monkeypatch)
+    asked = []
+    page, errors, close = _page_on(session, [])
+    try:
+        _shows(page, study_key(here))
+        page.wait_for_timeout(1500)
+        page.route("**/api/status*", lambda route: route.fulfill(status=500, body="no"))
+        page.on("request", lambda r: asked.append(r) if "/api/results" in r.url else None)
+        _switch_elsewhere(session, other)
+        page.evaluate("() => document.getElementById('refresh-now').click()")
+        page.wait_for_timeout(5000)
+        count = len(asked)
+        page.unroute("**/api/status*")
+    finally:
+        close()
+        session.server.shutdown()
+    assert 1 <= count <= 8, count
+    assert errors == []
+
+
 def test_a_send_goes_with_the_view_read_after_its_study_s_status(tmp_path, monkeypatch):
     """L8 M2: one poll reads the app state with `here` open, another window
     opens `other`, and the poll's status is read after it: the page shows

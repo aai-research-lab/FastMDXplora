@@ -1813,7 +1813,7 @@ def make_handler(
                 most = max(60, min(most, 5000))
                 # Read from the study's own records only (`_confined`).
                 # A record of it not read gives no chart of the rest.
-                self._send_json(_withheld_where_not_read(_confined(
+                self._send_of(study_root, _withheld_where_not_read(_confined(
                     root, lambda inside: {"metrics": thinned_metrics(
                         read_metrics(inside, limit=None), most)}), "metrics"))
                 return
@@ -1848,7 +1848,7 @@ def make_handler(
                 return
             if path == "/api/events":
                 # Read from the study's own records only (`_confined`).
-                self._send_json(_withheld_where_not_read(_confined(
+                self._send_of(study_root, _withheld_where_not_read(_confined(
                     root, lambda inside: {"events": read_events(inside)}), "events"))
                 return
             if path == "/api/report":
@@ -1952,7 +1952,7 @@ def make_handler(
                         # The folder as it was opened, not where its links lead.
                         payload["output_dir"] = str(root)
                     self._where_each_is(root, payload.get("artifacts") or [])
-                self._send_json(payload)
+                self._send_of(study_root, payload)
                 return
             if path == "/api/series":
                 from fastmdxplora.gui.series import series_over_time, series_payload
@@ -2103,7 +2103,7 @@ def make_handler(
                     protein_preview_payload(inside, regenerate=regenerate)))))
                 return
             if path == "/api/structure-info":
-                self._send_json(_said_not_read(_confined(
+                self._send_of(study_root, _said_not_read(_confined(
                     root, lambda inside: _structure_info_payload(inside, cfg))))
                 return
             if path == "/api/ligands":
@@ -2128,9 +2128,9 @@ def make_handler(
                 together = _confined(study_root, lambda inside: runs_together(
                     inside, most_frames=cfg.max_browser_frames, force=force))
                 if together is not None:
-                    self._send_json(_said_not_read(together))
+                    self._send_of(study_root, _said_not_read(together))
                     return
-                self._send_json(_said_not_read(_confined(root, lambda inside: frames_info(
+                self._send_of(study_root, _said_not_read(_confined(root, lambda inside: frames_info(
                     inside, most_frames=cfg.max_browser_frames,
                     simulation_time_ns_total=_load_json(
                         inside / "simulation" / "simulation_parameters.json"
@@ -3540,6 +3540,16 @@ def make_handler(
             if not isinstance(data, dict):
                 raise StudyError("JSON body must be an object", code="config.option.wrong_type")
             return data
+
+        def _send_of(self, folder: Path, payload: dict[str, Any]) -> None:
+            """One of a poll's answers, with the key of the study it was
+            read from: the page asks them side by side, and a study opened
+            between two of them leaves the older one of the study before.
+            The study open, not the run of it shown (`study_root`): the key
+            `/api/status` gives."""
+            from fastmdxplora.gui.workspace import study_key
+
+            self._send_json({**payload, "of_study": study_key(folder)})
 
         def _send_json(self, payload: dict[str, Any], *, status: int = 200,
                        verbatim: tuple[str, ...] = ()) -> None:

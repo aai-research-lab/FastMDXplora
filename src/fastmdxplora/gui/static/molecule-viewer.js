@@ -2265,6 +2265,7 @@
       if (!response.ok) throw new Error(`frames info HTTP ${response.status}`);
       const payload = await response.json();
       if (!isViewerGenerationCurrent(generation)) return null;
+      if (window.FastMDXDashboard?.ofAnotherStudy?.(payload)) return null;
       onPlaybackReady(payload);
       return payload;
     } catch (error) {
