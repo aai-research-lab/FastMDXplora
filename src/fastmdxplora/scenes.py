@@ -383,6 +383,11 @@ def _selected_atoms(selection: dict[str, Any], runs: list[Any], topology: Any,
     if selection.get("kind") == "residues":
         wanted = {(r[0], r[1], r[2], r[3]) for r in selection.get("residues") or []}
         return [i for run in runs if tuple(run[:4]) in wanted for i in run[5]]
+    from fastmdxplora.ligand_detection import misread_said
+
+    misread = misread_said(selection.get("expression", ""))
+    if misread:
+        notes.append(f"Selection {selection.get('name')!r}: {misread}")
     try:
         return [int(i) for i in topology.select(selection.get("expression", ""))]
     except Exception as exc:  # noqa: BLE001 - said in the notes

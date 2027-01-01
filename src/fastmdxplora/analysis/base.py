@@ -930,6 +930,9 @@ class Analysis(ABC):
             # Not for want of samples: a drifting mean can have hundreds.
             return (f"mean after equilibration {mean:.4g}{unit}\n"
                     "(still drifting: no error bar)")
+        if record.get("away_in_errors") is not None:
+            return (f"mean after equilibration {mean:.4g}{unit}\n"
+                    "(somewhere else just before it: no error bar)")
         if counted is None:
             return f"mean after equilibration {mean:.4g}{unit}\n(no error bar)"
         return (f"mean after equilibration {mean:.4g}{unit}\n"
@@ -972,6 +975,10 @@ class Analysis(ABC):
             raise StudyError(
                 f"Atom selection {self.selection!r} matched zero atoms in "
                 f"this trajectory."
+                + (" It holds no protein; `nucleic` selects its nucleic acid."
+                   if "protein" in self.selection and any(
+                       r.is_nucleic for r in traj.topology.residues) and not any(
+                       r.is_protein for r in traj.topology.residues) else "")
             , code="analysis.selection.empty")
         return idx
 

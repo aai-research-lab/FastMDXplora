@@ -16,6 +16,7 @@ dependencies); the Markdown source is always produced.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 from fastmdxplora.utils.logging import get_logger
@@ -30,6 +31,7 @@ from urllib.parse import quote
 from fastmdxplora.report.context import PhaseContext, load_phase_context
 from fastmdxplora.report.reweighted import (
     biased_by,
+    its_run_was_biased,
     load_reweighted,
     reweighted_line,
     reweighted_section,
@@ -199,6 +201,34 @@ def _simulated_with(project_root: Path) -> dict:
                     "parameters": {key: value for key, value in record["parameters"].items()
                                    if key not in lengths}}
     return {}
+
+
+def _simulation_asked_for(project_root: Path) -> dict:
+    """The simulation settings that the study's Config gives, those with a
+    value: what is known of a run killed before it recorded its own."""
+    import yaml
+
+    try:
+        config = yaml.safe_load((project_root / "resolved_config.yml").read_text(
+            encoding="utf-8"))
+        given = config.get("simulation")
+    except (OSError, yaml.YAMLError, AttributeError):
+        return {}
+    return ({key: value for key, value in given.items() if value is not None}
+            if isinstance(given, dict) else {})
+
+
+def _with_what_the_run_takes(asked: dict, project_root: Path) -> tuple[dict, Path, dict]:
+    """``asked`` with the ensemble and the pressure where the Config leaves
+    them unset, as :func:`_settings_listed` takes a value worked out."""
+    from fastmdxplora.simulation.ensembles import NPT, resolve_ensemble
+    from fastmdxplora.simulation.runner import DEFAULT_PRESSURE_BAR
+
+    ensemble = resolve_ensemble(asked)
+    worked_out: dict[str, Any] = {} if "ensemble" in asked else {"ensemble": ensemble}
+    if ensemble == NPT and not {"pressure_bar", "pressure_atm"} & set(asked):
+        worked_out["pressure_bar"] = DEFAULT_PRESSURE_BAR
+    return {**asked, **dict.fromkeys(worked_out)}, project_root, worked_out
 
 
 #: What a piece that carries a study on has of its own: it does not minimise or
@@ -379,25 +409,44 @@ def _how_many_equilibrated(project_root: Path) -> str | None:
     # Of those that equilibrated only: one not judged, or not equilibrated,
     # has no mean already, and counting it again said "3 could not be
     # judged, the mean of 6 more is not determined" of six in all.
-    thin = sum(1 for r in records
+    thinned = [r for r in records
                if r.get("equilibrated", r.get("settled")) is True
-               and not r.get("determined", r.get("sampled_enough", True)))
+               and not r.get("determined", r.get("sampled_enough", True))]
+    thin = len(thinned)
+    # Nor of one that has its samples, and was somewhere else before them.
+    changed = sum(1 for r in thinned if r.get("changed_state"))
 
     what = "observable" if total == 1 else "observables"
     if equilibrated == total and not thin:
         return (f"All {total} {what} assessed had equilibrated, and each mean is "
                 "determined.")
     if equilibrated == total:
-        return (f"All {total} {what} assessed had equilibrated, but the mean of {thin} "
-                "is not determined: the run holds too few independent samples of it, "
-                "or does not resolve its correlation time; see "
+        whose = ("its mean" if total == 1 else "their means" if thin == total else
+                 f"the {'mean' if thin == 1 else 'means'} of {thin}")
+        of = "it" if thin == 1 else "them"
+        because = []
+        if thin > changed:
+            if changed:
+                of = f"{thin - changed} of them"
+            because.append(f"the run holds too few independent samples of {of}, or does not resolve "
+                           + ("its correlation time" if thin - changed == 1 else
+                              "their correlation times"))
+        if changed:
+            because.append(("it" if thin == 1 else "they" if changed == thin else
+                            f"{changed}")
+                           + (" was" if changed == 1 else " were")
+                           + " somewhere else until just before the frames averaged")
+        return (f"All {total} {what} assessed had equilibrated, but {whose} "
+                f"{'is' if thin == 1 else 'are'} not determined: {', and '.join(because)}; see "
                 "[Convergence](#convergence).")
 
     parts = []
     if equilibrated:
         parts.append(f"{equilibrated} had equilibrated"
-                     + (f" (the mean of {thin} of {'it' if equilibrated == 1 else 'them'} "
-                        "not determined)" if thin else ""))
+                     + ((f" ({'its mean' if equilibrated == 1 else 'their means'} not determined)"
+                         if thin == equilibrated else
+                         f" (the {'mean' if thin == 1 else 'means'} of {thin} of them not "
+                         "determined)") if thin else ""))
     if drifting:
         parts.append(f"{drifting} had not")
     if constant:
@@ -407,6 +456,37 @@ def _how_many_equilibrated(project_root: Path) -> str | None:
         parts.append(f"{unjudged} could not be judged from a run this length")
     return (f"Of {total} {what} assessed, " + ", ".join(parts)
             + "; see [Convergence](#convergence) before using any average from this run.")
+
+
+def _cut_short_said(project_root: Path) -> str:
+    """That production was cut short, by how much, and what carries it on: a
+    run killed writes no record of its own, and the Summary read as if it had
+    ended."""
+    import shlex
+
+    from fastmdxplora.simulation.resume import cut_short
+    from fastmdxplora.simulation.sampling_ask import length_said
+
+    try:
+        cut = cut_short(project_root)
+    except Exception:  # noqa: BLE001 - a report section must never fail a report
+        return ""
+    if cut is None:
+        return ""
+    began = "**Production was cut short:**"
+    if cut["done_ns"] == 0:
+        began = "**No production was kept:**"
+    kept = ("it was stopped before the end asked for, and is kept to its last checkpoint."
+            if cut["done_ns"] is None else
+            f"the run was stopped before the first checkpoint of the "
+            f"{length_said(cut['planned_ns'])} asked for." if cut["done_ns"] == 0 else
+            f"{length_said(cut['done_ns'])} of the {length_said(cut['planned_ns'])} asked for "
+            "was kept, to its last checkpoint.")
+    if cut["resume"] is None:
+        return f"{began} {kept}"
+    study = shlex.quote(str(Path(cut["resume"]).absolute()))
+    return (f"{began} {kept} `fastmdx resume {study}` carries it on to "
+            "its end.")
 
 
 def _summary_section(phase_context: PhaseContext, project_root: Path) -> str:
@@ -432,6 +512,10 @@ def _summary_section(phase_context: PhaseContext, project_root: Path) -> str:
             "This report summarizes the FastMDXplora outputs recorded for "
             "this workflow.")
 
+    cut = _cut_short_said(project_root)
+    if cut:
+        said.insert(1 if study else 0, cut)
+
     elsewhere = _made_from_elsewhere(project_root)
     if elsewhere:
         said.append(elsewhere)
@@ -439,6 +523,9 @@ def _summary_section(phase_context: PhaseContext, project_root: Path) -> str:
     if isinstance(analysed, dict) and isinstance(analysed.get("may_be_fitted"), str):
         said.append(f"**{analysed['may_be_fitted'].split(': ', 1)[0]}:** "
                     + analysed["may_be_fitted"].split(": ", 1)[-1])
+    if isinstance(analysed, dict) and isinstance(analysed.get("uneven_clock"), str):
+        said.append(f"**{analysed['uneven_clock'].split(': ', 1)[0]}:** "
+                    + analysed["uneven_clock"].split(": ", 1)[-1])
     if isinstance(analysed, dict) and analysed.get("fitted_before"):
         said.append(
             "The frames look fitted onto a reference before they were analysed (or centred, of a "
@@ -765,7 +852,12 @@ def _methods_section(project_root: Path, phase_context: PhaseContext,
             platform_used=sim.get("platform_used")))
     else:
         lines.append("")
-        if phase_context.simulation_present:
+        asked = _simulation_asked_for(project_root)
+        if phase_context.simulation_present and asked:
+            lines += ["The simulation was stopped before it recorded what it ran with. Its Config "
+                      "gave:", "",
+                      *_settings_listed(*_with_what_the_run_takes(asked, project_root))]
+        elif phase_context.simulation_present:
             lines.append(
                 "Simulation ran in this workflow, but parameters were not recorded."
             )
@@ -1111,7 +1203,7 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
         # 20-residue peptide reads as 27. Say what the trajectory holds.
         others = int(n_residues) - int(n_protein) if n_residues is not None else 0
         tail = (f" and {others} other residue{'s' if others != 1 else ''} "
-                f"(ions and any cofactors kept by the save selection)") if others else ""
+                f"(a ligand, ions, cofactors or water)") if others else ""
         lines.append(
             f"Analysis was performed on a trajectory of {n_frames} frames: "
             f"{n_protein} protein residues{tail}.")
@@ -1126,6 +1218,9 @@ def _results_section(project_root: Path, report_dir: Path | None = None) -> str:
     if analysis_manifest.get("image_check_left_out"):
         # What is then not known of every mean below.
         lines.append(_md_with_code(analysis_manifest["image_check_left_out"]))
+        lines.append("")
+    if analysis_manifest.get("hydrogens_left_out"):
+        lines.append(_md_text(analysis_manifest["hydrogens_left_out"]))
         lines.append("")
 
     elsewhere = _made_from_elsewhere(project_root)
@@ -1452,6 +1547,7 @@ def _assess_this_run(project_root: Path) -> dict[str, Any] | None:
     except Exception:  # noqa: BLE001 - the thermodynamics says why
         pieces, unreadable = None, True
     energy_csv = project_root / "simulation" / "energy.csv"
+    clock: list[float] = []
     if pieces:
         try:
             table = read_pieces_state_table(pieces)
@@ -1473,6 +1569,8 @@ def _assess_this_run(project_root: Path) -> dict[str, Any] | None:
         try:
             with energy_csv.open(encoding="utf-8", newline="") as handle:
                 for row in csv.DictReader(handle):
+                    with contextlib.suppress(TypeError, ValueError):
+                        clock.append(float(row.get("Time (ps)")))
                     for column, name in wanted.items():
                         value = row.get(column) or row.get(f"#\"{column}\"")
                         if value:
@@ -1532,13 +1630,37 @@ def _assess_this_run(project_root: Path) -> dict[str, Any] | None:
         times = table.get("Time (ps)")
         if times is not None and times.size:
             duration_ns = float(times[-1]) / 1000.0
+    target = (sim.get("parameters") or {}).get("temperature_K")
+    if not sim:
+        # Killed in production: its record is written as it ends. The rows it
+        # wrote have its length, and its Config the temperature asked for.
+        if not pieces and len(clock) > 1:
+            duration_ns = (clock[-1] - clock[0]) / 1000.0
+        target = _simulation_asked_for(project_root).get("temperature_K")
     return assess_run(
         series,
         records=records,
         duration_ns=duration_ns,
         n_atoms=setup.get("n_atoms_solvated"),
-        target_temperature_K=(sim.get("parameters") or {}).get("temperature_K"),
+        biased=its_run_was_biased(project_root),
+        target_temperature_K=target,
     )
+
+
+def _of_the_first_piece_alone(project_root: Path) -> str:
+    """Said where a study ran in pieces that are not joined: the energies are
+    the first one's, beside a length that is all of theirs."""
+    from fastmdxplora.analysis.thermodynamics import state_record_pieces
+    from fastmdxplora.simulation.resume import extended_production
+
+    try:
+        extended = extended_production(project_root)
+        if extended is None or extended[1] < 2 or state_record_pieces(project_root):
+            return ""
+    except Exception:  # noqa: BLE001 - said where the pieces are read
+        return ""
+    return (f"The study ran in {extended[1]} pieces, which are joined once it is carried on to "
+            "its end. Until then what follows is of the first piece alone.")
 
 
 def _convergence_section(project_root: Path) -> str:
@@ -1562,11 +1684,15 @@ def _convergence_section(project_root: Path) -> str:
         "count the former."
     )
     lines.append("")
-    from fastmdxplora.report.reweighted import A_YES_SAYS, OF_BIASED_FRAMES, STRUCTURAL
+    if said := _of_the_first_piece_alone(project_root):
+        lines.extend([said, ""])
+    from fastmdxplora.report.reweighted import (A_YES_IS_OF_ITS_OWN, A_YES_SAYS, OF_BIASED_FRAMES,
+                                                STRUCTURAL)
 
     of_a_bias = biased_by(project_root) in ("metadynamics", "steered")
     if said := OF_BIASED_FRAMES.get(biased_by(project_root) or ""):
         lines.extend([f"**{said}** {A_YES_SAYS}", ""])
+    said_of_a_bias = bool(said)
     lines.append(
         "| observable | frames | discarded | independent | mean | uncertainty "
         "| equilibrated |"
@@ -1574,6 +1700,7 @@ def _convergence_section(project_root: Path) -> str:
     lines.append("|---|---|---|---|---|---|---|")
     from fastmdxplora.image_note import share_said
     from fastmdxplora.report.convergence import said_as
+    from fastmdxplora.simulation.sampling_ask import made_elsewhere
     from fastmdxplora.statistics import four_figures, with_its_error
 
     # Read from the analyses' records, as written, where they hold it: the
@@ -1623,6 +1750,13 @@ def _convergence_section(project_root: Path) -> str:
         from fastmdxplora.statistics import WITHIN_ONE_RUN
 
         lines += [WITHIN_ONE_RUN, ""]
+    energy = next((check["passed"] for check in assessed.get("checks") or ()
+                   if check.get("check") == "energy"), None)
+    if energy is False and not said_of_a_bias and not made_elsewhere(project_root) and any(
+            record.get("equilibrated", record.get("settled")) is True
+            and record["observable"] != "potential_energy"
+            for record in assessed["observables"].values()):
+        lines += [A_YES_IS_OF_ITS_OWN, ""]
     # Beside the verdicts: on three or four segments, how large a drift
     # could go unseen.
     if assessed.get("drift_unseen"):
@@ -1698,6 +1832,10 @@ def _convergence_section(project_root: Path) -> str:
             "Every observable equilibrated and carries enough independent observation "
             "to average. That is a statement about sampling, not about whether "
             "the force field describes the system."
+            + (" It takes each frame for one of its own time: the Summary says where this "
+               "trajectory's times go back or skip."
+               if (_load_json_safely(project_root / "analysis" / "analysis_manifest.json")
+                   or {}).get("uneven_clock") else "")
         )
         lines.append("")
     return "\n".join(lines)
@@ -1793,6 +1931,12 @@ def _what_more_sampling_needs(project_root: Path) -> str:
         # The block below was printed all the same, and refused when it was run.
         return (f"**What would support it.** {text[0].upper()}{text[1:]} This run cannot be "
                 f"carried on, so that is a new one, longer by as much. {split.reason}")
+    cut = _cut_short_said(project_root)
+    if "fastmdx resume" in cut:
+        # The rest of what it asked for comes first: an extension would count
+        # from where it was cut.
+        return (f"**What would support it.** {text[0].upper()}{text[1:]} This run has not ended: "
+                f"{cut.split('**')[-1].strip()} Ask again then.")
     config = yaml.safe_dump(ask.config(project_root), sort_keys=False,
                             default_flow_style=False).strip()
     return (f"**What would support it.** {text[0].upper()}{text[1:]} This extends "
@@ -2033,12 +2177,16 @@ def _findings_notes(findings: dict[str, Any], *, biased: str | None = None) -> l
         if transitions.get("supported"):
             notes.append(
                 f"{seen} changes of binding mode were seen{counted}, enough to give "
-                "transition probabilities (in `options.json`)."
+                "transition probabilities" + (
+                    f" out of {transitions['modes_with_probabilities']} of the "
+                    f"{transitions['modes_seen']} mode{'' if transitions['modes_seen'] == 1 else 's'}"
+                    ", from one saved frame to the next"
+                    if transitions.get("modes_seen") else "") + " (in `options.json`)."
             )
         elif seen is not None:
             notes.append(
-                f"{seen} change(s) of binding mode were seen{counted}, too few for a "
-                "rate; the counts are in `options.json`."
+                f"{seen} change(s) of binding mode were seen{counted}, too few "
+                + ("out of any one mode " if seen >= 10 else "") + "for a rate."
             )
     return notes
 

@@ -38,13 +38,16 @@ from fastmdxplora.analysis.base import Analysis, AnalysisResult, carry_wholeness
 from fastmdxplora.analysis.plotting import settle_figure_colours, settle_figure_width
 from fastmdxplora.config.schema import ANALYSIS
 from fastmdxplora.analysis.loading import (
-    FITTED,
+    AS_IN_THE_FILE,
     CENTRE_STILL,
+    FITTED,
     MAYBE_FITTED,
+    UNEVEN_CLOCK,
     PathLike,
     TrajectoryInput,
     load_trajectory,
 )
+from fastmdxplora.ligand_detection import resname_selection
 from fastmdxplora.utils.logging import get_logger
 from fastmdxplora.refusals import StudyError
 from fastmdxplora.refusals import CodedKeyError
@@ -91,10 +94,10 @@ def _resolve_scope(scope: str, ligand_resname: str | None) -> str | None:
                 "scope='ligand' requires a ligand to be present, but no "
                 "ligand residue name is known for this run."
             , code="analysis.option.missing_companion")
-        return f"resname {ligand_resname}"
+        return resname_selection(ligand_resname)
     # solute: protein + ligand if present, else protein.
     if ligand_resname:
-        return f"protein or resname {ligand_resname}"
+        return f"protein or {resname_selection(ligand_resname)}"
     return "protein"
 
 
@@ -292,6 +295,8 @@ class AnalysisOrchestrator:
         self.results: dict[str, AnalysisResult] = {}
         #: Said where the plan leaves the image check out by name.
         self.image_check_left_out: str | None = None
+        #: Said where it leaves hydrogen bonds out, for want of hydrogens.
+        self.hydrogens_left_out: str | None = None
 
     # ------------------------------------------------------------------
     # Public entry point
@@ -332,8 +337,9 @@ class AnalysisOrchestrator:
             residues._INSERTION_CODES.clear()
             residues._INSERTION_CODES.update(codes)
 
+        self.hydrogens_left_out = None
         plan = self._build_plan(include, exclude, options)
-        self.default_plan = self._build_plan(None, None)
+        self.default_plan = self._build_plan(None, None, said=False)
         self._say_what_a_fit_would_spoil(plan)
         # The image check first, so its finding is there for every analysis
         # of the same frames after it.
@@ -444,11 +450,39 @@ class AnalysisOrchestrator:
         disk, and correct as biased-ensemble averages, which is what the
         methods text already calls them.
         """
-        if self.frames_of_another_run:
-            logger.warning(
-                "Not reweighted: the frames analysed are from outside this study, and whether "
-                "the bias recorded here acted on them is not known.")
+        # The bias acted at the times the file gives, whatever axis the figures
+        # were given (`loading._going_forward`).
+        held = getattr(self.traj, AS_IN_THE_FILE, None)
+        if held is not None:
+            forward, self.traj.time = self.traj.time, held
+            try:
+                self._reweight_at_its_times(solute_image, image_series)
+            finally:
+                self.traj.time = forward
             return
+        self._reweight_at_its_times(solute_image, image_series)
+
+    def _reweight_at_its_times(self, solute_image: Any, image_series: Any) -> None:
+        if self.frames_of_another_run:
+            from fastmdxplora.analysis.frame_coordinate import same_frames
+            from fastmdxplora.analysis.reweighted_averages import biasing_method
+
+            simulation = Path(self.output_dir).parent / "simulation"
+            if not biasing_method(self.output_dir) and not (simulation / "HILLS").is_file():
+                return  # Nothing to undo.
+            theirs = same_frames(self.traj, simulation)
+            if theirs is not True:
+                # A copy of the run's own, thinned or without its water, is
+                # told by its frames; what is not is left as it is.
+                logger.warning(
+                    "Not reweighted: the frames analysed are from outside this study, and %s. "
+                    "If they are this run's, give a file with the run's own times (an XTC, TRR "
+                    "or NetCDF holds them; for a DCD, `analysis.saving_interval_ps`), or "
+                    "analyse the study's own trajectory: leave `analysis.trajectory` out.",
+                    "they are not this run's at the times they are read with"
+                    if theirs is False else
+                    "whether the bias recorded here acted on them cannot be told")
+                return
         from fastmdxplora.analysis.reweighted_averages import reweight_results
 
         try:
@@ -543,8 +577,14 @@ class AnalysisOrchestrator:
         include: list[str] | None,
         exclude: list[str] | None,
         options: dict[str, dict[str, Any]] | None = None,
+        *,
+        said: bool = True,
     ) -> list[str]:
+        """The analyses to run, in order. ``said=False`` for a plan that is only
+        recorded beside the one that runs: what it leaves out is not said."""
         all_names = list(_REGISTRY.keys())
+        without_hydrogens: dict[str, str] = {}
+        fitted: list[str] = []
         has_ligand = bool(self.ligand_resname)
 
         has_water = any(
@@ -733,12 +773,21 @@ class AnalysisOrchestrator:
             protein = traj.topology.select("protein")
             if has_polar_hydrogens(traj.topology, protein if len(protein) else None):
                 return True
-            logger.warning(
-                "%s is left out: no nitrogen or oxygen of the %s has a hydrogen in this "
-                "trajectory, so no hydrogen bond can be seen. A trajectory written without its "
-                "hydrogens does this: give the one that has them.",
-                name, "protein" if len(protein) else "molecules")
+            without_hydrogens[name] = "protein" if len(protein) else "molecules"
             return False
+
+        def _planned(names: list[str]) -> list[str]:
+            if not said:
+                self.default_left_out = list(without_hydrogens) + fitted
+            if without_hydrogens and said:
+                left, of = list(without_hydrogens), next(iter(without_hydrogens.values()))
+                self.hydrogens_left_out = (
+                    f"{' and '.join(left)} {'is' if len(left) == 1 else 'are'} left out: no "
+                    f"nitrogen or oxygen of the {of} has a hydrogen in this trajectory, so no "
+                    "hydrogen bond can be seen. A trajectory written without its hydrogens does "
+                    "this: give the one that has them.")
+                logger.warning("%s", self.hydrogens_left_out)
+            return names
 
         def _solute_ok(name: str) -> bool:
             """A check of the solute against its own images needs a solute:
@@ -768,12 +817,17 @@ class AnalysisOrchestrator:
             cls = _REGISTRY[name]
             traj = getattr(self, "traj", None)
             if name == "water_sites" and getattr(traj, FITTED, False):
+                fitted.append(name)
                 return False  # its waters lie in the copies of another box
             if not getattr(cls, "requires_periodic_box", False):
                 return True
             if traj is None:
                 return True
-            return getattr(traj, "unitcell_lengths", None) is not None
+            if getattr(traj, "unitcell_lengths", None) is not None:
+                return True
+            if getattr(traj, FITTED, False):
+                fitted.append(name)
+            return False
 
         def _state_ok(name: str) -> bool:
             """Thermodynamics needs the state record, which only a FastMDXplora
@@ -898,7 +952,7 @@ class AnalysisOrchestrator:
                     and _box_ok(_IMAGE_CHECK) and _solute_ok(_IMAGE_CHECK)):
                 self.image_check_left_out = IMAGE_CHECK_EXCLUDED
                 logger.info("%s", IMAGE_CHECK_EXCLUDED)
-            return [
+            return _planned([
                 n for n in all_names
                 if n not in exclude and _ligand_ok(n) and _water_ok(n)
                 and _amide_ok(n) and _polar_ok(n) and _bfactor_ok(n) and _state_ok(n)
@@ -906,16 +960,17 @@ class AnalysisOrchestrator:
                 and _umbrella_ok(n) and _metadynamics_ok(n)
                 and _steered_ok(n) and _fold_ok(n)
                 and _alignable(n) and _solute_ok(n)
-            ]
+            ])
 
         # Default plan: everything except ligand-only analyses when there is
         # no ligand. With a ligand, the ligand analyses run automatically.
-        return [n for n in all_names
-                if _ligand_ok(n) and _water_ok(n) and _amide_ok(n) and _polar_ok(n)
-                and _bfactor_ok(n) and _state_ok(n) and _box_ok(n)
-                and _named_ok(n) and _bilayer_ok(n) and _umbrella_ok(n)
-                and _metadynamics_ok(n) and _steered_ok(n)
-                and _fold_ok(n) and _alignable(n) and _solute_ok(n)]
+        return _planned([
+            n for n in all_names
+            if _ligand_ok(n) and _water_ok(n) and _amide_ok(n) and _polar_ok(n)
+            and _bfactor_ok(n) and _state_ok(n) and _box_ok(n)
+            and _named_ok(n) and _bilayer_ok(n) and _umbrella_ok(n)
+            and _metadynamics_ok(n) and _steered_ok(n)
+            and _fold_ok(n) and _alignable(n) and _solute_ok(n)])
 
     def _merge_options(
         self,
@@ -1103,6 +1158,7 @@ class AnalysisOrchestrator:
             "clock": self._clock(),
             **({"fitted_before": True} if getattr(self.traj, FITTED, False) else {}),
             **({"may_be_fitted": said} if (said := getattr(self.traj, MAYBE_FITTED, None)) else {}),
+            **({"uneven_clock": said} if (said := getattr(self.traj, UNEVEN_CLOCK, None)) else {}),
             **self._frame_times_where_strided_across_files(),
             "figure_colours": self.figure_colours,
             "figure_width": self.figure_width,
@@ -1119,8 +1175,13 @@ class AnalysisOrchestrator:
             # lists its plan, and this tells whether anybody asked for it.
             **({"default_plan": self.default_plan}
                if getattr(self, "default_plan", None) else {}),
+            # Of the default set for a trajectory with its hydrogens, not fitted.
+            **({"default_left_out": self.default_left_out}
+               if getattr(self, "default_left_out", None) else {}),
             **({"image_check_left_out": self.image_check_left_out}
                if getattr(self, "image_check_left_out", None) else {}),
+            **({"hydrogens_left_out": self.hydrogens_left_out}
+               if getattr(self, "hydrogens_left_out", None) else {}),
             # The same facts under the names a config uses, so the run's
             # resolved config can carry them. `include` is the one that
             # matters: left unset it means "the default set of measures",

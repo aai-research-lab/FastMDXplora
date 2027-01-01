@@ -966,9 +966,11 @@ CODES: tuple[Code, ...] = (
                       "needed")),
     Code("analysis.sampling.correlation_unresolved",
          "The run is not long against its own correlation time, so the "
-         "independent-sample count is an upper bound.",
+         "independent-sample count is an upper bound; or it changed state just "
+         "before the frames averaged, so how long it stays there is not known.",
          Kind.INSUFFICIENT, Disclosure.FIELD_ONLY,
-         detail_keys=("frames", "independent", "statistical_inefficiency", "needed")),
+         detail_keys=("frames", "independent", "statistical_inefficiency", "needed",
+                      "away_in_errors")),
     Code("analysis.sampling.still_drifting",
          "The frames averaged still move in one direction: their last third's "
          "mean differs from their first third's by at least twice their spread, "

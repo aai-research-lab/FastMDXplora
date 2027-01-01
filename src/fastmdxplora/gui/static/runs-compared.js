@@ -119,12 +119,15 @@
           td.title = "Not determined: " + cell.withheld;
         } else {
           td.textContent = withError(cell.mean, cell.error);
-          if (m.reference === run.run_id) {
+          if ((m.reference_runs || []).indexOf(run.run_id) >= 0) {
             td.appendChild(el("span", "runs-compared-mark is-reference", "reference"));
           } else if (cell.versus && cell.versus.resolved) {
             td.className += " is-resolved";
             var mark = el("span", "runs-compared-mark", "differs");
-            mark.title = "Differs from " + labels[m.reference] + " by " +
+            // Runs at one setting are read together (batch/repeats.py).
+            mark.title = (cell.versus.runs > 1 ? "The mean of the " + cell.versus.runs +
+              " runs at this setting differs" : "Differs") + " from " +
+              (m.reference_runs.length > 1 ? "that of " : "") + m.reference_said + " by " +
               signed(cell.versus.difference, cell.versus.error) + (m.unit ? " " + m.unit : "") +
               ", more than " + data.resolved_at + " times their combined error.";
             td.appendChild(mark);
@@ -174,8 +177,8 @@
     });
     if (data.measures.some(function (m) { return m.cells.some(function (c) { return c.withheld; }); })) {
       said.appendChild(el("p", "muted small",
-        "* Not determined: the analysis found the series too short, or with too few " +
-        "independent samples, for its mean to be determined. Point at the value for why."));
+        "* Not determined: the series is too short, holds too few independent samples, or was " +
+        "somewhere else until just before the frames averaged. Point at the value for why."));
     }
 
     var select = document.getElementById("runs-overlay-measure");
@@ -397,16 +400,25 @@
     }
   }
 
+  var asked = 0;
   function load() {
+    var number = ++asked;
     return fetch("/api/runs-compared")
       .then(function (res) { return res.json(); })
-      .then(function (data) { shown = data; render(data); })
-      .catch(function () { render(null); });
+      .then(function (data) { if (number === asked) { shown = data; render(data); } })
+      .catch(function () { if (number === asked) render(null); });
   }
 
   /* Registered now rather than when the page is parsed: the dashboard
    * opens a page as it boots, and the first opening must not be missed. */
   window.addEventListener("dashboard:results-page-opened", load);
+  // Another study opened: its runs, or none, not the study left's.
+  window.addEventListener("dashboard:run-changed", function (event) {
+    if (event.detail && event.detail.first) return;
+    shown = null;
+    render(null);
+    load();
+  });
   document.addEventListener("DOMContentLoaded", function () {
     var select = document.getElementById("runs-overlay-measure");
     if (select) {

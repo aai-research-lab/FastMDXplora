@@ -22,6 +22,7 @@ import functools
 import inspect
 import json
 import logging
+import os
 import threading
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -86,6 +87,60 @@ def setup_reads_the_system(config: dict[str, Any], entry: dict[str, Any]) -> boo
                    ("setup_from", "prepared_from", "resume_from"))
 
 
+def refuse_a_file_outside(config: dict[str, Any], base: Path | None,
+                          may_open: Callable[[str], Any]) -> None:
+    """Refuse a study that names a file or folder ``may_open`` answers None
+    for: a hosted GUI's run reads only what is in its workspace.
+
+    Read from the values rather than from a list of the settings that take a
+    path (analysis options, a PLUMED script, a value a sweep gives), so a
+    setting added later is held too. A value is taken for a path where it
+    names something there, is absolute, starts from a home folder or climbs
+    out with ``..``. ``output`` is held where the folder is made: a study
+    carried on names the folder it was begun in. ``decisions`` is what was
+    said of the settings, which names your defaults' file, and a title, an
+    author or a system's id is words.
+    """
+    def walk(value: Any, where: str) -> None:
+        if isinstance(value, dict):
+            for key, one in value.items():
+                if key != "id" and (where, key) not in (("report", "title"),
+                                                        ("report", "author")):
+                    walk(one, f"{where}.{key}" if where else str(key))
+            return
+        if isinstance(value, (list, tuple)):
+            for index, one in enumerate(value):
+                walk(one, f"{where}[{index}]")
+            return
+        if not isinstance(value, str):
+            return
+        given = value.strip()
+        if not given or "\n" in given:
+            return  # Text, a script written out among it.
+        try:
+            path = Path(os.path.expanduser(given))
+            there = path if path.is_absolute() or base is None else Path(base) / path
+            named = (path.is_absolute() or given.startswith("~") or ".." in path.parts
+                     or os.path.lexists(there))
+        except (OSError, ValueError):
+            return  # No file can have the name.
+        if not named or may_open(str(there)) is not None:
+            return
+        if given.startswith("~"):
+            words = (f"A run does not read ~ as your workspace, and {where} names {given}. "
+                     "Give the path from your workspace without it, for example "
+                     "structures/protein.pdb.")
+        else:
+            words = (f"A hosted GUI opens only files in your workspace, and {where} names one "
+                     f"outside it: {given}. Put the file in your workspace and give its path "
+                     "from there, for example structures/protein.pdb.")
+        raise ConfigError(words, code="environment.workspace.outside", given=given,
+                          option=where)
+
+    walk({key: value for key, value in config.items()
+          if key not in ("output", "decisions")}, "")
+
+
 def _system_refused(system: str, base: Path | None) -> ConfigError | None:
     """Why setup could not read ``system``, or None. A relative structure
     file is read from ``base``, the folder the run starts in; with no base,
@@ -93,7 +148,7 @@ def _system_refused(system: str, base: Path | None) -> ConfigError | None:
     from fastmdxplora.refusals import CodedError
     from fastmdxplora.setup.pipeline import _classify_input
 
-    path = Path(system).expanduser()
+    path = Path(os.path.expanduser(str(system)))
     if path.suffix.lower() in _STRUCTURE_SUFFIXES:
         if path.is_absolute():
             there = path
@@ -196,7 +251,8 @@ def _refuse_ligands_setup_refuses(config: dict[str, Any], base: Path | None,
                                   may_open: Callable[[str], Any] | None = None) -> None:
     """Refuse a structure's file whose ligand setup refuses as it starts: one
     with no chemistry given for it, and a supplied one named for no residue
-    there. New study said "Checks pass" of both, and the run failed within a
+    there; or whose chains hold a residue that the repair refuses (a
+    phosphoserine that no setting decides on). New study said "Checks pass" of both, and the run failed within a
     second.
 
     Asked of setup's own steps, on a copy, so that chains, an assembly or a
@@ -211,12 +267,14 @@ def _refuse_ligands_setup_refuses(config: dict[str, Any], base: Path | None,
         return
     for entry in _entries(config):
         holder = entry if isinstance(entry, dict) else {"system": entry}
-        system = Path(str(holder.get("system") or "")).expanduser()
+        system = Path(os.path.expanduser(str(holder.get("system") or "")))
         if (system.suffix.lower() not in _STRUCTURE_SUFFIXES
                 or not setup_reads_the_system(config, holder)):
             continue
         settings = over("setup", *(one.get("setup") if isinstance(one.get("setup"), dict) else {}
                                    for one in (config, holder)))
+        # One left empty is not stated: its default runs.
+        settings = {key: value for key, value in settings.items() if value is not None}
         given = settings.get("ligand")
         files = [str(Path(base) / Path(str(file)).expanduser())
                  for file in (given if isinstance(given, (list, tuple)) else [given]) if file]
@@ -234,7 +292,9 @@ def _refuse_ligands_setup_refuses(config: dict[str, Any], base: Path | None,
 #: The setup settings that decide whether a structure's ligand is refused.
 _LIGANDS_REST_ON = {
     "heterogens", "keep_heterogens", "keep_water", "chains", "model", "fixed_pdb", "ph",
-    "ligand_name", "ligand_resname", "ligand_pose"}
+    "ligand_name", "ligand_resname", "ligand_pose",
+    # And those that decide whether a residue of its chains is.
+    "replace_nonstandard_residues", "mutations"}
 
 
 def _seen(files: "list[Any]") -> "tuple[Any, ...]":
@@ -260,14 +320,16 @@ def _as_setup_starts(system: str, ligands: "tuple[str, ...]", _files: "tuple[Any
     from fastmdxplora.refusals import CodedError
     from fastmdxplora.setup import assembly, heterogens, pipeline  # noqa: F401 - their words
     from fastmdxplora.setup.ligand import expand_ligand_files
+    from fastmdxplora.setup.pdbfix import refuse_before_the_repair
     from fastmdxplora.setup.prepare import _resolve_ligand_names
 
     params = {**pipeline.DEFAULTS, **json.loads(given)}
+    params["_replace_nonstandard_stated"] = "replace_nonstandard_residues" in json.loads(given)
     if params.get("ligand_resname") and "ligand_name" not in json.loads(given):
         params["ligand_name"] = params["ligand_resname"]
     policy = ("keep" if params.get("keep_heterogens")
               else str(params.get("heterogens") or "auto").strip().lower())
-    if params.get("fixed_pdb") or policy == "keep" or (policy != "auto" and not ligands):
+    if params.get("fixed_pdb") or (policy == "keep" and ligands):
         return None
     study = SimpleNamespace(system=system)
     try:
@@ -280,7 +342,9 @@ def _as_setup_starts(system: str, ligands: "tuple[str, ...]", _files: "tuple[Any
                 return None  # Minutes, and setup's to do: no check waits for it.
             structure = pipeline._the_chains_to_simulate(study, structure, "pdb_file", params)
             if not ligands:
-                pipeline._auto_ligands(params, structure, at, None)
+                if policy == "auto":
+                    pipeline._auto_ligands(params, structure, at, None)
+                refuse_before_the_repair(**pipeline._repair_arguments(params, structure))
                 return None
             files = list(ligands)
             if len(files) > 1 or expand_ligand_files(files, at / "ligands") is not files:
@@ -288,6 +352,11 @@ def _as_setup_starts(system: str, ligands: "tuple[str, ...]", _files: "tuple[Any
             pipeline._refuse_a_ligand_with_no_place(
                 _resolve_ligand_names(files, params.get("ligand_name")), files, structure,
                 params.get("ligand_pose"), shown=Path(system).name)
+            params["ligand"] = files
+            params["_reinstated_heterogens"] = pipeline._explicit_ligand_resnames(params)
+            if policy == "auto":
+                pipeline._ions_beside_a_supplied_ligand(params, structure, at)
+            refuse_before_the_repair(**pipeline._repair_arguments(params, structure))
     except CodedError as exc:
         code = str(exc.code or "")
         if code.startswith("setup."):
@@ -356,7 +425,7 @@ def _option_default(name: str, key: str) -> Any:
 
 def _is_selection_key(key: str) -> bool:
     return key in ("select_atoms", "selection") or key.endswith("_selection") \
-        or key.startswith("selection_")
+        or key.startswith(("selection_", "select_atoms_"))
 
 
 def selections_in(config: dict[str, Any]) -> list[tuple[str, str]]:
@@ -620,9 +689,19 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
     ``base`` is the folder a run starts in, which a relative structure path
     is read from; with none, only what needs no folder is checked. ``source``
     is the file the Config was read from. ``may_open``, where given, says of
-    a file whether it may be opened to be checked, None for no: a hosted GUI
-    would say what a file outside its workspace holds.
+    a file whether it may be opened, None for no: a hosted GUI opens nothing
+    outside its workspace, and a study that names such a file is refused
+    (:func:`refuse_a_file_outside`).
     """
+    if may_open is not None:
+        refuse_a_file_outside(config, base, may_open)
+        output = config.get("output")
+        if isinstance(output, str) and output.strip() and may_open(output.strip()) is None:
+            raise ConfigError(
+                f"The output folder must be inside your workspace, and output names {output}. Give "
+                "a name, for a folder there, for example my-study.",
+                code="environment.workspace.outside", given=output, option="output")
+
     for position, entry in enumerate(_entries(config), 1):
         holder = entry if isinstance(entry, dict) else {"system": entry}
         system = holder.get("system")
@@ -642,6 +721,7 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
     refuse_another_s_trajectory(config)
     refuse_a_pull_for_nothing(config, may_open=may_open)
     _refuse_analyses_with_nothing_to_read(config)
+    _refuse_names_read_as_numbers(config)
 
     found = selections_in(config)
     if not found:
@@ -662,6 +742,39 @@ def refuse_what_can_be_seen(config: dict[str, Any], *, base: Path | None = None,
                 "'protein and name CA'; `fastmdx select` shows what one matches.",
                 code="config.option.not_permitted", option=setting,
                 given=selection) from exc
+
+
+def _refuse_names_read_as_numbers(config: dict[str, Any]) -> None:
+    """Refuse `resname 1N1` in any selection of the study, those that say what
+    is biased among them: with another selection beside it (`name CA or
+    resname 1N1`) the run biased, held or analysed that one alone. Nothing is
+    said of a study whose report alone is written: it selects nothing."""
+    from fastmdxplora.ligand_detection import misread_said
+
+    if phases_planned(config) == ["report"]:
+        return
+
+    def walk(value: Any, where: str, selection: bool) -> None:
+        if isinstance(value, dict):
+            for key, one in value.items():
+                if str(key).rpartition(".")[2] == "restrain":
+                    continue  # Below, each by the name the check has for it.
+                walk(one, f"{where}.{key}" if where else str(key),
+                     _is_selection_key(str(key).rpartition(".")[2]))
+        elif isinstance(value, (list, tuple)):
+            for index, one in enumerate(value):
+                walk(one, f"{where}[{index}]", selection)
+        elif isinstance(value, str) and selection:
+            misread = misread_said(value)
+            if misread:
+                raise ConfigError(f"{where}: in {value!r}, {misread}",
+                                  code="config.option.not_permitted", option=where,
+                                  given=value)
+
+    walk({key: value for key, value in config.items() if key != "decisions"}, "", False)
+    # A restraint's too: its short form is a selection under no such name.
+    for setting, given in selections_in(config):
+        walk(given, setting, True)
 
 
 def refused_before_a_run(config: dict[str, Any], filled: dict[str, Any], defaults: Any,

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from fastmdxplora import record_access as _records
+from fastmdxplora.ligand_detection import resname_selection
 
 __all__ = ["analysed_topology", "selection_for", "states_for", "topology_the_analyses_read"]
 
@@ -168,7 +169,7 @@ def selection_for(root: Path | str, *, chain: str, resseq: Any, resname: str,
     if {topology.atom(i).residue.index for i in topology.select(residue)} != {wanted.index}:
         # Another residue shares the number (a ligand numbered 1 beside the
         # protein's first residue): the name tells them apart.
-        residue += f" and resname {resname}"
+        residue += f" and {resname_selection(resname)}"
     if known is not None and \
             {topology.atom(i).residue.index for i in topology.select(residue)} != {wanted.index}:
         # Nor the name: its place in the topology, counted from 0, is exact.

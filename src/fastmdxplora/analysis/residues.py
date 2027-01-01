@@ -33,6 +33,8 @@ from typing import Any
 
 import numpy as np
 
+from fastmdxplora.protein_names import is_nucleotide
+
 
 def chain_name(residue: Any) -> str:
     """The chain's deposited ID, or its place among the polymer chains.
@@ -225,22 +227,9 @@ def several_chains(topology: Any) -> bool:
     return len(polymer) > 1
 
 
-_NUCLEOTIDES = {"A", "C", "G", "U", "T", "I", "DA", "DC", "DG", "DT", "DU", "DI",
-                "RA", "RC", "RG", "RU", "ADE", "CYT", "GUA", "THY", "URA"}
-
-
 def _is_polymer(residue: Any) -> bool:
-    """Protein or nucleic acid. Older MDTraj raises from ``is_nucleic``
-    rather than answering, so the standard nucleotide names stand in."""
-    try:
-        if residue.is_protein:
-            return True
-    except (AttributeError, NotImplementedError):
-        pass
-    try:
-        return bool(residue.is_nucleic)
-    except (AttributeError, NotImplementedError):
-        return str(getattr(residue, "name", "")).strip().upper() in _NUCLEOTIDES
+    """Protein or nucleic acid."""
+    return bool(residue.is_protein) or is_nucleotide(residue)
 
 
 def columns(residues: list[Any], topology: Any) -> dict[str, np.ndarray]:

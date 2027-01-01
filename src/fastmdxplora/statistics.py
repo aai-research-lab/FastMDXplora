@@ -39,7 +39,7 @@ from __future__ import annotations
 
 import functools
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace as _with
 from typing import Any
 
 import numpy as np
@@ -161,7 +161,28 @@ DRIFT_FRAMES = 6
 #: against the segment means' own scatter about the line, each mean placed
 #: at its centre frame in time (and that scatter alone where a line does
 #: not fit the segments' errors).
-MEAN_RULES = 5
+#: 6 withholds a mean before whose frames the series was somewhere else
+#: (:data:`ARRIVED_WITHIN`).
+MEAN_RULES = 6
+
+#: Whether a run had arrived at its mean when the frames averaged begin. The
+#: start of a mean is chosen where the most independent samples remain; for a
+#: series that changes state once or twice that is just after a change, and
+#: what remains hardly moves. The last quarter of the frames left out then
+#: lies far from the mean: further than this many times the error of that
+#: difference, and the mean is withheld. An equilibration over by a fifth of
+#: the run has come to the mean by then; one still climbing just before the
+#: start has not. A run that reaches its state by one late jump looks the
+#: same in one run as one trapped, and loses its error too. Fixed, with what
+#: it costs, in ``preregistration/stopping-calibration.md``, "A fifth remedy".
+#: It is judged on a run's own series, not on the segments of a joined one.
+ARRIVED_WITHIN = 8.0
+#: What is said, under a table, of the means it marks as not determined: why
+#: a mean can be so, whichever of its rows are.
+NOT_DETERMINED = ("the series is too short, holds too few independent samples, or was somewhere "
+                  "else until just before the frames averaged")
+#: Fewer frames left out than this have no quarter with a mean.
+ARRIVAL_LEAST_LEFT_OUT = 8
 
 #: What every error read from one run leaves out, said beside such errors.
 #:
@@ -629,13 +650,16 @@ def summarise(
     *,
     minimum_effective_samples: float = MINIMUM_EFFECTIVE_SAMPLES,
     start_at_least: int = 0,
+    a_segment: bool = False,
 ) -> tuple[Equilibrated | None, str | None]:
     """A mean with an honest error on it, or a reason there is not one.
 
     ``start_at_least`` is a start found elsewhere that this series should not
     average before: replicas from one structure share their relaxation, and
     the start found on their average (:func:`shared_start`) sees it where one
-    run's noise hides it. Never past two thirds of the series.
+    run's noise hides it. Never past two thirds of the series. ``a_segment``
+    of a joined run is not asked where it came from (:data:`ARRIVED_WITHIN`):
+    the run before it is not in it.
 
     The refusal is about independence, not length: a long run of highly
     correlated frames can hold fewer independent samples than a short run of
@@ -657,7 +681,8 @@ def summarise(
     if later > discard:
         discard, raw = later, statistical_inefficiency(values[later:])
     return _summary(values, discard, raw, _for_the_mean(values[discard:]),
-                    lambda: _for_the_mean(values), minimum_effective_samples)
+                    lambda: _for_the_mean(values), minimum_effective_samples,
+                    arrived=not a_segment)
 
 
 def _constant(values: np.ndarray, discard: int) -> "tuple[Equilibrated, Withholding]":
@@ -687,6 +712,7 @@ def _summary(
     for_kept: tuple[float, float],
     for_whole: "Any",
     minimum_effective_samples: float,
+    arrived: bool = True,
 ) -> tuple[Equilibrated, "Withholding | None"]:
     """The rest of :func:`summarise`, once the start is chosen: ``raw`` is
     the inefficiency of what is kept, ``for_kept`` its :func:`_for_the_mean`
@@ -804,7 +830,40 @@ def _summary(
             statistical_inefficiency=float(equilibrated.inefficiency),
             needed=float(minimum_effective_samples),
         )
+    away = (_away_as_it_starts(values, discard, equilibrated.standard_error)
+            if arrived else 0.0)
+    if away > ARRIVED_WITHIN:
+        import dataclasses
+
+        return dataclasses.replace(equilibrated, standard_error=float("nan")), Withholding(
+            f"The run was somewhere else just before the {kept.size} frames averaged: the last "
+            f"{discard // 4} of the {discard} left out lie {away:.0f} times the error of the "
+            "difference from the mean. How often it moves so far is not known from having seen "
+            "it once or twice, so an error read from what follows alone could be many times too "
+            "small. It "
+            "may have reached the state where it belongs late, by a jump or a long climb: one "
+            "run cannot tell. Runs from different starting structures can. A longer run does if "
+            "it goes on to change several times; without another change it speaks of this state "
+            "alone.",
+            code="analysis.sampling.correlation_unresolved",
+            frames=int(kept.size), independent=float(effective),
+            statistical_inefficiency=float(equilibrated.inefficiency),
+            away_in_errors=round(float(away), 1), needed=ARRIVED_WITHIN,
+        )
     return equilibrated, None
+
+
+def _away_as_it_starts(values: np.ndarray, discard: int, error: float) -> float:
+    """How far the last quarter of the frames left out lies from the mean of
+    those averaged, in the error of that difference; 0 where too few were left
+    out, or there is no error."""
+    if discard < ARRIVAL_LEAST_LEFT_OUT or not error > 0.0:
+        return 0.0
+    quarter, kept = discard // 4, values.size - discard
+    variance = error ** 2 * kept
+    before = float(np.mean(values[discard - quarter:discard]))
+    return abs(before - float(np.mean(values[discard:]))) / math.sqrt(
+        variance / quarter + variance / kept)
 
 
 def _length(ns: float) -> str:
@@ -853,6 +912,8 @@ class Shortfall:
     #: bound, and it is at least as many frames again as there are: the
     #: least that could show whether the correlation time holds.
     resolved: bool = True
+    #: Whether the run was somewhere else just before the frames averaged.
+    changed_state: bool = False
 
     @property
     def met(self) -> bool:
@@ -869,6 +930,8 @@ class Shortfall:
             record["more_ns"] = self.more_ns
         if not self.resolved:
             record["lower_bound"] = True
+        if self.changed_state:
+            record["changed_state"] = True
         return record
 
     def __str__(self) -> str:
@@ -877,6 +940,12 @@ class Shortfall:
                     f"{self.target:g} asked for.")
         duration = ("" if self.more_ns is None
                     else f", about {_length(self.more_ns)} more")
+        if self.changed_state:
+            return (
+                "The run was somewhere else just before the frames averaged: start runs from "
+                "different structures and compare where they arrive. Going on for as long again "
+                f"({self.more_frames} further frames{duration}) tells only if it then changes "
+                "several times more.")
         if not self.resolved:
             return (
                 f"The run is too short to resolve its own correlation time, so "
@@ -1046,6 +1115,9 @@ def mean_record(series: np.ndarray, *, frame_interval_ns: float | None = None,
             # rather than on its words: the report matched "still drifting"
             # and called a mean drifting between segments equilibrated.
             record["withheld_code"] = _code_of(reason)
+        away = getattr(getattr(reason, "refusal", None), "details", {}).get("away_in_errors")
+        if away is not None:
+            record["away_in_errors"] = away
         if _code_of(reason) == "analysis.sampling.drifting":
             record["standard_error"] = float("nan")
             record["drift_test"] = reason.refusal.details["drift_test"]
@@ -1074,6 +1146,8 @@ def mean_record(series: np.ndarray, *, frame_interval_ns: float | None = None,
                 if shortfall.met or summarised.more_frames >= shortfall.more_frames:
                     shortfall = summarised
             if not shortfall.met:
+                if "away_in_errors" in reason.refusal.details:
+                    shortfall = _with(shortfall, changed_state=True)
                 record["shortfall"] = shortfall.as_record()
     record["n_frames"] = int(values.size)
     if boundaries:
@@ -1651,7 +1725,7 @@ def summarise_segments(
         # the point, not an inconvenience.
         piece, why = summarise(
             values[start:stop],
-            minimum_effective_samples=0.0)
+            minimum_effective_samples=0.0, a_segment=True)
         if piece is None:
             withheld.append((index, str(why)))
             continue

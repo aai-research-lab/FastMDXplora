@@ -473,7 +473,7 @@ def _no_figure(base: Path) -> str:
     Told apart by each record's code, not its words: one drifting between
     segments was told to analyse again, which records no figure for it."""
     from fastmdxplora.gui.analysis_overview import overview_of
-    from fastmdxplora.gui.overview_view import drifting_said
+    from fastmdxplora.gui.overview_view import changed_state_said, drifting_said
     from fastmdxplora.statistics import DRIFTING_CODES
 
     try:
@@ -481,6 +481,7 @@ def _no_figure(base: Path) -> str:
     except Exception:  # noqa: BLE001 - the plainer answer stands
         return NO_FIGURE
     between: list[str] = []
+    changed: list[str] = []
     within = other = False
     for row in rows:
         for q in row.get("quantities") or []:
@@ -488,11 +489,15 @@ def _no_figure(base: Path) -> str:
                 continue
             if q.get("drifting"):
                 between.append(str(q.get("label") or row.get("title") or row.get("analysis")))
+            elif q.get("changed_state"):
+                changed.append(str(q.get("label") or row.get("title") or row.get("analysis")))
             elif q.get("withheld_code") in DRIFTING_CODES:
                 within = True
             else:
                 other = True
     said = [drifting_said(between)] if between else []
+    if changed:
+        said.append(changed_state_said(changed))
     if within:
         said.append(STILL_DRIFTING)
     if other or not said:
@@ -501,20 +506,26 @@ def _no_figure(base: Path) -> str:
 
 
 def _drifting_between(base: Path) -> str:
-    """The means withheld as drifting between a joined run's segments, by
+    """The means withheld as drifting between a joined run's segments, and
+    those the run was somewhere else from until just before their frames, by
     name, with their remedy, as the Overview's lead says them; empty for
     none. Beside what the means withheld for want of sampling need, which
     is not what these need."""
     from fastmdxplora.gui.analysis_overview import overview_of
-    from fastmdxplora.gui.overview_view import drifting_said
+    from fastmdxplora.gui.overview_view import changed_state_said, drifting_said
 
     try:
         rows = overview_of(base).get("rows") or []
     except Exception:  # noqa: BLE001 - the rest of the answer stands
         return ""
-    return drifting_said([str(q.get("label") or row.get("title") or row.get("analysis"))
-                          for row in rows for q in row.get("quantities") or []
-                          if isinstance(q, dict) and q.get("drifting")])
+
+    def named(key: str) -> list[str]:
+        return [str(q.get("label") or row.get("title") or row.get("analysis"))
+                for row in rows for q in row.get("quantities") or []
+                if isinstance(q, dict) and q.get(key)]
+
+    return " ".join(said for said in (drifting_said(named("drifting")),
+                                      changed_state_said(named("changed_state"))) if said)
 
 
 def _withheld_since(base: Path) -> str:
@@ -682,6 +693,26 @@ def _the_image_beside(image: _Image) -> list[str]:
     return [said] if said else []
 
 
+def _all_changed_state(base: Path) -> str:
+    """Where every mean withheld is one the run was somewhere else from until
+    just before its frames, what they need (:func:`overview_view.changed_state_said`);
+    empty otherwise. "A longer run first" was said of them."""
+    from fastmdxplora.gui.analysis_overview import overview_of
+    from fastmdxplora.gui.overview_view import changed_state_said
+
+    try:
+        rows = overview_of(base).get("rows") or []
+    except Exception:  # noqa: BLE001 - the plainer answer stands
+        return ""
+    withheld = [(q.get("changed_state"), str(q.get("label") or row.get("title")
+                                             or row.get("analysis")))
+                for row in rows for q in row.get("quantities") or []
+                if isinstance(q, dict) and not q.get("determined") and q.get("value") is not None]
+    if not withheld or not all(changed for changed, _ in withheld):
+        return ""
+    return changed_state_said([name for _, name in withheld])
+
+
 def _strengthen(base: Path) -> str:
     from fastmdxplora.gui.exploration import study_a_run_belongs_to
 
@@ -689,7 +720,11 @@ def _strengthen(base: Path) -> str:
     supports = _supports(base)
     asked = _ask(base)
     image = _image(base)
-    if asked is not None:
+    elsewhere = _all_changed_state(base)
+    if elsewhere:
+        # What the energies ask for determines none of these.
+        parts += [supports, elsewhere, *image.noted]
+    elif asked is not None:
         text, command = asked
         parts.append("A longer run first: the means it withheld have to be given before "
                      "replicas can be compared on them.")
@@ -720,7 +755,7 @@ def _strengthen(base: Path) -> str:
         # A mean noted, or the solute in contact with its image in every
         # frame: replicas in the same box sample the same image.
         larger = " in a larger box" if image.larger else ""
-        parts.append(f"Then replicas{larger}. " + TRAPPED)
+        parts.append(f"{'Replicas' if elsewhere else 'Then replicas'}{larger}. " + TRAPPED)
     return "\n\n".join(parts)
 
 
@@ -744,7 +779,7 @@ def _several_runs(base: Path) -> str:
         parts.insert(0, f"{ended.said} {ended.carry_on_on_a_page}")
     energy = _free_energy(base)
     if energy:
-        parts.insert(0, energy)
+        parts.insert(0, energy + _windows_mixed(base))
     return MARK + "\n\n" + "\n\n".join(parts)
 
 
@@ -782,6 +817,21 @@ def _the_binding_s_interval(binding: dict[str, Any], error: float | None) -> str
     if not reason:
         return ""
     return ", with no interval: " + reason.removeprefix("There is no interval: ")
+
+
+def _windows_mixed(base: Path) -> str:
+    """That windows of the study simulated another system than the rest, as
+    its record says (:func:`umbrella.said_of_other_systems`)."""
+    import json
+
+    from fastmdxplora.simulation.umbrella import said_of_other_systems
+
+    try:
+        said = said_of_other_systems(
+            json.loads((base / "pmf.json").read_text(encoding="utf-8")), base)
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return f" {said}" if said else ""
 
 
 def _free_energy(base: Path) -> str:

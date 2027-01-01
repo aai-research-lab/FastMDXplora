@@ -37,7 +37,8 @@ import numpy as np
 
 from fastmdxplora.analysis.plotting import new_figure, save_figure
 from fastmdxplora.utils.logging import get_logger
-from fastmdxplora.batch.aggregate import SEED_AXES, member_directory, read_member_findings
+from fastmdxplora.batch.aggregate import SEED_AXES, entry_of, member_directory, read_member_findings
+from fastmdxplora.batch.repeats import sets_of_repeats, spread_of_one_run
 from fastmdxplora.statistics import WITHIN_ONE_RUN, with_its_error
 from fastmdxplora.analysis.plotting import closes_what_it_opens as _closes_what_it_opens
 
@@ -227,8 +228,7 @@ def _alike_but_for(axis: str, run: dict[str, Any]) -> tuple[str, ...]:
     that have these alike: read across all of them, the first system at 1 bar
     was set against the second at 2 bar, as a change with the pressure."""
     values = run.get("sweep_values") or {}
-    system, named, _swept = str(run.get("run_id", "")).partition("__")
-    return (system if named else str(run.get("system", "")), *(
+    return (str(entry_of(run) or ""), *(
         _named_by(run, name) for name in values
         if name != axis and name not in SEED_AXES))
 
@@ -273,15 +273,27 @@ class _AtAValue:
     noted: bool
 
 
-def _widened(dof: int) -> float:
-    """Student's t at one standard error: 1.84 for a spread of two runs, 1.32 for three."""
-    from scipy.stats import norm, t
+#: Each run's mean and its own error, by the set of repeats that it is in.
+_Sets = list[list[tuple[float, "float | None"]]]
 
-    return float(t.ppf(norm.cdf(1.0), dof))
+
+def _sets_of_its_system(
+    run: dict[str, Any],
+    analysis: str,
+    runs: list[dict[str, Any]],
+    per_run_means: dict[str, dict[str, dict[str, Any]]],
+) -> _Sets:
+    """The means of the runs of a run's system, a set for each setting."""
+    found = []
+    for made in sets_of_repeats([one for one in runs if entry_of(one) == entry_of(run)]):
+        means = [per_run_means.get(one["run_id"], {}).get(analysis) for one in made]
+        found.append([(mean["mean"], mean["error"]) for mean in means if mean is not None])
+    return found
 
 
 def _at_each_value(
     points: list[tuple[float, float, float | None, bool]],
+    among: _Sets | None = None,
 ) -> list[_AtAValue]:
     """The runs at each value of the axis as one mean, from each run's value on
     it, mean, standard error, and whether it carries a note.
@@ -291,34 +303,25 @@ def _at_each_value(
     and last, so that two equal sets of three were called a change of twelve
     times its error, and a real one could be missed.
 
-    The error of one run is the spread of the runs' means or the error that the
-    runs give themselves, whichever is larger (as `aggregate.replica_error`);
-    that of their mean is it over the square root of their number. A spread of a
-    few runs is itself uncertain, so it is widened (`_widened`): twice the error
-    is then passed by chance in about one comparison in twenty. A run alone at
-    its value has no spread, and takes that of the other values' runs, where
-    there are any: told apart from three others in 12% of trials with nothing
-    to tell, and in 31% on its own error. No error where a run did not determine its
-    mean, since a spread is one only where each did (`aggregate`)."""
+    The error of one run is the spread of the runs' means (`repeats.
+    spread_of_one_run`, which every page reads) or the error that the runs give
+    themselves, whichever is larger (as `aggregate.replica_error`); that of
+    their mean is it over the square root of their number. No error where a run
+    did not determine its mean. ``among``: all the sets of the system's
+    runs, from which a run alone at its value takes its spread."""
     at: dict[float, list[tuple[float, float, float | None, bool]]] = {}
     for point in points:
         if np.isfinite(point[1]):
             at.setdefault(point[0], []).append(point)
-    whole = [np.array([run[1] for run in runs]) for runs in at.values()
-             if len(runs) > 1 and all(run[2] is not None for run in runs)]
-    dof = sum(len(means) - 1 for means in whole)
-    others = (_widened(dof) * float(np.sqrt(sum(np.var(means) * len(means)
-                                                for means in whole) / dof)) if dof else 0.0)
+    ordered = sorted(at.items())
+    spreads = spread_of_one_run([[(run[1], run[2]) for run in runs] for _, runs in ordered], among)
     pooled = []
-    for x, runs in sorted(at.items()):
-        n, means = len(runs), np.array([run[1] for run in runs], dtype=float)
-        own = [run[2] for run in runs if run[2] is not None]
-        error = None
-        if len(own) == n:
-            spread = _widened(n - 1) * float(np.std(means, ddof=1)) if n > 1 else others
-            error = max(spread, float(np.sqrt(np.mean(np.square(own))))) / n ** 0.5
-        pooled.append(_AtAValue(x, float(means.mean()), error, n, n - len(own),
-                                any(run[3] for run in runs)))
+    for (x, runs), spread in zip(ordered, spreads):
+        n, own = len(runs), [run[2] for run in runs if run[2] is not None]
+        error = None if spread is None else max(
+            spread, float(np.sqrt(np.mean(np.square(own))))) / n ** 0.5
+        pooled.append(_AtAValue(x, float(np.mean([run[1] for run in runs])), error, n,
+                                n - len(own), any(run[3] for run in runs)))
     return pooled
 
 
@@ -360,12 +363,14 @@ def _trend_plot(
     axis: str,
     points: list[tuple[Any, ...]],
     out_path: Path,
+    its_system: dict[str, _Sets] | None = None,
 ) -> Path | None:
     """Plot the mean at each value of the swept parameter, with its standard
     error where there is one: a difference between two points is only a trend
     where it is larger than the bars. Several runs at one value are one point
     of the line (`_at_each_value`), each run's own mean behind it."""
-    # A fourth value names the runs a point is read among (`_group_names`).
+    # A fourth value names the runs a point is read among (`_group_names`);
+    # ``its_system``, by that name, the sets of `_sets_of_its_system`.
     lines: dict[str, list[tuple[Any, ...]]] = {}
     for point in sorted(points, key=lambda p: p[0]):
         lines.setdefault(point[3] if len(point) > 3 else "", []).append(point)
@@ -379,7 +384,8 @@ def _trend_plot(
     )
     several = given = False
     for name, line in lines.items():
-        pooled = _at_each_value([(p[0], p[1], p[2], False) for p in line])
+        pooled = _at_each_value([(p[0], p[1], p[2], False) for p in line],
+                                (its_system or {}).get(name))
         several = several or any(at.runs > 1 for at in pooled)
         # No bar where there is no error: one of no length read as a small one.
         errors = [np.nan if at.error is None else at.error for at in pooled]
@@ -495,6 +501,7 @@ def build_comparison_report(batch_output_dir: str | Path) -> Path | None:
         # Overlay: load each run's series again (cheap; keeps memory low).
         series_by_run: list[tuple[str, np.ndarray]] = []
         trend_points: list[tuple[float, float, float | None, str]] = []
+        its_system: dict[str, _Sets] = {}
         among = _group_names(axis, runs) if axis is not None else {}
         overlaid: list[dict[str, Any]] = []
         trended: list[dict[str, Any]] = []
@@ -514,6 +521,8 @@ def build_comparison_report(batch_output_dir: str | Path) -> Path | None:
                     mean = per_run_means[rid][analysis]
                     trend_points.append((xval, mean["mean"], mean["error"],
                                          among[_alike_but_for(axis, run)]))
+                    its_system.setdefault(among[_alike_but_for(axis, run)], _sets_of_its_system(
+                        run, analysis, runs, per_run_means))
                     trended.append({**who, "x": xval, "mean": mean["mean"],
                                     "error": mean["error"], "over": _over(mean),
                                     "said": with_its_error(mean["mean"], mean["error"])})
@@ -538,7 +547,7 @@ def build_comparison_report(batch_output_dir: str | Path) -> Path | None:
         if axis is not None:
             tfig = _trend_plot(
                 analysis, label, unit, _flabel, axis, trend_points,
-                cmp_dir / f"trend_{analysis}.png",
+                cmp_dir / f"trend_{analysis}.png", its_system,
             )
             if tfig is not None:
                 trend_figs[analysis] = tfig
@@ -838,8 +847,14 @@ def _write_markdown(
         lines.extend(_umbrella_preamble(*umbrella,
                                         radial=_umbrella_is_radial(md_path),
                                         barrier=_umbrella_barrier(md_path)))
-        from fastmdxplora.simulation.umbrella import said_of_starts_not_used
+        from fastmdxplora.simulation.umbrella import (
+            said_of_other_systems,
+            said_of_starts_not_used,
+        )
 
+        systems = said_of_other_systems(_free_energy_record(md_path), md_path.parent.parent)
+        if systems:
+            lines += [f"**Windows of two systems.** {systems}", ""]
         starts = said_of_starts_not_used(_free_energy_record(md_path), md_path.parent.parent)
         if starts and "did not begin from the starts" not in str(umbrella[1]):
             lines += [f"**Where the windows began.** {starts}", ""]
@@ -880,8 +895,8 @@ def _write_markdown(
                   "how far apart the runs' means lie, widened for their small number (Student's "
                   "t: 1.84 times for two runs, 1.32 for three), or from the errors the runs give "
                   "themselves where those are larger. A run alone at its value takes the "
-                  "spread of its system's runs at the others, where each of those determined "
-                  "its mean, and its own error otherwise.", ""]
+                  "spread of its system's runs at the other settings, where each of those "
+                  "determined its mean, and its own error otherwise.", ""]
 
     # Per-analysis sections.
     for analysis in summary_keys:
@@ -903,12 +918,13 @@ def _write_markdown(
                 takeaway = _trend_takeaway(
                     analysis, label, flabel, unit, axis,
                     [run for run in runs if _alike_but_for(axis, run) == group],
-                    per_run_means,
+                    per_run_means, runs,
                 )
                 if takeaway:
                     lines += [(f"**{name}.** " if name else "") + takeaway, ""]
                 lines += _table_of_values(analysis, unit, axis, [
-                    run for run in runs if _alike_but_for(axis, run) == group], per_run_means)
+                    run for run in runs if _alike_but_for(axis, run) == group], per_run_means,
+                    runs)
 
     # Summary table (inline, plus CSV pointer).
     lines.append("## Summary")
@@ -967,9 +983,10 @@ def _write_markdown(
         # Said of a mean its run called determined as this version's verdict:
         # "the run's analysis found the series too short" was said of it.
         if False in qualified:
-            lines += ["", "\\* Not determined: the run's analysis found the series too "
-                          "short, or with too few independent samples, for its mean to be "
-                          "determined."]
+            from fastmdxplora.statistics import NOT_DETERMINED
+
+            lines += ["", f"\\* Not determined, as the run's analysis found: {NOT_DETERMINED}. "
+                          "The run's own report says which."]
         if True in qualified:
             lines += ["", f"\u2021 Not determined: its run called it determined on fewer "
                           f"than the {MINIMUM_EFFECTIVE_SAMPLES:g} independent samples this "
@@ -1010,16 +1027,26 @@ def _means_on(
     return found
 
 
+def _pooled_on(axis: str, analysis: str, runs: list[dict[str, Any]],
+               per_run_means: dict[str, dict[str, dict[str, Any]]],
+               every: list[dict[str, Any]] | None) -> list[_AtAValue]:
+    """The runs at each value of the axis (`_at_each_value`), of the study's
+    ``every`` run."""
+    among = _sets_of_its_system(runs[0], analysis, every or runs, per_run_means) if runs else None
+    return _at_each_value(_means_on(axis, analysis, runs, per_run_means), among)
+
+
 def _table_of_values(
     analysis: str,
     unit: str,
     axis: str | None,
     runs: list[dict[str, Any]],
     per_run_means: dict[str, dict[str, dict[str, Any]]],
+    every: list[dict[str, Any]] | None = None,
 ) -> list[str]:
     """The mean at each value, where runs are read together: the points the
     trend figure joins. The summary holds each run's."""
-    pooled = _at_each_value(_means_on(axis, analysis, runs, per_run_means)) if axis else []
+    pooled = _pooled_on(axis, analysis, runs, per_run_means, every) if axis else []
     if len(pooled) < 2 or not any(at.runs > 1 for at in pooled):
         return []
     return [f"| {_short_axis(axis)} | runs | mean of the runs{f' ({unit})' if unit else ''} |",
@@ -1037,6 +1064,7 @@ def _trend_takeaway(
     axis: str | None,
     runs: list[dict[str, Any]],
     per_run_means: dict[str, dict[str, dict[str, Any]]],
+    every: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """How a property differs between the ends of the sweep, and whether
     the difference is larger than its error: the ends' two standard errors
@@ -1044,7 +1072,7 @@ def _trend_takeaway(
     Several runs at an end are read together (`_at_each_value`)."""
     if axis is None:
         return None
-    pooled = _at_each_value(_means_on(axis, analysis, runs, per_run_means))
+    pooled = _pooled_on(axis, analysis, runs, per_run_means, every)
     if len(pooled) < 2:
         return None
     low, high = pooled[0], pooled[-1]
@@ -1062,7 +1090,8 @@ def _trend_takeaway(
         without = low.undetermined + high.undetermined
         why = (f"{without} of the {low.runs + high.runs} runs did not determine "
                + ("its mean" if without == 1 else "their means")
-               if several else "no standard error was recorded")
+               if several else "no standard error was recorded" if without == 2 else
+               f"no standard error was recorded at {(low if e_lo is None else high).x:g}")
         return (f"{where} goes from {y_lo:.3g} to {y_hi:.3g}{unit_str}; {why}"
                 + (", so the change is not judged." if several else " to judge the change by."))
     combined = float(np.hypot(e_lo, e_hi))
@@ -1198,6 +1227,10 @@ def _settings_that_differ(root: Path, runs: list[dict[str, Any]], axis: str | No
            for _label, one in flat):
         # Filled from the run's own temperature, which is said.
         named = [name for name in named if name != "setup.temperature_K"]
+    if len({frozenset(map(str, one.get("analysis.include") or ())) - {"image_check"}
+            for _label, one in flat}) == 1:
+        # The image check joins any plan, so a run carried on may not list it.
+        named = [name for name in named if name != "analysis.include"]
     # Written, and never given to PLUMED: a study before 2.6.2 whose runs were
     # to differ in a hill's height had `height: 2.0` and `3.0`, and all at 1.2.
     unused = [name for name in dict.fromkeys([*map(str, sweep), *named])
@@ -1300,8 +1333,8 @@ def _across_the_replicas(root: Path) -> list[str]:
     except Exception as exc:  # noqa: BLE001 - the comparison stands without it
         logger.warning("The runs' reports were not written again: %s", exc)
     lines = ["## Across the replicas", "",
-             f"These runs are replicas: {summary.get('why')}. That spread is set "
-             "here against the error each run estimated for itself.", "",
+             f"These runs are {str(summary.get('why')).removeprefix('the members are ')}. That "
+             "spread is set here against the error each run estimated for itself.", "",
              "| Analysis | mean of the means | spread of the means | error each run estimated |",
              "|---|---|---|---|"]
     from fastmdxplora.image_note import replicas_said

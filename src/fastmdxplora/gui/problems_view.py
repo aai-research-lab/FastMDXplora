@@ -229,7 +229,8 @@ def _more_sampling(shortfall: Any) -> str:
         return ""
     return str(Shortfall(target=target, have=have, inefficiency=inefficiency,
                          more_frames=int(frames), more_ns=more_ns,
-                         resolved=not shortfall.get("lower_bound")))
+                         resolved=not shortfall.get("lower_bound"),
+                         changed_state=bool(shortfall.get("changed_state"))))
 
 
 def _quantity_record(findings: dict[str, Any], key: str) -> dict[str, Any] | None:

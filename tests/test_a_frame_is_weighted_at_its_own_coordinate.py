@@ -425,7 +425,7 @@ def test_what_cannot_be_checked_is_not_weighted(tmp_path) -> None:
 
 @pytest.mark.parametrize("own_there", [True, False])
 @pytest.mark.parametrize("atoms", ["all", "fewer"])
-def test_analyze_does_not_weight_a_later_part(tmp_path, own_there, atoms) -> None:
+def test_analyze_does_not_weight_a_later_part(tmp_path, own_there, atoms, capfd) -> None:
     """Through the command, the run's own trajectory there and gone."""
     from fastmdxplora.cli.main import main
 
@@ -442,6 +442,8 @@ def test_analyze_does_not_weight_a_later_part(tmp_path, own_there, atoms) -> Non
                  "--topology", str(tmp_path / "late.pdb"), "--saving-interval-ps", "1"]) == 0
     record = json.loads((tmp_path / "analysis/reweighted/reweighted_averages.json").read_text())
     assert record["applies"] is False and "which hills each frame felt" in record["reason"]
+    [row] = [line for line in capfd.readouterr().out.splitlines() if "analysis/reweighted/" in line]
+    assert "skipped" in row and " ok " not in row
 
 
 def _with_ions(root: Path):
@@ -544,6 +546,59 @@ def test_a_copy_of_the_run_s_frames_is_weighted_through_the_command(
     assert "not to be used" not in _made_from_elsewhere(root)
 
 
+@pytest.mark.parametrize("kind", ["copied", "every second", "without a clock", "another's"])
+def test_a_file_outside_the_study_is_told_by_its_frames(tmp_path, kind, capfd) -> None:
+    """2.6.1 weighted any file with this study's hills; then none from outside its
+    folder was, though the frames say whose they are."""
+    import shutil
+
+    from fastmdxplora.cli.main import main
+    from fastmdxplora.report.document import _made_from_elsewhere
+
+    root, file = tmp_path / "study", tmp_path / "elsewhere.dcd"
+    whole, _torsion = _with_ions(root)
+    given = []
+    if kind == "copied":
+        # A DCD holds no clock: a copy byte for byte is read by the run's.
+        shutil.copy(root / "simulation" / "production.dcd", file)
+    elif kind == "every second":
+        whole[1::2].save_dcd(str(file))
+        given = ["--saving-interval-ps", "2"]
+    elif kind == "without a clock":
+        whole[1::2].save_dcd(str(file))
+    else:
+        whole[::-1].save_dcd(str(file))
+        given = ["--saving-interval-ps", "1"]
+    assert main(["analyze", "--output", str(root), "--rerun", "--analyses", "rg", "--trajectory",
+                 str(file), "--topology", str(root / "simulation" / "topology.pdb"), *given]) == 0
+    record = root / "analysis/reweighted/reweighted_averages.json"
+    if kind in ("copied", "every second"):
+        assert json.loads(record.read_text())["quantities"]
+        assert "agree with what this study's run recorded" in _made_from_elsewhere(root)
+    else:
+        assert not record.exists()
+        captured = capfd.readouterr()
+        said = " ".join((captured.out + captured.err).split())
+        assert "Not reweighted: the frames analysed are from outside" in said
+        assert "leave `analysis.trajectory` out" in said
+
+
+def test_a_study_with_no_bias_is_not_told_that_nothing_was_reweighted(tmp_path, capfd) -> None:
+    from fastmdxplora.cli.main import main
+
+    root = tmp_path / "study"
+    whole, _torsion = _with_ions(root)
+    for file in (*(root / "simulation").glob("*HILLS*"), *(root / "simulation").glob("*COLVAR*"),
+                 *(root / "simulation").glob("plumed*"), *root.rglob("metadynamics*.json")):
+        file.unlink()
+    whole[::-1].save_dcd(str(tmp_path / "theirs.dcd"))
+    assert main(["analyze", "--output", str(root), "--rerun", "--analyses", "rg", "--trajectory",
+                 str(tmp_path / "theirs.dcd"), "--topology",
+                 str(root / "simulation" / "topology.pdb"), "--saving-interval-ps", "1"]) == 0
+    captured = capfd.readouterr()
+    assert "Not reweighted" not in captured.out + captured.err
+
+
 def test_an_earlier_reweighting_does_not_stay_beside_another_run_s_frames(tmp_path) -> None:
     from fastmdxplora.cli.main import main
 
@@ -553,7 +608,8 @@ def test_an_earlier_reweighting_does_not_stay_beside_another_run_s_frames(tmp_pa
     assert main(ask) == 0
     record = root / "analysis/reweighted/reweighted_averages.json"
     assert json.loads(record.read_text())["quantities"]
-    whole.save_dcd(str(tmp_path / "theirs.dcd"))
+    # Another run's: the same system, its frames in another order.
+    whole[::-1].save_dcd(str(tmp_path / "theirs.dcd"))
     assert main([*ask, "--trajectory", str(tmp_path / "theirs.dcd"), "--topology",
                  str(root / "simulation" / "topology.pdb"), "--saving-interval-ps", "1"]) == 0
     assert not record.exists()

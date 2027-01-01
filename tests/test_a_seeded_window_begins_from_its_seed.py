@@ -338,3 +338,27 @@ def test_a_window_named_stays_where_the_study_is_still_running(tmp_path, began, 
         BatchExplorer(config_data=config, output_dir=str(out), rerun_windows=[1]).run()
     assert sorted(path.name for path in (out / "runs").iterdir()) == before
     assert not (out / "superseded").exists()
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_windows_of_another_system_are_said(tmp_path, began, capsys, shared) -> None:
+    """A study moved and resumed by 2.6.2 could hold windows of another study's
+    system, and its free energy was given with no word."""
+    from fastmdxplora.gui.records_answer import _windows_mixed
+
+    out = tmp_path / "out"
+    BatchExplorer(config_data=_config(), output_dir=str(out)).run()
+    runs = sorted((out / "runs").glob("window*"))
+    held = [(out / "shared_setup" / "setup" / "topology.pdb", 5 if shared else 9)]
+    held += [(run / "simulation" / "topology.pdb", n) for run, n in zip(runs, (5, 8, 5))]
+    for file, atoms in held:
+        file.write_text("CRYST1\n" + "ATOM  \n" * (atoms - 1) + "HETATM\nEND\n", encoding="utf-8")
+    capsys.readouterr()
+    BatchExplorer(config_data=_config(), output_dir=str(out))._maybe_build_pmf()
+    said = capsys.readouterr().out
+    assert "Window 1 simulated another system, of 8 atoms, than the rest, of 5" in said
+    assert ("--rerun-window 1`" in said) is shared
+    assert "Window 1 simulated another system" in _windows_mixed(out)
+    held[2][0].write_text("ATOM  \n" * 5, encoding="utf-8")
+    BatchExplorer(config_data=_config(), output_dir=str(out))._maybe_build_pmf()
+    assert "another system" not in capsys.readouterr().out and not _windows_mixed(out)

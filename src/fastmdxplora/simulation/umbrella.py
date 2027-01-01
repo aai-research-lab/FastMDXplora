@@ -1351,6 +1351,53 @@ def windows_not_from_their_seeds(directories: "dict[int, Any]", seeds: Any) -> l
     return found
 
 
+def windows_of_other_systems(directories: "dict[int, Any]", shared: Any) -> dict[str, Any] | None:
+    """The windows whose system has another number of atoms than the study's
+    own (``shared``, the setup its windows share), or, where it has none, than
+    most of them; None where all are of one. A free energy of windows of two
+    systems mixes them."""
+    from pathlib import Path
+
+    def atoms(topology: Path) -> int | None:
+        try:
+            held = b"\n" + topology.read_bytes()
+        except OSError:
+            return None
+        return held.count(b"\nATOM") + held.count(b"\nHETATM") or None
+
+    counts = {int(index): number for index, where in directories.items()
+              if (number := atoms(Path(where) / "simulation" / "topology.pdb")) is not None}
+    if len(set(counts.values())) < 2:
+        return None
+    own = atoms(Path(shared) / "topology.pdb")
+    of_its_own = own in counts.values()
+    if not of_its_own:
+        own = max(sorted(set(counts.values())), key=list(counts.values()).count)
+    return {"windows": sorted(i for i, number in counts.items() if number != own),
+            "atoms": {str(i): counts[i] for i in sorted(counts)}, "study_atoms": own,
+            "shared_setup": of_its_own}
+
+
+def said_of_other_systems(record: Any, study: Any) -> str:
+    """What a free energy's record says of windows of another system than the
+    rest (:func:`windows_of_other_systems`), with what mends it; "" for none."""
+    found = record.get("other_systems") if isinstance(record, dict) else None
+    if not isinstance(found, dict) or not found.get("windows"):
+        return ""
+    import shlex
+
+    odd = [int(index) for index in found["windows"]]
+    held = sorted({int(found["atoms"][str(index)]) for index in odd})
+    said = (f"{'Window' if len(odd) == 1 else 'Windows'} {' '.join(map(str, odd))} simulated "
+            f"another system, of {' and '.join(f'{number:,}' for number in held)} atoms, than "
+            f"the rest, of {int(found['study_atoms']):,}, so the free energy mixes them. ")
+    if not found.get("shared_setup"):
+        return said + "Run the study again with one system for every window."
+    again = shlex.join(["fastmdx", "explore", "-c", f"{study}/resolved_config.yml", "--output",
+                        str(study), "--rerun-window", *map(str, odd)])
+    return said + f"`{again}` runs {'it' if len(odd) == 1 else 'them'} again in the study's own."
+
+
 def said_of_starts_not_used(record: Any, study: Any) -> str:
     """What a free energy's record says of windows that did not begin from
     the starts their pull made, with what mends it; "" where all did."""

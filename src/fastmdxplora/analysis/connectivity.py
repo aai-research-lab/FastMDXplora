@@ -6,6 +6,7 @@ HISE and CYS2 for ordinary histidines and disulfides, AMBER ASH, GLH and LYN:
 such a residue was counted as protein and had no bonds, so its hydrogens could
 not donate a hydrogen bond, its torsions and its N-H were left out, and its
 hydrogens' surface was of no class. With no word: 15.6 hydrogen bonds for 18.0.
+A nucleic acid's DA5, RA3 and ADE likewise, and a small box tore a strand apart.
 
 Where a file does not say where one chain ends and the next begins, MDTraj also
 bonds the end of one to the start of the other.
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastmdxplora.protein_names import standard_name
+from fastmdxplora.protein_names import BASES, is_base_alone, is_nucleotide, standard_name
 from fastmdxplora.utils.logging import get_logger
 
 logger = get_logger("analysis.connectivity")
@@ -127,12 +128,21 @@ def _by_distance(residue: Any, held: set[int], xyz: Any, box: Any) -> list[tuple
 
 
 def _called_as_they_are(topology: Any) -> None:
-    """Two names that are an ion's or a ligand's as often, read by the atoms: an
-    AMBER last alanine cut to three letters (CAL, CHARMM's calcium), and
-    GROMACS's methylamide cap (NAC, also N-acetylcysteine)."""
+    """Names that are an ion's or a ligand's as often, read by the atoms: an
+    AMBER last alanine cut to three letters (CAL, CHARMM's calcium), GROMACS's
+    methylamide cap (NAC, also N-acetylcysteine), and a bound adenine, which
+    MDTraj calls A as it reads the file: ADE again, as the file has it. Not where
+    another base is next to it: a strand of which the bases alone were saved."""
+    alone = {residues[i].index for chain in topology.chains for residues in [list(chain.residues)]
+             for i, residue in enumerate(residues) if residue.name in BASES
+             and is_base_alone(residue) and not any(
+                 other.name in BASES and is_base_alone(other)
+                 for other in (*residues[max(i - 1, 0):i], *residues[i + 1:i + 2]))}
     for residue in topology.residues:
         if residue.name == "CAL" and {"N", "CA", "C"} <= {a.name for a in residue.atoms}:
             residue.name = "CALA"
+        elif residue.index in alone:
+            residue.name = BASES[residue.name]
         elif residue.name == "NAC":
             heavy = sorted(getattr(a.element, "symbol", "") for a in residue.atoms
                            if not _is_hydrogen(a))
@@ -140,10 +150,74 @@ def _called_as_they_are(topology: Any) -> None:
                 residue.name = "NME"
 
 
+def _elements_of_primed_atoms(topology: Any) -> None:
+    """MDTraj reads O5' and C1' of a GRO file as sites of no mass and no element,
+    by the prime. The element is the name's first letter there."""
+    from mdtraj.core import element
+
+    for atom in topology.atoms:
+        if ("'" in atom.name or "*" in atom.name) and (
+                atom.element is None or atom.element.symbol in ("VS", "")):
+            letter = atom.name.lstrip("0123456789'*")[:1].upper()
+            if letter in ("C", "H", "N", "O", "P", "S"):
+                atom.element = element.get_by_symbol(letter)
+
+
+def _bonds_of_nucleotides(topology: Any, xyz: Any, box: Any
+                          ) -> tuple[list[tuple[Any, Any]], set[frozenset[int]]]:
+    """The bonds a nucleic acid lacks, by how near its atoms are, since AMBER,
+    CHARMM and GROMACS each name them their way, and those that it has wrongly.
+
+    MDTraj has no bond from one nucleotide to the next, none within DA5, RA3 or
+    ADE, and in CHARMM's RNA bonds H2' to a carbon that is the oxygen's. A
+    nucleotide is known by its name, or by being bonded to the next: an ATP
+    alone, or an adenine, is a ligand, whose own bonds a file gives."""
+    given: dict[int, set[frozenset[int]]] = {}
+    for one, other in topology.bonds:
+        if one.residue is other.residue:
+            given.setdefault(one.residue.index, set()).add(frozenset((one.index, other.index)))
+    missing: list[tuple[Any, Any]] = []
+    false: set[frozenset[int]] = set()
+    for chain in topology.chains:
+        residues = [residue for residue in chain.residues
+                    if residue.n_atoms > 1 and not residue.is_water and not residue.is_protein]
+        ends = [{atom.name.replace("*", "'"): atom for atom in residue.atoms
+                 if atom.name in ("O3'", "O3*", "P")} for residue in residues]
+        # And a bound base, which MDTraj bonds as a nucleotide's: its H9 has none.
+        of_a_strand = {residue.index for residue in residues if is_nucleotide(residue)
+                       or (residue.name in BASES.values() and residue.index in given
+                           and is_base_alone(residue))}
+        for i in range(1, len(residues)):
+            one, other = ends[i - 1].get("O3'"), ends[i].get("P")
+            if one is not None and other is not None and _apart(
+                    xyz, box, one.index, other.index) < 0.2:
+                missing.append((one, other))
+                of_a_strand |= {residues[i - 1].index, residues[i].index}
+        for residue in residues:
+            if residue.index not in of_a_strand:
+                continue
+            atoms = {atom.index: atom for atom in residue.atoms}
+            heavy = [i for i, atom in atoms.items() if not _is_hydrogen(atom)]
+            own = given.get(residue.index, set())
+            wrong = set()
+            for pair in own:
+                hydrogens = [i for i in pair if _is_hydrogen(atoms[i])]
+                if len(hydrogens) == 1 and _apart(xyz, box, *pair) > 0.15 and any(
+                        _apart(xyz, box, hydrogens[0], i) < 0.125 for i in heavy):
+                    wrong.add(pair)
+            false |= wrong
+            held = {i for pair in own - wrong for i in pair}
+            if held < atoms.keys():
+                missing += _by_distance(residue, held, xyz, box)
+    return missing, false
+
+
 def complete_protein_bonds(topology: Any, xyz: Any = None, box: Any = None) -> tuple[int, int]:
-    """Give each residue of a protein the bonds that its name kept from it, in
-    place, and take out those between two chains. How many of each. ``xyz`` and
-    ``box``, one frame's, for the residues that no template knows."""
+    """Give each residue of a protein or a nucleic acid the bonds that its name
+    kept from it, in place, and take out those between two chains of a protein.
+    How many of each. ``xyz`` and ``box``, one frame's, for the residues that no
+    template knows and for a nucleic acid's: without them it is left as it is."""
+    _elements_of_primed_atoms(topology)
     _called_as_they_are(topology)
     if topology.n_bonds == 0:
         topology.create_standard_bonds()
@@ -163,7 +237,7 @@ def complete_protein_bonds(topology: Any, xyz: Any = None, box: Any = None) -> t
     lacking = {residue.index for residue in topology.residues
                if residue.is_protein and residue.n_atoms > 1
                and any(atom.index not in held for atom in residue.atoms)}
-    between_chains: set[frozenset[int]] = set()
+    not_there: set[frozenset[int]] = set()
     for chain in topology.chains:
         residues = list(chain.residues)
         for i, residue in enumerate(residues):
@@ -207,16 +281,21 @@ def complete_protein_bonds(topology: Any, xyz: Any = None, box: Any = None) -> t
                         # Numbered afresh and nowhere near: a fusion is numbered
                         # so too, and its bond is there.
                         far and residue.resSeq < residues[i - 1].resSeq):
-                    between_chains.add(frozenset((before["C"].index, atoms["N"].index)))
+                    not_there.add(frozenset((before["C"].index, atoms["N"].index)))
                 elif lacking & {residue.index, residues[i - 1].index}:
                     bond(before["C"], atoms["N"])
+    if xyz is not None:
+        missing, false = _bonds_of_nucleotides(topology, xyz, box)
+        not_there |= false
+        for one, other in missing:
+            bond(one, other)
     for one, other in added:
         topology.add_bond(one, other)
     taken = [pair for pair in topology.bonds
-             if frozenset((pair[0].index, pair[1].index)) in between_chains]
+             if frozenset((pair[0].index, pair[1].index)) in not_there]
     if taken:
         topology._bonds = [pair for pair in topology.bonds
-                           if frozenset((pair[0].index, pair[1].index)) not in between_chains]
+                           if frozenset((pair[0].index, pair[1].index)) not in not_there]
     if added or taken:
         logger.debug("Added %d bonds of residues a force field names its own way, and took out "
                      "%d between two chains.", len(added), len(taken))

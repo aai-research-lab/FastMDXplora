@@ -1103,6 +1103,8 @@ def _check_selection(box: Toolbox, asked: dict[str, Any]) -> str:
     """What an MDTraj selection matches in a structure, as `fastmdx select`."""
     import mdtraj as md
 
+    from fastmdxplora.ligand_detection import misread_said
+
     expression = str(asked.get("expression") or "").strip()
     if not expression:
         raise _Refused("Give the selection as `expression`, in MDTraj's language.")
@@ -1112,6 +1114,9 @@ def _check_selection(box: Toolbox, asked: dict[str, Any]) -> str:
         indices = topology.select(expression)
     except Exception as exc:  # noqa: BLE001 - MDTraj's parser raises several types
         raise _Refused(f"{expression!r} is not a valid selection: {exc}") from None
+    misread = misread_said(expression)
+    if misread:
+        return f"{expression!r} matches {len(indices):,} atoms. {misread}"
     if len(indices) == 0:
         return (f"{expression!r} matches none of the {topology.n_atoms:,} atoms. Residues "
                 "named from a paper or the PDB are `resSeq`; `resid` counts from zero "

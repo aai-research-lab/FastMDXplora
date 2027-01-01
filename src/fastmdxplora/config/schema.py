@@ -1011,6 +1011,12 @@ ANALYSIS = PhaseSchema(
               "TRR, NetCDF, HDF5) needs none.",
               example=10.0,
               minimum=0, exclusive_minimum=True),
+        Field("ligand_resname", str, None,
+              "Residue name of the ligand, for the analyses of a ligand and for "
+              "`scope`. A study that prepared its own system knows it from setup. "
+              "A `trajectory` of your own is analysed without its ligand unless "
+              "this names it. Several are given apart by spaces.",
+              example="BEN"),
         Field("include", list, None,
               "Subset of analyses to run. Default: every analysis the "
               "system supports -- ten always, hydrogen bonds where the "
@@ -1322,8 +1328,8 @@ SETTING_GROUPS: dict[str, tuple[tuple[str, str, tuple[str, ...]], ...]] = {
          ("include", "exclude", "options")),
         ("What to analyse it on",
          "The trajectory, and which atoms count.",
-         ("trajectory", "topology", "saving_interval_ps", "select_atoms",
-          "selection", "scope")),
+         ("trajectory", "topology", "saving_interval_ps", "ligand_resname",
+          "select_atoms", "selection", "scope")),
         ("Which frames",
          "Trimming and thinning before anything is analysed.",
          ("first", "last", "stride")),

@@ -7,8 +7,30 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- A mean is given no error where the run was somewhere else just before the frames
+  averaged. For a series that changes state once or twice those frames begin just
+  after a change, and their error was many times too small: of two-state runs that
+  form one state twice, about a third were given one, always wrong; now about 6%. A
+  run that reaches its state late, by a jump or by a climb over a third or more of the
+  run, can lose its error as well, since one run cannot tell the two apart; runs from
+  different starting structures can. Registered before it was counted, and counted on two
+  sets (`preregistration/stopping-calibration.md`, "A fifth remedy"). A study
+  analyzed before keeps what its record says until it is analyzed again.
+
 ### Fixed
 
+- A hosted GUI's Run refuses a study that names a file outside the workspace
+  (a structure, a ligand, a trajectory, a file an analysis or PLUMED reads,
+  an earlier study to start from or carry on), in words that say where the
+  file must be, and begins no folder; Check it says the same. It was handed
+  to the run, which read whatever the machine held.
+- A file with a residue's hydrogens apart from it (after a TER): the sequence
+  strip showed each residue twice.
+- A study opened in another window: its name showed over the study left for a
+  few seconds on Analysis, Report and Files, and its runs compared and report
+  date could stay. The pages say it is being read.
 - The comparison of a sweep reads the runs at each value together where a sweep of
   seeds gives several. It set one run of the lowest value against one of the highest,
   so two equal sets of three runs could be reported as a change of many times its
@@ -25,15 +47,17 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   GRO file named HISD, HISE, HISH, CYS2, ASH, GLH, LYN, CYM or SEP had no bonds, so
   its hydrogens gave no hydrogen bond (15.6 for 18.0) and its torsions were left
   out: the bonds that are missing are now made from the residue's own kind. Two
-  chains that a file gives as one are told apart by the ends they have, so
-  each has its end-to-end distance. A trajectory whose hydrogens were not written
+  chains that a file gives as one, as every GRO file does, are told apart by the ends
+  they have: in different copies of the box, they could be measured apart (a radius of
+  gyration of 1.452 nm for 1.106), and they had one end-to-end distance. A trajectory
+  whose hydrogens were not written
   is no longer given 0 hydrogen bonds: the count is left out, with a warning, and
   refused where it is asked for; one whose ligand alone has none is warned of. None
   of these names is taken for a ligand any more (LYSH, HISB and CAL were, by the
   dashboard and by a bias on a ligand), and their rings and charges are looked for
   in interactions. A study prepared here changes only where its topology gives two
   chains as one: each now has its own end-to-end distance.
-- A trajectory that looks fitted onto a reference before it is given is analysed without its
+- A trajectory that looks fitted onto a reference before it is given is analyzed without its
   box, which a fit does not turn. Its chains and its ligand were moved by that box and torn
   apart, so that a radius of gyration came out at 0.56 nm for 0.47. One fitted while a
   molecule was broken or lay in another copy of the box is refused, and one that may have
@@ -44,7 +68,7 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   path finds it in the study.
 - `fastmdx report --rerun` on a study of several runs no longer counts a run
   killed during its analysis as "ok": it is said unfinished, and `fastmdx
-  resume` analyses it.
+  resume` analyzes it.
 - A study opened in another window or by an AI app while this one was
   reading: an answer read before it was shown on the study after it, its
   title, results and log with it, until the next read, and the notice could
@@ -53,8 +77,125 @@ Versioning: [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html)
   picking or selecting some ligands named, marked or showed another atom,
   and on a file that writes a residue's atoms in two places the sequence
   strip selected others with them.
+- New study, Run refused: the status said "Checks pass" beside the refusal
+  until the form was checked again, which takes seconds on a slow machine.
 - A clone that was never installed gives its version as `0.0.0+unknown-version`. It said
   0.1.0, and a study run from it recorded that.
+- A shared study that was extended, or killed and resumed, opens at the length
+  it ran. A share now carries each checkpoint's record (not the checkpoint).
+- A stopped run of a moved study is run again in the system it began with,
+  also where it stopped before its production and where another study has
+  since been made under the old name. Where the two cannot be told apart, it
+  is refused.
+- An umbrella study whose windows did not all simulate one system says so: the terminal, the
+  report and the Agent name the windows whose number of atoms is another, and the command
+  that runs them again in the study's own. Their free energy was given with no word.
+- A window run again with `--rerun-window` shares the system that its study prepared,
+  also after the study was analyzed again. Moved, with another study made at its old
+  place, it took that one's.
+- Two copies of FastMDXplora that were never installed, with no commit and no
+  version known, are no longer taken for the same code on another machine.
+- A copy of a biased run's own frames kept outside its study's folder is reweighted,
+  thinned or without its water too: its frames say whose they are. 2.6.1
+  reweighted any file. What is not the run's, or cannot be told, is not, and the
+  warning says what to give.
+- A structure whose chain holds a residue that setup refuses (a phosphoserine that no
+  setting decides on, one written after its chain, a chromophore) is refused by
+  `--dry-run`, **Check it** and before a run is sent, in setup's words, where PDBFixer
+  is installed. The check passed it, and setup refused it within a second. Where
+  mutations are asked for as well, it is still left to setup.
+- The report of a run killed in production, or before it, says in its Summary that
+  production was cut short, how much of it was kept, and that `fastmdx resume` carries
+  it on; so it does of one whose resume was killed too. It read as if the run had
+  ended, and "What would support it" gave a Config that extends it.
+- The figure of an umbrella study over an arc of a torsion that crosses 180 degrees
+  plots the arc in one piece, each window's line on it. What lay past 180 degrees was
+  plotted at the other end of the axis, and its windows off the curve.
+- The Analysis page's table of runs, the Compare page and the Agent read the runs at
+  one setting of a sweep of seeds as the written comparison does. Each set one run
+  against another on the errors the two estimated for themselves, and said "resolved"
+  of a difference that repeats of the same run show too. Two repeats at one setting
+  are set against the spread of the runs there, by the Agent too, and where a run did
+  not determine its mean its setting is not judged. A run alone at its setting takes
+  the spread of its system's others in the written comparison as well, whatever is
+  swept.
+- Two entries of a study that give one structure, prepared two ways, are two systems.
+  Swept over seeds, their runs were taken for replicas of one another.
+- Words of the reports that contradicted the line beside them. A yes under
+  equilibrated is said to be of that observable alone where the potential energy has
+  a trend; a bias is named only in the report of a biased run; replicas' errors that
+  are too tight are not said to be mended by a spread that is no error yet; a surface
+  refused for one or two reasons is not told of three, nor of a longer run for want of
+  its COLVAR file; a wall has its unit; and an
+  analysis whose bias could not be undone is printed as skipped, not ok.
+- Salt bridges and cation-pi contacts are looked for with the two ends of a protein's
+  chain as well: the first nitrogen where it is an ammonium, the last carboxylate
+  where it is one. They were left out, with no word. So are those between chains in
+  the Viewer.
+- One trajectory file whose own times go back, or skip, is warned of, and the report
+  says so: two runs written into one file, a part of a run there twice, or frames
+  missing. Its time axis folded back on itself, and its correlation times and errors,
+  counted in frames, went by with no word. The frames that `--first` and `--last` take
+  are what is judged, and one frame in hundreds is not worth a word. A biased run's
+  frames are weighted at the times the file gives.
+- A binding mode has transition probabilities only where it was left ten times or
+  more, and to another mode only where it went there ten times or more; the rest is
+  given together. Ten changes in the whole run were enough, so a mode seen in one frame
+  had a probability of 1, and most of the others rested on one change. The report says
+  for how many modes, and no longer names counts that `options.json` does not hold.
+- A nucleic acid has its bonds, whatever force field named it. No nucleotide was bonded to
+  the next, in one prepared here too, so in a box not much larger a strand was torn apart
+  as it was made whole (a radius of gyration of 1.285 nm for 1.036). In a PDB or GRO file
+  AMBER's first and last nucleotides (DA5, RA3), CHARMM's ADE and modified ones had few
+  bonds or none, and the 2'-hydroxyl of CHARMM's RNA a wrong one, so hydrogen bonds were
+  missed (14.1 for 20.2). The primed atoms of a GRO file (C1', O5') had no mass and no
+  element. `nucleic` selects CHARMM's names as well, and is read on Python 3.10 too, whose
+  MDTraj does not have it. Where `protein` finds nothing in a nucleic acid, the refusal
+  says so.
+- LSN, TYM and QLN are a protein's residue only where their atoms are one's, and ADE a
+  nucleotide's only with its sugar or phosphate: each is a ligand's name too. A ligand of
+  the first three was counted in `protein`, and a bound adenine was called A and could not
+  be named as the ligand.
+- Where a trajectory has no hydrogens, that hydrogen bonds are left out is said once, not
+  twice, not at all where other analyses are asked for, and in the report too.
+- A chlorine or a bromine of a GRO file is one. MDTraj reads CL1 there as carbon and BR1 as
+  boron, so a ligand's halogen bonds were missed with no word. Sodium was read as nitrogen,
+  chloride as carbon, and magnesium and zinc had no mass: a selection that holds the ions
+  had another radius of gyration (1.108 nm for 1.190) and more hydrogen bonds, or no
+  surface at all. Likewise where the atoms of a PDB file with no elements are misplaced in
+  their columns. A file that gives its elements is read as it says.
+- A ligand's charged group counts once in salt bridges and cation-pi contacts. An
+  amidinium, a carboxylate or a phosphate was counted as the group and again for each
+  of its atoms that carries a formal charge, wherever the ligand was not the first
+  molecule in the file: one contact of benzamidine and an aspartate had two rows, one
+  of a phosphate and a lysine three, and there were more binding modes than there
+  should be. A residue's occupancy was hardly too high for an amidinium, and by up to
+  a factor of six for a phosphate, a sulfate or a sulfonate beside an arginine. Each of
+  these is one group over all its oxygens now. Analyze such a study again.
+- A structure given as `~/protein.pdb` is read from the home folder when it is run, as
+  the check before a run read it. A hosted GUI's file picker writes paths so.
+- The report of a run killed in production gives the settings its Config asked for, and
+  judges its energy and its temperature by the length it ran and the target it had. It
+  said that none of them was recorded. The convergence of a study whose
+  pieces are not joined says that it is of the first one alone.
+- On a hosted GUI, Check refuses an output folder outside the workspace, as Run does, and
+  takes a report title that starts with a slash for words, not for a file.
+- The comparison of a study's runs no longer says that their settings differ where one run
+  only does not list the image check, which every plan has.
+- `fastmdx analyze --ligand-resname BEN`, and `analysis.ligand_resname` in a config, name the
+  ligand of a trajectory of your own. The flag was in the documentation and refused each time.
+  A name that the trajectory does not hold is refused, with those that it does.
+- A ligand whose name starts with a digit (1N1, 7VF), as many of the Protein Data Bank's do, is
+  found. Its own analyses failed, and the radius of gyration, the surface and the other
+  analyses of the solute left it out without a word. Analyze such a study again.
+- A selection that names such a residue without quotes (`resname 1N1`) is refused before a
+  run, with what to write (`resname '1N1'`). MDTraj reads the name as a number and matches
+  nothing, and a run could bias or hold the rest of such a selection alone. `fastmdx select`,
+  the Viewer and the Agent say the same.
+- PCA takes the `random_state` that its record gives. On a large trajectory two runs of the
+  same frames could differ in the last digits.
+- `fastmdx analyze --rerun` and `report --rerun` of a study that named no analyses exit 0
+  where one that the study had planned by itself cannot be made. They exited 1.
 
 ## [2.6.2] - 2026-12-31
 

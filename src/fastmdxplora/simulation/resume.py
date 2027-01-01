@@ -826,18 +826,33 @@ def _named_from_the_study(root: Path, simulation: Any) -> Any:
     """A simulation block to be run again, its prepared system named where it
     is found from the study: a relative `setup_from` was looked for where the
     resume was run, and the failure was then read as the study's own answer.
-    Raises where different systems are found under the name."""
-    from fastmdxplora.simulation.pipeline import the_system_named_from
+    So was a path the study had before it was moved. Raises where different
+    systems are found under the name."""
+    from fastmdxplora.simulation.pipeline import (
+        _system_in_the_checkpoint,
+        _within_its_study,
+        the_system_a_study_simulated,
+        the_system_named_from,
+        where_a_prepared_system_sits,
+    )
 
     if not isinstance(simulation, dict):
         return simulation
     block = dict(simulation)
     named = block.get("setup_from") or block.get("prepared_from")
-    if named and not Path(str(named)).expanduser().is_absolute():
+    if not named:
+        return block
+    given = Path(str(named)).expanduser()
+    if _system_in_the_checkpoint(root) is not None:
+        found = the_system_a_study_simulated(root)
+    elif not given.is_absolute() or _within_its_study(root, named) is not None:
         found = the_system_named_from(root, named)
-        if found is not None:
-            block.pop("prepared_from", None)
-            block["setup_from"] = str(found)
+    else:
+        return block
+    if found is not None and (not given.is_absolute() or found.resolve()
+                              != where_a_prepared_system_sits(given).resolve()):
+        block.pop("prepared_from", None)
+        block["setup_from"] = str(found)
     return block
 
 
@@ -1141,26 +1156,52 @@ def last_segment(study: str | Path) -> Path:
 
 def _stopped_in_production(folder: Path) -> bool:
     """Whether a piece reached a checkpoint of its production, which is as far
-    as it counts (`production_done_ns`)."""
+    as it counts (`production_done_ns`). A share leaves the checkpoint out
+    and keeps its record."""
+    from fastmdxplora.analysis.joining import opened_from_a_share
     from fastmdxplora.simulation.runner import read_checkpoint_sidecar
 
     checkpoint = folder / "simulation" / "checkpoint.chk"
-    return _records.is_file(checkpoint) and str(
+    return (_records.is_file(checkpoint) or opened_from_a_share(folder)) and str(
         (read_checkpoint_sidecar(checkpoint) or {}).get("stage") or "") == "production"
 
 
 def _pieces_that_ran(root: Path) -> list[Any]:
     """The study's pieces, its first run among them where its trajectory was
-    converted and deleted: gone from the folder, it still ran."""
-    from fastmdxplora.analysis.joining import SegmentPiece, _finished, survey_segments
+    converted and deleted, or left out of a share: gone from the folder, it
+    still ran."""
+    from fastmdxplora.analysis.joining import (
+        SegmentPiece,
+        _finished,
+        opened_from_a_share,
+        survey_segments,
+    )
 
     pieces = survey_segments(root)
     own = root / "simulation"
     if (pieces and pieces[0].index > 0 and not _records.is_dir(root / "segment-000")
-            and _records.is_file(own / "checkpoint.chk")):
+            and (_records.is_file(own / "checkpoint.chk")
+                 or (opened_from_a_share(root)
+                     and (_finished(own) or _records.is_file(own / "checkpoint.chk.json"))))):
         pieces.insert(0, SegmentPiece(index=0, directory=root, trajectory=None,
                                       finished=_finished(own), config_digest=""))
     return pieces
+
+
+def _a_piece_no_record_counts(root: Path) -> bool:
+    """Whether a share packed before checkpoints' records went in holds a
+    piece that says nothing of what it ran, one that was stopped: a sum
+    without it is short, so none is made."""
+    from fastmdxplora.analysis.joining import opened_from_a_share
+
+    if not opened_from_a_share(root):
+        return False
+    folders = [root, *(folder for folder in _records.glob(root, "segment-*")
+                       if folder.name[8:].isdigit())]
+    ran = [folder for folder in folders if _records.is_dir(folder / "simulation")]
+    if any(_records.is_file(folder / "simulation" / "checkpoint.chk.json") for folder in ran):
+        return False
+    return any(not _ran_by_its_records(folder, {}, {}) for folder in ran)
 
 
 def extended_production(study: str | Path) -> tuple[float, int] | None:
@@ -1188,6 +1229,8 @@ def extended_production(study: str | Path) -> tuple[float, int] | None:
         # A piece's config that does not read: what it ran is not known, so
         # nothing is summed (`production_unreadable` says why).
         if production_unreadable(study) is not None:
+            return None
+        if _a_piece_no_record_counts(Path(study)):
             return None
         ran = [piece for piece in _pieces_that_ran(Path(study))
                if piece.trajectory is not None or piece.finished
@@ -1309,6 +1352,7 @@ def production_done_ns(study: str | Path) -> float:
     """Production across the pieces of this study: each finished piece at
     its length, each stopped one as far as its checkpoint, and a piece
     stopped before its first checkpoint not at all."""
+    from fastmdxplora.analysis.joining import opened_from_a_share
     from fastmdxplora.simulation.runner import read_checkpoint_sidecar
 
     root = Path(study)
@@ -1331,21 +1375,44 @@ def production_done_ns(study: str | Path) -> float:
         # Stopped before its first checkpoint, a piece kept nothing: what it
         # ran is run again from the checkpoint before it. It was counted at
         # the length it was asked for.
-        if not found.finished and not _records.is_file(checkpoint):
+        side = read_checkpoint_sidecar(checkpoint) or {}
+        # A share leaves the checkpoint out and keeps its record.
+        shared = not _records.is_file(checkpoint) and opened_from_a_share(folder)
+        if not found.finished and not _records.is_file(checkpoint) and not (shared and side):
             continue
         # Killed between writing the checkpoint and its record of itself:
         # nothing says how far it got, so it counts nothing, as one killed
         # just before the checkpoint does.
-        if not found.finished and str((read_checkpoint_sidecar(checkpoint) or {})
-                                      .get("stage") or "") != "production":
+        if not found.finished and str(side.get("stage") or "") != "production":
             continue
         config, _why = _read_config(resolved)
         if config is None:
+            continue
+        if shared:
+            # No checkpoint to carry it on from: counted from its records.
+            # The study's own config is no guide, holding the whole study's
+            # length once its pieces are joined.
+            total += _ran_by_its_records(folder, config, side)
             continue
         piece = continuation_of(folder)
         total += piece.production_done_ns if piece.production_done_ns else float(
             (config.get("simulation") or {}).get("duration_ns") or 0.0)
     return round(total, 9)
+
+
+def _ran_by_its_records(folder: Path, config: dict[str, Any],
+                        side: dict[str, Any]) -> float:
+    """What a piece ran, in ns, where there is no checkpoint: the step its
+    checkpoint's record holds, else the length its own record says."""
+    if str(side.get("stage") or "") == "production" and side.get("step"):
+        dt_fs = float((config.get("simulation") or {}).get("timestep_fs") or 2.0)
+        return int(side["step"]) * dt_fs * 1e-6
+    try:
+        record = json.loads(_records.read_text(
+            folder / "simulation" / "simulation_parameters.json", encoding="utf-8"))
+        return float(record.get("duration_ns_actual") or 0.0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0.0
 
 
 def adds_no_frame(named: str, wanted_ns: float, interval: int | None,
@@ -2603,7 +2670,11 @@ ASKED_OF_IT = "asked.yml"
 def _a_segment_never_checkpointed(root: Path) -> Path | None:
     """The study's last extension where it stopped before its first
     checkpoint (`_set_aside_a_segment_never_checkpointed`), else None."""
-    from fastmdxplora.analysis.joining import survey_segments
+    from fastmdxplora.analysis.joining import (
+        _says_how_long_it_ran,
+        opened_from_a_share,
+        survey_segments,
+    )
 
     pieces = survey_segments(root)
     if len(pieces) < 2:
@@ -2622,6 +2693,10 @@ def _a_segment_never_checkpointed(root: Path) -> Path | None:
     said = str((read_checkpoint_sidecar(checkpoint) or {}).get("stage") or "")
     if ((checkpoint.is_file() and said == "production")
             or (simulation / "state_final.xml").is_file()):
+        return None
+    # A share leaves both out: a segment its records say ran is not set aside.
+    if (not checkpoint.is_file() and opened_from_a_share(last.directory)
+            and (said == "production" or _says_how_long_it_ran(simulation))):
         return None
     # Asked again just before it is moved: a run begun since the first ask.
     return None if _still_running(last.directory) else last.directory
@@ -3889,6 +3964,73 @@ def _carried_on_first(standing: tuple[bool, str | None, bool, Any]) -> bool:
     return not finished or stopped is not None or extended or piece is not None
 
 
+def _asked_ns(folder: Path) -> float | None:
+    """The production a run or a piece was asked for, by its own config."""
+    config, _why = _read_config(folder / "resolved_config.yml")
+    asked = (config or {}).get("simulation")
+    if not isinstance(asked, dict):
+        return None
+    if asked.get("duration_ns") is not None:
+        return float(asked["duration_ns"])
+    steps = asked.get("production_steps")
+    return None if steps is None else int(steps) * float(asked.get("timestep_fs") or 2.0) * 1e-6
+
+
+def cut_short(root: str | Path) -> dict[str, Any] | None:
+    """A run stopped before the production it asked for, as `fastmdx resume`
+    finds it: ``done_ns`` and ``planned_ns`` over all its pieces (None with a
+    step that varies, whose steps give no length), and ``resume``, the study
+    whose resume carries it on, or None where one would not (a method that
+    cannot be split, or a run that stopped with an answer of its own). A
+    resume or an extension that was itself cut is one: a machine that kills a
+    job once often kills its resume. None for a run that ended, one still
+    going, a share, and one not read."""
+    import yaml
+
+    from fastmdxplora.batch.explorer import campaign_of
+    from fastmdxplora.simulation.runner import VARIABLE_STEP_INTEGRATORS
+
+    root = Path(root)
+    try:
+        study = campaign_of(root) or root
+        if (being_carried_on(root) or being_carried_on(study)
+                or not _records.is_dir(root / "simulation")
+                or any(_records.is_file(one / "shared_from.json") for one in (root, study))):
+            return None
+        finished, stopped, extended, piece = _where_it_stands(root, lengths=False)
+        last = last_segment(root)
+        if finished and not extended:
+            return None
+        if last == root:
+            found = continuation_of(root)
+            done, planned = float(found.production_done_ns), float(found.production_planned_ns)
+            if not planned > 0:
+                # Stopped before a checkpoint of its production.
+                done, planned = production_done_ns(root), _asked_ns(root) or 0.0
+        else:
+            its_own = continuation_of(last)
+            asked, ran = its_own.production_planned_ns, its_own.production_done_ns
+            if not asked > 0:
+                asked, ran = _asked_ns(last) or 0.0, 0.0
+            done = float(production_done_ns(root))
+            owed = max(float(asked) - float(ran), 0.0)
+            planned = done + owed
+            found = continuation_of(root, from_segment=last, more_ns=owed)
+        config, _why = _read_config(root / "resolved_config.yml")
+    except (OSError, ValueError, TypeError, StudyError, yaml.YAMLError):
+        return None
+    if not planned > 0 or done >= planned - 1e-9:
+        return None
+    integrator = str(((config or {}).get("simulation") or {}).get("integrator")).lower()
+    if done and integrator in VARIABLE_STEP_INTEGRATORS:
+        # Steps times the timestep is not a length of it.
+        done = planned = None
+    # A piece with no checkpoint is set aside, and run again.
+    carried_on = stopped is None and piece is None and (
+        found.possible or "no checkpoint" in str(found.refusal))
+    return {"done_ns": done, "planned_ns": planned, "resume": study if carried_on else None}
+
+
 def how_a_resume_finds(root: str | Path) -> dict[str, Any] | None:
     """What `fastmdx resume` finds in a study of one run (or one run of
     several), as `_carry_the_run_on` reads it, for `stopping.round_ended`
@@ -4501,6 +4643,9 @@ def resume_batch(root: str | Path) -> dict[str, Any]:
 
         # Its record says this resume carries it on, before its work.
         with carried_on_marked(root):
+            from fastmdxplora.simulation.pipeline import say_which_systems_a_resume_takes
+
+            say_which_systems_a_resume_takes(root)
             results = batch.run()
     except Exception as exc:  # noqa: BLE001 - said, not raised, as a resume is
         from fastmdxplora.refusals import refusal_of

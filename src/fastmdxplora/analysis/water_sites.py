@@ -50,6 +50,7 @@ from fastmdxplora.refusals import StudyError
 # waters were missed by the six names this module kept, and the run was
 # refused as holding no water. Still importable from here.
 from fastmdxplora.analysis.water_names import WATER_RESIDUES
+from fastmdxplora.ligand_detection import resname_selection
 
 __all__ = ["WaterSites", "WATER_RESIDUES"]
 
@@ -184,7 +185,7 @@ class WaterSites(Analysis):
         if self.site_selection and self.site_selection != "auto":
             expression = str(self.site_selection)
         elif self.ligand_resname:
-            expression = f"resname {self.ligand_resname}"
+            expression = resname_selection(self.ligand_resname)
         else:
             expression = "protein"
 

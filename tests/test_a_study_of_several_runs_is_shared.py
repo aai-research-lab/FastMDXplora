@@ -1921,3 +1921,22 @@ def test_indented_code_after_a_setext_heading_or_a_fence_is_left_as_it_is():
     text = ("Host\n----\n    host __FASTMDX_HOST__\n"
             "```\nx\n```\n    host __FASTMDX_HOST__\n")
     assert _markdown_plain(text) == text
+
+
+def test_a_moved_study_s_share_carries_no_system_from_its_old_name(tmp_path):
+    """A run carried on from a checkpoint records no prepared system, and
+    another study's now stands at the path it names."""
+    root, _elsewhere = _campaign(tmp_path)
+    (root / "runs" / "b" / "simulation" / "simulation_parameters.json").unlink()
+    moved = tmp_path / "moved"
+    root.rename(moved)
+    other = _prepared(root / "shared_setup" / "setup")
+    (other / "system.xml").write_text("<System atoms='4'/>", encoding="utf-8")
+    out = tmp_path / "out" / "moved.zip"
+
+    share_study(moved, out, authors=AUTHORS)
+
+    with zipfile.ZipFile(out) as archive:
+        names = archive.namelist()
+    assert not [name for name in names if "prepared/campaign/" in name]
+    assert any(name.endswith("shared_setup/setup/system.xml") for name in names)

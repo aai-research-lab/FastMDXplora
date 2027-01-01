@@ -961,7 +961,9 @@ def _what_the_analysis_found(data_path: Path) -> str | None:
     if found.get("not_a_measurement"):
         # Why, as the record says it: a reason the analysis found (the chain
         # meeting its own image) is not a series too short.
-        because = found.get("error_withheld_because")
+        because = found.get("error_withheld_because") or (
+            "it was somewhere else until just before the frames averaged"
+            if found.get("away_in_errors") is not None else None)
         return (f"mean {_format_metric_value(mean)}{unit}, not determined: {because}"
                 if because else
                 f"mean {_format_metric_value(mean)}{unit}, too short to be determined"

@@ -131,7 +131,8 @@ def test_the_pages_say_it(tmp_path):
             browser.close()
     finally:
         session.server.shutdown()
-    earlier = summary[summary.index("for its error.") + len("for its error."):]
+    end = "until just before them."  # The summary's own sentence.
+    earlier = summary[summary.index(end) + len(end):]
     assert earlier.strip().startswith("The study was analysed by an earlier version"), summary
     assert "Analyze again to judge the means of " + titles["rg"] + " by this version's rules." \
         in earlier

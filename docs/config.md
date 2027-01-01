@@ -74,7 +74,7 @@ nearest match.
 |---|---|
 | `setup` | 48 settings: structure, ligand, membrane, solvent, force field, forces |
 | `simulation` | 45 settings: length, conditions, integrator, platform, enhanced sampling |
-| `analysis` | 15 settings: which analyses, over which atoms, over which frames |
+| `analysis` | 16 settings: which analyses, over which atoms, over which frames |
 | `report` | 11 settings: title, formats, highlighted regions |
 
 Every setting in each is in the [Config reference](config_reference.md).
@@ -162,6 +162,7 @@ between their frames (`analysis.trajectory`,
 starting coordinates come from (`setup.ligand_pose`), and every setting
 that names one structure's parts: a ligand's charge and name
 (`setup.ligand_net_charge`, `ligand_name`, `ligand_resname`,
+`analysis.ligand_resname`,
 `simulation.dashboard_ligand_resname`), residues by their numbers
 (`setup.residue_states`, `report.region_highlights`), the chain mutated
 (`setup.mutation_chain`), the bilayer's place in the structure's frame
@@ -556,7 +557,7 @@ leaves a `resolved_config.yml` saying `ph: 6.0`, not the `7.0` the file said.
 **It carries every setting the run used, defaults included.** That is what the
 file is for: a study you can repeat from what the run left behind rather than
 from what somebody remembers typing. Every phase gets a block whether or not
-you touched it, and every option in that block is named: 119 settings for a
+you touched it, and every option in that block is named: 120 settings for a
 study that set two. The block is exactly the dictionary the phase was handed,
 not a reconstruction of it.
 

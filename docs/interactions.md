@@ -23,7 +23,7 @@ hydrogen bond's is a common convention rather than one paper's.
 |---|---|---|
 | Hydrogen bond | D···A < 3.5 Å, D-H···A > 120° | A common heavy-atom criterion, with ProLIF's distance |
 | Hydrophobic | C···C < 4.0 Å, both bonded only to carbon or hydrogen | PLIP |
-| Salt bridge | opposite charged groups < 4.5 Å, centre to centre | ProLIF |
+| Salt bridge | opposite charged groups < 4.5 Å, centre to centre | ProLIF's distance, which it measures from atom to atom |
 | π-stacking | ring centres < 5.5 Å, planes within 30° of parallel or perpendicular, offset < 2.0 Å | PLIP |
 | π-cation | charge to ring centre < 6.0 Å, offset < 2.0 Å | PLIP |
 | Halogen bond | X···A < 3.5 Å, C-X···A between 130° and 180°, X···A-R between 80° and 140° for a heavy atom R bonded to the acceptor | ProLIF |
@@ -100,7 +100,10 @@ a neutral lysine LYS. A histidine is a cation only with both HD1 and HE2, an
 aspartate or glutamate an anion only without a hydrogen on its carboxylate,
 a lysine a cation only with HZ1, HZ2 and HZ3, and an arginine a cation unless
 a guanidinium hydrogen is missing. A residue carrying no hydrogens at all
-falls back to its name.
+falls back to its name. The two ends of a chain are charged groups as well: the
+first nitrogen with three hydrogens (two on a proline), the last carboxylate with
+none. A chain that is capped, or cut with no last oxygen, has no charge there;
+without hydrogens, the first nitrogen in the file is taken for the chain's first.
 
 Which route succeeded is recorded in `options.json` and stated in the report,
 because an interaction computed from inferred bond orders is a weaker claim
@@ -173,12 +176,12 @@ set are in the same mode, and the modes are what a ligand moves between.
 Interactions below `minimum_occupancy` are dropped before grouping, because
 otherwise a single fleeting contact splits one arrangement into two.
 
-Transitions between modes are **counted always** and given as probabilities
-**only where enough were seen**. A matrix built from three observed switches is
-arithmetic rather than kinetics: the uncertainty on such a rate is larger than
-the rate. Below ten observed transitions the counts are reported and the
-probabilities are not, with the reason stated. What is withheld is the claim,
-not the observation.
+Transitions between modes are **counted always**. A mode has probabilities, from
+one saved frame to the next, only where it was left ten times or more: to stay,
+to each mode it went to ten times or more, and to all the others together (`elsewhere`). A
+chance read from ten changes is good to about a third, one read from one change
+to nothing. They depend on the interval between the frames, and a contact that
+flickers about its cutoff makes changes that are not independent.
 
 ## What a run looks like
 

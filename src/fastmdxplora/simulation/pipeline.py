@@ -395,8 +395,12 @@ def the_system_a_study_simulated(study: str | Path) -> Path | None:
             places += _places_named(study, name)
     else:
         places = [study / "setup"]
-    return _the_one_system(study, places, _system_in_the_checkpoint(study),
-                           ", ".join(dict.fromkeys(names)) or "setup")
+    wanted = _system_in_the_checkpoint(study)
+    if wanted is not None:
+        # The study's own too, whatever stands where the run names it: the
+        # checkpoint says which it was.
+        places += [place for name in names for place in _moved_with_its_study(study, name)]
+    return _the_one_system(study, places, wanted, list(dict.fromkeys(names)) or ["setup"])
 
 
 def the_system_named_from(study: str | Path, name: Any) -> Path | None:
@@ -412,7 +416,7 @@ def the_system_named_from(study: str | Path, name: Any) -> Path | None:
     recorded |= {digest for run in runs if str(name) in _setup_from_recorded(run)
                  and (digest := _system_in_the_checkpoint(run)) is not None}
     return _the_one_system(study, _places_named(study, name),
-                           recorded.pop() if len(recorded) == 1 else None, str(name))
+                           recorded.pop() if len(recorded) == 1 else None, [str(name)])
 
 
 def _named_so(place: Path, name: Any) -> bool:
@@ -427,17 +431,159 @@ def _places_named(study: Path, name: Any) -> list[Path]:
     given = Path(str(name)).expanduser()
     places = ([given] if given.is_absolute() else
               [base / given for base in (study, *study.resolve().parents, Path.cwd())])
+    found = _within_its_study(study, name)
+    if found is not None:
+        # One the study cannot be shown to be that of is looked at beside the
+        # one named: two different systems are refused, not chosen between.
+        return [found[0], *places] if found[1] else [*places, found[0]]
     if any(place.exists() for place in places):
         return places
     return places + _moved_with_its_study(study, name)
 
 
+#: In a run's ``simulation/``: the folder the run was in as it began to
+#: simulate from a prepared system it was given, the name that system was given
+#: by, and its ``system.xml``'s SHA-256. No report writes it again, as one does
+#: the run's ``resolved_config.yml``.
+BEGUN_IN = "begun_in.json"
+
+
+def _say_where_the_run_was_begun(simulation_dir: Path, run: Path, name: Any,
+                                 setup: Path) -> None:
+    """Written as a run given a prepared system begins to simulate."""
+    try:
+        simulation_dir.mkdir(parents=True, exist_ok=True)
+        (simulation_dir / BEGUN_IN).write_text(json.dumps(
+            {"run": str(Path(run).absolute()), "setup_from": str(name),
+             "system_digest": system_digest(setup)}) + "\n", encoding="utf-8")
+    except OSError as exc:  # a record, never a reason to stop a run
+        logger.warning("Could not record where the run was begun: %s", exc)
+
+
+def _begun_record(run: Path) -> dict[str, Any]:
+    try:
+        record = json.loads(_records.read_text(
+            run / "simulation" / BEGUN_IN, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return record if isinstance(record, dict) else {}
+
+
+def _output_recorded(folder: Path) -> str | None:
+    import yaml
+
+    try:
+        said = yaml.safe_load(_records.read_text(
+            folder / "resolved_config.yml", encoding="utf-8"))["output"]
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+        return None
+    return str(said) if said else None
+
+
+def _spellings_of(path: Any) -> list[Path]:
+    """A path as written, and with its links followed. A relative one is left
+    as it is: where this process runs says nothing about what it meant."""
+    import os
+
+    plain = os.path.normpath(os.path.expanduser(str(path)))
+    if not os.path.isabs(plain):
+        return [Path(plain)]
+    return [Path(plain), Path(os.path.realpath(plain))]
+
+
+def _same_folder(one: Any, other: Any) -> bool:
+    """Whether two recorded paths name one folder: a relative one is the end
+    of the other."""
+    for a in _spellings_of(one):
+        for b in _spellings_of(other):
+            if a.is_absolute() == b.is_absolute():
+                if a == b:
+                    return True
+                continue
+            short, long = (b, a) if a.is_absolute() else (a, b)
+            if short.parts and long.parts[-len(short.parts):] == short.parts:
+                return True
+    return False
+
+
+def say_where_the_study_was_begun(study: Path, *, anew: bool) -> None:
+    """``STUDY/begun_in.json``, written before a study of several writes its
+    config: where it was begun, which a moved study's config stops saying as
+    it is written again. ``anew`` where every run is to be simulated, so the
+    record of what was in the folder before goes; otherwise written once, from
+    what an older study's config still says."""
+    record = Path(study) / BEGUN_IN
+    if record.exists() and not anew:
+        return
+    try:
+        Path(study).mkdir(parents=True, exist_ok=True)
+        began = None if anew else _output_recorded(Path(study))
+        record.write_text(json.dumps(
+            {"run": began or str(Path(study).absolute())}) + "\n", encoding="utf-8")
+    except OSError as exc:  # a record, never a reason to stop a study
+        logger.warning("Could not record where the study was begun: %s", exc)
+
+
+def _where_the_study_was_begun(study: Path) -> str | None:
+    try:
+        said = json.loads(_records.read_text(study / BEGUN_IN, encoding="utf-8"))["run"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return _output_recorded(study)
+    return str(said)
+
+
+def _a_run_of_several(folder: Path) -> bool:
+    """A study itself may be saved in a folder called ``runs``."""
+    return folder.parent.name == "runs" and not (folder / "runs").is_dir()
+
+
+def _within_its_study(run: Path, name: Any) -> tuple[Path, bool] | None:
+    """Where the study holding ``run`` (or ``run`` itself, a study) has the
+    shared system or window's seed that ``name`` was: ``name`` lies in the
+    folder the study or the run was begun in. With it, whether it is in this
+    study's, as the study's own record says; a run's folder moved into another
+    study names one that is not. None for any other name."""
+    run = run.resolve()
+    of_several = _a_run_of_several(run)
+    study = run.parent.parent if of_several else run
+    began = _begun_record(run).get("run") or _output_recorded(run)
+    folder = None
+    if began is not None:
+        folder = Path(began).parent.parent if of_several else Path(began)
+    # The root of a study of several too: a report of a moved study writes
+    # its `output:` as the folder is now.
+    recorded = (_where_the_study_was_begun(study)
+                if of_several or (study / "runs").is_dir() else folder)
+    parts = _spellings_of(name)[0].parts
+    at = next((i for i in range(len(parts) - 1, -1, -1)
+               if parts[i] in ("shared_setup", "seeds")), None)
+    if at is None:
+        named_folder, within = str(name), Path("shared_setup")  # the study itself
+    else:
+        named_folder, within = str(Path(*parts[:at])), Path(*parts[at:])
+    ours = recorded is not None and _same_folder(named_folder, recorded)
+    if not ours and not (folder is not None and _same_folder(named_folder, folder)):
+        return None
+    own = study / within
+    if not _a_prepared_system_sits_in(where_a_prepared_system_sits(own)):
+        return None
+    return own, ours
+
+
+def _the_study_s_own(run: Path, name: Any) -> Path | None:
+    """The study's own system that ``name`` was, where the study is the one
+    the run was begun in. It goes before whatever stands at the path: a study
+    moved and another made under its old name left there a system these runs
+    never simulated."""
+    found = _within_its_study(run, name)
+    return found[0] if found is not None and found[1] else None
+
+
 def _moved_with_its_study(run: Path, name: Any) -> list[Path]:
     """Where a study's own shared system, or a window's seed, is once the
-    study has moved: its runs name it by the path the study had then. Looked
-    at only where nothing is at that path."""
+    study has moved: its runs name it by the path the study had then."""
     run = run.resolve()
-    if run.parent.name != "runs":
+    if not _a_run_of_several(run):
         return []
     parts = Path(str(name)).expanduser().parts
     for at in reversed(range(len(parts))):
@@ -450,11 +596,18 @@ def _system_in_the_checkpoint(study: Path) -> str | None:
     from fastmdxplora.simulation.runner import read_checkpoint_sidecar
 
     side = read_checkpoint_sidecar(study / "simulation" / "checkpoint.chk") or {}
-    return str(side.get("system_digest") or "") or None
+    said = str(side.get("system_digest") or "")
+    if not said:
+        # Stopped before its first checkpoint: the system it began with.
+        record = _begun_record(study)
+        if record.get("setup_from") in _setup_from_recorded(study):
+            said = str(record.get("system_digest") or "")
+    return said or None
 
 
 def _the_one_system(study: Path, places: list[Path], wanted: str | None,
-                    named: str) -> Path | None:
+                    names: list[str]) -> Path | None:
+    named = ", ".join(names)
     found: dict[Path, str | None] = {}
     for place in places:
         sits = where_a_prepared_system_sits(place)
@@ -467,9 +620,17 @@ def _the_one_system(study: Path, places: list[Path], wanted: str | None,
             if sits not in found:
                 found[sits] = system_digest(sits)
                 if wanted is not None and found[sits] == wanted:
+                    _say_the_own_one_was_taken(study, sits, places, named)
                     return sits
     if not found:
         return None
+    if wanted is None:
+        for one in names:
+            own = _the_study_s_own(study, one)
+            if own is not None:
+                sits = where_a_prepared_system_sits(own).resolve()
+                _say_the_own_one_was_taken(study, sits, places, named)
+                return sits
     if wanted is not None or len(set(found.values())) > 1:
         there = ", ".join(str(path) for path in found)
         raise MissingResultError(
@@ -482,6 +643,50 @@ def _the_one_system(study: Path, places: list[Path], wanted: str | None,
             code="analysis.data.not_this_system", recorded=named,
             found=[str(path) for path in found])
     return next(iter(found))
+
+
+#: What `_say_the_own_one_was_taken` has said in this process.
+_SAID_TAKEN: set[tuple[str, str]] = set()
+
+
+def say_which_systems_a_resume_takes(study: Path) -> None:
+    """Said by the study's resume, for its runs: each run says it in its own
+    log alone."""
+    runs = Path(study) / "runs"
+    for run in sorted(runs.iterdir()) if runs.is_dir() else ():
+        try:
+            _say_what_a_run_takes(Path(study), run)
+        except Exception:  # noqa: BLE001 - a message; its resume says what is wrong
+            logger.debug("Could not tell what %s takes", run, exc_info=True)
+
+
+def _say_what_a_run_takes(study: Path, run: Path) -> None:
+    for name in _setup_from_recorded(run):
+        own = _the_study_s_own(run, name)
+        if own is None or not Path(name).expanduser().is_absolute():
+            continue
+        sits = where_a_prepared_system_sits(own).resolve()
+        if _system_in_the_checkpoint(run) in (None, system_digest(sits)):
+            _say_the_own_one_was_taken(study, sits, [Path(name).expanduser()], name)
+
+
+def _say_the_own_one_was_taken(study: Path, sits: Path, places: list[Path],
+                               named: str) -> None:
+    """Said where the system taken is the study's own and another system
+    stands where the run names it."""
+    run = study.resolve()
+    if (run.parent.parent if _a_run_of_several(run) else run) not in sits.parents:
+        return
+    other = [where_a_prepared_system_sits(place).resolve() for place in places]
+    other = [path for path in other
+             if path != sits and _a_prepared_system_sits_in(path)
+             and system_digest(path) != system_digest(sits)]
+    said = (str(sits), str(other[0])) if other else None
+    if said is not None and said not in _SAID_TAKEN:
+        # Once: every page and phase that reads the run looks again.
+        _SAID_TAKEN.add(said)
+        logger.warning("%s names the prepared system %s. Taken: the study's own, %s, "
+                       "not %s.", study.name, named, sits, other[0])
 
 
 def _as_named(prepared_from: Any) -> Path:
@@ -523,11 +728,22 @@ def setup_records_of(run_dir: str | Path) -> Path | None:
     if taken is not None:
         candidates.append(taken)
     candidates.append(run / "setup")
-    candidates.extend(where_a_prepared_system_sits(place)
-                      for named in _setup_from_recorded(run)
-                      for place in (_as_named(named), *(
-                          () if _as_named(named).exists()
-                          else _moved_with_its_study(run, named))))
+    for named in _setup_from_recorded(run):
+        places = [_as_named(named)]
+        if not places[0].exists():
+            places += _moved_with_its_study(run, named)
+        candidates.extend(where_a_prepared_system_sits(place) for place in places)
+    names = _setup_from_recorded(run)
+    if names and (_system_in_the_checkpoint(run) is not None or any(
+            _within_its_study(run, named) is not None for named in names)):
+        # Before the manifest's word, which names the path the study had then.
+        try:
+            simulated = the_system_a_study_simulated(run)
+        except MissingResultError:
+            # Which system it was cannot be told, so no record is its own.
+            return None
+        if simulated is not None:
+            candidates.insert(0, simulated)
     for candidate in candidates:
         record = candidate / "setup_parameters.json"
         # A record a held read refuses (`_refused`) is not a candidate
@@ -730,7 +946,7 @@ def _setup_from_recorded(run: Path) -> list[str]:
         config = yaml.safe_load(_records.read_text(run / "resolved_config.yml",
                                                    encoding="utf-8"))
         blocks.append(config.get("simulation"))
-    except (OSError, yaml.YAMLError, AttributeError):
+    except (OSError, ValueError, yaml.YAMLError, AttributeError):
         pass
     return [str(block.get("setup_from") or block.get("prepared_from"))
             for block in blocks
@@ -793,6 +1009,10 @@ def run(
             "system (system.xml, state.xml and topology.pdb). Name a study "
             "that finished its setup phase, or the setup directory itself."
         , code="analysis.data.absent")
+    if system_xml is not None and prepared_elsewhere:
+        _say_where_the_run_was_begun(
+            output_dir, orchestrator.output_dir,
+            params.get("setup_from") or params.get("prepared_from"), setup_dir)
     if system_xml is None:
         # Without OpenMM, setup could not have prepared a system either, and
         # "run setup first" sends somebody to rerun a phase that will stop

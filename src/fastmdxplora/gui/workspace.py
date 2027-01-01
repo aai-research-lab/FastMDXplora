@@ -745,16 +745,14 @@ def study_thumbnail(folder: Path | str, *, scheme: str = "light",
 
 def studies_compared(first: Path | str, second: Path | str) -> dict[str, Any]:
     """Two studies side by side: the settings in which they differ, and the
-    means both recorded, a difference marked only where it is resolved."""
-    a, b = Path(first), Path(second)
-    try:
-        one, other = compared_side(a), compared_side(b)
-    except Exception as exc:  # noqa: BLE001 - said, not raised
-        from fastmdxplora.refusals import refusal_of
+    means both recorded, a difference marked only where it is resolved. As
+    the Compare page has them (`compare_view.compared`): two runs of one study
+    are set against the spread of its repeats there and here."""
+    from fastmdxplora.gui.compare_view import compared
 
-        return {"ok": False, "reason": refusal_of(exc).message}
-    return {"ok": True, "first": card_of(a), "second": card_of(b),
-            **sides_compared(one, other)}
+    a, b = Path(first), Path(second)
+    said = compared(a, b, with_series=False)
+    return {**said, "first": card_of(a), "second": card_of(b)} if said.get("ok") else said
 
 
 def compared_side(base: Path) -> dict[str, Any]:
@@ -1025,9 +1023,9 @@ def _kind_of(config: Any, batch: Any, *, simulated: bool = False) -> str:
             return f"umbrella sampling, {runs} windows"
         sweep = batch.get("sweep") if isinstance(batch.get("sweep"), dict) else {}
         axes = sorted(sweep)
-        from fastmdxplora.batch.aggregate import SEED_AXES
+        from fastmdxplora.batch.aggregate import runs_are_replicas
 
-        if axes and set(axes) <= SEED_AXES:
+        if runs_are_replicas(planned, axes):
             return f"{runs} replicas"
         if axes:
             return f"{runs} runs across {', '.join(a.split('.')[-1] for a in axes)}"

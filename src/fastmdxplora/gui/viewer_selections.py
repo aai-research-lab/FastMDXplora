@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from fastmdxplora import record_access as _records
+from fastmdxplora.ligand_detection import misread_said
 
 __all__ = ["MOST_SELECTIONS", "SELECTIONS_FILE", "atoms_selected", "delete_selection",
            "save_selection", "selections_of"]
@@ -69,6 +70,9 @@ def atoms_selected(pdb: bytes | None, expression: Any, *, key: tuple[str, int, i
         atoms = topology.select(expression)
     except Exception as exc:  # noqa: BLE001 - the person's words, answered
         return {"ok": False, "reason": _not_read(expression, exc)}
+    misread = misread_said(expression)
+    if misread:
+        return {"ok": False, "reason": misread}
     residues = len({topology.atom(int(i)).residue.index for i in atoms})
     return {"ok": True, "expression": expression, "atoms": [int(i) for i in atoms],
             "residues": residues, "n_atoms": int(topology.n_atoms)}

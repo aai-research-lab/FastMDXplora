@@ -14,6 +14,7 @@ torsion k(1 - cos x), half as stiff.
 from __future__ import annotations
 
 import math
+import random
 
 import numpy as np
 import pytest
@@ -273,6 +274,10 @@ class TestTheRunAppliesThem:
         pdb = PDBFile(str(tmp_path / "start.pdb"))
         field = ForceField("amber14-all.xml", "amber14/tip3p.xml")
         modeller = Modeller(pdb.topology, pdb.positions)
+        # Hydrogens are placed by `random`: one start for every run of the test.
+        # About one in some hundreds left a water that was not stable, twice in
+        # CI, and what is asked here is what the restraints are set to.
+        random.seed(1)
         modeller.addHydrogens(field)
         modeller.addSolvent(field, padding=0.6 * unit.nanometer)
         system = field.createSystem(modeller.topology, nonbondedMethod=PME,
@@ -284,6 +289,11 @@ class TestTheRunAppliesThem:
         # Minimised here, as `test_restraints.py` does: the clashes addSolvent
         # leaves survive a capped minimisation and take a water to NaN in NVT.
         omm.LocalEnergyMinimizer.minimize(context, 10.0, 0)
+        forces = context.getState(getForces=True).getForces(asNumpy=True)
+        largest = float(np.linalg.norm(forces.value_in_unit(
+            unit.kilojoule_per_mole / unit.nanometer), axis=1).max())
+        # About 2,200 where it has settled, constraints among them.
+        assert largest < 20000.0, f"the start is not minimised: {largest:g} kJ/mol/nm on one atom"
         (tmp_path / "system.xml").write_text(omm.XmlSerializer.serialize(system))
         (tmp_path / "state.xml").write_text(omm.XmlSerializer.serialize(
             context.getState(getPositions=True, getVelocities=True)))

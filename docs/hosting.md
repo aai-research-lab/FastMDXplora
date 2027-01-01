@@ -182,11 +182,15 @@ server's layout, the interpreter's path included, is never in an answer. A
 file's own contents, shown in the Files tab or attached to the Agent, are
 shown exactly as they are on disk.
 
-**What the GUI does not confine.** A study's own settings can name files, a
-structure or a trajectory, and those are read by the run, not by the GUI. In a
-hosted service each person's workspace runs in a container of its own, and the
-container is the boundary for those. Setting `HOME` to the workspace keeps the
-Agent's stored AI model choice with the person's other files.
+**Files a study names.** A study that names a file or folder outside the
+workspace (a structure, a ligand, a trajectory, a PLUMED script file) is
+refused at Check and at Run. That check reads the study's settings. It does not
+read inside a PLUMED script, and Analyze again and a study's fixes run from the
+study's own records without it. In a hosted service each person's workspace
+runs in a container of its own, and the container is the boundary. Set `HOME`
+to the workspace: the file picker writes paths as `~/...`, which a run reads
+from `HOME`, and the Agent's stored AI model choice is kept with the person's
+other files.
 
 ## The container image
 

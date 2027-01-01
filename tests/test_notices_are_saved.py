@@ -671,10 +671,12 @@ def test_a_long_line_s_path_is_left_out_before_it_is_cut(tmp_path):
 
 
 def test_a_window_that_hears_two_switches_as_one_saves_no_second_notice(tmp_path):
-    """Two studies opened elsewhere a second apart: a window reading the
-    server 3 s late hears one switch, from the first study to the last,
-    and saves nothing the other window saved; each study opened is saved
-    once."""
+    """Two studies opened elsewhere in turn: a window whose reads wait
+    hears one switch, from the first study to the last, and saves nothing
+    the other window saved; each study opened is saved once. The second
+    study is opened once the first window has said the first: opened before
+    it had read that study's name, it was rightly never said, and on a busy
+    machine the test lost a notice that no window showed."""
     pytest.importorskip("playwright.sync_api")
     import urllib.request
 
@@ -704,19 +706,23 @@ def test_a_window_that_hears_two_switches_as_one_saves_no_second_notice(tmp_path
         late.errors = []
         late.on("pageerror", lambda error: late.errors.append(str(error)))
         late.add_init_script("""(() => { const fetched = window.fetch;
+            window.__wait = Promise.resolve();
             window.fetch = (what, ...rest) => /\\/api\\/(status|app-state)/.test(String(what))
-                ? new Promise((go) => setTimeout(go, 3000)).then(() => fetched(what, ...rest))
+                ? window.__wait.then(() => fetched(what, ...rest))
                 : fetched(what, ...rest); })();""")
         late.goto(url + "#overview", wait_until="domcontentloaded")
         late.wait_for_selector("body.state-ready")
         late.wait_for_function("() => !!window.FastMDXNotices")
         keys = [study_key(alpha), study_key(beta), study_key(gamma)]
-        switch(url, beta)
-        first.wait_for_function("(key) => window.FastMDXDashboard.state.studyShown === key", arg=keys[1])
-        switch(url, gamma)
         shown = """(key) => window.FastMDXDashboard.state.studyShown === key && / was opened elsewhere, /.test(
             (document.querySelector('#dashboard-toast.show .dashboard-toast-said') || {}).textContent || '')"""
-        first.wait_for_function(shown, arg=keys[2])
+        late.evaluate("() => { window.__wait = new Promise((go) => { window.__go = go; }); }")
+        switch(url, beta)
+        saved_as = "(id) => (localStorage.getItem('fmx.notices') || '').includes(id)"
+        first.wait_for_function(saved_as, arg=f"switch:{keys[0]}>{keys[1]}")
+        switch(url, gamma)
+        first.wait_for_function(saved_as, arg=f"switch:{keys[1]}>{keys[2]}")
+        late.evaluate("() => window.__go()")
         late.wait_for_function(shown, arg=keys[2])
         late.wait_for_timeout(500)
         heard = {"first": first.evaluate("window.__heard"), "late": late.evaluate("window.__heard")}

@@ -1077,7 +1077,8 @@ def _frames_said(project_root: Any, record: dict[str, Any], extended: Any) -> st
     clock = manifest.get("clock") if isinstance(manifest.get("clock"), dict) else {}
     given = ""
     if clock.get("from") == "file" and clock.get("interval_ps"):
-        given = (f"The frames written are {float(clock['interval_ps']):g} ps apart by the "
+        mostly = " mostly" if manifest.get("uneven_clock") else ""
+        given = (f"The frames written are{mostly} {float(clock['interval_ps']):g} ps apart by the "
                  "trajectory file's own clock.")
     if clock.get("from") == "given" and asked.get("saving_interval_ps"):
         each = float(asked["saving_interval_ps"])
@@ -2116,7 +2117,7 @@ def _estimator_sentences(means: dict[str, dict[str, Any]]) -> list[str]:
     this cannot describe a threshold the estimator no longer uses.
     """
     from fastmdxplora.statistics import (EQUILIBRATION_TOLERANCE,
-                                         MINIMUM_EFFECTIVE_SAMPLES, RESOLVED_SAMPLES,
+                                         ARRIVED_WITHIN, MINIMUM_EFFECTIVE_SAMPLES, RESOLVED_SAMPLES,
                                          UNCORRELATED_INEFFICIENCY, WHOLE_RUN_UNLESS_GAIN,
                                          WITHIN_ONE_RUN)
 
@@ -2155,6 +2156,9 @@ def _estimator_sentences(means: dict[str, dict[str, Any]]) -> list[str]:
         f"sample mean, is under {UNCORRELATED_INEFFICIENCY:g} are exempt from the "
         "second condition; their error is still computed with the corrected "
         "inefficiency.",
+        "Nor is one given where the last quarter of the frames discarded lies more than "
+        f"{ARRIVED_WITHIN:g} times the error of that difference from the mean: the run was "
+        "then somewhere else until just before the frames averaged.",
         WITHIN_ONE_RUN,
     ]
 

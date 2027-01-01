@@ -59,7 +59,7 @@ followed to the file it came from, and its Config run again.
 | The Config and the Manifest | `resolved_config.yml`, `manifest.json`, each phase's settings record | |
 | What setup made | the deposited structure, the prepared protein, the system as simulated (`setup/topology.pdb`), each ligand's chemistry | the solvated system, the force field as OpenMM built it, the starting state |
 | The trajectory | the production trajectory (or a joined study's whole trajectory) and the topology it is read with | each segment of a joined study |
-| What the run recorded | energies, the live record the Overview plots, the cost, how the run ended | the final and minimised states, the checkpoint, the logs |
+| What the run recorded | energies, the live record the Overview plots, the cost, how the run ended | the final and minimised states, the checkpoint (its record of how far it got goes in by default), the logs |
 | The analyses | every analysis's numbers, options and figures (PNG) | the figures as SVG, the clusters' medoids as structures |
 | The report | `report.md` and the pictures it shows | the PDF, the slides and the standalone page |
 | Saved from the Viewer | saved views, named selections, scenes | movies |

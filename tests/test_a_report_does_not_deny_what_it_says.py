@@ -45,7 +45,7 @@ def test_a_trend_of_the_energy_is_not_put_down_to_the_integration() -> None:
     energy = -30000.0 + np.linspace(0.0, 400.0, 200) + np.random.default_rng(1).normal(0, 5, 200)
     found = assess_run({"potential_energy": energy}, duration_ns=0.1, n_atoms=1500)
     [said] = [one for one in found["findings"] if "potential energy's trend" in one]
-    assert "Under a thermostat, as every stage now runs" in said and "check the timestep" not in said
+    assert "Under a thermostat, energy lost by the integration does not show there" in said and "check the timestep" not in said
 
 
 def test_windows_that_all_strayed_are_not_said_to_be_some(tmp_path) -> None:

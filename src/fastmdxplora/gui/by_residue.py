@@ -106,7 +106,7 @@ _FIXED_RANGE = ("pl_contacts", "order_parameters")
 def _of_the_runs(base: Path) -> dict[str, Any] | None:
     """The per-residue results of a study of several runs, or None where it
     is a study of one."""
-    from fastmdxplora.batch.aggregate import SEED_AXES
+    from fastmdxplora.batch.aggregate import runs_are_replicas
     from fastmdxplora.gui.exploration import axes_that_differ, runs_of_a_study
     from fastmdxplora.gui.runs_together import runs_of_the_same_atoms
 
@@ -118,7 +118,7 @@ def _of_the_runs(base: Path) -> dict[str, Any] | None:
         return {"properties": []}
     axes = axes_that_differ(runs)
     label = {run["run_id"]: run.get("label") or run["run_id"] for run in runs}
-    replicas = bool(axes) and set(axes) <= SEED_AXES
+    replicas = runs_are_replicas(runs, axes)
     each = [(run, _properties(Path(run["path"]), None))
             for run in (same if replicas else same[:1])]
     each = [(run, found) for run, found in each if found]

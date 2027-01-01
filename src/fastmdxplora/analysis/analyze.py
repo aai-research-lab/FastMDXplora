@@ -28,6 +28,13 @@ if TYPE_CHECKING:
 logger = get_logger("analysis")
 
 
+def _row_status(result: Any) -> str:
+    """How an analysis's row says it ended. A bias that could not be undone has
+    a record that says so, and was printed "ok" beneath "Not reweighted"."""
+    undone = isinstance(result.data, dict) and result.data.get("applies") is False
+    return "skipped" if undone and result.status == "ok" else str(result.status)
+
+
 def __getattr__(name: str):
     """Lazy module-level attributes.
 
@@ -118,6 +125,16 @@ def own_frames(project_root: Path) -> tuple[Path, Path]:
         saved = root / "simulation" / "trajectory_topology.pdb"
         topology = saved if saved.is_file() else root / "simulation" / "topology.pdb"
     return joined or root / "simulation" / "production.dcd", topology
+
+
+def _a_copy_of(trajectory: Path, own: Path) -> bool:
+    """Whether the one file is a copy of the other, byte for byte."""
+    import filecmp
+
+    try:
+        return filecmp.cmp(trajectory, own, shallow=False)
+    except OSError:
+        return False
 
 
 def _another_study_s(topology: Path, root: Path) -> bool:
@@ -228,8 +245,14 @@ def run(
             top_path = _topology_of_ones_own(traj_path)
     else:
         top_path = own_topology
+    a_copy = False
     if trajectory and own_path.is_file() and Path(traj_path).is_file():
-        if not Path(traj_path).samefile(own_path):
+        if not Path(traj_path).samefile(own_path) and _a_copy_of(traj_path, own_path):
+            # Read by the run's own clock, which a DCD does not hold.
+            a_copy = True
+            logger.info("%s is a copy of this study's own trajectory, and is read as it.",
+                        traj_path)
+        elif not Path(traj_path).samefile(own_path):
             within = Path(traj_path).resolve().is_relative_to(project_root.resolve())
             logger.warning(
                 "The analyses read %s, which is %s. To go back to its own: "
@@ -245,7 +268,7 @@ def run(
 
     presenter = getattr(orchestrator, "_presenter", None)
     interval, given = _interval_to_read_with(
-        project_root, traj_path, own_path, saving_interval_ps)
+        project_root, own_path if a_copy else traj_path, own_path, saving_interval_ps)
     _refuse_an_interval_the_file_denies(traj_path, top_path, saving_interval_ps)
 
     # A study that asked for no production (`duration_ns: 0`) has nothing to
@@ -309,6 +332,8 @@ def run(
         figure_width=figure_width,
     )
 
+    if ligand_resname:
+        _refuse_a_ligand_not_there(ao.traj.topology, ligand_resname)
     ao.interval_given = given
     # The run's own gone, a part of it beside it is not taken for the whole.
     ao.the_run_s_file = not trajectory or (
@@ -356,9 +381,10 @@ def run(
                 r.output_dir.relative_to(orchestrator.output_dir).as_posix()
                 if r.output_dir else f"analysis/{name}/"
             )
+            status = _row_status(r)
             presenter.analysis_table_row(
-                name, r.status, path + "/", elapsed, name_width=name_width,
-                reason=r.message if r.status != "ok" else None,
+                name, status, path + "/", elapsed, name_width=name_width,
+                reason=r.message if status != "ok" else None,
             )
         # Why the figures say how many independent samples a mean rests on,
         # and why interactions are typed rather than counted.
@@ -536,6 +562,25 @@ def _saving_interval_ps(project_root: Path | None, *, trajectory: str | Path | N
     except (TypeError, ValueError, ZeroDivisionError):
         pass
     return None
+
+
+def _refuse_a_ligand_not_there(topology: Any, given: str) -> None:
+    """Refuse a ligand named that the trajectory does not hold: the analyses
+    that take their atoms from `scope` left it out without a word."""
+    from fastmdxplora.ligand_detection import detect_ligands
+    from fastmdxplora.refusals import StudyError
+
+    missing = set(str(given).split()) - {str(residue.name) for residue in topology.residues}
+    if not missing:
+        return
+    found = detect_ligands([(str(r.chain.index), str(r.name), str(r.resSeq))
+                            for r in topology.residues], include_cofactors=True)["resnames"]
+    raise StudyError(
+        f"`analysis.ligand_resname` names {' and '.join(sorted(missing))}, which "
+        "this trajectory does not hold. "
+        + (f"What it holds that could be a ligand: {', '.join(found)}." if found else
+           "It holds nothing that could be a ligand."),
+        code="analysis.selection.empty", expression=str(given), role="ligand")
 
 
 def _detect_ligand_resname(project_root: Path) -> str | None:

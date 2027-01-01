@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
-from fastmdxplora.protein_names import VARIANT_CODES, standard_name
+from fastmdxplora.protein_names import BY_ITS_ATOMS, VARIANT_CODES, standard_name
 from fastmdxplora.refusals import StudyError
 
 __all__ = [
@@ -98,7 +98,8 @@ _METALS = frozenset({
 _IMIDAZOLE = (("CG", "ND1", "CD2", "CE1", "NE2"),)
 #: GROMACS and AMBER name a chain's first and last residues, and each form of a
 #: histidine or a lysine, otherwise still (`protein_names.VARIANT_CODES`).
-_CALLED = {name: standard_name(name) for name in VARIANT_CODES if standard_name(name)}
+_CALLED = {name: standard_name(name) for name in (*VARIANT_CODES, *BY_ITS_ATOMS)
+           if standard_name(name)}
 _HISTIDINES = ("HIS", "HIE", "HID", "HIP", "HSD", "HSE", "HSP",
                *(name for name, called in _CALLED.items() if called == "HIS"))
 
@@ -129,7 +130,7 @@ _CHARGE_FAMILIES: dict[str, str] = {
                                 "HSP", "HISD", "HISE", "HISH", "HSH")},
     **{name: "ASP" for name in ("ASP", "ASH", "ASPH", "ASPP")},
     **{name: "GLU" for name in ("GLU", "GLH", "GLUH", "GLUP")},
-    **{name: "LYS" for name in ("LYS", "LYN", "LSN", "LYSN")},
+    **{name: "LYS" for name in ("LYS", "LYN", "LYSN")},
     **{name: "ARG" for name in ("ARG", "ARN")},
     **{name: called for name, called in _CALLED.items()
        if called in ("HIS", "ASP", "GLU", "LYS", "ARG")},
@@ -503,7 +504,8 @@ def hydrophobic_contacts(
 def protein_charged_groups(
     topology: Any, atom_indices: Any
 ) -> tuple[list[list[int]], list[list[int]]]:
-    """Charged side chains, as groups of atoms rather than single atoms.
+    """Charged side chains and chain ends, as groups of atoms rather than
+    single atoms.
 
     A carboxylate's charge is shared between two oxygens and a guanidinium's
     across three nitrogens, so the distance that matters is to the group's
@@ -515,15 +517,28 @@ def protein_charged_groups(
     because the residue name does not say it (see ``_CHARGE_FAMILIES``).
     Only a residue with no hydrogens at all falls back to its name: ARG,
     LYS, HIP, HSP, ASP and GLU are charged, ASH, GLH, LYN and HID are not.
+
+    A chain's first nitrogen is a cation where it has three hydrogens (two on a
+    proline), and its last carboxylate an anion where it has two oxygens and no
+    hydrogen on them; without hydrogens, where the chain begins there and has
+    its last oxygen.
     """
     wanted = set(int(i) for i in atom_indices)
     positive: list[list[int]] = []
     negative: list[list[int]] = []
 
+    neighbours: dict[int, list[Any]] = {}
+    for one, other in topology.bonds:
+        neighbours.setdefault(one.index, []).append(other)
+        neighbours.setdefault(other.index, []).append(one)
+
     for residue in topology.residues:
         names = {a.name: a.index for a in residue.atoms if a.index in wanted}
         if not names:
             continue
+        for sign, end in _charged_ends(residue, neighbours):
+            if wanted.issuperset(end):
+                (positive if sign == "+" else negative).append(end)
         family = _CHARGE_FAMILIES.get(residue.name.upper())
         if family is None:
             continue
@@ -543,6 +558,41 @@ def protein_charged_groups(
         if len(group) == len(wanted_names):
             (positive if sign == "+" else negative).append(group)
     return positive, negative
+
+
+def _charged_ends(residue: Any, neighbours: dict[int, list[Any]]) -> list[tuple[str, list[int]]]:
+    """The charged group of a chain's first or last residue, where it is one."""
+    atoms = {atom.name: atom for atom in residue.atoms}
+    if not {"N", "CA", "C"} <= atoms.keys():
+        return []
+
+    def is_hydrogen(atom: Any) -> bool:
+        return atom.element is not None and atom.element.symbol == "H"
+
+    has_hydrogens = any(is_hydrogen(atom) for atom in residue.atoms)
+    ends: list[tuple[str, list[int]]] = []
+    beside = neighbours.get(atoms["N"].index, [])
+    alone = all(atom.residue is residue for atom in beside)
+    if has_hydrogens:
+        # Not by all its neighbours: over a break MDTraj bonds it to the
+        # residue before.
+        carried = sum(is_hydrogen(atom) for atom in beside)
+        first = carried >= 3 or carried == 2 and any(atom.name == "CD" for atom in beside)
+    else:
+        first = bool(beside) and alone and residue is next(residue.chain.residues)
+    if first:
+        ends.append(("+", [atoms["N"].index]))
+    oxygens = [atom for atom in neighbours.get(atoms["C"].index, [])
+               if atom.element is not None and atom.element.symbol == "O"]
+    # An acid's hydrogen by the names force fields give it: a file's bonds are
+    # made from names, and few know this one. CHARMM's HT2, which MDTraj reads
+    # as H2, is the first nitrogen's as well.
+    acid = {"HXT", "HO", "HO1", "HO2", "HOXT"} | (
+        set() if alone or first else {"HT1", "HT2", "H1", "H2"})
+    if len(oxygens) == 2 and not acid & atoms.keys() and all(
+            len(neighbours.get(atom.index, [])) == 1 for atom in oxygens):
+        ends.append(("-", sorted(atom.index for atom in oxygens)))
+    return ends
 
 
 def ligand_charged_groups(
@@ -594,6 +644,13 @@ def ligand_charged_groups(
                 order[i] for i in match
                 if i < len(order) and mol.GetAtomWithIdx(i).GetSymbol() in elements
             ]
+            centre = mol.GetAtomWithIdx(match[0])
+            if centre.GetSymbol() in ("P", "S"):
+                # A phosphate or a sulfonate is one group over all its oxygens:
+                # the pattern's two left the third a charge of its own.
+                group = [order[atom.GetIdx()] for atom in centre.GetNeighbors()
+                         if atom.GetIdx() < len(order) and atom.GetSymbol() == "O"
+                         and atom.GetDegree() == 1 and not atom.GetTotalNumHs()]
             if not group or claimed.intersection(group):
                 continue
             claimed.update(group)
@@ -602,7 +659,9 @@ def ligand_charged_groups(
     # Anything left carrying a formal charge stands on its own.
     for atom in mol.GetAtoms():
         index = atom.GetIdx()
-        if index >= len(order) or index in claimed:
+        # ``claimed`` holds the numbers of the system's atoms. Asked for the
+        # ligand's own, a group's atoms each stood on their own beside it.
+        if index >= len(order) or order[index] in claimed:
             continue
         charge = atom.GetFormalCharge()
         if charge and any(neighbour.GetFormalCharge() * charge < 0
@@ -702,7 +761,9 @@ def salt_bridges(
 ) -> list[Contact]:
     """Salt bridges between ligand and protein, in every frame.
 
-    Opposite charges within 4.5 A, which is ProLIF's threshold; PLIP uses
+    Opposite charges within 4.5 A, from centre to centre. The number is
+    ProLIF's, which measures it from atom to atom and so finds more, above all
+    between an arginine and a phosphate or a sulfate; PLIP uses
     5.5 A. There is no angle: the interaction is electrostatic and has no
     preferred direction, which is why every tool surveyed uses a distance
     alone.

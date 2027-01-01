@@ -797,7 +797,8 @@ def render_config(config: dict[str, Any], *, full: bool = False,
 
 
 def check_config_file(path: str, *, to_run: bool = False, defaults: Any = None,
-                      base: Any = None, may_open: Any = None) -> dict[str, Any]:
+                      base: Any = None, may_open: Any = None,
+                      output: str | None = None) -> dict[str, Any]:
     """Read a config someone already has and say whether it will run.
 
     The point of writing a config is that it goes elsewhere -- edited by hand,
@@ -840,6 +841,8 @@ def check_config_file(path: str, *, to_run: bool = False, defaults: Any = None,
 
     if not isinstance(data, dict):
         return {"ok": False, "error": "A config is a mapping of settings."}
+    if output:
+        data["output"] = output  # The folder it will run in, in place of its own.
 
     from fastmdxplora.config.recorded import RECORDED, drop_what_no_run_used
 

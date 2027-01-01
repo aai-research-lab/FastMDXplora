@@ -367,6 +367,11 @@
         difference.textContent = withUnit(m.versus.said, m.unit) +
           spreadSaid(check);
         difference.dataset.errorOf = "alone";
+      } else if (m.versus && m.versus.error_of === "unjudged") {
+        // A run beside one of the two did not determine its mean, so the
+        // spread at its setting is no error (batch/repeats.py).
+        difference.textContent = withUnit(m.versus.said, m.unit) + ", not judged: " + m.versus.why;
+        difference.dataset.errorOf = "unjudged";
       } else if (m.versus) {
         difference.textContent = withUnit(m.versus.said, m.unit) +
           (m.versus.resolved ? ", resolved" : ", within the errors") +
@@ -408,7 +413,8 @@
     });
     // Resolved or not is said of two measurements; of two replicas read
     // alone no row is judged so, and the rule is not said beside them.
-    var judged = found.some(function (m) { return m.versus && m.versus.error_of !== "alone"; });
+    var judged = found.some(function (m) { return m.versus && m.versus.error_of !== "alone" &&
+      m.versus.error_of !== "unjudged"; });
     host.appendChild(make("p", "muted small compare-difference-said",
       "The difference is the second's mean less the first's." + (judged || !found.some(
         function (m) { return m.versus; }) ? " It is resolved past " + data.resolved_at +
@@ -418,9 +424,9 @@
       // Two repeats of one measurement (batch/aggregate.py): their spread
       // is its error, and each run's own estimate can understate it.
       host.appendChild(make("p", "muted small compare-replicas", replicasSaid(data)));
-    } else if (data.replicas_not_used || data.replicas_unknown) {
+    } else if (data.replicas_not_used || data.replicas_unknown || data.among_repeats) {
       host.appendChild(make("p", "muted small compare-replicas",
-                            data.replicas_not_used || data.replicas_unknown));
+                            data.replicas_not_used || data.replicas_unknown || data.among_repeats));
     }
   }
 
@@ -464,7 +470,8 @@
       // "Only these two read" where the study has more runs than the two.
       var of = data.replicas.of || n;
       said += " " + alone.join(", ") + (of > 2 ? ": only these two runs' means were read"
-        : ": the study has these two runs alone") + ", and the spread of two means is their " +
+        : data.replicas.in_a_sweep ? ": no other run repeats them"
+          : ": the study has these two runs alone") + ", and the spread of two means is their " +
         "difference over the square root of 2, so a difference set against it would equal " +
         "its error whatever the two are. As the study's replicas are aggregated, their spread " +
         "is set against the errors the two estimated for themselves instead" +

@@ -227,10 +227,39 @@
    * time: a finished study's state does not change, so nothing else would
    * ask again, and the page would say there is no report. */
   var retrying = 0;
+  /* Reads asked before the study changed are of the study left. */
+  var asked = 0;
+  var changedAt = 0;
+  function drawn(data) {
+    render(data);
+    var page = document.querySelector('.page[data-page="report"]');
+    if (data && page) page.classList.remove("study-being-read", "study-read-failed");
+  }
+  window.addEventListener("dashboard:run-changed", function (event) {
+    if (event.detail && event.detail.first) return;
+    changedAt = asked + 1;
+    var doc = el("report-document");
+    if (doc) delete doc.dataset.rendered;
+    // The header's date and downloads are the study left's, and so is a
+    // question asked about writing its report again.
+    var sub = el("report-subtitle");
+    if (sub) sub.textContent = "The study, written up.";
+    var downloads = el("report-downloads");
+    if (downloads) downloads.innerHTML = "";
+    var ask = el("report-write-ask");
+    if (ask && writing === null) { ask.hidden = true; ask.innerHTML = ""; }
+    var page = document.querySelector('.page[data-page="report"]');
+    if (page && !page.hidden) load();
+  });
+
   function load() {
+    var number = ++asked;
     return fetch("/api/report").then(function (r) { return r.json(); })
-      .then(function (data) { retrying = 0; render(data); })
+      .then(function (data) { if (number < changedAt) return; retrying = 0; drawn(data); })
       .catch(function () {
+        if (number < changedAt) return;
+        var page = document.querySelector('.page[data-page="report"]');
+        if (page && page.classList.contains("study-being-read")) page.classList.add("study-read-failed");
         render(null);
         if (retrying < 5) {
           retrying += 1;

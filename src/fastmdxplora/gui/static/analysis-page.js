@@ -364,7 +364,7 @@
         ? overview.unreadNode(names, data.unavailable_why || {}) : null;
       summary.textContent = said.join(", ") + (data.biased
         ? ". The run was biased: means are reweighted for the deposited bias where they could be."
-        : ". A mean is determined where the frames hold enough independent samples for its error.") +
+        : ". A mean is determined where the frames hold enough independent samples for its error and the run was not somewhere else until just before them.") +
         judgedEarlier(data.judged_earlier);
       // The records not read, and a long list of them, under the summary
       // (a details element cannot sit in its paragraph).
@@ -889,6 +889,9 @@
   window.addEventListener("dashboard:results-updated", function (event) { refreshOverview(event.detail || {}); });
   window.addEventListener("dashboard:run-changed", function () {
     overviewKey = ""; overview = null; convergence = {};
+    // Its table is asked for after the results: the last study's goes now.
+    var table = byId("analysis-results");
+    if (table) table.hidden = true;
   });
 
   /* For the Agent: the section of the Analysis page being read, the last

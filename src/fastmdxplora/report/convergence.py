@@ -100,6 +100,9 @@ class Assessment:
     #: independence it failed to rule out, which is the wrong direction for a
     #: convergence report to err in.
     correlation_is_measurable: bool = True
+    #: Whether the run was somewhere else just before the frames averaged
+    #: (`statistics.ARRIVED_WITHIN`), rather than too short for its correlation.
+    changed_state: bool = False
     #: Whether the series is long enough to say anything about drift at all.
     #: Two points cannot show a trend, and reporting one as equilibrated is a
     #: claim from no evidence -- the same defect as reporting independence that
@@ -244,6 +247,7 @@ class Assessment:
             "constant": self.is_constant,
             "drift_in_noise": round(self.drift_in_noise, 2),
             "drifting_between_segments": self.drifts_between_segments,
+            "changed_state": self.changed_state,
         }
 
 
@@ -434,6 +438,9 @@ def assess_series(name: str, values: Any,
         # pool by, which is not the whole run resolved.
         correlation_is_measurable=constant or code not in (
             "analysis.sampling.correlation_unresolved", "analysis.sampling.no_variance"),
+        changed_state="away_in_errors" in (
+            getattr(getattr(reason, "refusal", None), "details", None)
+            or (record if isinstance(record, dict) else {})),
         drift_is_measurable=bool(kept.size >= 6),
         is_constant=constant,
         withheld=str(reason) if reason else None,
@@ -475,6 +482,7 @@ def assess_run(
     duration_ns: float | None = None,
     n_atoms: int | None = None,
     target_temperature_K: float | None = None,
+    biased: bool = False,
 ) -> dict[str, Any]:
     """Everything the run says about whether it can be interpreted.
 
@@ -486,7 +494,7 @@ def assess_run(
     :func:`fastmdxplora.analysis.joining.joins_beside` reads it from the
     record the joiner leaves, so a caller with a trajectory path does not
     have to carry it separately. Absent for a run that went through in one
-    piece, which is most of them.
+    piece, which is most of them. ``biased``: a bias acted on the frames.
     """
     from fastmdxplora.statistics import independent_samples_said
 
@@ -537,10 +545,11 @@ def assess_run(
             findings.append(
                 f"The potential energy's trend moved it by {moved:,.0f} kJ/mol over "
                 f"{duration_ns:.3g} ns, which is {drift:.2g} kJ/mol per ns "
-                f"per atom. Under a thermostat, as every stage now runs, energy lost by "
+                f"per atom. Under a thermostat, energy lost by "
                 "the integration does not show there: a trend above about "
-                f"{_ENERGY_DRIFT_LIMIT} is the system still relaxing, or, in a biased run, "
-                "being moved. Look at the density and the structure over the same time."
+                f"{_ENERGY_DRIFT_LIMIT} is the system relaxing in some part of the run"
+                + (", or being moved by the bias" if biased else "")
+                + ". Look at the density and the structure over the same time."
             )
 
     temperature = assessments.get("temperature")
@@ -611,10 +620,19 @@ def assess_run(
 
     unmeasurable = [a.name for a in assessments.values()
                     if not a.correlation_is_measurable]
-    if unmeasurable:
+    changed = [a.name for a in assessments.values() if a.changed_state]
+    if changed:
+        findings.append(
+            "Somewhere else until just before the frames averaged: " + _named(changed)
+            + ". How often the run moves so far has not been seen, so no error is given: "
+            "one read from those frames alone could be many times too small. One run cannot tell a "
+            "state it is caught in from the one where it belongs, reached late; runs from "
+            "different starting structures can.")
+    too_short = [name for name in unmeasurable if name not in changed]
+    if too_short:
         findings.append(
             "Too short to tell how correlated it is: "
-            + _named(unmeasurable)
+            + _named(too_short)
             + ". The correlation time is estimated by summing until the "
             "series forgets itself, and a run this length cannot see a memory "
             "longer than half of it. Any independence reported here is the "
@@ -642,7 +660,10 @@ def assess_run(
     elif assessments:
         verdicts["equilibrated"] = (None, still)
     if unmeasurable:
-        verdicts["correlation"] = (False, "not resolved: " + _named(unmeasurable))
+        verdicts["correlation"] = (False, "; ".join(
+            ([f"not resolved: {_named(too_short)}"] if too_short else [])
+            + ([f"somewhere else until just before the frames averaged: {_named(changed)}"]
+               if changed else [])))
     elif varying:
         verdicts["correlation"] = (True, "on " + _named([a.name for a in varying]))
     elif assessments:
@@ -663,7 +684,9 @@ def assess_run(
     elif assessments and not varying:
         verdicts["sampled"] = (None, still)
     elif assessments:
-        verdicts["sampled"] = (None, "no observable's correlation time could be resolved")
+        verdicts["sampled"] = (None, "no observable's correlation time could be resolved"
+                               if too_short else "no observable stayed where its mean is "
+                               "long enough to say how often it leaves")
 
     # Why a check could not be judged, where it could not.
     if "energy" not in verdicts:

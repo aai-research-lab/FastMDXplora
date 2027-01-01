@@ -74,6 +74,7 @@ _ONE_STUDY_SAID = {
                           "would analyse them under its own name"),
     "analysis.saving_interval_ps": ("is the time between the frames of one trajectory, so every "
                                     "new study made here would read its own by it"),
+    "analysis.ligand_resname": _LIGAND_NAMED,
     "setup.fixed_pdb": _SIMULATES,
     "setup.ligand": _SIMULATES,
     "setup.ligand_pose": ("says where one study's starting coordinates come from, which "

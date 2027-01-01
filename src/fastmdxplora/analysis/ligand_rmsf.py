@@ -39,6 +39,7 @@ from fastmdxplora.analysis.base import Analysis
 from fastmdxplora.analysis.ligand_rmsd import ligand_in_the_receptor_frame
 from fastmdxplora.analysis.orchestrator import register_analysis
 from fastmdxplora.analysis.rmsf import _atom_labels
+from fastmdxplora.ligand_detection import resname_selection
 from fastmdxplora.refusals import StudyError
 
 
@@ -105,7 +106,7 @@ class LigandRMSF(Analysis):
         np.ndarray, shape (n_ligand_atoms, 2)
             Columns: atom serial, RMSF in nm.
         """
-        ligand_idx = traj.topology.select(f"resname {self.ligand_resname}")
+        ligand_idx = traj.topology.select(resname_selection(self.ligand_resname))
         if len(ligand_idx) == 0:
             raise StudyError(
                 f"No atoms matched ligand resname {self.ligand_resname!r}; "

@@ -122,7 +122,8 @@ def test_a_hosted_check_opens_nothing_outside_its_workspace(folder, tmp_path_fac
     (folder / "study.yml").write_text("systems: [{system: 3PTB.pdb}]\n")
     asked = {"to_run": True, "base": folder}
     assert not check_config_file(str(folder / "study.yml"), **asked)["ok"]
-    assert check_config_file(str(folder / "study.yml"), may_open=elsewhere, **asked)["ok"]
+    said = check_config_file(str(folder / "study.yml"), may_open=elsewhere, **asked)
+    assert "outside it" in said["error"] and "chemistry" not in said["error"], said
     assert not check_config_file(str(folder / "study.yml"),
                                  may_open=_within(folder), **asked)["ok"]
     # Nor a ligand's file outside it, for a structure inside.
@@ -130,8 +131,8 @@ def test_a_hosted_check_opens_nothing_outside_its_workspace(folder, tmp_path_fac
     outside.write_bytes(BEN.read_bytes())
     (folder / "study.yml").write_text(json.dumps(
         {"systems": [{"id": "a", "system": "3PTB.pdb"}], "setup": {"ligand": str(outside)}}))
-    assert check_config_file(str(folder / "study.yml"),
-                             may_open=_within(folder), **asked)["ok"]
+    said = check_config_file(str(folder / "study.yml"), may_open=_within(folder), **asked)
+    assert "setup.ligand names one outside it" in said["error"], said
 
 
 def test_the_hosted_agent_s_check_opens_nothing_outside_its_workspace(
@@ -142,8 +143,9 @@ def test_the_hosted_agent_s_check_opens_nothing_outside_its_workspace(
     with pytest.raises(Exception, match="chemistry"):
         checked_config(Toolbox(), config)
     elsewhere = _within(tmp_path_factory.mktemp("workspace"))
-    lines, _ = checked_config(Toolbox(path_for=elsewhere, hosted=True), config)
-    assert "chemistry" not in " ".join(lines)
+    with pytest.raises(Exception, match="outside it") as refused:
+        checked_config(Toolbox(path_for=elsewhere, hosted=True), config)
+    assert "chemistry" not in str(refused.value)
     with pytest.raises(Exception, match="chemistry"):
         checked_config(Toolbox(path_for=_within(folder), hosted=True), config)
 
@@ -175,8 +177,9 @@ def test_a_hosted_run_opens_nothing_outside_its_workspace(
             return runtime.launch_existing_config(str(workspace / "study.yml"), output=name)
         return runtime.launch_from_config(None, config=config)
 
+    # Refused for where it is, its ligands not read.
     said = run(folder / "3PTB.pdb", "outside")
-    assert said.get("launched"), said
+    assert "outside it" in said["error"] and "chemistry" not in said["error"], said
     (workspace / "3PTB.pdb").write_bytes((folder / "3PTB.pdb").read_bytes())
     assert "chemistry" in run(workspace / "3PTB.pdb", "within")["error"]
 
@@ -204,3 +207,89 @@ def test_nothing_of_setup_is_said_by_a_check_in_a_new_process(folder) -> None:
     assert said.returncode == 2
     assert "has no chemistry" in said.stdout + said.stderr or "chemistry" in said.stderr
     assert "biological assembly" not in said.stdout + said.stderr
+
+
+# --- a residue of the chains that the repair refuses ---------------------------
+
+def _chain(names, *, last_written=()) -> str:
+    """A chain of backbones along x; those of ``last_written`` after the rest."""
+    lines, late, serial = [], [], 1
+    for i, name in enumerate(names):
+        record = "ATOM  " if name == "GLY" else "HETATM"
+        for atom, at in (("N", 0.0), ("CA", 1.2), ("C", 2.47)):
+            (late if i in last_written else lines).append(
+                f"{record}{serial:>5}  {atom:<3} {name:>3} A{i + 1:>4}    "
+                f"{3.8 * i + at:8.3f}{0.0:8.3f}{0.0:8.3f}  1.00  0.00           {atom[0]}\n")
+            serial += 1
+    return "".join([*lines, "TER\n" if late else "", *late, "END\n"])
+
+
+@pytest.fixture
+def stand_in(monkeypatch):
+    """PDBFixer's two calls that these refusals make, over a real topology."""
+    import sys
+    import types
+
+    app = pytest.importorskip("openmm.app")
+    opened = []
+
+    class Fixer:
+        def __init__(self, filename):
+            pdb = app.PDBFile(str(filename))
+            self.topology, self.positions = pdb.topology, pdb.positions
+            opened.append(filename)
+
+        def findNonstandardResidues(self):  # noqa: N802 - PDBFixer's name
+            self.nonstandardResidues = [(r, {"SEP": "SER", "MSE": "MET"}[r.name])
+                                        for r in self.topology.residues()
+                                        if r.name in ("SEP", "MSE")]
+
+    package, module = types.ModuleType("pdbfixer"), types.ModuleType("pdbfixer.pdbfixer")
+    module.proteinResidues, module.dnaResidues, module.rnaResidues = ["GLY"], [], []
+    package.pdbfixer, package.PDBFixer = module, Fixer
+    monkeypatch.setitem(sys.modules, "pdbfixer", package)
+    monkeypatch.setitem(sys.modules, "pdbfixer.pdbfixer", module)
+    return opened
+
+
+def _asked(tmp_path, text, **setup):
+    (tmp_path / "in.pdb").write_text(text)
+    config = {"systems": [{"id": "a", "system": "in.pdb"}], "setup": setup}
+    return refused_before_a_run(config, config, None, base=tmp_path)
+
+
+@pytest.mark.parametrize("policy", ["auto", "drop", "keep"])
+def test_a_phosphoserine_no_setting_decides_on_is_refused(tmp_path, stand_in, policy) -> None:
+    """A dry run passed it, and setup refused it within a second."""
+    text = _chain(["GLY", "GLY", "SEP", "GLY", "GLY"])
+    refused = _asked(tmp_path, text, heterogens=policy)
+    assert refused.refusal.code == "setup.structure.modification_replaced"
+    assert "SEP A:3" in str(refused)
+    # Decided, it passes; and a selenomethionine is replaced with a warning.
+    assert _asked(tmp_path, text, heterogens=policy, replace_nonstandard_residues=True) is None
+    assert _asked(tmp_path, text.replace("SEP", "MSE"), heterogens=policy) is None
+    # Left empty is not `false`: the default, true, runs.
+    assert _asked(tmp_path, text.replace("SEP", "MSE"), heterogens=policy, ph=7.1,
+                  replace_nonstandard_residues=None) is None
+    assert len(stand_in) == 4
+
+
+def test_one_written_after_its_chain_is_refused(tmp_path, stand_in) -> None:
+    refused = _asked(tmp_path, _chain(["GLY", "GLY", "SEP", "GLY", "GLY"], last_written=(2,)))
+    assert refused is not None
+    assert refused.refusal.code in ("setup.structure.residue_out_of_place",
+                                    "setup.structure.modification_replaced"), str(refused)
+
+
+def test_nothing_is_said_where_the_repair_is_not_asked(tmp_path, stand_in, monkeypatch) -> None:
+    text = _chain(["GLY", "GLY", "SEP", "GLY", "GLY"])
+    # Another residue there by then; or a structure used as it is given.
+    assert _asked(tmp_path, text, mutations=["SEP-3-GLY"]) is None
+    (tmp_path / "fixed.pdb").write_text(text)
+    assert _asked(tmp_path, text, fixed_pdb="fixed.pdb") is None
+    assert stand_in == []
+    # Without PDBFixer the check has nothing to ask: setup says what is missing.
+    import sys
+
+    monkeypatch.setitem(sys.modules, "pdbfixer", None)
+    assert _asked(tmp_path, text.replace("GLY A   1", "GLY A   9")) is None

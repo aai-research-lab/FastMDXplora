@@ -30,6 +30,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+from fastmdxplora.ligand_detection import resname_selection
+
 __all__ = ["MOST_MENTIONS", "MOST_PLAN_STEPS", "earlier_kept", "mentions_in", "named_in",
            "plan_of", "plan_said"]
 
@@ -145,7 +147,7 @@ def _one(said: str, tools: Any, study: Path | None, listed: dict[str, list[Path]
             number = residue.group("number")
             what = f"residue {name} {number}" + (f" (insertion code {residue.group('icode')})"
                                                   if residue.group("icode") else "")
-            selection = f"resname {name} and resSeq {number}"
+            selection = f"{resname_selection(name)} and resSeq {number}"
             note = ""
         return (f"{what}; as an MDTraj selection, `{selection}`. Check it with "
                 "check_selection on the study's structure before you rely on it." + note)

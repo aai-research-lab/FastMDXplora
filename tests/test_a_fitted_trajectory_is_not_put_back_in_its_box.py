@@ -232,6 +232,56 @@ def test_a_loop_that_a_structure_lacks_is_not_a_break(tmp_path) -> None:
     assert _loaded(tmp_path, _fitted(whole, _ca(whole))).unitcell_vectors is None
 
 
+@pytest.mark.parametrize("what", ["a loop missing in each", "a disulfide between them"])
+def test_one_fitted_on_a_chain_that_its_bonds_do_not_give_is_seen(tmp_path, what) -> None:
+    split, whole = _run(split=True)
+    made = []
+    for traj in (split, whole):
+        if what.startswith("a loop"):
+            traj = traj.atom_slice([a.index for a in traj.topology.atoms
+                                    if a.residue.resSeq not in (4, 5)])
+            ends = [(r.atom("C"), n.atom("N")) for c in traj.topology.chains
+                    for r, n in zip(list(c.residues), list(c.residues)[1:])
+                    if n.resSeq - r.resSeq > 1]
+            assert len(ends) == 2
+            for one, other in ends:
+                traj.topology.add_bond(one, other)
+        else:
+            one, other = (list(c.residues)[3].atom("O") for c in traj.topology.chains)
+            xyz = traj.xyz.copy()
+            xyz[:, other.index] = whole.xyz[:, one.index] + 0.1
+            traj = md.Trajectory(xyz, traj.topology, traj.time, traj.unitcell_lengths,
+                                 traj.unitcell_angles)
+            traj.topology.add_bond(one, other)
+        made.append(traj)
+    split, whole = made
+    assert is_fitted(_fitted(whole, _ca(whole, 0)))
+    assert is_fitted(_fitted(split, _ca(split, 0)))
+    assert not is_fitted(whole)
+    _refused(tmp_path, _fitted(split, _ca(split, 0)), "in frame")
+
+
+def test_two_chains_that_a_file_gives_as_one_are_looked_for_apart(tmp_path) -> None:
+    """A GRO has no mark between two chains: they are read as one, bonded at the seam."""
+    split, whole = _run(split=True)
+
+    def as_one(traj):
+        top, atoms = md.Topology(), []
+        chain = top.add_chain()
+        for residue in traj.topology.residues:
+            # The second numbered as another part of the same protein would be.
+            made = top.add_residue("ALA", chain, resSeq=residue.resSeq + 185 * residue.chain.index)
+            for atom in residue.atoms:
+                atoms.append(top.add_atom(atom.name, atom.element, made))
+                if len(atoms) > 1:
+                    top.add_bond(atoms[-2], atoms[-1])
+        return md.Trajectory(traj.xyz, top, traj.time, traj.unitcell_lengths, traj.unitcell_angles)
+
+    _refused(tmp_path, _fitted(as_one(split), _ca(whole, 0)), "in another copy of the box than")
+    loaded = _loaded(tmp_path, _fitted(as_one(whole), _ca(whole, 0)))
+    np.testing.assert_allclose(md.compute_rg(loaded), md.compute_rg(whole), atol=2e-3)
+
+
 def test_one_fitted_onto_a_part_is_warned_of_where_it_matters(tmp_path, caplog) -> None:
     part = [i for i in range(32) if i % 4 == 1][2:7]
     split, whole = _run(split=True)
@@ -343,3 +393,33 @@ def test_the_report_says_where_it_cannot_be_told(tmp_path) -> None:
     assert main(["report", "--output", str(out)]) == 0
     said = " ".join((out / "report/report.md").read_text().split())
     assert "**It cannot be told whether the frames" in said and "If these were fitted" in said
+
+
+@pytest.mark.parametrize("fitted, left_out", [(True, {"rdf", "water_sites"}), (False, set())])
+def test_what_a_fit_leaves_out_of_the_default_plan_is_recorded(fitted, left_out) -> None:
+    """2.6.2 planned them by itself: analyzed again, its study of a fitted
+    trajectory exited 1 for analyses nobody had asked for."""
+    from fastmdxplora.analysis.orchestrator import AnalysisOrchestrator
+
+    planner = AnalysisOrchestrator.__new__(AnalysisOrchestrator)
+    planner.traj, planner.output_dir, planner.ligand_resname = _water_box(), ".", None
+    if fitted:
+        planner.traj.unitcell_vectors = None
+        setattr(planner.traj, FITTED, True)
+    planner._build_plan(None, None, said=False)
+    assert left_out <= set(planner.default_left_out) and (fitted or not planner.default_left_out)
+
+
+def _water_box():
+    import mdtraj as md
+    import numpy as np
+
+    top = md.Topology()
+    chain = top.add_chain()
+    for _ in range(4):
+        water = top.add_residue("HOH", chain)
+        for name, element in (("O", "O"), ("H1", "H"), ("H2", "H")):
+            top.add_atom(name, md.element.get_by_symbol(element), water)
+    return md.Trajectory(np.random.default_rng(0).random((2, top.n_atoms, 3)), top,
+                         unitcell_lengths=np.full((2, 3), 3.0),
+                         unitcell_angles=np.full((2, 3), 90.0))

@@ -185,6 +185,35 @@
     });
   }
 
+  /* A file may write a residue's hydrogens apart, after a TER or before its
+   * other atoms: Mol* reads them as a second residue of the same number, and
+   * the strip showed the sequence twice. A residue of hydrogens alone goes to the first with its chain,
+   * number and name that has none of their names. ``list`` is of {key,
+   * names, hydrogens}; the answer maps each one joined to the one it went to.
+   */
+  function hydrogensJoined(list) {
+    const known = new Map();
+    list.forEach((r) => {
+      if (r.hydrogens) return;
+      if (!known.has(r.key)) known.set(r.key, []);
+      known.get(r.key).push(r);
+    });
+    const joined = new Map();
+    list.forEach((r) => {
+      if (!r.hydrogens) return;
+      const names = [...r.names];
+      const of = (known.get(r.key) || []).find((o) => names.every((n) => !o.names.has(n)));
+      if (!of) return;
+      names.forEach((n) => of.names.add(n));
+      joined.set(r, of);
+    });
+    return joined;
+  }
+
+  function isHydrogen(SP, location) {
+    return /^[HD]$/i.test(String(SP.atom.type_symbol(location)));
+  }
+
   class Engine {
     constructor(M, view, plugin) {
       this.M = M;
@@ -1938,6 +1967,8 @@
           if (index === last) {
             if (residue) {
               location.element = element;
+              residue.hydrogens = residue.hydrogens && isHydrogen(SP, location);
+              residue.names.add(SP.atom.auth_atom_id(location));
               residue.last = SP.atom.sourceIndex(location);
               residue.atoms.push(residue.last);
             }
@@ -1958,11 +1989,25 @@
             first: SP.atom.sourceIndex(location), last: SP.atom.sourceIndex(location),
             // Each of them: a file may write a residue's hydrogens apart.
             atoms: [SP.atom.sourceIndex(location)],
+            hydrogens: isHydrogen(SP, location),
+            names: new Set([SP.atom.auth_atom_id(location)]),
             ss: (flag & 0x2) ? "h" : ((flag & 0x4) ? "s" : "c")};
           chain.residues.push(residue);
         }
       }
-      return chains;
+      const all = [];
+      chains.forEach((c) => c.residues.forEach((r) => {
+        r.key = [c.chain, r.resi, r.icode, r.resn].join("|");
+        all.push(r);
+      }));
+      const joined = hydrogensJoined(all);
+      joined.forEach((of, r) => {
+        r.atoms.forEach((i) => of.atoms.push(i));
+        of.last = Math.max(of.last, r.last);
+        of.first = Math.min(of.first, r.first);
+      });
+      chains.forEach((c) => { c.residues = c.residues.filter((r) => !joined.has(r)); });
+      return chains.filter((c) => c.residues.length);
     }
 
     /** Mol*'s highlight on these atoms, as a hover gives it; none where
